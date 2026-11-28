@@ -27,6 +27,9 @@ try {
   $log = Join-Path $stateDir 'routine-guard-runs.log'
   if ((Test-Path $log) -and (Select-String -Path $log -SimpleMatch "$today $id " -Quiet -ErrorAction Stop)) { $again = ' ALREADY FIRED MANUALLY TODAY: a repeat usually burns quota for the same result.' }
   Add-Content -Path $log -Value "$today $id $(Get-Date -Format HH:mm)" -ErrorAction Stop
-} catch { $again = " (Repeat check unavailable: $($_.Exception.Message))" }
+  # Keep the log small: the repeat check only needs today's lines.
+  $lines = @(Get-Content -Path $log -ErrorAction Stop)
+  if ($lines.Count -gt 500) { $lines | Select-Object -Last 500 | Set-Content -Path $log -ErrorAction Stop }
+} catch { $again = ' (Repeat check unavailable: the run log could not be read or written.)' }
 
 Ask "Manual routine run: $id, cost tier $tier.$again Check get_usage first. If the weekly window is above ~75% or the 5-hour window above ~50%, let ops-catchup schedule it after the Wed 05:00 UTC reset. Fire catch-ups one at a time, never several together."
