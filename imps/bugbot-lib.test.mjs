@@ -4,7 +4,7 @@ import {
     codeRabbitStatus, parseBugbotMarker, bugbotVerdictFor, rightSideLines, buildBugbotReview,
     shouldDismissCodeRabbit, reviewGate, sweepCandidates, reviewsInLastDay, CR_STALL_TEXT,
     THREAD_MARK, threadsAwaitingBugbot, parseThreadJudgement, bugbotPassed,
-    latestPassedVerdict, ownChanges, sameOwnChanges, excerptLines, citedLocations, decodeContents,
+    latestPassedVerdict, ownChanges, sameOwnChanges, excerptLines, citedLocations, decodeContents, diffPaths,
 } from './bugbot-lib.mjs';
 
 const HEAD = 'a'.repeat(40);
@@ -350,6 +350,35 @@ test('citedLocations: repo paths with a line, deduped, no URLs or escapes', () =
         { path: 'tests/unit/rotate.test.mjs', line: 12 },
     ]);
     assert.equal(citedLocations('a.js:1 b.js:2 c.js:3 d.js:4').length, 3);
+});
+
+test('citedLocations: a backticked path with no line is cited from the top, after path:line ones', () => {
+    // nitsuah/.github#438: the fix was a new test file named in the reply, not the thread's file.
+    const reply = 'Fixed: added `claude/install.test.ps1` covering it; see `lib/x.js:9`, `lib/x.js` and `../etc/passwd.txt`.';
+    assert.deepEqual(citedLocations(reply), [
+        { path: 'lib/x.js', line: 9 },
+        { path: 'claude/install.test.ps1', line: null },
+    ]);
+    assert.deepEqual(citedLocations('`./a.md` and `b.md`', 1), [{ path: 'a.md', line: null }]);
+    assert.deepEqual(citedLocations('a.js:1 b.js:2 c.js:3 `d.js`'), citedLocations('a.js:1 b.js:2 c.js:3'));
+});
+
+test('citedLocations: a known changed path named without backticks counts, but only as a whole path', () => {
+    const known = ['claude/install.test.ps1', 'a.js', 'imps/bugbot.mjs'];
+    assert.deepEqual(citedLocations('Added claude/install.test.ps1. Also see data.js and imps/bugbot.mjs.bak.', 3, { known }), [
+        { path: 'claude/install.test.ps1', line: null },
+    ]);
+    // A backticked mention and a known one for the same file are one location.
+    assert.deepEqual(citedLocations('see `a.js` (a.js)', 3, { known }), [{ path: 'a.js', line: null }]);
+    assert.deepEqual(citedLocations('no files here', 3, { known: ['', 'x.js'] }), []);
+});
+
+test('diffPaths: the b/ path of every file in a unified diff', () => {
+    const diff = 'diff --git a/imps/x.mjs b/imps/x.mjs\n--- a/imps/x.mjs\n+++ b/imps/x.mjs\n@@ -1 +1 @@\n-a\n+b\n'
+        + 'diff --git a/old.md b/docs/new.md\nsimilarity index 90%\n'
+        + 'diff --git a/claude/install.test.ps1 b/claude/install.test.ps1\nnew file mode 100644\n';
+    assert.deepEqual(diffPaths(diff), ['imps/x.mjs', 'docs/new.md', 'claude/install.test.ps1']);
+    assert.deepEqual(diffPaths(''), []);
 });
 
 test('ownChanges: lines that start with ++ or -- are content, not headers', () => {

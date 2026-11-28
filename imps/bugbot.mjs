@@ -28,7 +28,7 @@ import {
     BUGBOT_DEFAULTS, STATUS_CONTEXT, codeRabbitStatus, bugbotVerdictFor, buildBugbotReview, shouldDismissCodeRabbit,
     reviewGate, sweepCandidates, reviewsInLastDay, isCodeRabbit, THREAD_MARK, threadsAwaitingBugbot, parseThreadJudgement,
     ACCEPTED_MARK, acceptedButOpen, settledFindings, withoutSettled, requireEvidence, headArrival, canClearVerdict, APPROVE_ASK_MARK, shouldAskCodeRabbitApproval,
-    latestPassedVerdict, ownChanges, sameOwnChanges, excerptLines, citedLocations, decodeContents,
+    latestPassedVerdict, ownChanges, sameOwnChanges, excerptLines, citedLocations, diffPaths, decodeContents,
     canRerollVerdict, REFUSED_ANCHORS_HEADING,
 } from './bugbot-lib.mjs';
 
@@ -261,6 +261,8 @@ const JUDGE = `You are bugbot. Earlier you raised the review finding below on a 
 
 The excerpts of files at the PR head show the code as it is now, including lines outside the diff. Code that already existed before this PR counts as evidence: do not keep a thread only because a cited line is not in the diff.
 
+A fix can land in a different file from the thread's (a new test, a helper, a config). Check the list of changed files and the excerpts of the files the reply names before saying a fix is missing or not in the PR.
+
 Be fair: you were wrong sometimes, and a correct pushback should be accepted. Do not keep a thread just to be safe. Reply in one or two sentences.
 
 Finish with exactly one fenced json block: {"decision":"accept|keep","reply":"..."}`;
@@ -279,18 +281,26 @@ function fileAt(slug, path, sha) {
     return text;
 }
 
-/** Head-file context for the judge: the thread's own file around its line, plus up to three cited locations. */
-function headContext(pr, t, replies) {
+/**
+ * Head-file context for the judge: the thread's own file around its line, plus up to three files the
+ * replies name (`path:line` around that line; a bare path, or a `known` changed file, from the top).
+ */
+function headContext(pr, t, replies, known = []) {
     const fence = '```';
     const at = t.line ?? t.originalLine ?? null;
     const parts = [];
     const own = fileAt(pr.slug, t.path, pr.headSha);
     if (own !== null) parts.push(`### ${t.path} at the PR head (around line ${at ?? 1})\n\n${fence}\n${excerptLines(own, at, 60)}\n${fence}`);
-    for (const loc of citedLocations(replies, 3)) {
-        if (loc.path === t.path && at && Math.abs(loc.line - at) <= 60) continue;
+    let cited = 0;
+    // Ask for more than three: a backticked name may not be a file at the head.
+    for (const loc of citedLocations(replies, 6, { known })) {
+        if (cited >= 3) break;
+        if (loc.path === t.path && (loc.line === null || (at && Math.abs(loc.line - at) <= 60))) continue;
         const text = fileAt(pr.slug, loc.path, pr.headSha);
         if (text === null) continue;
-        parts.push(`### ${loc.path} at the PR head (cited line ${loc.line})\n\n${fence}\n${excerptLines(text, loc.line, 25)}\n${fence}`);
+        cited++;
+        const where = loc.line === null ? 'top of the file, no line cited' : `cited line ${loc.line}`;
+        parts.push(`### ${loc.path} at the PR head (${where})\n\n${fence}\n${excerptLines(text, loc.line, loc.line === null ? 40 : 25)}\n${fence}`);
     }
     return parts.length ? parts.join('\n\n').slice(0, 40_000) : '(no head-file context available)';
 }
@@ -320,19 +330,25 @@ async function answerThreads(pr, budget) {
         // What changed in this file since the finding was posted: where a claimed fix has to be.
         const since = t.comments[0]?.originalCommit;
         let delta = '(could not compute the change since the finding)';
+        // A fix can land in another file: list every file changed since the finding (else the PR's files).
+        let changed = null;
         if (since && since !== pr.headSha) {
             // Filter in JS: a path with quotes or backslashes must never become part of a jq program.
             const cmp = gh(['api', `repos/${pr.slug}/compare/${since}...${pr.headSha}`]);
             if (!cmp.code) {
                 let patch = '';
                 try {
-                    patch = (JSON.parse(cmp.out).files || []).find((f) => f.filename === t.path)?.patch || '';
+                    const files = JSON.parse(cmp.out).files || [];
+                    changed = files.map((f) => f.filename);
+                    patch = files.find((f) => f.filename === t.path)?.patch || '';
                 } catch { /* unreadable compare: keep the fallback text */ }
                 delta = patch.trim() ? patch.slice(0, 30_000) : '(no change to this file since the finding)';
             }
         } else if (since === pr.headSha) delta = '(no new commit since the finding)';
+        const changedList = (changed ?? diffPaths(fullDiff)).slice(0, 150);
+        const changedText = `## ${changed ? 'Files changed since the finding was posted' : 'Files in the PR'} (a fix may be in any of them)\n\n${changedList.map((f) => `- ${f}`).join('\n') || '(none)'}`;
         const conversation = t.comments.map((c) => `**${c.author}:** ${stripComments(c.body)}`).join('\n\n');
-        const ask = `${JUDGE}\n\n## The thread (${t.path}:${t.line ?? '?'})\n\n${conversation}\n\n## Changes to ${t.path} since the finding was posted (where a claimed fix must be)\n\n\`\`\`diff\n${delta}\n\`\`\`\n\n## The PR's current diff of ${t.path} (context, may be cut)\n\n\`\`\`diff\n${fileDiff}\n\`\`\`\n\n## Files at the PR head (the code as it is now, including lines outside the diff)\n\n${headContext(pr, t, t.comments.slice(1).map((c) => c.body || '').join('\n'))}`;
+        const ask = `${JUDGE}\n\n## The thread (${t.path}:${t.line ?? '?'})\n\n${conversation}\n\n## Changes to ${t.path} since the finding was posted\n\n\`\`\`diff\n${delta}\n\`\`\`\n\n## The PR's current diff of ${t.path} (context, may be cut)\n\n\`\`\`diff\n${fileDiff}\n\`\`\`\n\n${changedText}\n\n## Files at the PR head (the code as it is now, including lines outside the diff)\n\n${headContext(pr, t, t.comments.slice(1).map((c) => c.body || '').join('\n'), changedList)}`;
         // A reasoning model can spend the budget before the block: one retry with more room and a terser ask.
         let metrics;
         let j;
