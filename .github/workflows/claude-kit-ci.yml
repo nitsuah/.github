@@ -1,0 +1,21 @@
+name: claude-kit-ci
+on:
+  pull_request:
+    paths:
+      - 'claude/**'
+      - '.github/workflows/claude-kit-ci.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'claude/**'
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Routine guard tests (Windows PowerShell 5.1, which the hook uses)
+        run: pwsh -NoProfile -File claude/hooks/routine-guard/guard.test.ps1 -Shell powershell
+      - name: Routine guard tests (PowerShell 7)
+        run: pwsh -NoProfile -File claude/hooks/routine-guard/guard.test.ps1 -Shell pwsh
