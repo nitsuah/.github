@@ -4,6 +4,7 @@
 // Output: out/results.json, out/report.md, out/shots/*.png. Exit 1 on any hard failure.
 import { chromium, request as pwRequest } from 'playwright';
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { apps } from './apps.mjs';
 import { journeys } from './journeys.mjs';
 
@@ -13,7 +14,7 @@ if (unknown.length) {
   console.error(`unknown app id(s): ${unknown.join(', ')}; known: ${apps.map((a) => a.id).join(', ')}`);
   process.exit(2);
 }
-const OUT = new URL('./out/', import.meta.url).pathname;
+const OUT = fileURLToPath(new URL('./out/', import.meta.url));
 fs.mkdirSync(OUT + 'shots', { recursive: true });
 const NAV_TIMEOUT = 30000;
 const IGNORE_CONSOLE = [/Download the React DevTools/i, /\[HMR\]/];

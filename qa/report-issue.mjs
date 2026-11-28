@@ -128,15 +128,15 @@ if (!issue && kind === 'uptime' && !failed) {
   console.log('all checks passed; no uptime issue to open');
   process.exit(0);
 }
+// write body via a temp file: no shell quoting, no argument length limit
+const tmp = join(OUT, `issue-body-${kind}.md`);
+fs.mkdirSync(OUT, { recursive: true });
+fs.writeFileSync(tmp, body);
 if (!issue) {
-  const created = gh(['issue', 'create', '-R', REPO, '--title', META.title, '--label', META.label, '--body', body]);
+  const created = gh(['issue', 'create', '-R', REPO, '--title', META.title, '--label', META.label, '--body-file', tmp]);
   console.log('created', created.trim());
   issue = { number: Number((created.match(/\/issues\/(\d+)/) || [])[1]), state: 'OPEN' };
 } else {
-  // write body via a temp file to avoid shell quoting
-  const tmp = join(OUT, `issue-body-${kind}.md`);
-  fs.mkdirSync(OUT, { recursive: true });
-  fs.writeFileSync(tmp, body);
   gh(['issue', 'edit', String(issue.number), '-R', REPO, '--body-file', tmp, '--add-label', META.label]);
   const comment = failed
     ? `${META.marker}\n**${status}** at ${now}${runUrl ? ` ([run](${runUrl}))` : ''}. ${failed} finding(s). The issue body has the details.`

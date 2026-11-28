@@ -49,7 +49,9 @@ async function one(c) {
   if (c.redirect) {
     const got = loc || '';
     // Resolve relative Locations, then compare whole URLs (trailing slash ignored).
-    const norm = (u, base) => { try { const x = new URL(u, base); return x.origin + x.pathname.replace(/\/+$/, '') + x.search; } catch { return null; } };
+    // Compare the query only when the expected target has one, so an added tracking parameter still matches.
+    const withQuery = c.redirect.includes('?');
+    const norm = (u, base) => { try { const x = new URL(u, base); return x.origin + x.pathname.replace(/\/+$/, '') + (withQuery ? x.search : ''); } catch { return null; } };
     const want = norm(c.redirect);
     if (!got || norm(got, c.url) !== want) {
       row.error = `redirect ${got || '(none)'} (expected ${c.redirect})`;
