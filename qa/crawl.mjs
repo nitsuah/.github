@@ -112,14 +112,14 @@ async function main() {
       if (!c.status.includes(s)) A.findings.push(sev(s >= 500 ? 'fail' : 'warn', `API ${c.path} -> ${s} (expected ${c.status.join('/')})${c.note ? ' — ' + c.note : ''}`, app.base + c.path));
       if ((c.jsonBody || c.json) && res && !parsed) A.findings.push(sev('warn', `API ${c.path} body is not valid JSON`, app.base + c.path));
       if (c.json && parsed && !isObj) A.findings.push(sev('warn', `API ${c.path} returns ${Array.isArray(body) ? 'an array' : typeof body} instead of a JSON object`, app.base + c.path));
-      else if (c.json && isObj && c.json.some((k) => !(k in body))) A.findings.push(sev('warn', `API ${c.path} missing keys ${c.json.join(',')}`, app.base + c.path));
+      else if (c.json && isObj && c.json.some((k) => !(k in body))) A.findings.push(sev('warn', `API ${c.path} missing keys ${c.json.filter((k) => !(k in body)).join(',')}`, app.base + c.path));
       if ((c.jsonBody || c.json) && !ct.includes('json')) A.findings.push(sev('warn', `API ${c.path} returns ${ct.split(';')[0] || 'no content-type'} instead of JSON`, app.base + c.path));
     }
     // 5) Headers
     for (const [p, want] of Object.entries(app.headers || {})) {
       const pg = A.pages.find((x) => x.url === app.base + p);
-      const h = pg?.headers || {};
-      const missing = want.filter((k) => !(k in h));
+      const h = Object.fromEntries(Object.entries(pg?.headers || {}).map(([k, v]) => [k.toLowerCase(), v]));
+      const missing = want.filter((k) => !(k.toLowerCase() in h));
       A.headers.push({ path: p, server: h.server, cache: h['cache-control'], cfCache: h['cf-cache-status'], vercelCache: h['x-vercel-cache'], missing });
       if (missing.length) A.findings.push(sev('warn', `missing security headers on ${p}: ${missing.join(', ')}`, app.base + p));
     }
