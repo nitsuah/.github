@@ -86,8 +86,8 @@ if (Test-Path -LiteralPath $machineFile) {
     if ($Apply) {
         New-Item -ItemType Directory -Force -Path $ClaudeHome | Out-Null
         # Empty file first, then a fresh protected DACL with only the current user, then the keys.
-        $ok = try { New-Item -ItemType File -Force -Path $machineFile | Out-Null; $acl = [Security.AccessControl.FileSecurity]::new(); $acl.SetAccessRuleProtection($true, $false); $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User, 'FullControl', 'Allow')); Set-Acl -LiteralPath $machineFile -AclObject $acl; $true } catch { $false }
-        if (-not $ok) { Remove-Item -LiteralPath $machineFile -Force -EA SilentlyContinue; throw "could not restrict $machineFile to the owner; nothing written (keys stay in the live config)" }
+        $ok = try { New-Item -ItemType File -Force -Path $machineFile | Out-Null; $acl = [Security.AccessControl.FileSecurity]::new(); $acl.SetAccessRuleProtection($true, $false); $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User, 'FullControl', 'Allow')); Set-Acl -LiteralPath $machineFile -AclObject $acl; $true } catch { $aclErr = $_.Exception.Message; $false }
+        if (-not $ok) { Remove-Item -LiteralPath $machineFile -Force -EA SilentlyContinue; throw "could not restrict $machineFile to the owner ($aclErr); nothing written (keys stay in the live config)" }
         $machine | ConvertTo-Json -Depth 32 | Set-Content -LiteralPath $machineFile -Encoding utf8NoBOM
     }
 }
@@ -138,7 +138,7 @@ foreach ($pair in @(@('skills', (Join-Path $KitPath 'skills')), @('hooks', (Join
             if (& $usable $d) { $kitNames += $d.Name; & $doLink (Join-Path $dest $d.Name) $d.FullName }
         }
     }
-    $privDir = Join-Path $PrivatePath $name
+    $privDir = Join-Path $PrivatePath $name; if (-not (Test-Path $privDir)) { Step "no private $name/ at $privDir; kit entries only" }
     if (Test-Path $privDir) {
         foreach ($d in Get-ChildItem -LiteralPath $privDir -Directory) {
             if ($kitNames -notcontains $d.Name -and (& $usable $d)) { & $doLink (Join-Path $dest $d.Name) $d.FullName }
