@@ -13,7 +13,7 @@ You are the PMO. **Scripts do the mechanics, Opus does judgment, 9router writes 
 
 1. **Budget and pace** (Austin, 2026-11-24: "throughput keeps pace with usage, de-escalate to 9router as needed"). Call `mcp__ccd_session_mgmt__get_usage`. Compute **pace** = share of the weekly window already elapsed (7 days back from `resetsAt`) and **lag** = pace − weekly%. Pick the mode:
    - **Surge** (5-hour under 60% and lag ≥ 10 points; unused plan would expire): do a full tick, then fill up to **5 working worker sessions in total**: count every non-archived session that is working or waiting on CI in `list_sessions` (not only linked ones, since each tick is a new session), and skip any cluster an existing session's title already covers. Fill with `start_session` (`user_asked`, `fresh`, `model: claude-sonnet-5-5`, own worktree per repo). Each gets one cluster of work the imps aren't covering, and each must end in merged PRs. Candidates, in order: `imp:failed` repeats; `imp:needs-brief`; epics/parents with no ready children; QA-crawl and `bot:*` issues; untriaged P0/P1 TASKS lines. Never owner-gated items. Brief as in the 2026-11-24 wave in `log.md`: files, Docker tests, merge rules, a closing table. Every brief also states:
-- `no_push` is intentional; the feature-branch push pattern (set the https URL, push, reset, verify) is authorized; never push main.
+- `no_push` is intentional; the feature-branch push pattern (`git push "$(git remote get-url origin)" HEAD:refs/heads/<branch>`, then `git fetch origin` and verify) is authorized; never `git remote set-url --push` (it writes the config every checkout shares); never push main.
 - Commit author is the noreply address, never a personal email.
 - Docker hygiene: one container at a time, named node_modules volumes, `timeout 900`, `--rm`. If Docker hangs, use draft PRs and GitHub CI, never the host.
 - Nothing wakes an idle session on CI, so wait in a foreground until-loop.
@@ -36,7 +36,7 @@ Docker Desktop hung twice with 5 sessions on 2026-11-24. If `timeout 20 docker i
 
 ## Playbook for agenda items
 
-Helpers: `prwt.sh <repo> <pr>` (worktree on the PR branch, prints the path; `prwt.sh rm <repo> <pr>` to remove), `commit.sh "title" ["why"]`, `push.sh` (push toggle plus remote verification), `test.sh <repo> [args]` (Docker; per-repo commands in `$P/tests.conf`: **add a line whenever a repo needed a non-default command**), `reply.sh <THREAD> "body" [resolve]`, `launch.sh <repo> <issue> <base> <task-file> [budget] [code|audit] [tag]`.
+Helpers: `prwt.sh <repo> <pr>` (worktree on the PR branch, prints the path; `prwt.sh rm <repo> <pr>` to remove), `commit.sh "title" ["why"]`, `push.sh` (push to origin's URL plus remote verification), `test.sh <repo> [args]` (Docker; per-repo commands in `$P/tests.conf`: **add a line whenever a repo needed a non-default command**), `reply.sh <THREAD> "body" [resolve]`, `launch.sh <repo> <issue> <base> <task-file> [budget] [code|audit] [tag]`.
 
 - **RED MAIN:** top priority. The digest shows the failing lines. Fix yourself if under ~20 lines, else a runner (not on fallback: then park the diagnosis in the log for next tick).
 - **RED JOURNEYS:** nightly visual or flow failure. If a `bot:journey` issue exists, that issue is the work. Baseline drift from an intended UI change: regenerate the baseline in the pinned Playwright image on a branch and open a PR. A real bug: imp brief.
