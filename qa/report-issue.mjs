@@ -78,6 +78,25 @@ if (crawl && kind === 'qa') {
   sections.push(`## Playwright crawl\n\n${summary}\n\n${crawlFails.length ? linesFrom(crawlFails).join('\n') : 'No crawl failures.'}`);
 }
 
+// Step outcomes from the workflow (OUTCOME_<STEP>). A producer exits non-zero when it has
+// findings, so only a step whose report shows none is counted: it failed or was skipped
+// after writing a partial report, and that is incomplete, not a pass.
+const reportFails = {
+  health: health ? health.results.filter((r) => !r.ok).length : 0,
+  links: links ? links.results.filter((r) => !r.ok).length : 0,
+  crawl: crawlFails.length,
+};
+const steps = kind === 'uptime' ? ['health'] : ['health', 'links', 'crawl'];
+const incomplete = steps.filter((s) => {
+  const o = process.env[`OUTCOME_${s.toUpperCase()}`];
+  const file = { health: 'health.json', links: 'links.json', crawl: 'results.json' }[s];
+  return o && o !== 'success' && reportFails[s] === 0 && !missing.includes(file);
+});
+if (incomplete.length) {
+  failed += incomplete.length;
+  sections.push(`## Incomplete checks\n\n${incomplete.map((s) => `- ${s}: step ended ${process.env[`OUTCOME_${s.toUpperCase()}`]} with no findings in its report.`).join('\n')}`);
+}
+
 const now = new Date().toISOString();
 const runUrl = process.env.GITHUB_SERVER_URL && process.env.GITHUB_REPOSITORY && process.env.GITHUB_RUN_ID
   ? `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`

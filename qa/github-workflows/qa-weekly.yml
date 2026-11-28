@@ -65,6 +65,9 @@ jobs:
         working-directory: qa
         env:
           GH_TOKEN: ${{ github.token }}
+          OUTCOME_HEALTH: ${{ steps.health.outcome }}
+          OUTCOME_LINKS: ${{ steps.links.outcome }}
+          OUTCOME_CRAWL: ${{ steps.crawl.outcome }}
         run: node report-issue.mjs --kind qa
 
       - name: Fail the job when a check failed

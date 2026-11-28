@@ -47,6 +47,7 @@ jobs:
         working-directory: qa
         env:
           GH_TOKEN: ${{ github.token }}
+          OUTCOME_HEALTH: ${{ steps.health.outcome }}
         run: node report-issue.mjs --kind uptime
 
       - name: Fail the job when a check failed
