@@ -35,7 +35,11 @@ try {
     Check 'machine.json DACL is protected, owner only' ($acl.AreAccessRulesProtected -and @($acl.Access).Count -eq 1)
     $s = Get-Content (Join-Path $home_ 'settings.json') -Raw
     Check 'settings rendered with env, placeholders expanded' ($s -match '"K"' -and $s -notmatch '\{\{(HOME|CLAUDE|CODE|KIT)\}\}')
-    Check 'mcp secret expanded' ((Get-Content (Join-Path $home_ 'mcp.json') -Raw) -match 'Bearer TEST')
+    $mj = Get-Content (Join-Path $home_ 'mcp.json') -Raw
+    Check 'mcp secret expanded' ($mj -match 'Bearer TEST')
+    $args_ = @(($mj | ConvertFrom-Json).PSObject.Properties.Value | Where-Object { $_.args } | ForEach-Object { $_.args })
+    Check 'arrays render flat, not nested' ($args_.Count -gt 0 -and -not ($args_ | Where-Object { $_ -isnot [string] }))
+    Check 'no nested arrays in rendered JSON' ($mj -notmatch '\[\s*\[' -and (Get-Content (Join-Path $home_ 'settings.json') -Raw) -notmatch '\[\s*\[')
     Check 'CLAUDE.md copied' (Test-Path (Join-Path $home_ 'CLAUDE.md'))
     $kitSkill = (Get-ChildItem (Join-Path $kit 'skills') -Directory | Select-Object -First 1).Name
     Check 'kit skill linked' ((Get-Item (Join-Path $home_ "skills\$kitSkill")).LinkType -eq 'Junction')

@@ -79,6 +79,5 @@ try {
 $claudeInstall = Join-Path $RunnerPath 'claude\install.ps1'
 if ((Test-Path -LiteralPath $claudeInstall) -and (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.claude\machine.json'))) {
     & pwsh -NoProfile -File $claudeInstall -Apply -KitPath $RunnerPath
-    # Exit non-zero so the caller sees stale config, but say the imps update itself landed.
     if ($LASTEXITCODE -ne 0) { Write-Warning "imps kit updated, but the Claude config was NOT re-rendered. Fix the error above, then run: pwsh -File `"$claudeInstall`" -Apply"; exit 2 }
 }
