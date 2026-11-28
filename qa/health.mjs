@@ -48,8 +48,10 @@ async function one(c) {
   }
   if (c.redirect) {
     const got = loc || '';
-    const norm = (u) => u.replace(/\/+$/, '');
-    if (!norm(got).startsWith(norm(c.redirect))) {
+    // Resolve relative Locations, then compare whole URLs (trailing slash ignored).
+    const norm = (u, base) => { try { const x = new URL(u, base); return x.origin + x.pathname.replace(/\/+$/, '') + x.search; } catch { return null; } };
+    const want = norm(c.redirect);
+    if (!got || norm(got, c.url) !== want) {
       row.error = `redirect ${got || '(none)'} (expected ${c.redirect})`;
       return row;
     }

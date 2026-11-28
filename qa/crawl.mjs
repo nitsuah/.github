@@ -8,6 +8,11 @@ import { apps } from './apps.mjs';
 import { journeys } from './journeys.mjs';
 
 const only = process.argv.slice(2);
+const unknown = only.filter((id) => !apps.some((a) => a.id === id));
+if (unknown.length) {
+  console.error(`unknown app id(s): ${unknown.join(', ')}; known: ${apps.map((a) => a.id).join(', ')}`);
+  process.exit(2);
+}
 const OUT = new URL('./out/', import.meta.url).pathname;
 fs.mkdirSync(OUT + 'shots', { recursive: true });
 const NAV_TIMEOUT = 30000;
@@ -100,11 +105,14 @@ async function main() {
     for (const c of app.api) {
       const res = await api.get(app.base + c.path, { headers: { accept: 'application/json' } }).catch((e) => null);
       const s = res?.status(); const ct = res?.headers()['content-type'] || '';
-      let body = null; try { body = await res.json(); } catch { body = null; }
-      const row = { path: c.path, status: s, contentType: ct.split(';')[0], keys: body && typeof body === 'object' && !Array.isArray(body) ? Object.keys(body).slice(0, 10) : Array.isArray(body) ? `array(${body.length})` : null };
+      let body = null; let parsed = false; try { body = await res.json(); parsed = true; } catch { body = null; }
+      const isObj = parsed && body !== null && typeof body === 'object' && !Array.isArray(body);
+      const row = { path: c.path, status: s, contentType: ct.split(';')[0], keys: isObj ? Object.keys(body).slice(0, 10) : Array.isArray(body) ? `array(${body.length})` : null };
       A.api.push(row);
       if (!c.status.includes(s)) A.findings.push(sev(s >= 500 ? 'fail' : 'warn', `API ${c.path} -> ${s} (expected ${c.status.join('/')})${c.note ? ' — ' + c.note : ''}`, app.base + c.path));
-      if (c.json && (!body || c.json.some((k) => !(k in body)))) A.findings.push(sev('warn', `API ${c.path} missing keys ${c.json.join(',')}`, app.base + c.path));
+      if ((c.jsonBody || c.json) && res && !parsed) A.findings.push(sev('warn', `API ${c.path} body is not valid JSON`, app.base + c.path));
+      if (c.json && parsed && !isObj) A.findings.push(sev('warn', `API ${c.path} returns ${Array.isArray(body) ? 'an array' : typeof body} instead of a JSON object`, app.base + c.path));
+      else if (c.json && isObj && c.json.some((k) => !(k in body))) A.findings.push(sev('warn', `API ${c.path} missing keys ${c.json.join(',')}`, app.base + c.path));
       if ((c.jsonBody || c.json) && !ct.includes('json')) A.findings.push(sev('warn', `API ${c.path} returns ${ct.split(';')[0] || 'no content-type'} instead of JSON`, app.base + c.path));
     }
     // 5) Headers

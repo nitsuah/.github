@@ -53,6 +53,13 @@ const crawlFails = Array.isArray(crawl)
 
 const sections = [];
 let failed = 0;
+// A missing report means its producer crashed: count it as a failure, never as a pass.
+const required = kind === 'uptime' ? { 'health.json': health } : { 'health.json': health, 'links.json': links, 'results.json': crawl };
+const missing = Object.entries(required).filter(([, v]) => !v).map(([k]) => k);
+if (missing.length) {
+  failed += missing.length;
+  sections.push(`## Missing reports\n\n${missing.map((m) => `- ${m} was not written; its check did not finish.`).join('\n')}`);
+}
 if (health) {
   const fails = health.results.filter((r) => !r.ok);
   failed += fails.length;
@@ -98,6 +105,10 @@ gh(['label', 'create', META.label, '-R', REPO, '-c', kind === 'uptime' ? 'B60205
 
 const found = JSON.parse(gh(['issue', 'list', '-R', REPO, '--state', 'all', '--search', `${JSON.stringify(META.title)} in:title`, '--limit', '20', '--json', 'number,title,state,labels']));
 let issue = (found || []).find((i) => i.title === META.title);
+if (!issue && kind === 'uptime' && !failed) {
+  console.log('all checks passed; no uptime issue to open');
+  process.exit(0);
+}
 if (!issue) {
   const created = gh(['issue', 'create', '-R', REPO, '--title', META.title, '--label', META.label, '--body', body]);
   console.log('created', created.trim());
@@ -115,7 +126,7 @@ if (!issue) {
   if (failed && issue.state !== 'OPEN') gh(['issue', 'reopen', String(issue.number), '-R', REPO]);
   if (!failed && issue.state === 'OPEN' && kind === 'uptime') {
     // Close only the uptime issue when recovered so it is not a permanent open outage.
-    gh(['issue', 'close', String(issue.number), '-R', REPO, '--reason', 'completed', '--comment', `${META.marker}\nRecovered at ${now}.`]);
+    gh(['issue', 'close', String(issue.number), '-R', REPO, '--reason', 'completed', '--comment', `${META.marker}\n<!-- uptime-watchdog:up -->\nRecovered at ${now}.`]);
   }
   console.log('updated', issue.number, status);
 }
