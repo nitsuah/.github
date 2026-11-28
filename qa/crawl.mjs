@@ -122,7 +122,7 @@ async function main() {
       page.on('pageerror', (e) => errs.push(String(e.message).slice(0, 300)));
       const steps = [];
       const step = async (name, fn) => { const t = Date.now(); try { await fn(); steps.push({ name, ok: true, ms: Date.now() - t }); } catch (e) { steps.push({ name, ok: false, err: String(e.message).split('\n')[0].slice(0, 300) }); A.findings.push(sev('fail', `journey step failed: ${name}: ${String(e.message).split('\n')[0].slice(0, 200)}`, page.url())); } };
-      await journeys[app.id]({ page, base: app.base, step, shot: (n) => page.screenshot({ path: `${OUT}shots/${app.id}-${n}.png` }).catch(() => {}) });
+      try { await journeys[app.id]({ page, base: app.base, step, shot: (n) => page.screenshot({ path: `${OUT}shots/${app.id}-${n}.png` }).catch(() => {}) }); } catch (e) { A.findings.push(sev('fail', `journey aborted outside a step: ${String(e.message).split('\n')[0].slice(0, 200)}`, page.url())); }
       for (const e of errs) A.findings.push(sev('fail', `uncaught page error during journey: ${e}`, page.url()));
       A.journey = steps; await page.close();
     }
