@@ -27,7 +27,7 @@ try {
   $log = Join-Path $stateDir 'routine-guard-runs.log'
   if ((Test-Path $log) -and (Select-String -Path $log -SimpleMatch "$today $id " -Quiet -ErrorAction Stop)) { $again = ' ALREADY FIRED MANUALLY TODAY: a repeat usually burns quota for the same result.' }
   Add-Content -Path $log -Value "$today $id $(Get-Date -Format HH:mm)" -ErrorAction Stop
-  # Keep the log small: the repeat check only needs today's lines.
+  # Keep the log small. Trimming runs after the check and keeps the newest 500 lines, so today's entries survive.
   $lines = @(Get-Content -Path $log -ErrorAction Stop)
   if ($lines.Count -gt 500) { $lines | Select-Object -Last 500 | Set-Content -Path $log -ErrorAction Stop }
 } catch { $again = ' (Repeat check unavailable: the run log could not be read or written.)' }
