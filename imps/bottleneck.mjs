@@ -24,7 +24,8 @@ const pct = (a, b) => (b ? Math.round((100 * a) / b) : 0);
 /** The most common failure reason in a set of dispatch events, e.g. "no commits". */
 function topReason(events) {
     const n = {};
-    for (const e of events) for (const r of Array.isArray(e.reasons) && e.reasons.length ? e.reasons : [e.reason || e.event]) {
+    // An event with no recorded cause is skipped: its event name ("gate-fail") would only repeat the stage.
+    for (const e of events) for (const r of Array.isArray(e.reasons) && e.reasons.length ? e.reasons : e.reason ? [e.reason] : []) {
         const k = String(r).replace(/\d{3,}/g, 'N').slice(0, 32);
         n[k] = (n[k] || 0) + 1;
     }
@@ -47,17 +48,22 @@ export function findBottlenecks({ events = [], runs = [], bugbot = null, vuln = 
 
     // supply: the warlock is up but has nothing to pick.
     const cycles = ev.filter((e) => e.event === 'cycle');
-    const empty = cycles.filter((e) => !(Number(e.queued) > 0)).length;
-    if (cycles.length >= 4 && empty / cycles.length >= 0.8) {
-        add('supply', empty === cycles.length ? 2 : 1, `queue empty ${empty}/${cycles.length} cycles`, 'brief imp:needs-brief / imp:failed issues');
+    // Only cycles that recorded a queue size count, so an older log line without `queued` can't read as empty.
+    const sized = cycles.filter((e) => e.queued != null && Number.isFinite(Number(e.queued)));
+    const empty = sized.filter((e) => Number(e.queued) === 0).length;
+    if (sized.length >= 4 && empty / sized.length >= 0.8) {
+        add('supply', empty === sized.length ? 2 : 1, `queue empty ${empty}/${sized.length} cycles`, 'brief imp:needs-brief / imp:failed issues');
     }
 
     // Finished runs in the window, from the ledger.
     const rs = runs.filter((r) => Number.isFinite(ts(r.startedAt)) && now - ts(r.startedAt) <= windowMs && r.endedAt);
+    // A run that ends on the router logs infra-fail, or infra-giveup once its retry cap is hit: both are
+    // provider failures. A run with a ledger row is counted once (its event names the same id).
     const infra = ev.filter((e) => e.event === 'infra-fail' || e.event === 'infra-giveup');
-    const attempts = rs.length + infra.filter((e) => e.event === 'infra-fail').length;
+    const ledgerIds = new Set(rs.map((r) => r.id));
+    const attempts = rs.length + infra.filter((e) => !e.id || !ledgerIds.has(e.id)).length;
     if (attempts >= 4) {
-        const share = infra.filter((e) => e.event === 'infra-fail').length / attempts;
+        const share = Math.min(1, infra.length / attempts);
         if (share >= 0.3) {
             const tr = topReason(infra);
             add('router', share >= 0.5 ? 3 : 2, `${pct(share * attempts, attempts)}% infra-fail${tr ? ` (${tr[0]})` : ''}`, 'check 9router / provider; floatConcurrency is already shedding burst');

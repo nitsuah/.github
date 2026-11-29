@@ -54,7 +54,7 @@ test('vuln row: dim when idle, working with open items, stale when the train sto
     assert.equal(vulnRow(idle, { color: false }), '○ vuln    idle · 0 open · 11 merged · train 12d ago');
     const busy = { open: 2, running: 1, attention: [{ r: { repo: 'o/fire', number: 5 }, a: { action: 'needs-human' } }], merged: 3, lastTick: { t: iso(60e3) } };
     assert.equal(vulnRow(busy, { color: false }), '● vuln    working · 2 open · 1 worker · 3 merged · train 60s ago');
-    assert.match(vulnRow({ ...busy, lastTick: { t: iso(3 * 3600e3) } }, { color: false }), /^◐ vuln {4}working .* train 3h ago$/);
+    assert.match(vulnRow({ ...busy, lastTick: { t: iso(3 * 3600e3) } }, { color: false }), /^◐ vuln {4}stale .* train 3h ago$/);
 });
 
 test('layout: fixed group order, owner items merged into one "you" row, bottleneck last', () => {

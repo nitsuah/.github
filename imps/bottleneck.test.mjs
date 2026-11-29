@@ -56,3 +56,18 @@ test('review, human and vuln stages; at most two, worst first; old events ignore
     assert.equal(findBottlenecks({ bugbot: { errorsLastHour: 4, blocked: [] }, now: NOW })[0].evidence, 'bugbot 4 errors/h');
     assert.equal(findBottlenecks({ vuln: { open: 2, lastTick: { t: at(200) } }, now: NOW })[0].stage, 'vuln');
 });
+
+test('router counts infra-giveup, counts a run with a ledger row once, and ignores cycles without a queue size', () => {
+    const runs = [1, 2, 3, 4].map((m) => run(m, { id: `r${m}`, gate: { pass: true } }));
+    const events = [
+        ...cycles(8, 2),
+        { event: 'infra-fail', at: at(1), id: 'r1', reasons: ['api error: 503'] },
+        { event: 'infra-giveup', at: at(2), id: 'r2', reason: 'api error: 503' },
+        { event: 'infra-giveup', at: at(3), reason: 'model switch: a -> b' },
+    ];
+    const [b] = findBottlenecks({ events, runs, now: NOW });
+    assert.equal(b.stage, 'router');
+    assert.match(b.evidence, /^60% infra-fail/, '3 infra of 5 attempts (4 ledger runs + 1 without a row)');
+    const unsized = Array.from({ length: 6 }, (_, i) => ({ event: 'cycle', at: at(i) }));
+    assert.deepEqual(findBottlenecks({ events: unsized, now: NOW }), []);
+});

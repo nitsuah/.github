@@ -122,7 +122,7 @@ export function vulnRow(s, { color = true, now = Date.now() } = {}) {
     fields.push(`${s.merged ?? 0} merged`);
     if (s.failures) fields.push(c('red', `${s.failures} fail/h`));
     if (tick != null) fields.push(c(stale ? 'yellow' : 'dim', `train ${ago(tick)} ago`));
-    return agentRow({ state: stale ? 'stale' : active ? 'work' : 'idle', name: 'vuln', word: active ? 'working' : 'idle', fields, color });
+    return agentRow({ state: stale ? 'stale' : active ? 'work' : 'idle', name: 'vuln', word: stale ? 'stale' : active ? 'working' : 'idle', fields, color });
 }
 
 /** Everything waiting on the owner, from every agent, in one row (max 3 shown). */
@@ -187,7 +187,8 @@ export function layout({ d, events = [], runs = [], bugbot = null, vuln = null, 
     for (const { r, a } of vuln?.attention || []) you.push({ ref: `${String(r?.repo || '').split('/').pop()}#${r?.number}`, why: a?.action || 'vuln' });
     const y = youRow(you, { color });
     if (y) rows.push(y);
-    const needYou = (d?.prs || []).filter((p) => p.needsYou).length;
+    // Owner items for the `human` stage: imp PRs and vuln attention. Bugbot blocks have their own `review` stage.
+    const needYou = (d?.prs || []).filter((p) => p.needsYou).length + (vuln?.attention || []).length;
     const s = slowRow(findBottlenecks({ events, runs, bugbot, vuln, needYou, now }), { color });
     if (s) rows.push(s);
     return rows;
