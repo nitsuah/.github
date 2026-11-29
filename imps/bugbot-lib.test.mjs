@@ -622,6 +622,12 @@ test('codeRabbitStatus: a clean review without a review object counts only with 
 const fileDiff = (name, hunks) => `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n${hunks.join('')}`;
 const hunk = (n, size) => `@@ -${n},1 +${n},1 @@\n+${'x'.repeat(size)}\n`;
 
+test('codeRabbitStatus: a proven clean review of the head outranks a leftover rate-limit block', () => {
+    const both = edited([limited(HEAD), clean(HEAD)].join('|'));
+    assert.equal(codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(1), now: NOW, comments: both, checks: check('SUCCESS') }).state, 'reviewed');
+    assert.equal(codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(1), now: NOW, comments: both, checks: check('NEUTRAL') }).state, 'rate-limited');
+});
+
 test('splitDiff: every hunk of an over-limit diff lands in exactly one part', () => {
     const diff = fileDiff('a', [hunk(1, 300)]) + fileDiff('big', [hunk(1, 300), hunk(2, 300), hunk(3, 300)]) + fileDiff('z', [hunk(1, 50)]);
     const { parts, truncated } = splitDiff(diff, 500);
@@ -674,6 +680,9 @@ test('mergeReviews: one blocking finding in any part blocks, duplicates count on
     assert.equal(merged.verdict, 'request_changes');
     assert.deepEqual(merged.counts, { blocker: 0, major: 1, minor: 1, nit: 0 });
     assert.equal(merged.summary, 'one two');
+    // The same finding reported milder first must not hide the blocking copy.
+    const worse = mergeReviews([{ findings: [f('minor', 'same')] }, { findings: [f('blocker', 'same')] }]);
+    assert.deepEqual([worse.verdict, worse.findings.length, worse.findings[0].severity], ['request_changes', 1, 'blocker']);
     assert.equal(mergeReviews([{ findings: [f('minor', 'm')] }, { findings: [] }]).verdict, 'comment');
     assert.equal(mergeReviews([{ findings: [f('nit', 'n')] }]).verdict, 'approve');
 });

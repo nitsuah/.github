@@ -96,9 +96,10 @@ export function codeRabbitStatus({ headSha, headAt, reviews = [], comments = [],
         return out('working', 'CodeRabbit check is still running');
 
     const crComments = comments.filter((c) => isCodeRabbit(c.author)).sort((a, b) => ts(a.createdAt) - ts(b.createdAt));
-    if (crComments.some((c) => crSkippedCommit(c.body, headSha))) return out('rate-limited', 'CodeRabbit says it skipped the head (rate limit)');
+    // A proven clean review of the head outranks a rate-limit block left beside it.
     if (/^success$/i.test(crCheck?.state || '') && crComments.some((c) => crCleanCommit(c.body, headSha)))
         return out('reviewed', 'CodeRabbit reviewed the head with no actionable comments');
+    if (crComments.some((c) => crSkippedCommit(c.body, headSha))) return out('rate-limited', 'CodeRabbit says it skipped the head (rate limit)');
 
     const afterHead = crComments.filter((c) => ts(c.createdAt) >= headTime);
     const latest = afterHead[afterHead.length - 1];
@@ -186,15 +187,16 @@ export function splitDiff(diff = '', maxChars = 60_000, maxParts = 8) {
     return { parts: parts.slice(0, maxParts), truncated: truncated || parts.length > maxParts };
 }
 
-/** One review from the per-part reviews: every finding once, and the verdict recomputed from them. */
+/** One review from the per-part reviews: every finding once at its worst severity, and the verdict recomputed. */
 export function mergeReviews(reviews = []) {
-    const seen = new Set();
-    const findings = reviews.flatMap((r) => r.findings || []).filter((f) => {
+    const rank = ['blocker', 'major', 'minor', 'nit'];
+    const worst = new Map();
+    for (const f of reviews.flatMap((r) => r.findings || [])) {
         const key = `${f.file}:${f.line}:${f.title}`;
-        if (seen.has(key)) return false;
-        seen.add(key);
-        return true;
-    });
+        const kept = worst.get(key);
+        if (!kept || rank.indexOf(f.severity) < rank.indexOf(kept.severity)) worst.set(key, f);
+    }
+    const findings = [...worst.values()];
     const counts = Object.fromEntries(['blocker', 'major', 'minor', 'nit'].map((s) => [s, findings.filter((f) => f.severity === s).length]));
     const verdict = counts.blocker || counts.major ? 'request_changes' : counts.minor ? 'comment' : 'approve';
     return { verdict, summary: reviews.map((r) => r.summary).filter(Boolean).join(' '), findings, counts };
