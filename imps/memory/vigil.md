@@ -1,6 +1,8 @@
 - TypeScript repos need `tsc --noEmit` in `test:`; vitest passes but `tsc` fails CI (vigil#320). Add `tsc --noEmit` to brief's test command.
-- Brief metadata must be canonical marker-first comment with exact `repo:`, `issue:`, `test:`, `lint:`, `allow:`, `maxLines` — `brieflint.mjs` rejects alt field names (vigil#425, darkmoon#520, ats-fill#224).
-- One allowed command per Bash call; tests only via `node C:/Users/ajhar/AppData/Local/imps-runner/imps/runtest.mjs` (15 denies in vigil runs).
-- Use forward-slash repo-relative paths (`imps/memory/vigil.md`), never Windows backslash paths (3 missing-path errors in vigil runs).
-- Commit immediately after RUNTEST passes: `git add <files>` then `git commit -m ...`; uncommitted work lost (8 runs with no commits, vigil#276, #313, #345).
+- Brief metadata must be a canonical marker-first comment with exact `repo:`, `issue:`, `test:`, `lint:`, `allow:`, `maxLines`; `brieflint.mjs` fails a brief that is missing one, so a renamed field counts as missing (vigil#425, darkmoon#520, ats-fill#224).
+- Open the file "The fix" names first and edit it within your first few turns (turn-cap and no-edit stops in vigil runs).
+- Leave files outside the brief alone, e.g. `app/HomeDashboard.tsx`, `components/ExpandableRow.tsx`, `components/GuidedTour.tsx`; the runner throws those edits away.
+- One allowed command per Bash call; run tests only through the RUNTEST command given in your prompt's gate limits (15 denies in vigil runs).
+- Use forward-slash repo-relative paths, never Windows backslash paths; Glob before Read when unsure (3 missing-path errors in vigil runs).
+- Read the full RUNTEST output; once it passes, commit right away with `git add <files>` then `git commit -m ...`; uncommitted work is lost (8 vigil runs ended uncommitted).
 - Edit misses old_string: re-Read the file and copy old_string exactly (5 misses in vigil runs).
