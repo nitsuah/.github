@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { effectiveMaxLines, TEST_PATH, validateBriefMaxLines, validateBriefMeta, noopRetryOk, isNoopRun, NOOP_FREE, lastLines, feedbackEligible, feedbackSection, parseDepends, unmetDepends, deriveFormat, isSizeOnlyFailure, INFRA_RETRY_CAP, infraRuns, floatConcurrency, isApiInfraError, parseBrief, summarizeRun, errorKind, repeatFailureGuard, REPEAT_GUARD_KINDS, gate, humanOnlyPaths, report, pickIssues, repoTable, tokenTable, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, tailOutput, outputSection, redactSecrets, kitTable, triageWork, briefFromComments, missingBriefRequiresUnready, BRIEF_MARK, parseReview, renderReview,
+import { effectiveMaxLines, TEST_PATH, validateBriefMaxLines, validateBriefMeta, noopRetryOk, isNoopRun, isModelStall, isFreeRun, NOOP_FREE, lastLines, feedbackEligible, feedbackSection, parseDepends, unmetDepends, deriveFormat, isSizeOnlyFailure, INFRA_RETRY_CAP, infraRuns, floatConcurrency, isApiInfraError, parseBrief, summarizeRun, errorKind, repeatFailureGuard, REPEAT_GUARD_KINDS, gate, humanOnlyPaths, report, pickIssues, repoTable, tokenTable, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, tailOutput, outputSection, redactSecrets, kitTable, triageWork, briefFromComments, missingBriefRequiresUnready, BRIEF_MARK, parseReview, renderReview,
     feedbackItems, shouldAskCodeRabbitApprove, parseFixDecisions, latestDecisiveReviews, loopBudget, configNumber, riskClass, maxRisk, activeCooldowns, briefSourceHash, isStaleFailure, coveringMergeAt, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, staleImpLabels, STALE_ON_CLOSE, lockIsStale,
     parseClaim, claimExpired, CLAIM_MARK, claimBody, routerWaitDelays, foreignLiveClaim,
     closesIssue, duplicateImpPrs, withKind, issueFailures, briefCommentAt, parseBriefAuthors, resolveQueueOwners, normalizeRepoExclusions, hasMark, outcomeFromPr, NO_BRIEF_MARK, shouldResolveFixDecision, writeStreamJsonMessage, EPIC_MARK, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, uniqueImpBranchName, normalizeModelStrategy, extractFailureDiagnostic, sanitizeDiagnostic, formatFailureDiagnostic, failureDiagnosticSummary, fixRoundProgress, feedbackCutoff, formatMergedByAgentTrailer, mergedByAgentCommitBody } from './lib.mjs';
@@ -1566,10 +1566,53 @@ test('isNoopRun: the tool-turn boundary is exactly two', () => {
     assert.equal(isNoopRun(run(3)), false, 'three tool turns is real work');
 });
 
+test('isModelStall: a free-model run with no commits, no uncommitted edits, 3-25 turns is a model stall', () => {
+    const base = {
+        metrics: { end: 'success', served: ['some-model:free'], turns: 21 },
+        gate: { pass: false, reasons: ['no commits', 'tests not run'] }
+    };
+    assert.equal(isModelStall(base), true);
+    assert.equal(isModelStall({ ...base, metrics: { ...base.metrics, turns: 3 } }), true, '3 turns qualifies');
+    assert.equal(isModelStall({ ...base, metrics: { ...base.metrics, turns: 25 } }), true, '25 turns qualifies');
+    assert.equal(isModelStall({ ...base, metrics: { ...base.metrics, turns: 2 } }), false, '2 turns is a noop, not a stall');
+    assert.equal(isModelStall({ ...base, metrics: { ...base.metrics, turns: 26 } }), false, '26 turns exceeds stall window');
+    assert.equal(isModelStall({ ...base, metrics: { ...base.metrics, served: ['paid-model'] } }), false, 'paid model not a stall');
+    assert.equal(isModelStall({ ...base, gate: { ...base.gate, reasons: ['no commits', 'edits left uncommitted'] } }), false, 'uncommitted edits disqualifies');
+    assert.equal(isModelStall({ ...base, gate: { ...base.gate, pass: true } }), false, 'gate pass disqualifies');
+    assert.equal(isModelStall({ ...base, metrics: { ...base.metrics, end: 'no-edit-timeout' } }), false, 'non-success end disqualifies');
+    assert.equal(isModelStall({ ...base, gate: undefined }), false, 'missing gate returns false');
+    assert.equal(isModelStall({ ...base, metrics: undefined }), false, 'missing metrics returns false');
+    assert.equal(isModelStall(undefined), false, 'missing r returns false');
+});
+
+test('isFreeRun: 21-turn free-model no-commit run is a free run', () => {
+    const stall = {
+        metrics: { end: 'success', served: ['some-model:free'], turns: 21 },
+        gate: { pass: false, reasons: ['no commits', 'tests not run'] }
+    };
+    assert.equal(isFreeRun(stall), true, 'model stall is free run');
+    const noop = { metrics: { end: 'success', toolTurns: 1, turns: 2 }, gate: { pass: false, reasons: ['no commits'] } };
+    assert.equal(isFreeRun(noop), true, 'noop is free run');
+    assert.equal(isFreeRun({ ...stall, metrics: { ...stall.metrics, served: ['paid-model'] } }), false, 'paid model not free run');
+    assert.equal(isFreeRun({ ...stall, gate: { ...stall.gate, reasons: ['no commits', 'edits left uncommitted'] } }), false, 'uncommitted edits not free run');
+    assert.equal(isFreeRun({ ...stall, metrics: { ...stall.metrics, turns: 40 } }), false, '40 turns not free run');
+});
+
 test('issueFailures: only the first NOOP_FREE do-nothing runs are free, however many there are', () => {
     const noop = (n) => ({ id: `imp_${n}`, repo: 'r', issue: 7, startedAt: `2026-10-30T0${n}:00:00Z`, endedAt: `2026-10-30T0${n}:01:00Z`, metrics: { end: 'success', toolTurns: 0, turns: 1 }, gate: { pass: false, reasons: ['no commits'] } });
     assert.equal(issueFailures([1, 2, 3, 4].map(noop), 'r', 7), 2, 'four no-ops: two free, two count');
     assert.equal(issueFailures([1, 2, 3, 4, 5].map(noop), 'r', 7), 3);
+});
+
+test('issueFailures: free-model stall runs share the NOOP_FREE allowance', () => {
+    const stall = (n) => ({ id: `imp_${n}`, repo: 'r', issue: 7, startedAt: `2026-10-30T0${n}:00:00Z`, endedAt: `2026-10-30T0${n}:01:00Z`, metrics: { end: 'success', served: ['model:free'], turns: 21 }, gate: { pass: false, reasons: ['no commits', 'tests not run'] } });
+    const noop = (n) => ({ id: `imp_${n}`, repo: 'r', issue: 7, startedAt: `2026-10-30T0${n}:00:00Z`, endedAt: `2026-10-30T0${n}:01:00Z`, metrics: { end: 'success', toolTurns: 0, turns: 1 }, gate: { pass: false, reasons: ['no commits'] } });
+    // Two free-model stalls: both free
+    assert.equal(issueFailures([stall(1), stall(2)], 'r', 7), 0, 'two stalls: both free');
+    // Three stalls: third counts
+    assert.equal(issueFailures([stall(1), stall(2), stall(3)], 'r', 7), 1, 'three stalls: one counts');
+    // Mixed: one noop + one stall = two free, third stall counts
+    assert.equal(issueFailures([noop(1), stall(2), stall(3)], 'r', 7), 1, 'noop + two stalls: one counts');
 });
 
 test('loopBudget: two real failures cool the repo even when a do-nothing run sits between them', () => {

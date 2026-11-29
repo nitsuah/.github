@@ -949,8 +949,8 @@ export function issueFailures(rows = [], repo, issue, sinceMs = 0) {
         // A run that was retried and its retry are one attempt: only the retry counts.
         && r.metrics?.end !== 'spawn-failed' && !r.retriedBy
         && (!r.retryOf || typeof r.gate?.pass === 'boolean') && Date.parse(r.startedAt) >= sinceMs);
-    // The first NOOP_FREE do-nothing runs are the router's fault, not the issue's; after that they count.
-    return mine.length - Math.min(mine.filter(isNoopRun).length, NOOP_FREE);
+    // The first NOOP_FREE do-nothing / free-model stall runs are the router's fault, not the issue's; after that they count.
+    return mine.length - Math.min(mine.filter(isFreeRun).length, NOOP_FREE);
 }
 
 // A run the model ended almost at once without touching the repo (a failover model that answers and stops):
@@ -961,6 +961,25 @@ export function isNoopRun(r) {
     if (!m || m.end !== 'success' || !r.gate || r.gate.pass !== false) return false;
     const tools = Number.isFinite(m.toolTurns) ? m.toolTurns : m.turns;
     return tools <= 2 && Array.isArray(r.gate.reasons) && r.gate.reasons.includes('no commits');
+}
+
+// A free-model stall: the model ran 3-25 turns, served a :free model, made no commits,
+// and left no uncommitted edits (gate.reasons has 'no commits' but not 'edits left uncommitted').
+export function isModelStall(r) {
+    const m = r && r.metrics;
+    const g = r && r.gate;
+    if (!m || m.end !== 'success' || !g || g.pass !== false) return false;
+    const served = Array.isArray(m.served) ? m.served : [];
+    const hasFreeModel = served.some((s) => typeof s === 'string' && s.endsWith(':free'));
+    const turns = Number.isFinite(m.turns) ? m.turns : NaN;
+    const reasons = Array.isArray(g.reasons) ? g.reasons : [];
+    return hasFreeModel && turns >= 3 && turns <= 25
+        && reasons.includes('no commits') && !reasons.includes('edits left uncommitted');
+}
+
+// Either a noop run (0-2 tool turns) or a free-model stall (3-25 turns with :free model).
+export function isFreeRun(r) {
+    return isNoopRun(r) || isModelStall(r);
 }
 
 // What happened to an imp PR, for the ledger's `outcome`. `open` while it is
@@ -1996,10 +2015,10 @@ export function lastLines(text = '', n = 60) {
     return `... ${lines.length - n} earlier lines omitted\n${lines.slice(-n).join('\n')}`;
 }
 
-/** A do-nothing run gets a free automatic retry: true while this issue has had at most NOOP_FREE of them. */
+/** A do-nothing or free-model stall run gets a free automatic retry: true while this issue has had at most NOOP_FREE of them. */
 export function noopRetryOk(rows = [], repo, issue, sinceMs = 0) {
     // Same cutoff as issueFailures: a newer brief comment starts a fresh allowance.
-    return rows.filter((r) => r.repo === repo && Number(r.issue) === Number(issue) && !(Date.parse(r.startedAt) < sinceMs) && isNoopRun(r)).length <= NOOP_FREE;
+    return rows.filter((r) => r.repo === repo && Number(r.issue) === Number(issue) && !(Date.parse(r.startedAt) < sinceMs) && isFreeRun(r)).length <= NOOP_FREE;
 }
 
 // ── failure diagnostic extractor ────────────────────────────────────────────
