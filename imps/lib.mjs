@@ -1462,19 +1462,51 @@ export function parseJsonLenient(text) {
     try {
         return JSON.parse(text);
     } catch (first) {
+        const s = String(text);
         let out = '';
         let inString = false;
-        let escaped = false;
-        for (const ch of String(text)) {
+        for (let i = 0; i < s.length; i++) {
+            const ch = s[i];
             if (inString) {
-                if (escaped) escaped = false;
-                else if (ch === '\\') escaped = true;
-                else if (ch === '"') inString = false;
+                if (ch === '\\') {
+                    const next = s[i + 1];
+                    if (next === undefined) {
+                        out += '\\\\';
+                        continue;
+                    }
+                    // Valid JSON escapes: " \ / b f n r t
+                    if ('"\\/bfnrt'.includes(next)) {
+                        out += '\\' + next;
+                        i++; // skip the next char
+                        continue;
+                    }
+                    // Unicode escape: u + 4 hex digits
+                    if (next === 'u') {
+                        const hex = s.slice(i + 2, i + 6);
+                        if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+                            out += '\\u' + hex;
+                            i += 5; // skip u + 4 hex
+                            continue;
+                        }
+                    }
+                    // Raw control character after backslash: repair by escaping the control char
+                    if (next < ' ') {
+                        out += next === '\n' ? '\\n' : next === '\r' ? '\\r' : next === '\t' ? '\\t' : `\\u${next.charCodeAt(0).toString(16).padStart(4, '0')}`;
+                        i++; // skip the control char
+                        continue;
+                    }
+                    // Not a valid escape: treat backslash as literal, do NOT consume next
+                    out += '\\\\';
+                    continue;
+                }
+                if (ch === '"') inString = false;
                 else if (ch < ' ') {
                     out += ch === '\n' ? '\\n' : ch === '\r' ? '\\r' : ch === '\t' ? '\\t' : `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`;
                     continue;
                 }
-            } else if (ch === '"') inString = true;
+            } else if (ch === '"') {
+                inString = true;
+            }
             out += ch;
         }
         try {
