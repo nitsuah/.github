@@ -2395,3 +2395,13 @@ test('floatConcurrency floats 3..5 lanes by queue depth and backs off on infra f
     assert.equal(floatConcurrency({ base: 3, burst: 2, repos: 9, rows: [run(90, true), run(95, true), run(99, true), run(100, true)], now }), 5);
     assert.equal(floatConcurrency({ base: 3, burst: 2, repos: 9, rows: [run(5, true), run(6, true)], now }), 5);
 });
+
+test('loopBudget: a gate failure marked infra (model switch) never starts a repo cooldown', async () => {
+    const { loopBudget } = await import('./lib.mjs');
+    const at = (m) => new Date(Date.now() - m * 60_000).toISOString();
+    const row = (id, m, infra) => ({ id, repo: 'fire', issue: 1, startedAt: at(m), endedAt: at(m - 1), gate: { pass: false, reasons: ['no commits'] }, ...(infra ? { infra: 'model-switch' } : {}) });
+    const both = loopBudget([row('imp_1', 30, true), row('imp_2', 20, true)]);
+    const real = loopBudget([row('imp_1', 30, false), row('imp_2', 20, false)]);
+    assert.equal(both.cooldown.fire, undefined);
+    assert.ok(real.cooldown.fire, 'two real gate failures still cool the repo down');
+});

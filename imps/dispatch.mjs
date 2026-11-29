@@ -16,7 +16,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { isNoopRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, floatConcurrency, isApiInfraError, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, resolveQueueOwners, normalizeRepoExclusions, parseBriefAuthors, withKind, outcomeFromPr, CAP_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, repoRef, repoSlug, refDirName } from './lib.mjs';
-import { MODEL_MISMATCH_MARK, expectedFamilies } from './served-model.mjs';
+import { MODEL_MISMATCH_MARK, expectedFamilies, modelSwitched } from './served-model.mjs';
 import { retryModel, allowedRequestModels } from './model-pin.mjs';
 import { kitSha, machineName, lookupIssueGuard, originUrl, update as updateRun } from './runner.mjs';
 import { DEFAULTS } from './defaults.mjs';
@@ -572,6 +572,22 @@ async function work(issue) {
             } else {
                 log({ event: 'tool-error-retry-void', repo, number, id, retryId: retryId || null });
             }
+        }
+        const switched = !row.gate?.pass && modelSwitched(row.metrics?.served);
+        if (switched) {
+            // The router changed model part-way through (paid route -> :free twin, or a <synthetic> API-error
+            // turn). Such runs almost never pass, and the failure is the provider's, not the brief's: retry it
+            // like an api error instead of marking the issue imp:failed.
+            updateRun(id, { infra: 'model-switch' });
+            const recent = infraRuns(readLedger(), repo, number, Date.now() - 6 * 3600_000);
+            if (recent >= INFRA_RETRY_CAP) {
+                relabel(repo, number, 'imp:failed', ['imp:working']);
+                note(repo, number, `Stopped retrying: ${recent} runs in 6 hours were cut short by the router (the last one switched model mid-run: ${switched.join(' → ')}). Re-queue it with imp:ready once the router is steady.`);
+                return log({ event: 'infra-giveup', repo, number, id, runs: recent, reason: `model switch: ${switched.join(' -> ')}` });
+            }
+            log({ event: 'infra-fail', repo, number, id, reason: `model switch: ${switched.join(' -> ')}` });
+            relabel(repo, number, 'imp:ready', ['imp:working']);
+            return;
         }
         const m = row.metrics || {};
         const stats = `${m.turns ?? '?'} turns, ${m.toolErrors ?? '?'} tool errors, served ${(m.served || []).join(', ') || '?'}`;
