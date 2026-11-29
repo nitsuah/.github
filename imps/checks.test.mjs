@@ -353,6 +353,18 @@ test('fetchPrPaths reads both names of a rename and reports every failure', () =
     assert.ok(fetchPrPaths('o/r', 1, { run: run(Array(3000).fill('a.md').join('\n')) }).error);
 });
 
+test('fetchPrPaths with base+head reads that exact commit through compare, capped at 300 files', () => {
+    let seen;
+    const run = (out) => (args) => { seen = args; return { code: 0, out, err: '' }; };
+    const r = fetchPrPaths('o/r', 1, { run: run('src/auth.ts\t\tmodified'), base: 'main', head: 'abc123' });
+    assert.deepEqual(r.paths, ['src/auth.ts']);
+    assert.equal(seen[1], 'repos/o/r/compare/main...abc123');
+    assert.ok(!seen.includes('--paginate'), 'compare is one response; its file list is capped, not paged');
+    assert.ok(fetchPrPaths('o/r', 1, { run: run(Array(300).fill('a.md').join('\n')), base: 'main', head: 'abc123' }).error);
+    fetchPrPaths('o/r', 1, { run: run('a.md\t\tadded'), head: 'abc123' });
+    assert.equal(seen[1], 'repos/o/r/pulls/1/files', 'without a base it falls back to the PR files endpoint');
+});
+
 test('ownerAcknowledged: the label counts only when an owner added it last', () => {
     const labels = [{ name: 'risk-ack' }];
     const by = (actor, event = 'labeled') => ({ event, actor });

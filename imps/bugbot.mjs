@@ -578,7 +578,8 @@ async function main() {
         const a = assess(pr);
         // The run record holds a brief's raised class even if the label was since removed.
         const recorded = maxRisk(...rows().filter((x) => x.pr === pr.url).map((x) => x.risk));
-        const risk = prRisk({ ...fetchPrPaths(slug, n, { run: gh }), recorded, labels: pr.labels });
+        // Paths from the assessed head itself, so the risk class and the returned `head` are the same commit.
+        const risk = prRisk({ ...fetchPrPaths(slug, n, { run: gh, base: pr.baseRef, head: pr.headSha }), recorded, labels: pr.labels });
         const ownerAcked = ownerAcknowledged({ labels: pr.labels, events: fetchAckEvents(slug, n, { run: gh }), owners: [owner] });
         const riskGate = riskMergeGate({ risk, checksGreen: pr.checksGreen, openThreads: pr.openThreads, headSha: pr.headSha, bugbot: a.bugbot, crApprovedHead: pr.crApprovedHead, ownerAcked });
         const ok = pr.state === 'OPEN' && !pr.isDraft && a.gate.ok && riskGate.ok;
