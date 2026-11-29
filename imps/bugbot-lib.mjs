@@ -448,8 +448,10 @@ export function excerptLines(text = '', line = null, radius = 60) {
 /**
  * `path:line` locations cited in reply text (e.g. "app/lib/db.js:140"), deduped,
  * at most `max`. URLs are ignored; only repo-relative paths with an extension.
+ * After those, paths named without a line (line: null, read from the top): backticked
+ * ones, then any `known` path (e.g. the files changed since the finding) the text names.
  */
-export function citedLocations(text = '', max = 3) {
+export function citedLocations(text = '', max = 3, { known = [] } = {}) {
     const out = [];
     const seen = new Set();
     const cleaned = String(text).replace(/https?:\/\/\S+/g, ' ');
@@ -462,7 +464,25 @@ export function citedLocations(text = '', max = 3) {
         out.push({ path, line: Number(m[2]) });
         if (out.length >= max) break;
     }
+    const bare = [...cleaned.matchAll(/`((?:\.\/)?(?:[\w@-]+\/)*[\w@.-]+\.[A-Za-z0-9]{1,8})`/g)].map((m) => m[1].replace(/^\.\//, ''));
+    const named = (p) => {
+        for (let i = cleaned.indexOf(p); i >= 0; i = cleaned.indexOf(p, i + 1))
+            // A sentence's full stop may follow; `.bak` or `/more` may not.
+            if (!/[\w/.-]/.test(cleaned[i - 1] || '') && !/^(?:[\w/-]|\.\w)/.test(cleaned.slice(i + p.length, i + p.length + 2))) return true;
+        return false;
+    };
+    bare.push(...known.filter((p) => p && named(p)));
+    for (const path of bare) {
+        if (out.length >= max) break;
+        if (path.startsWith('/') || path.includes('..') || out.some((l) => l.path === path)) continue;
+        out.push({ path, line: null });
+    }
     return out;
+}
+
+/** Paths in a unified diff (`diff --git a/x b/x` headers), in order. */
+export function diffPaths(diff = '') {
+    return [...String(diff).matchAll(/^diff --git a\/.+? b\/(.+)$/gm)].map((m) => m[1]);
 }
 
 /**
