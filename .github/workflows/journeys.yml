@@ -4,9 +4,17 @@ name: Journeys (reusable)
 # `bot:journey` issues with journeys/reporter.mjs. No AI anywhere in here.
 # Contract and caller template: journeys/STANDARD.md, journeys/templates/.
 #
+# Two jobs, so repo and npm code never runs next to a write token:
+#   journeys  runs the caller's install and tests with `contents: read` and
+#             hands the report and results over as an artifact.
+#   report    runs only this kit's reporter.mjs, on a fresh runner with its own
+#             checkout, and treats that artifact as untrusted data.
+#
 # Caller needs:  permissions: { contents: write, issues: write }
-#   contents: write is only for the bot/journeys branch (BUGS.md, metrics,
-#   failure screenshots). Nothing is ever pushed to the default branch.
+#   (read on pull_request runs). contents: write is only for the bot/journeys
+#   branch (BUGS.md, metrics, failure screenshots). Nothing is ever pushed to
+#   the default branch. The report job sets no `permissions` on purpose: asking
+#   for write here would fail every read-only caller at startup.
 #
 # Issues are filed only on schedule/workflow_dispatch runs of the default
 # branch. PR runs just write the step summary.
@@ -44,9 +52,13 @@ on:
         type: string
         default: ''
       kit-ref:
-        description: Pinned commit (or tag) of nitsuah/.github to take reporter.mjs from. Callers should pass the same ref they call this workflow at.
+        description: Commit of nitsuah/.github to take reporter.mjs from. Empty means the commit this workflow runs from.
         type: string
-        default: a88b895e5428b89b2359d75bf639c6adfbeef31f
+        default: ''
+      suite:
+        description: Name for a second suite in the same repo (e.g. live-crawl), so its harness issue is tracked apart from the journeys.
+        type: string
+        default: ''
       timeout-minutes:
         type: number
         default: 30
@@ -55,23 +67,23 @@ jobs:
   journeys:
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
     container:
       image: ${{ inputs.image }}
+    outputs:
+      workspace: ${{ steps.workspace.outputs.dir }}
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
     steps:
-      # The reporter authenticates with GITHUB_TOKEN explicitly; don't leave a
-      # write-capable token in git config for the caller's install/test code.
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
 
-      - name: Fetch journey kit
-        uses: actions/checkout@v7
-        with:
-          repository: nitsuah/.github
-          ref: ${{ inputs.kit-ref }}
-          path: .journeys-kit
-          sparse-checkout: journeys
-          persist-credentials: false
+      # Attachment paths in the report are container paths; the report job
+      # needs this prefix to find the same files. Recorded before repo code runs.
+      - name: Record workspace
+        id: workspace
+        run: echo "dir=$GITHUB_WORKSPACE" >> "$GITHUB_OUTPUT"
 
       - name: Install
         run: ${{ inputs.setup }}
@@ -83,8 +95,60 @@ jobs:
         env:
           CI: 'true'
 
-      - name: File issues (no AI)
+      # Several search paths, so the artifact keeps workspace-relative layout.
+      # The globs catch suites that run from a subdirectory (stash, games).
+      - name: Upload report and traces
+        id: upload
         if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: journeys-report
+          path: |
+            journeys-report/
+            test-results/
+            */test-results/
+            */*/test-results/
+            ${{ inputs.report }}
+            !**/node_modules/**
+          retention-days: 14
+          if-no-files-found: ignore
+
+      - name: Fail the run when a journey failed
+        if: steps.run.outcome == 'failure'
+        run: exit 1
+
+  report:
+    needs: journeys
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # A clean copy: spots.json, vercel.json and the expected snapshots.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Fetch journey kit
+        uses: actions/checkout@v7
+        with:
+          repository: nitsuah/.github
+          ref: ${{ inputs.kit-ref || job.workflow_sha }}
+          path: .journeys-kit
+          sparse-checkout: journeys
+          persist-credentials: false
+
+      # Into its own directory, so nothing in it can replace the checkout or the
+      # kit. No artifact means the run never got that far: the reporter files
+      # that as a harness failure. A failed download of an existing one fails
+      # the job instead, so it never looks like a broken harness.
+      - name: Download report
+        if: needs.journeys.outputs.artifact-id != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: journeys-report
+          path: .journeys-artifact
+
+      - name: File issues (no AI)
         env:
           GITHUB_TOKEN: ${{ github.token }}
           MODE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && 'file' || 'summary' }}
@@ -93,22 +157,10 @@ jobs:
           GREEN_RUNS: ${{ inputs.green-runs }}
           MAX_NEW: ${{ inputs.max-new-issues }}
           REPRO: ${{ inputs.repro }}
+          SUITE: ${{ inputs.suite }}
+          WORKSPACE: ${{ needs.journeys.outputs.workspace }}
         run: >-
           node .journeys-kit/journeys/reporter.mjs
           --mode "$MODE" --report "$REPORT" --features "$FEATURES"
           --green-runs "$GREEN_RUNS" --max-new "$MAX_NEW" --repro "$REPRO"
-
-      - name: Upload report and traces
-        if: always()
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: journeys-report
-          path: |
-            journeys-report/
-            test-results/
-          retention-days: 14
-          if-no-files-found: ignore
-
-      - name: Fail the run when a journey failed
-        if: steps.run.outcome == 'failure'
-        run: exit 1
+          --suite "$SUITE" --artifact .journeys-artifact --workspace "$WORKSPACE"

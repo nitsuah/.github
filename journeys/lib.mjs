@@ -5,6 +5,11 @@ import { createHash } from 'node:crypto';
 export const FP_MARK = 'journey-fp';
 export const META_MARK = 'journey-meta';
 
+// The id of the "the run itself is broken" issue. A repo that runs more than one
+// suite (journeys plus a live crawl) names the extra ones, so a green run of one
+// never counts toward closing another's.
+export const harnessId = (suite = '') => (suite ? `(harness:${suite})` : '(harness)');
+
 const ANSI = /\u001b\[[0-9;]*m/g;
 export const stripAnsi = (s = '') => String(s).replace(ANSI, '');
 
@@ -179,11 +184,12 @@ export function issueBody(f, meta, ctx) {
 
 // Decide what to do with every known issue given this run's results.
 // Returns a plan; the caller performs it. Pure so it can be tested.
-export function plan({ failures, records, issues, greenRuns, maxNew, today }) {
+export function plan({ failures, records, issues, greenRuns, maxNew, today, suite = '' }) {
     const byFp = new Map(issues.map((i) => [i.fp, i]));
     const passed = new Set(records.filter((r) => r.status === 'expected').map(journeyId));
     // A run that produced journeys at all is a green run for the harness issue.
-    if (records.length && !failures.some((f) => f.journeyId === '(harness)')) passed.add('(harness)');
+    const harness = harnessId(suite);
+    if (records.length && !failures.some((f) => f.journeyId === harness)) passed.add(harness);
     const actions = [];
     const seen = new Set();
     let created = 0;
