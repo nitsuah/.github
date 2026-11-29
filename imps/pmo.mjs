@@ -167,7 +167,8 @@ function publishPulse({ body, alertKey, alerts, unknown = false }) {
     .find((i) => i.title === 'PMO pulse');
   if (!found) {
     gh(['label', 'create', 'pmo', '-R', HOME_REPO, '-c', '0E8A16', '-d', 'PMO automation', '--force']);
-    log(gh(['issue', 'create', '-R', HOME_REPO, '--title', 'PMO pulse', '--label', 'pmo', '--body', full]).trim());
+    // With a count unknown, create it without a marker: the next clean run sets the baseline, with no false ping.
+    log(gh(['issue', 'create', '-R', HOME_REPO, '--title', 'PMO pulse', '--label', 'pmo', '--body', unknown ? body : full]).trim());
     return;
   }
   const prevMarker = /<!-- alerts:[^ ]+ -->/.exec(found.body ?? '')?.[0];
