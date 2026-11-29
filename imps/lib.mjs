@@ -1489,12 +1489,6 @@ export function parseJsonLenient(text) {
                             continue;
                         }
                     }
-                    // Raw control character after backslash: repair by escaping the control char
-                    if (next < ' ') {
-                        out += next === '\n' ? '\\n' : next === '\r' ? '\\r' : next === '\t' ? '\\t' : `\\u${next.charCodeAt(0).toString(16).padStart(4, '0')}`;
-                        i++; // skip the control char
-                        continue;
-                    }
                     // Not a valid escape: treat backslash as literal, do NOT consume next
                     out += '\\\\';
                     continue;
