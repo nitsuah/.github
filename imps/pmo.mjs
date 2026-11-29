@@ -25,12 +25,20 @@ const MAX_MERGES = Number(process.env.PMO_MAX_MERGES ?? 5);
 const HOLD_LABELS = new Set(['hold', 'do-not-merge', 'wip', 'imp:needs-human', 'merge:needs-owner-review', 'needs-owner-review']);
 const SENSITIVE = /^\.github\/workflows\/|(^|\/)(auth|security)\/|(^|\/)SECURITY\.md$/i;
 const TRAILER = 'Merged-by-agent: imp-pmo'; // matches merge-audit.yml: imp-[A-Za-z0-9._-]+
-const BOTS_THAT_BLOCK = /coderabbit|cursor|bugbot/i;
+const BOTS_THAT_BLOCK = /^(coderabbitai|cursor|bugbot)(\[bot\])?$/i; // exact reviewer logins, not substrings
 
 const gh = (args, input) =>
   execFileSync('gh', args, { encoding: 'utf8', input, maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] });
 const ghJson = (args) => JSON.parse(gh(args) || 'null');
-const tryJson = (args, fallback) => { try { return ghJson(args); } catch { return fallback; } };
+// A gh failure is logged and counted, never silent: the run exits 1 so a blind pulse can't pass as green.
+let ghFailures = 0;
+const tryJson = (args, fallback) => {
+  try { return ghJson(args); } catch (e) {
+    ghFailures++;
+    console.error(`gh ${args.slice(0, 3).join(' ')} failed: ${String(e.stderr ?? e.message).split('\n')[0]}`);
+    return fallback;
+  }
+};
 const log = (...a) => console.log(...a);
 
 function repos() {
@@ -175,7 +183,10 @@ function merge(rs) {
         try {
           files = gh(['api', '--paginate', `repos/${r.full}/pulls/${p.number}/files?per_page=100`, '--jq', '.[].filename']).split('\n').filter(Boolean);
         } catch (e) {
-          if (process.env.PMO_VERBOSE) log(`  sensitive-path check failed for ${r.full}#${p.number}: ${String(e.stderr ?? e.message).split('\n')[0]}; skipping sensitive check`);
+          // Fail closed: if the file list can't be read, treat the PR as sensitive.
+          ghFailures++;
+          why.push('could not list changed files (treated as owner-sensitive)');
+          log(`  sensitive-path check failed for ${r.full}#${p.number}: ${String(e.stderr ?? e.message).split('\n')[0]}`);
         }
         if (files.some((f) => SENSITIVE.test(f))) why.push('touches owner-sensitive path (needs owner-approved)');
       }
@@ -216,7 +227,8 @@ async function triage(rs) {
         signal: controller.signal,
       });
       clearTimeout(timeout);
-      if (!res.ok) { log(`triage: Gemini ${res.status}; stopping`); return; }
+      if (res.status === 401 || res.status === 403) { log(`triage: Gemini ${res.status} (key rejected); stopping`); return; }
+      if (!res.ok) { log(`triage: Gemini ${res.status} on ${r.full}#${i.number}; skipping this issue`); continue; }
       const text = (await res.json()).candidates?.[0]?.content?.parts?.map((p) => p.text).join('') ?? '';
       if (!text.trim()) continue;
       log(`${LIVE ? 'DRAFT' : '[dry-run] would draft'} rebrief on ${r.full}#${i.number}`);
@@ -234,3 +246,4 @@ log(`mode=${MODE} live=${LIVE} repos=${rs.length}`);
 if (MODE === 'pulse' || MODE === 'all') publishPulse(pulse(rs));
 if (MODE === 'merge' || MODE === 'all') merge(rs);
 if (MODE === 'triage' || MODE === 'all') await triage(rs);
+if (ghFailures) { console.error(`pmo: ${ghFailures} gh call(s) failed; results are incomplete`); process.exitCode = 1; }
