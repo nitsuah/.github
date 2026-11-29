@@ -2406,3 +2406,13 @@ test('parseReview: an unfenced object or a plain ``` fence is read; lastJsonObje
     const plain = parseReview('```\n{"verdict":"approve","summary":"Fine.","findings":[]}\n```');
     assert.equal(plain.error, undefined);
 });
+
+test('loopBudget: a gate failure marked infra (model switch) never starts a repo cooldown', async () => {
+    const { loopBudget } = await import('./lib.mjs');
+    const at = (m) => new Date(Date.now() - m * 60_000).toISOString();
+    const row = (id, m, infra) => ({ id, repo: 'fire', issue: 1, startedAt: at(m), endedAt: at(m - 1), gate: { pass: false, reasons: ['no commits'] }, ...(infra ? { infra: 'model-switch' } : {}) });
+    const both = loopBudget([row('imp_1', 30, true), row('imp_2', 20, true)]);
+    const real = loopBudget([row('imp_1', 30, false), row('imp_2', 20, false)]);
+    assert.equal(both.cooldown.fire, undefined);
+    assert.ok(real.cooldown.fire, 'two real gate failures still cool the repo down');
+});

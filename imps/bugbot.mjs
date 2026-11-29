@@ -21,7 +21,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseReview, maxRisk } from './lib.mjs';
-import { evaluateChecks, prRisk, fetchPrPaths, fetchAckEvents, ownerAcknowledged, riskMergeGate } from './checks.mjs';
+import { evaluateChecks, prRisk, fetchPrPaths, fetchAckEvents, ownerAcknowledged, riskMergeGate, rollupCheck, dropSupersededRuns } from './checks.mjs';
 import { DEFAULTS } from './defaults.mjs';
 import { HOME, sh, chat, rows } from './runner.mjs';
 import {
@@ -88,7 +88,8 @@ const PR_QUERY = `query($owner:String!,$repo:String!,$n:Int!){repository(owner:$
   url number title body state isDraft reviewDecision baseRefName author{login} labels(first:20){nodes{name}}
   closingIssuesReferences(first:3){nodes{number title body}}
   commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{
-    __typename ... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}}
+    __typename ... on CheckRun{name status conclusion databaseId checkSuite{workflowRun{databaseId event workflow{id}}}}
+    ... on StatusContext{context state}}}}}}}
   reviews(last:100){pageInfo{hasPreviousPage} nodes{databaseId author{login} state submittedAt body url commit{oid}}}
   comments(last:100){pageInfo{hasPreviousPage} nodes{author{login} createdAt body}}
   reviewThreads(first:100){pageInfo{hasNextPage} nodes{id isResolved isOutdated path line originalLine
@@ -121,9 +122,7 @@ function loadPr(slug, number) {
     const [own, repo] = slug.split('/');
     const d = ghJson(['api', 'graphql', '-f', `query=${PR_QUERY}`, '-F', `owner=${own}`, '-F', `repo=${repo}`, '-F', `n=${number}`]).data.repository.pullRequest;
     const head = d.commits.nodes[0]?.commit || {};
-    const checks = (head.statusCheckRollup?.contexts?.nodes || []).map((c) => c.__typename === 'CheckRun'
-        ? { name: c.name, state: c.status === 'COMPLETED' ? c.conclusion : c.status }
-        : { name: c.context, state: c.state });
+    const checks = dropSupersededRuns((head.statusCheckRollup?.contexts?.nodes || []).map(rollupCheck));
     const reviews = d.reviews.nodes.map((r) => ({ id: r.databaseId, author: r.author?.login || '', state: r.state, submittedAt: r.submittedAt, body: r.body, url: r.url, commit: r.commit?.oid }));
     // Fail closed: a response without pageInfo cannot prove the history is complete.
     const commentsComplete = d.comments.pageInfo ? !d.comments.pageInfo.hasPreviousPage : false;

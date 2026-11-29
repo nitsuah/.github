@@ -31,6 +31,9 @@ lint: docker run --rm -v {wt}://app -v imp-nm-fire://app/node_modules -w //app n
 maxLines: 60
 allow: app/lib/
 ---
+
+`test:` and `lint:` must be `docker` commands; a test that points at a new file needs `--passWithNoTests` (vitest) or `--no-error-on-unmatched-pattern` (eslint), and only a NEW brief comment resets the attempt cap (edits do not).
+
 ## Issue nitsuah/fire#166
 <the problem, where it is, what done looks like, and repo facts the imp would otherwise burn turns discovering>
 ```
@@ -62,7 +65,7 @@ Before applying `imp:ready`, verify the current default-branch code/tests, canon
 2. It sweeps open `imp` PRs with `fix.mjs` first (skip `imp:needs-human`).
 3. It picks up to `--max 5` `imp:ready` issues: **at most `--per-repo 6` per repo (counting its open imp PRs)**, and never past `--wip 12` open imp PRs in total. Review + CI are the bottleneck, so the dispatcher stops when the pile is full.
 4. It prefers **quiet repos** (no open human PRs, no commit in the last 6 h). Within a repo, `bot:review` issues (already diagnosed) go before bugs, then oldest first.
-5. It runs `--concurrency 3` repos at once by default, floating up to `concurrency + concurrencyBurst` (3 + 2) when more repos are queued and under 15% of the last hour's runs were infra failures (one extra lane at 15–30%, none above; `floatConcurrency`; config `concurrency`/`concurrencyBurst`, or `--concurrency N` to pin it) through `imp.mjs run → gate → pr` (same-repo imps stay sequential so `imp-nm-<repo>` volumes don't race), then relabels and comments the result on the issue.
+5. It runs `--concurrency 3` repos at once by default, floating up to `concurrency + concurrencyBurst` (3 + 2) when more repos are queued and under 15% of the last hour's runs were infra failures (one extra lane at 15–30%, none above; `floatConcurrency`; config `concurrency`/`concurrencyBurst`, or `--concurrency N` to pin it) through `imp.mjs run → gate → pr` (same-repo imps stay sequential so `imp-nm-<repo>` volumes don't race), then relabels and comments the result on the issue. **Infra, not the issue's fault:** a run that ended on a router API error before doing anything, or a run that failed the gate after the router switched model part-way through (two distinct served models, or a `<synthetic>` error turn next to a real one; `modelSwitched`), goes back to `imp:ready` without counting as an attempt or toward a repo cooldown. After `INFRA_RETRY_CAP` such runs in 6 hours the issue goes to `imp:failed` with a note. Switched runs passed the gate 0–13% of the time against 53% on a steady route (`PIPELINE-REVIEW-2026-11-29.md`, in #458).
 6. Optional `--rsi` (or `IMPS_RSI=1`) runs `rsi.mjs` after the cycle.
 
 Each cycle appends to `~/.imps/dispatch.jsonl`. `node imps/dispatch.mjs --dry-run` prints the picks and changes nothing.
@@ -427,7 +430,7 @@ The new review is an ordinary one: the settled filter below drops the refuted fi
 - CodeRabbit is stalled on the head (`rate-limited`, `silent` or `absent`).
 - Bugbot reviewed that exact head and did not request changes.
 - No review thread is open (bugbot's, CodeRabbit's or anyone's).
-- Every check is green (bugbot's own status and CodeRabbit's check are left out).
+- Every check is green (bugbot's own status and CodeRabbit's check are left out; a failed Actions run is ignored once the same job of the same workflow and event passed in a later, separate run, `dropSupersededRuns`).
 
 **Asking CodeRabbit to approve** (`shouldAskCodeRabbitApproval`): when CodeRabbit reviewed the head, its old `CHANGES_REQUESTED` is the only blocker, no thread is open and checks are green, bugbot comments `@coderabbitai approve` once per head (a hidden `<!-- bugbot-approve-ask sha=… -->` marks it, so there is no local state). Imp PRs are skipped: the fix round already asks for them.
 
