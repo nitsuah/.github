@@ -694,3 +694,10 @@ test('shouldSupersedePartial: only a failing partial verdict, once CodeRabbit co
         { openThreads: 1 }, { statusState: 'SUCCESS' }, { reviewBody: '**Findings outside the diff lines:**' }, { reviewBody: REFUSED_ANCHORS_HEADING }])
         assert.equal(shouldSupersedePartial({ ...base, ...change }), false, JSON.stringify(change));
 });
+
+test('parseThreadJudgement: a bare object whose reply quotes code with braces', () => {
+    const text = 'Checked the head.\n{"decision":"accept","reply":"The JSDoc for `briefRisk` now says `@param {string} meta`, and `{a: 1}` is gone."}';
+    assert.deepEqual(parseThreadJudgement(text), { decision: 'accept', reply: 'The JSDoc for `briefRisk` now says `@param {string} meta`, and `{a: 1}` is gone.' });
+    assert.equal(parseThreadJudgement('{"other":1} then {"decision":"keep","reply":"Still \\"open\\" {x}"}').decision, 'keep');
+    assert.equal(parseThreadJudgement('no object here').error, 'no json block');
+});

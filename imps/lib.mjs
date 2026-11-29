@@ -1530,8 +1530,55 @@ export function parseJsonLenient(text) {
     }
 }
 
+/**
+ * The last top-level `{...}` in free text that mentions `key`, found by brace balancing that skips
+ * braces inside JSON strings. Models often answer with the object but no fence, and a reply that
+ * quotes code (JSDoc `{string}`, a template literal) broke the old `[^{}]*` regex: 18 bugbot
+ * judgements logged "no json block" while holding a valid answer (2026-11-21..29).
+ */
+export function lastJsonObject(text = '', key = '') {
+    const s = String(text);
+    const found = [];
+    for (let start = s.indexOf('{'); start !== -1; start = s.indexOf('{', start + 1)) {
+        let depth = 0;
+        let inStr = false;
+        for (let i = start; i < s.length; i++) {
+            const ch = s[i];
+            if (inStr) {
+                if (ch === '\\') i++;
+                else if (ch === '"') inStr = false;
+            } else if (ch === '"') inStr = true;
+            else if (ch === '{') depth++;
+            else if (ch === '}' && --depth === 0) {
+                const obj = s.slice(start, i + 1);
+                // The key as a property (`"key":`), not merely as text inside a string value.
+                if (!key || new RegExp(`"${key}"\\s*:`).test(obj)) found.push(obj);
+                start = i; // the next candidate starts after this object
+                break;
+            }
+        }
+    }
+    return found.length ? found[found.length - 1] : null;
+}
+
 export function parseReview(text = '') {
-    const blocks = [...String(text).matchAll(/```json\s*\n([\s\S]*?)\n```/g)];
+    // An explicit ```json fence wins. A plain fence counts only when it holds review fields, so a
+    // trailing code sample (even `{}`) never replaces the review. With no fence, take the last bare
+    // object that has either key, so a later findings-only object beats an earlier verdict one.
+    const isReview = (body) => {
+        try {
+            const o = parseJsonLenient(body);
+            return !!o && typeof o === 'object' && !Array.isArray(o) && ('verdict' in o || 'findings' in o);
+        } catch {
+            return false;
+        }
+    };
+    let blocks = [...String(text).matchAll(/```json\s*\n([\s\S]*?)\n```/g)];
+    if (!blocks.length) blocks = [...String(text).matchAll(/```\s*\n([\s\S]*?)\n```/g)].filter((b) => isReview(b[1]));
+    if (!blocks.length) {
+        const bare = lastJsonObject(text, '(?:verdict|findings)');
+        if (bare) blocks.push([null, bare]);
+    }
     if (!blocks.length) return { error: 'no json block in the reviewer output' };
     let raw;
     try {
@@ -1943,6 +1990,35 @@ export function floatConcurrency({ base = 3, burst = 2, repos = 0, rows = [], no
 
 export function infraRuns(rows = [], repo, issue, sinceMs = 0) {
     return rows.filter((r) => r.repo === repo && Number(r.issue) === Number(issue) && r.infra && Date.parse(r.startedAt) >= sinceMs).length;
+}
+
+// 6-hour window for infra cooling (rate limits, router outages).
+export const INFRA_COOLDOWN_MS = 6 * 3600_000;
+
+// Posted once per issue when a rate limit uses up the infra retry cap.
+export const RATE_LIMIT_MARK = '<!-- imp-rate-limit -->';
+
+// "Cooling": INFRA_RETRY_CAP or more infra runs inside the window and the latest one ended on a rate limit.
+// Other router errors are not held back, so a human re-queue after an outage is picked up at once.
+export function infraCooling(rows = [], repo, issue, now = Date.now()) {
+    const since = now - INFRA_COOLDOWN_MS;
+    if (infraRuns(rows, repo, issue, since) < INFRA_RETRY_CAP) return false;
+    const latest = rows.filter((r) => r.repo === repo && Number(r.issue) === Number(issue) && r.infra && Date.parse(r.startedAt) >= since)
+        .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
+    return isRateLimitError(latest.metrics?.finalText);
+}
+
+/**
+ * Detects whether an infra error text indicates a 429/rate limit from the router.
+ * Decides between the rate-limit cooldown and imp:failed.
+ * @param {string} text - error text from metrics.finalText
+ * @returns {boolean}
+ */
+export function isRateLimitError(text) {
+    if (!text) return false;
+    const t = String(text);
+    // Retry-After alone is not enough (a 503 can carry it). The router can also wrap a 429 inside a 503.
+    return /\b429\b|rate.?limit|too many requests/i.test(t);
 }
 
 // A gate that failed only because the diff outgrew the brief's cap (tests, lint, scope and trailers were all fine).

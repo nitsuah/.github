@@ -10,7 +10,7 @@
 // bugbot passed that same head, and no thread is open.
 // Contract: imps/STANDARD.md § Bugbot.
 
-import { parseJsonLenient } from './lib.mjs';
+import { parseJsonLenient, lastJsonObject } from './lib.mjs';
 
 export const BUGBOT_MARK = '<!-- bugbot';
 export const STATUS_CONTEXT = 'bugbot';
@@ -430,8 +430,8 @@ export function parseThreadJudgement(text = '') {
     const blocks = [...String(text).matchAll(/```(?:json)?\s*\n([\s\S]*?)\n```/g)].map((m) => m[1]);
     // Models sometimes answer with a bare object: take the last {...} that names a decision.
     if (!blocks.length) {
-        const bare = String(text).match(/\{[^{}]*"decision"\s*:[^{}]*\}/g);
-        if (bare) blocks.push(bare[bare.length - 1]);
+        const bare = lastJsonObject(text, 'decision');
+        if (bare) blocks.push(bare);
     }
     if (!blocks.length) return { error: 'no json block' };
     try {

@@ -122,10 +122,35 @@ local state and prints one line per check:
 | lock not stale | `dispatch.lock` names a dead pid, predates the last boot, or is older than 3 h (a cycle died and never unlocked) |
 | 9router reachable | the `MAX` probe fails (the warlock skips every cycle) |
 | ledger is readable | `~/.imps/runs.jsonl` is missing or has unparseable lines |
+| no crash leftovers in imps home | a `<file>.<pid>.tmp` older than an hour sits in `~/.imps` (likely a writer killed between write and rename; check no imps process is running before deleting). It also fails when `~/.imps` can't be read, and counts an entry it can't stat as old |
 
 Exit code is `0` when every check passes, `1` otherwise, so it can gate a
 script. `doctor.ps1` runs it. It never mutates anything — the fix for every
 failure is a sentence in the output.
+
+## Reading the status line
+
+`statusline.mjs` names one agent per row (warlock, bugbot, vuln), then **you**
+(what waits on the owner) and **slow** (where the pipeline is losing time).
+`slow` is [`bottleneck.mjs`](./bottleneck.mjs): fixed thresholds over the last
+6 hours of `dispatch.jsonl` and `runs.jsonl`, no model calls. It shows the worst
+stage and names one more if there is one.
+
+| Stage | Fires when (last 6 h) | Next move |
+| --- | --- | --- |
+| `supply` | at least 4 cycles and 80% or more had an empty queue | brief `imp:needs-brief` / `imp:failed` issues |
+| `router` | at least 4 attempts and 30% or more were `infra-fail` | check 9router and the provider; `floatConcurrency` already sheds burst lanes |
+| `model` | at least 4 checked runs and 25% or more switched served model mid-run (or got `<synthetic>`) | treat the switch as infra and retry |
+| `imp` | at least 4 gated runs and 60% or more failed the gate | tighten briefs (exact file, function, test) when the top reason is `no commits` / `tests not run` |
+| `review` | bugbot 3+ errors in the last hour, or blocking 3+ open PRs | read `bugbot.jsonl` errors / answer the threads |
+| `human` | 2+ imp PRs or vuln items need the owner | review needs-human and risk:high PRs |
+| `vuln` | vuln items open and the train idle over 2 h | run `vuln/train.mjs` |
+
+The thresholds come from the all-time ledger (2026-10-22 to 2026-11-29): runs
+served entirely by the paid nemotron-ultra route produced a PR 53% of the time,
+the `:free` route 19%, and runs that switched model part-way 0 to 13%. Days
+where infra failures passed 30% of attempts (2026-11-28) produced almost no
+PRs. Change a threshold here and in `bottleneck.mjs` together.
 
 ## Changing this contract
 

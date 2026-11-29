@@ -103,3 +103,40 @@ test('Unix dispatch scheduler topology counts exactly one active dispatch schedu
     }
     assert.equal(countDispatchSchedulers(cases[3].cron, hourly, false).names.join(','), 'cron: hourly.sh #1,cron: hourly.sh #2');
 });
+
+test('a stale <file>.<pid>.tmp in the imps home is reported; a fresh one or a plain .tmp is not', async () => {
+    const { utimesSync } = await import('node:fs');
+    const home = mkdtempSync(join(tmpdir(), 'imps-warlock-'));
+    try {
+        writeFileSync(join(home, 'runs.jsonl.26684.tmp'), '{}');
+        writeFileSync(join(home, 'model_quota.json.21036.tmp'), '{}');
+        writeFileSync(join(home, 'notes.tmp'), 'x');
+        const old = (Date.now() - 2 * 3600_000) / 1000;
+        utimesSync(join(home, 'runs.jsonl.26684.tmp'), old, old);
+        utimesSync(join(home, 'notes.tmp'), old, old);
+        const c = byName(run(home).json, 'no crash leftovers in imps home');
+        assert.equal(c.ok, false);
+        assert.match(c.detail, /^1 stale \*\.tmp .*: runs\.jsonl\.26684\.tmp$/);
+    } finally {
+        rmSync(home, { recursive: true, force: true });
+    }
+});
+
+test('crash leftovers: more than three are counted with "+N more"; a missing home is left to the ledger check', async () => {
+    const { utimesSync } = await import('node:fs');
+    const home = mkdtempSync(join(tmpdir(), 'imps-warlock-'));
+    try {
+        const old = (Date.now() - 2 * 3600_000) / 1000;
+        for (const n of [11, 12, 13, 14, 15]) {
+            writeFileSync(join(home, `runs.jsonl.${n}.tmp`), '{}');
+            utimesSync(join(home, `runs.jsonl.${n}.tmp`), old, old);
+        }
+        const c = byName(run(home).json, 'no crash leftovers in imps home');
+        assert.equal(c.ok, false);
+        assert.match(c.detail, /^5 stale .*: runs\.jsonl\.11\.tmp, runs\.jsonl\.12\.tmp, runs\.jsonl\.13\.tmp \(\+2 more\)$/);
+    } finally {
+        rmSync(home, { recursive: true, force: true });
+    }
+    const gone = byName(run(join(tmpdir(), `imps-warlock-missing-${process.pid}`)).json, 'no crash leftovers in imps home');
+    assert.equal(gone, undefined);
+});

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { effectiveMaxLines, TEST_PATH, validateBriefMaxLines, validateBriefMeta, noopRetryOk, isNoopRun, isModelStall, isFreeRun, NOOP_FREE, lastLines, feedbackEligible, feedbackSection, parseDepends, unmetDepends, deriveFormat, isSizeOnlyFailure, INFRA_RETRY_CAP, infraRuns, floatConcurrency, isApiInfraError, parseBrief, summarizeRun, errorKind, repeatFailureGuard, REPEAT_GUARD_KINDS, gate, humanOnlyPaths, report, pickIssues, repoTable, tokenTable, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, tailOutput, outputSection, redactSecrets, kitTable, triageWork, briefFromComments, missingBriefRequiresUnready, BRIEF_MARK, parseReview, renderReview,
+import { effectiveMaxLines, TEST_PATH, validateBriefMaxLines, validateBriefMeta, noopRetryOk, isNoopRun, isModelStall, isFreeRun, NOOP_FREE, lastLines, feedbackEligible, feedbackSection, parseDepends, unmetDepends, deriveFormat, isSizeOnlyFailure, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, parseBrief, summarizeRun, errorKind, repeatFailureGuard, REPEAT_GUARD_KINDS, gate, humanOnlyPaths, report, pickIssues, repoTable, tokenTable, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, tailOutput, outputSection, redactSecrets, kitTable, triageWork, briefFromComments, missingBriefRequiresUnready, BRIEF_MARK, parseReview, renderReview,
     feedbackItems, shouldAskCodeRabbitApprove, parseFixDecisions, latestDecisiveReviews, loopBudget, configNumber, riskClass, maxRisk, activeCooldowns, briefSourceHash, isStaleFailure, coveringMergeAt, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, staleImpLabels, STALE_ON_CLOSE, lockIsStale,
     parseClaim, claimExpired, CLAIM_MARK, claimBody, routerWaitDelays, foreignLiveClaim,
     closesIssue, duplicateImpPrs, withKind, issueFailures, briefCommentAt, parseBriefAuthors, resolveQueueOwners, normalizeRepoExclusions, hasMark, outcomeFromPr, NO_BRIEF_MARK, shouldResolveFixDecision, writeStreamJsonMessage, EPIC_MARK, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, uniqueImpBranchName, normalizeModelStrategy, extractFailureDiagnostic, sanitizeDiagnostic, formatFailureDiagnostic, failureDiagnosticSummary, fixRoundProgress, feedbackCutoff, formatMergedByAgentTrailer, mergedByAgentCommitBody } from './lib.mjs';
@@ -1420,6 +1420,54 @@ test('infraRuns counts only infra-flagged runs of this issue inside the window',
     assert.ok(INFRA_RETRY_CAP >= 2);
 });
 
+test('infraCooling: 2 recent infra rows is false, 3 is true, 3 rows older than 6 hours is false, rows for another issue do not count', () => {
+    const now = Date.parse('2026-10-29T12:00:00Z');
+    const row = (id, startedAt, extra = {}) => ({ id, repo: 'r', issue: 1, startedAt, metrics: { finalText: 'API Error: 429' }, ...extra });
+    const rows = [
+        row('imp_1', '2026-10-29T11:00:00Z', { infra: 'api-error' }),
+        row('imp_2', '2026-10-29T10:00:00Z', { infra: 'api-error' }),
+        row('imp_3', '2026-10-29T03:00:00Z', { infra: 'api-error' }),
+        row('imp_4', '2026-10-29T11:30:00Z', { infra: 'api-error' }),
+        { ...row('imp_5', '2026-10-29T11:30:00Z', { infra: 'api-error' }), issue: 2 },
+    ];
+    assert.equal(infraCooling(rows, 'r', 1, now), true, '4 infra rows in last 6h: cooling');
+    // 2 rows in window
+    const rows2 = [row('imp_1', '2026-10-29T11:00:00Z', { infra: 'api-error' }), row('imp_2', '2026-10-29T10:00:00Z', { infra: 'api-error' })];
+    assert.equal(infraCooling(rows2, 'r', 1, now), false, '2 infra rows in last 6h: not cooling');
+    // 3 rows older than 6h
+    const rows3 = [
+        row('imp_1', '2026-10-29T05:00:00Z', { infra: 'api-error' }),
+        row('imp_2', '2026-10-29T04:00:00Z', { infra: 'api-error' }),
+        row('imp_3', '2026-10-29T03:00:00Z', { infra: 'api-error' }),
+    ];
+    assert.equal(infraCooling(rows3, 'r', 1, now), false, '3 infra rows older than 6h: not cooling');
+    // rows for another issue
+    const rows4 = [
+        { ...row('imp_1', '2026-10-29T11:00:00Z', { infra: 'api-error' }), issue: 2 },
+        { ...row('imp_2', '2026-10-29T10:00:00Z', { infra: 'api-error' }), issue: 2 },
+        { ...row('imp_3', '2026-10-29T09:00:00Z', { infra: 'api-error' }), issue: 2 },
+    ];
+    assert.equal(infraCooling(rows4, 'r', 1, now), false, '3 infra rows for issue 2: not cooling for issue 1');
+    // the latest infra run decides: an outage that is not a rate limit does not hold a re-queue back
+    const outage = row('imp_9', '2026-10-29T11:45:00Z', { infra: 'api-error', metrics: { finalText: '503 Service Unavailable' } });
+    assert.equal(infraCooling([...rows, outage], 'r', 1, now), false);
+});
+
+test('isRateLimitError detects 429 and rate limit language', () => {
+    assert.equal(isRateLimitError('429 Too Many Requests'), true);
+    assert.equal(isRateLimitError('API Error: 429 Too Many Requests'), true);
+    assert.equal(isRateLimitError('rate limit exceeded'), true);
+    assert.equal(isRateLimitError('Rate Limit: too many requests'), true);
+    assert.equal(isRateLimitError('API Error: 503 [provider/model:free] [429]: Rate limit exceeded'), true);
+    assert.equal(isRateLimitError('503 Service Unavailable; Retry-After: 30'), false);
+    assert.equal(isRateLimitError('503 Service Unavailable'), false);
+    assert.equal(isRateLimitError('upstream connection lost'), false);
+    assert.equal(isRateLimitError('401 invalid x-api-key'), false);
+    assert.equal(isRateLimitError(''), false);
+    assert.equal(isRateLimitError(null), false);
+    assert.equal(isRateLimitError(undefined), false);
+});
+
 test('loopBudget cooldown follows defaults.cooldownMs: two straight gate failures cool a repo for 24 h', () => {
     const now = Date.parse('2026-10-29T12:00:00Z');
     const fail = (id, hoursAgo) => ({ id, repo: 'r', issue: 1, startedAt: new Date(now - hoursAgo * 3600_000).toISOString(), gate: { pass: false, reasons: ['x'] } });
@@ -2437,6 +2485,22 @@ test('floatConcurrency floats 3..5 lanes by queue depth and backs off on infra f
     // Runs older than an hour and samples under 4 don't throttle.
     assert.equal(floatConcurrency({ base: 3, burst: 2, repos: 9, rows: [run(90, true), run(95, true), run(99, true), run(100, true)], now }), 5);
     assert.equal(floatConcurrency({ base: 3, burst: 2, repos: 9, rows: [run(5, true), run(6, true)], now }), 5);
+});
+
+test('parseReview: an unfenced object or a plain ``` fence is read; lastJsonObject skips braces in strings', async () => {
+    const { lastJsonObject } = await import('./lib.mjs');
+    assert.equal(lastJsonObject('a {"x":"}{"} b {"y":{"z":1}}', 'y'), '{"y":{"z":1}}');
+    assert.equal(lastJsonObject('{"x":1}', 'nope'), null);
+    assert.equal(lastJsonObject('{"reply":"the \"decision\" was made"}', 'decision'), null, 'the key as text in a value is not a match');
+    const bare = parseReview('Here it is:\n{"verdict":"approve","summary":"Fine.","findings":[]}');
+    assert.equal(bare.error, undefined);
+    const plain = parseReview('```\n{"verdict":"approve","summary":"Fine.","findings":[]}\n```');
+    assert.equal(plain.error, undefined);
+    const major = '{"verdict":"request_changes","findings":[{"severity":"major","title":"Breaks caller"}]}';
+    assert.equal(parseReview('```json\n' + major + '\n```\nexample:\n```\n{}\n```').verdict, 'request_changes', 'a trailing plain fence without review fields never replaces the review');
+    assert.equal(parseReview('```\n' + major + '\n```\n```\nconst x = {};\n```').verdict, 'request_changes', 'plain fences count only with review fields');
+    assert.equal(parseReview('```\n' + major + '\n```\n```\n{"example":{"findings":[]}}\n```').verdict, 'request_changes', 'a review key nested below the root does not make a plain fence a review');
+    assert.equal(parseReview('{"verdict":"approve","findings":[]} then {"findings":[{"severity":"major","title":"Breaks caller"}]}').verdict, 'request_changes', 'the last object with either key wins');
 });
 
 test('loopBudget: a gate failure marked infra (model switch) never starts a repo cooldown', async () => {
