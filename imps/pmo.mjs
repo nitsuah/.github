@@ -15,6 +15,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { lastJsonObject } from './lib.mjs';
 
 const BUGBOT = fileURLToPath(new URL('./bugbot.mjs', import.meta.url));
 
@@ -166,9 +167,17 @@ function publishPulse({ body, alertKey, alerts, unknown = false }) {
   const found = ghJson(['issue', 'list', '-R', HOME_REPO, '--state', 'open', '--search', '"PMO pulse" in:title', '--json', 'number,title,body'])
     .find((i) => i.title === 'PMO pulse');
   if (!found) {
-    gh(['label', 'create', 'pmo', '-R', HOME_REPO, '-c', '0E8A16', '-d', 'PMO automation', '--force']);
+    // Best effort: without the label the issue is still created (unlabelled) rather than the publish dying.
+    let label = ['--label', 'pmo'];
+    try {
+      gh(['label', 'create', 'pmo', '-R', HOME_REPO, '-c', '0E8A16', '-d', 'PMO automation', '--force']);
+    } catch (e) {
+      ghFailures++;
+      console.error(`gh label create failed: ${String(e.stderr || e.message).split('\n')[0]}; creating the pulse issue unlabelled`);
+      label = [];
+    }
     // With a count unknown, create it without a marker: the next clean run sets the baseline, with no false ping.
-    log(gh(['issue', 'create', '-R', HOME_REPO, '--title', 'PMO pulse', '--label', 'pmo', '--body', unknown ? body : full]).trim());
+    log(gh(['issue', 'create', '-R', HOME_REPO, '--title', 'PMO pulse', ...label, '--body', unknown ? body : full]).trim());
     return;
   }
   const prevMarker = /<!-- alerts:[^ ]+ -->/.exec(found.body ?? '')?.[0];
@@ -230,7 +239,9 @@ function merge(rs) {
         // The merge is bound to the commit the gate assessed (its `head`), not the head listed earlier.
         try {
           const out = execFileSync(process.execPath, [BUGBOT, 'merge-check', `${r.full}#${p.number}`], { stdio: 'pipe', encoding: 'utf8' });
-          gatedHead = JSON.parse(out.slice(out.indexOf('{'))).head || null;
+          // The last object carrying "head", so a log line or a second object before it can't be read instead.
+          const answer = lastJsonObject(out, 'head');
+          gatedHead = answer ? JSON.parse(answer).head || null : null;
           if (!gatedHead) why.push('bugbot merge-check: no head in its answer');
           else if (gatedHead !== p.headRefOid) why.push('head moved while the gate ran');
         } catch (e) {
