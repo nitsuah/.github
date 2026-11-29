@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
     evaluateChecks,
+    rollupCheck,
+    dropSupersededRuns,
     checksFingerprint,
     mergeReady,
     cleanMergesForRepo,
@@ -372,4 +374,40 @@ test('dropStaleAck removes a present risk-ack and throws when the removal fails'
     assert.equal(dropStaleAck('o/r', 1, [{ name: 'risk-ack' }], { run: run(0) }), true);
     assert.deepEqual(calls[0], ['pr', 'edit', '1', '-R', 'o/r', '--remove-label', 'risk-ack']);
     assert.throws(() => dropStaleAck('o/r', 1, ['risk-ack'], { run: run(1) }), /nothing is pushed/);
+});
+
+const actionsRun = (over = {}) => rollupCheck({
+    __typename: 'CheckRun', name: over.name || 'size', status: over.status || 'COMPLETED', conclusion: over.conclusion || 'SUCCESS', databaseId: over.id,
+    checkSuite: { workflowRun: { databaseId: over.run, event: over.event || 'pull_request', workflow: { id: over.workflow || 'W1' } } },
+});
+const green = (list) => evaluateChecks(dropSupersededRuns(list)).green;
+const failed = actionsRun({ conclusion: 'FAILURE', id: 1, run: 10 });
+
+test('dropSupersededRuns: a failure passed by a later run of the same job no longer blocks', () => {
+    assert.equal(green([failed, actionsRun({ id: 2, run: 11 })]), true);
+    // Order in the response does not matter.
+    assert.equal(green([actionsRun({ id: 2, run: 11 }), failed]), true);
+});
+
+test('dropSupersededRuns: anything less certain still blocks', () => {
+    for (const [why, later] of Object.entries({
+        'an earlier pass': { id: 0, run: 9 },
+        'the same run (two jobs with one name)': { id: 2, run: 10 },
+        'another workflow': { id: 2, run: 11, workflow: 'W2' },
+        'another event': { id: 2, run: 11, event: 'push' },
+        'another job': { id: 2, run: 11, name: 'test' },
+        'a later skip': { id: 2, run: 11, conclusion: 'SKIPPED' },
+        'a later neutral': { id: 2, run: 11, conclusion: 'NEUTRAL' },
+        'a later run still going': { id: 2, run: 11, status: 'IN_PROGRESS' },
+    })) assert.equal(green([failed, actionsRun(later)]), false, why);
+    // A new failure after a pass is the current result.
+    assert.equal(green([actionsRun({ id: 1, run: 10 }), actionsRun({ conclusion: 'FAILURE', id: 2, run: 11 })]), false);
+});
+
+test('dropSupersededRuns: statuses and check runs from other apps are never dropped', () => {
+    const app = (conclusion, databaseId) => rollupCheck({ __typename: 'CheckRun', name: 'scan', status: 'COMPLETED', conclusion, databaseId, checkSuite: { workflowRun: null } });
+    assert.equal(green([app('FAILURE', 1), app('SUCCESS', 2)]), false);
+    const status = rollupCheck({ __typename: 'StatusContext', context: 'bugbot', state: 'FAILURE' });
+    assert.deepEqual(status, { name: 'bugbot', state: 'FAILURE' });
+    assert.equal(green([status, actionsRun({ name: 'bugbot', id: 5, run: 20 })]), false);
 });

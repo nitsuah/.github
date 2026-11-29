@@ -427,7 +427,7 @@ The new review is an ordinary one: the settled filter below drops the refuted fi
 - CodeRabbit is stalled on the head (`rate-limited`, `silent` or `absent`).
 - Bugbot reviewed that exact head and did not request changes.
 - No review thread is open (bugbot's, CodeRabbit's or anyone's).
-- Every check is green (bugbot's own status and CodeRabbit's check are left out).
+- Every check is green (bugbot's own status and CodeRabbit's check are left out; a failed Actions run is ignored once the same job of the same workflow and event passed in a later, separate run, `dropSupersededRuns`).
 
 **Asking CodeRabbit to approve** (`shouldAskCodeRabbitApproval`): when CodeRabbit reviewed the head, its old `CHANGES_REQUESTED` is the only blocker, no thread is open and checks are green, bugbot comments `@coderabbitai approve` once per head (a hidden `<!-- bugbot-approve-ask sha=… -->` marks it, so there is no local state). Imp PRs are skipped: the fix round already asks for them.
 

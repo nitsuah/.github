@@ -44,6 +44,32 @@ export function evaluateChecks(checks = []) {
     return { green: true, pending: [], bad: [] };
 }
 
+/** One GraphQL `statusCheckRollup` context as a check. `job` and `run` are set only for Actions check runs. */
+export function rollupCheck(node = {}) {
+    if (node.__typename !== 'CheckRun') return { name: node.context, state: node.state };
+    const wf = node.checkSuite?.workflowRun;
+    return {
+        name: node.name,
+        state: node.status === 'COMPLETED' ? node.conclusion : node.status,
+        ...(wf?.workflow?.id && wf.event && wf.databaseId && node.databaseId
+            ? { job: JSON.stringify([wf.workflow.id, wf.event, node.name]), run: wf.databaseId, id: node.databaseId }
+            : {}),
+    };
+}
+
+/**
+ * The GraphQL rollup lists every run on a commit, so a check that failed and then passed in a new run
+ * (say `size` after `size:ok`) would stay red for good. Drop a failure only when the same job of the same
+ * workflow and event passed in a later, separate run. Anything less certain stays: same-named jobs of
+ * other workflows or of the same run, a later skip, and checks that are not Actions runs.
+ */
+export function dropSupersededRuns(checks = []) {
+    return checks.filter((c) => {
+        if (!c.job || GREEN.has(c.state) || PENDING.has(c.state)) return true;
+        return !checks.some((later) => later.job === c.job && later.state === 'SUCCESS' && later.run !== c.run && later.id > c.id);
+    });
+}
+
 /**
  * May the runner merge right now? The checks must describe the commit that is
  * actually at the head: a push after the poll invalidates the green result (#55).
