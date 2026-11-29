@@ -111,3 +111,18 @@ export function auditServed({ served = [], expected = [] } = {}) {
 export function auditLine(a) {
     return `${MODEL_MISMATCH_MARK}: served ${a.unexpected.join(', ')}, outside expected ${a.expected.join('/')}`;
 }
+
+/**
+ * Whether the router changed the serving model part-way through a run: two or more distinct models
+ * (e.g. the paid route then its `:free` twin), or a `<synthetic>` turn (an API error the CLI wrote
+ * itself) next to a real one. `auditServed` compares families, so these read as a `match`, but the
+ * ledger shows such runs pass the gate 0 to 13% of the time against 53% for a steady route
+ * (imps/PIPELINE-REVIEW-2026-11-29.md). A failed gate on a switched run is the provider's failure,
+ * not the brief's. Returns the distinct models when switched, else null.
+ */
+export function modelSwitched(served = []) {
+    const all = [...new Set((Array.isArray(served) ? served : [served]).map((s) => String(s || '').trim()).filter(Boolean))];
+    const real = all.filter((m) => m !== SYNTHETIC_MODEL);
+    if (real.length > 1 || (real.length >= 1 && all.includes(SYNTHETIC_MODEL))) return all;
+    return null;
+}
