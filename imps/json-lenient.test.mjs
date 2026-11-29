@@ -57,9 +57,9 @@ test('parseJsonLenient: escaped backslash + letter parsed as escaped backslash +
 
 test('parseJsonLenient: raw control after lone backslash still repaired', () => {
     const input = '{"a":"\\' + NL + '"}'; // backslash followed by raw newline
-    assert.deepEqual(parseJsonLenient(input), { a: '\n' });
+    assert.deepEqual(parseJsonLenient(input), { a: '\\\n' }); // backslash stays literal
     const input2 = '{"a":"\\' + TAB + '"}'; // backslash followed by raw tab
-    assert.deepEqual(parseJsonLenient(input2), { a: '\t' });
+    assert.deepEqual(parseJsonLenient(input2), { a: '\\\t' }); // backslash stays literal
 });
 
 test('parseJsonLenient: other broken input still throws the first error', () => {
