@@ -90,10 +90,14 @@ const countAll = (path) => {
   }
 };
 
+// Owners whose repo list failed to load: their repos were never checked, so health can't read "none".
+const discoveryFailed = [];
 function repos() {
   const out = [];
   for (const o of OWNERS) {
+    const before = ghFailures;
     const list = tryJson(['repo', 'list', o, '--source', '--no-archived', '-L', '200', '--json', 'name,nameWithOwner,visibility,defaultBranchRef'], []);
+    if (ghFailures > before) discoveryFailed.push(o);
     for (const r of list) if (!EXCLUDE.has(r.name.toLowerCase())) out.push({ full: r.nameWithOwner, vis: r.visibility, branch: r.defaultBranchRef?.name ?? 'main' });
   }
   return out;
@@ -192,7 +196,7 @@ function pulse(allRepos, { homePublic = true } = {}) {
   const fmt = (d) => new Date(d).toLocaleString('en-US', { timeZone: 'America/New_York', hour12: true, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const alerts = [
     vulns.length ? `- Security alerts open (counts only): ${vulns.map((v) => `${v.repo} dep=${v.dep ?? '?'} code=${v.cs ?? '?'} secret=${v.ss ?? '?'}`).join('; ')}${unknown ? ' (? = lookup failed, count unknown)' : ''}` : `- Security alerts open: 0`,
-    healthLine(broken, healthUnknown),
+    healthLine(broken, [...discoveryFailed.map((o) => `${o}/* (repo list failed)`), ...healthUnknown]),
     `- imp:failed open: ${imp['imp:failed']} (${staleFailed.length} idle > 6h, need a rebrief)`,
   ].join('\n');
   const lines = [

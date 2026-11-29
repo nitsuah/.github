@@ -63,3 +63,10 @@ test('healthLine: "none" only when every health read succeeded', async () => {
     assert.doesNotMatch(healthLine([], ['nitsuah/fire']), /: none/);
     assert.match(healthLine([{ repo: 'nitsuah/vigil', names: ['ci'] }], ['nitsuah/fire']), /nitsuah\/vigil \(ci\); health unknown/);
 });
+
+test('healthLine: an owner whose repo list failed is listed as unknown, so the row is never "none"', async () => {
+    const { healthLine } = await import('./pmo.mjs');
+    const line = healthLine([], ['Nitsuah-Labs/* (repo list failed)']);
+    assert.match(line, /health unknown \(read failed\): Nitsuah-Labs\/\* \(repo list failed\)/);
+    assert.doesNotMatch(line, /: none$/);
+});
