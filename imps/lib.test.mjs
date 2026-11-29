@@ -2408,6 +2408,7 @@ test('parseReview: an unfenced object or a plain ``` fence is read; lastJsonObje
     const major = '{"verdict":"request_changes","findings":[{"severity":"major","title":"Breaks caller"}]}';
     assert.equal(parseReview('```json\n' + major + '\n```\nexample:\n```\n{}\n```').verdict, 'request_changes', 'a trailing plain fence without review fields never replaces the review');
     assert.equal(parseReview('```\n' + major + '\n```\n```\nconst x = {};\n```').verdict, 'request_changes', 'plain fences count only with review fields');
+    assert.equal(parseReview('```\n' + major + '\n```\n```\n{"example":{"findings":[]}}\n```').verdict, 'request_changes', 'a review key nested below the root does not make a plain fence a review');
     assert.equal(parseReview('{"verdict":"approve","findings":[]} then {"findings":[{"severity":"major","title":"Breaks caller"}]}').verdict, 'request_changes', 'the last object with either key wins');
 });
 

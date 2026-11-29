@@ -1546,9 +1546,16 @@ export function parseReview(text = '') {
     // An explicit ```json fence wins. A plain fence counts only when it holds review fields, so a
     // trailing code sample (even `{}`) never replaces the review. With no fence, take the last bare
     // object that has either key, so a later findings-only object beats an earlier verdict one.
-    const REVIEW_KEY = /"(?:verdict|findings)"\s*:/;
+    const isReview = (body) => {
+        try {
+            const o = parseJsonLenient(body);
+            return !!o && typeof o === 'object' && !Array.isArray(o) && ('verdict' in o || 'findings' in o);
+        } catch {
+            return false;
+        }
+    };
     let blocks = [...String(text).matchAll(/```json\s*\n([\s\S]*?)\n```/g)];
-    if (!blocks.length) blocks = [...String(text).matchAll(/```\s*\n([\s\S]*?)\n```/g)].filter((b) => REVIEW_KEY.test(b[1]));
+    if (!blocks.length) blocks = [...String(text).matchAll(/```\s*\n([\s\S]*?)\n```/g)].filter((b) => isReview(b[1]));
     if (!blocks.length) {
         const bare = lastJsonObject(text, '(?:verdict|findings)');
         if (bare) blocks.push([null, bare]);
