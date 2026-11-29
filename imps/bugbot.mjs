@@ -29,7 +29,7 @@ import {
     reviewGate, sweepCandidates, reviewsInLastDay, isCodeRabbit, THREAD_MARK, threadsAwaitingBugbot, parseThreadJudgement,
     ACCEPTED_MARK, acceptedButOpen, settledFindings, withoutSettled, requireEvidence, headArrival, canClearVerdict, APPROVE_ASK_MARK, shouldAskCodeRabbitApproval,
     latestPassedVerdict, ownChanges, sameOwnChanges, excerptLines, citedLocations, diffPaths, decodeContents,
-    canRerollVerdict, REFUSED_ANCHORS_HEADING,
+    canRerollVerdict, REFUSED_ANCHORS_HEADING, splitDiff, mergeReviews, shouldSupersedePartial,
 } from './bugbot-lib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -165,7 +165,8 @@ function assess(pr) {
     return { crStatus, bugbot, gate, dismiss };
 }
 
-const MAX_DIFF = 60_000;
+const MAX_DIFF = 60_000; // one prompt's worth of diff
+const MAX_PARTS = 8; // a diff beyond MAX_PARTS prompts is reviewed in part and never passes
 
 /** Who may write bugbot markers: the gh account bugbot posts as, plus any configured extra. */
 let trusted = null;
@@ -195,29 +196,41 @@ async function runReview(pr, reason, { reroll = false } = {}) {
         return null;
     }
     const fullDiff = d.out;
-    const partial = fullDiff.length > MAX_DIFF;
-    const diff = partial ? fullDiff.slice(0, MAX_DIFF) + '\n… (diff truncated)' : fullDiff;
+    const { parts, truncated: partial } = splitDiff(fullDiff, MAX_DIFF, MAX_PARTS);
     const settled = settledFindings(pr.threads);
     const issues = pr.issues.map((i) => `### Issue #${i.number}: ${i.title}\n\n${(i.body || '').slice(0, 4000)}`).join('\n\n') || '(no linked issue)';
-    const prompt = [
+    const promptFor = (diff, index) => [
         readFileSync(join(HERE, 'BUGBOT.md'), 'utf8'),
         `---\n\n## PR ${pr.slug}#${pr.number}: ${pr.title}\n\n${pr.body.slice(0, 6000)}`,
         `## Linked issues (background)\n\n${issues}`,
+        parts.length > 1 ? `## Part ${index + 1} of ${parts.length}\n\nThe diff is split; the other parts are reviewed separately. Do not report something as missing because it may be in another part. Files changed in the whole PR:\n\n${[...diffPaths(fullDiff)].map((f) => `- \`${f}\``).join('\n')}` : '',
         `## The diff (head ${pr.headSha})\n\n\`\`\`diff\n${diff}\n\`\`\``,
         settled.length ? `## Already settled on this PR\n\nYou raised these on an earlier head and accepted the pushback. Do not raise them again.\n\n${settled.map((x) => `- \`${x.path}\`: ${x.title}. Answer: ${x.reply.replace(/\s+/g, ' ')}`).join('\n')}` : '',
     ].filter(Boolean).join('\n\n');
     const RETRY = `\n\n**Your previous answer ended without the \`json\` block. Output only that block, nothing before it.**`;
     let metrics;
     let rv;
-    for (const [maxTokens, extra] of [[6000, ''], [16000, RETRY]]) {
-        metrics = await chat({ model: o.model, maxTokens, minutes: 12, stream: true, prompt: prompt + extra });
-        rv = parseReview(metrics.finalText);
-        if (!rv.error) break;
+    const reviews = [];
+    const served = new Set();
+    const tokens = {};
+    for (const [index, diff] of parts.entries()) {
+        const prompt = promptFor(diff, index);
+        for (const [maxTokens, extra] of [[6000, ''], [16000, RETRY]]) {
+            metrics = await chat({ model: o.model, maxTokens, minutes: 12, stream: true, prompt: prompt + extra });
+            rv = parseReview(metrics.finalText);
+            if (!rv.error) break;
+        }
+        // One unread part means unread code: no verdict at all, and the next sweep tries again.
+        if (rv.error) break;
+        reviews.push(rv);
+        for (const m of [metrics.served].flat().filter(Boolean)) served.add(m);
+        for (const [k, v] of Object.entries(metrics.tokens || {})) if (typeof v === 'number') tokens[k] = (tokens[k] || 0) + v;
     }
     if (rv.error) {
         log({ event: 'bugbot-error', pr: pr.url, sha: pr.headSha, error: rv.error, end: metrics.end, detail: metrics.error ? String(metrics.error).slice(0, 200) : undefined });
         return null;
     }
+    if (reviews.length > 1) rv = mergeReviews(reviews);
     // Deterministic backstop: the model may raise a settled finding anyway.
     const kept = withoutSettled(rv, settled);
     if (kept.dropped.length) log({ event: 'bugbot-settled-dropped', pr: pr.url, sha: pr.headSha, dropped: kept.dropped.map((f) => `${f.file}: ${f.title}`) });
@@ -225,7 +238,7 @@ async function runReview(pr, reason, { reroll = false } = {}) {
     const proven = requireEvidence(rv, fullDiff);
     if (proven.downgraded.length) log({ event: 'bugbot-downgraded', pr: pr.url, sha: pr.headSha, downgraded: proven.downgraded.map((f) => `${f.file}: ${f.title} (${f.why})`) });
     rv = proven.rv;
-    const payload = buildBugbotReview(rv, { diff: fullDiff, headSha: pr.headSha, reason, model: o.model, served: metrics.served, partial, reroll });
+    const payload = buildBugbotReview(rv, { diff: fullDiff, headSha: pr.headSha, reason, model: o.model, served: [...served], partial, reroll, parts: parts.length });
     let url = null;
     if (!o['dry-run']) {
         const post = (comments) => gh(['api', `repos/${pr.slug}/pulls/${pr.number}/reviews`, '-X', 'POST', '--input', '-', '--jq', '.html_url'], {
@@ -250,7 +263,7 @@ async function runReview(pr, reason, { reroll = false } = {}) {
         console.log(payload.body);
         for (const c of payload.comments) console.log(`  inline ${c.path}:${c.line} ${c.body.split('\n')[0]}`);
     }
-    log({ event: 'bugbot-review', pr: pr.url, sha: pr.headSha, reason, verdict: rv.verdict, partial: partial || undefined, counts: rv.counts, inline: payload.comments.length, reroll: reroll || undefined, url, served: metrics.served, tokens: metrics.tokens, dryRun: o['dry-run'] || undefined });
+    log({ event: 'bugbot-review', pr: pr.url, sha: pr.headSha, reason, verdict: rv.verdict, partial: partial || undefined, counts: rv.counts, inline: payload.comments.length, reroll: reroll || undefined, url, parts: parts.length > 1 ? parts.length : undefined, served: [...served], tokens, dryRun: o['dry-run'] || undefined });
     return { verdict: rv.verdict, url };
 }
 
@@ -486,6 +499,13 @@ async function handle(slug, number, { force = false, budget = { left: Infinity }
         pr = loadPr(slug, number);
         a = assess(pr);
     }
+    // A partial verdict left a failing status, but CodeRabbit has since reviewed this head and nothing is open.
+    const own = pr.checks.find((c) => c.name === STATUS_CONTEXT);
+    if (a.bugbot && shouldSupersedePartial({
+        bugbot: a.bugbot, reviewBody: pr.reviews.find((r) => r.url === a.bugbot.url)?.body, crStatus: a.crStatus,
+        crBlocksHead: pr.crBlocksHead, openThreads: pr.openThreads, statusState: own?.state,
+    }) && !o['dry-run'] && writeStatus(pr, 'success', 'Superseded: CodeRabbit reviewed this commit', a.bugbot.url))
+        log({ event: 'bugbot-superseded', pr: pr.url, sha: pr.headSha });
     // --force on a head that already has a verdict: one more review, only if every finding was refuted.
     let reroll = false;
     let refused = null;
