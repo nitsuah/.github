@@ -15,6 +15,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { resolve as resolvePath } from 'node:path';
 import { lastJsonObject } from './lib.mjs';
 
 const BUGBOT = fileURLToPath(new URL('./bugbot.mjs', import.meta.url));
@@ -45,12 +46,28 @@ const tryJson = (args, fallback) => {
   }
 };
 const log = (...a) => console.log(...a);
+/**
+ * GitHub's "this feature is off" answer, which means zero alerts. It must be one of the known
+ * feature-off phrasings AND an HTTP 403/404, and never a permission or rate-limit message, so a
+ * reworded permission error can't read as a silent zero.
+ */
+function isFeatureOff(err = '') {
+  if (!/\(HTTP 40[34]\)/.test(err)) return false;
+  if (/not accessible|rate limit|must have admin|requires authentication|bad credentials/i.test(err)) return false;
+  return /is not enabled|are disabled|is disabled|no analysis found|advanced security must be enabled/i.test(err);
+}
+/** One of PMO's own triage drafts, posted by `me` since (about) the issue's last update. */
+function isOwnDraft(comment, me, issueUpdatedAt) {
+  return !!me && comment?.author?.login === me
+    && String(comment.body || '').startsWith('<!-- imp-brief-draft -->')
+    && Date.parse(comment.createdAt) > Date.parse(issueUpdatedAt) - 36e5;
+}
 /** Total items across every page of a list endpoint; a failed page is logged and counted. */
 const countAll = (path) => {
   try { return gh(['api', '--paginate', path, '--jq', 'length']).split('\n').filter(Boolean).reduce((t, n) => t + Number(n), 0); } catch (e) {
     // Only GitHub's own "feature is off" answers mean zero alerts. A bare 403/404 can also be missing
     // permissions or a rate limit, so those stay failures (counted below) instead of a silent zero.
-    if (/is not enabled|are disabled|is disabled|no analysis found|advanced security must be enabled/i.test(String(e.stderr || e.message))) return 0;
+    if (isFeatureOff(String(e.stderr || e.message))) return 0;
     ghFailures++;
     console.error(`gh api ${path.split('?')[0]} failed: ${String(e.stderr || e.message).split('\n')[0]}`);
     return null; // unknown, never a false zero: pulse shows "?" and holds the alert-change ping
@@ -286,7 +303,7 @@ async function triage(rs) {
       if (n >= perRepo) break;
       if (Date.now() - Date.parse(i.updatedAt) < 6 * 3600e3) continue;
       // Only PMO's own draft counts: the comment must start with the marker, not merely mention it.
-      if (i.comments.some((c) => c.author?.login === me && String(c.body || '').startsWith('<!-- imp-brief-draft -->') && Date.parse(c.createdAt) > Date.parse(i.updatedAt) - 36e5)) {
+      if (i.comments.some((c) => isOwnDraft(c, me, i.updatedAt))) {
         // A draft is already there but the issue still has imp:failed: the relabel failed last time. Retry only that.
         if (LIVE) gh(['issue', 'edit', String(i.number), '-R', r.full, '--remove-label', 'imp:failed', '--add-label', 'imp:needs-brief']);
         continue;
@@ -327,9 +344,14 @@ async function triage(rs) {
   }
 }
 
-const rs = repos();
-log(`mode=${MODE} live=${LIVE} repos=${rs.length}`);
-if (MODE === 'pulse' || MODE === 'all') publishPulse(pulse(rs));
-if (MODE === 'merge' || MODE === 'all') merge(rs);
-if (MODE === 'triage' || MODE === 'all') await triage(rs);
-if (ghFailures) { console.error(`pmo: ${ghFailures} gh call(s) failed; results are incomplete`); process.exitCode = 1; }
+// Pure helpers, exported for pmo.test.mjs. Importing the module runs nothing; only the CLI does.
+export { checkHealth, isMajorBump, isOwnDraft, isFeatureOff, SENSITIVE };
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === resolvePath(process.argv[1])) {
+  const rs = repos();
+  log(`mode=${MODE} live=${LIVE} repos=${rs.length}`);
+  if (MODE === 'pulse' || MODE === 'all') publishPulse(pulse(rs));
+  if (MODE === 'merge' || MODE === 'all') merge(rs);
+  if (MODE === 'triage' || MODE === 'all') await triage(rs);
+  if (ghFailures) { console.error(`pmo: ${ghFailures} gh call(s) failed; results are incomplete`); process.exitCode = 1; }
+}
