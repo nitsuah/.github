@@ -17,6 +17,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { resolve as resolvePath } from 'node:path';
 import { lastJsonObject } from './lib.mjs';
+import { fetchPrPaths } from './checks.mjs';
 
 const BUGBOT = fileURLToPath(new URL('./bugbot.mjs', import.meta.url));
 
@@ -46,6 +47,21 @@ const tryJson = (args, fallback) => {
   }
 };
 const log = (...a) => console.log(...a);
+/** gh in the `{ code, out, err }` shape checks.mjs readers take. */
+const ghRun = (args) => {
+  try { return { code: 0, out: gh(args), err: '' }; } catch (e) { return { code: e.status || 1, out: '', err: String(e.stderr || e.message) }; }
+};
+/**
+ * Items whose repo is public, for a report going to a public repo. `keyFn` maps an item to its
+ * "owner/name"; anything not in `publicSet` (private, internal, or unknown) is dropped.
+ */
+function publicOnly(items, publicSet, keyFn) {
+  return items.filter((x) => publicSet.has(String(keyFn(x) ?? '').toLowerCase()));
+}
+/** The "since" bound for GitHub search: a full UTC timestamp, so the window is exactly `hours` long. */
+function searchSince(now, hours = 24) {
+  return new Date(now - hours * 3600e3).toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
 /**
  * GitHub's "this feature is off" answer, which means zero alerts. It must be one of the known
  * feature-off phrasings AND an HTTP 403/404, and never a permission or rate-limit message, so a
@@ -97,13 +113,26 @@ function checkHealth(rollup) {
   return pending ? 'pending' : 'green';
 }
 
-function pulse(rs) {
-  const since = new Date(Date.now() - 24 * 3600e3).toISOString().slice(0, 10);
-  const merged = [];
+/** Is the pulse's home repo public? Fails closed: a failed lookup counts as public. */
+function homeIsPublic() {
+  try { return ghJson(['repo', 'view', HOME_REPO, '--json', 'visibility']).visibility !== 'PRIVATE'; } catch (e) {
+    ghFailures++;
+    console.error(`gh repo view ${HOME_REPO} failed: ${String(e.stderr || e.message).split('\n')[0]}; treating it as public`);
+    return true;
+  }
+}
+
+function pulse(allRepos, { homePublic = true } = {}) {
+  // A public pulse issue lists public repos only: private names, titles and counts never reach it.
+  const publicSet = new Set(allRepos.filter((r) => r.vis === 'PUBLIC').map((r) => r.full.toLowerCase()));
+  const rs = homePublic ? publicOnly(allRepos, publicSet, (r) => r.full) : allRepos;
+  const since = searchSince(Date.now());
+  let merged = [];
   for (const o of OWNERS) {
     const q = o === OWNERS[0] ? `user:${o}` : `org:${o}`;
     merged.push(...tryJson(['search', 'prs', q, '--merged', '--merged-at', `>=${since}`, '--json', 'repository,number,title,closedAt', '--limit', '100'], []));
   }
+  if (homePublic) merged = publicOnly(merged, publicSet, (m) => m.repository?.nameWithOwner);
   const openPrs = [];
   const imp = { 'imp:ready': 0, 'imp:working': 0, 'imp:pr': 0, 'imp:failed': 0, 'imp:needs-human': 0, 'imp:needs-brief': 0 };
   const failedIssues = [];
@@ -144,7 +173,9 @@ function pulse(rs) {
   vulns.sort((a, b) => a.repo.localeCompare(b.repo));
   broken.sort((a, b) => a.repo.localeCompare(b.repo) || a.names.join().localeCompare(b.names.join()));
   // Names are sorted in full when collected; only the report trims them to five.
-  const unknown = vulns.some((v) => [v.dep, v.cs, v.ss].includes(null));
+  // Unknown if any count failed, or any read behind the alert state did (repo discovery, check-runs,
+  // statuses, deployments, imp:failed): a fallback [] would otherwise read as "all clear".
+  const unknown = vulns.some((v) => [v.dep, v.cs, v.ss].includes(null)) || ghFailures > 0;
   const alertKey = JSON.stringify({ v: vulns.map((v) => [v.repo, v.dep, v.cs, v.ss]), b: broken, f: imp['imp:failed'] >= 10 });
   const fmt = (d) => new Date(d).toLocaleString('en-US', { timeZone: 'America/New_York', hour12: true, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const alerts = [
@@ -203,10 +234,18 @@ function publishPulse({ body, alertKey, alerts, unknown = false }) {
     gh(['issue', 'edit', String(found.number), '-R', HOME_REPO, '--body-file', '-'], `${body}\n\n${prevMarker ?? ''}`);
     return;
   }
-  gh(['issue', 'edit', String(found.number), '-R', HOME_REPO, '--body-file', '-'], full);
   if (prevMarker && prevMarker !== marker) {
-    gh(['issue', 'comment', String(found.number), '-R', HOME_REPO, '--body', `@${OWNERS[0]} alerts changed:\n\n${alerts}`]);
+    // Notify first, then store the new marker: if the comment fails, the old marker stays and the next run retries.
+    try {
+      gh(['issue', 'comment', String(found.number), '-R', HOME_REPO, '--body', `@${OWNERS[0]} alerts changed:\n\n${alerts}`]);
+    } catch (e) {
+      ghFailures++;
+      console.error(`gh issue comment (alerts changed) failed: ${String(e.stderr || e.message).split('\n')[0]}; keeping the old marker so the next run retries`);
+      gh(['issue', 'edit', String(found.number), '-R', HOME_REPO, '--body-file', '-'], `${body}\n\n${prevMarker}`);
+      return;
+    }
   }
+  gh(['issue', 'edit', String(found.number), '-R', HOME_REPO, '--body-file', '-'], full);
 }
 
 // ---------- merge ----------
@@ -239,16 +278,15 @@ function merge(rs) {
       if (labels.some((l) => HOLD_LABELS.has(l))) why.push('hold label');
       if (/dependabot/.test(p.author?.login ?? '') && isMajorBump(p.title)) why.push('major bump');
       if (!why.length && !labels.includes('owner-approved')) {
-        let files = [];
-        try {
-          files = gh(['api', '--paginate', `repos/${r.full}/pulls/${p.number}/files?per_page=100`, '--jq', '.[] | .filename, (.previous_filename // empty)']).split('\n').filter(Boolean);
-        } catch (e) {
-          // Fail closed: if the file list can't be read, treat the PR as sensitive.
+        // The files of the listed head (the one the merge is later pinned to with --match-head-commit),
+        // read through compare, not the PR's live file list, which can follow a newer push.
+        const { paths, error } = fetchPrPaths(r.full, p.number, { run: ghRun, base: p.baseRefName, head: p.headRefOid });
+        if (error) {
+          // Fail closed: unreadable, empty or too large to list means owner-sensitive.
           ghFailures++;
           why.push('could not list changed files (treated as owner-sensitive)');
-          log(`  sensitive-path check failed for ${r.full}#${p.number}: ${String(e.stderr || e.message).split('\n')[0]}`);
-        }
-        if (files.some((f) => SENSITIVE.test(f))) why.push('touches owner-sensitive path (needs owner-approved)');
+          log(`  sensitive-path check failed for ${r.full}#${p.number}: ${String(error).split('\n')[0]}`);
+        } else if (paths.some((f) => SENSITIVE.test(f))) why.push('touches owner-sensitive path (needs owner-approved)');
       }
       if (!why.length) {
         // The same review/risk gate every other merger uses (CodeRabbit or bugbot on the head, open threads,
@@ -262,7 +300,13 @@ function merge(rs) {
           if (!gatedHead) why.push('bugbot merge-check: no head in its answer');
           else if (gatedHead !== p.headRefOid) why.push('head moved while the gate ran');
         } catch (e) {
-          why.push(e.status === 3 ? 'bugbot merge-check: not ready' : `bugbot merge-check failed (${e.status ?? 'error'})`);
+          if (e.status === 3) why.push('bugbot merge-check: not ready'); // an expected hold
+          else {
+            // Anything else (a GitHub read failing, a crash) is a failure the exit code must show.
+            ghFailures++;
+            console.error(`bugbot merge-check failed on ${r.full}#${p.number} (${e.status ?? 'error'}): ${String(e.stderr || e.message).trim().split('\n').pop()}`);
+            why.push(`bugbot merge-check failed (${e.status ?? 'error'})`);
+          }
         }
       }
       if (why.length) { if (process.env.PMO_VERBOSE) log(`skip ${r.full}#${p.number}: ${why.join(', ')}`); continue; }
@@ -345,12 +389,12 @@ async function triage(rs) {
 }
 
 // Pure helpers, exported for pmo.test.mjs. Importing the module runs nothing; only the CLI does.
-export { checkHealth, isMajorBump, isOwnDraft, isFeatureOff, SENSITIVE };
+export { checkHealth, isMajorBump, isOwnDraft, isFeatureOff, publicOnly, searchSince, SENSITIVE };
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolvePath(process.argv[1])) {
   const rs = repos();
   log(`mode=${MODE} live=${LIVE} repos=${rs.length}`);
-  if (MODE === 'pulse' || MODE === 'all') publishPulse(pulse(rs));
+  if (MODE === 'pulse' || MODE === 'all') publishPulse(pulse(rs, { homePublic: homeIsPublic() }));
   if (MODE === 'merge' || MODE === 'all') merge(rs);
   if (MODE === 'triage' || MODE === 'all') await triage(rs);
   if (ghFailures) { console.error(`pmo: ${ghFailures} gh call(s) failed; results are incomplete`); process.exitCode = 1; }

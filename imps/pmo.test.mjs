@@ -1,6 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkHealth, isMajorBump, isOwnDraft, isFeatureOff, SENSITIVE } from './pmo.mjs';
+import { checkHealth, isMajorBump, isOwnDraft, isFeatureOff, publicOnly, searchSince, SENSITIVE } from './pmo.mjs';
+
+test('publicOnly: keeps only repos in the public set, case-insensitive; unknown repos drop', () => {
+    const pub = new Set(['nitsuah/fire', 'nitsuah/vigil']);
+    const items = [{ r: 'nitsuah/Fire' }, { r: 'nitsuah/secret-thing' }, { r: 'nitsuah/vigil' }, { r: undefined }];
+    assert.deepEqual(publicOnly(items, pub, (x) => x.r).map((x) => x.r), ['nitsuah/Fire', 'nitsuah/vigil']);
+});
+
+test('searchSince: a full UTC timestamp exactly the window back, not a date', () => {
+    const now = Date.parse('2026-11-29T18:00:00.123Z');
+    assert.equal(searchSince(now), '2026-11-28T18:00:00Z');
+    assert.equal(searchSince(now, 6), '2026-11-29T12:00:00Z');
+});
 
 test('importing pmo.mjs runs nothing (no gh calls, no output)', () => {
     assert.equal(typeof checkHealth, 'function');
