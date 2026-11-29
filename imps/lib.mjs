@@ -1998,8 +1998,8 @@ export function infraCooling(rows = [], repo, issue, now = Date.now()) {
 export function isRateLimitError(text) {
     if (!text) return false;
     const t = String(text);
-    // Match 429, rate limit, or Retry-After language from router
-    return /\b429\b|rate.?limit|too many requests|retry.?after/i.test(t);
+    // Retry-After alone is not enough (a 503 can carry it). The router can also wrap a 429 inside a 503.
+    return /\b429\b|rate.?limit|too many requests/i.test(t);
 }
 
 // A gate that failed only because the diff outgrew the brief's cap (tests, lint, scope and trailers were all fine).

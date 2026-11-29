@@ -250,7 +250,7 @@ function giveUpInfra(repo, number, errorText, recent, failedNote) {
         return note(repo, number, failedNote);
     }
     relabel(repo, number, 'imp:ready', ['imp:working']);
-    let noted = false;
+    let noted = true; // an unreadable comment list must not risk a second note
     try {
         noted = !dry && hasMark(JSON.parse(gh(['issue', 'view', String(number), '-R', repoSlug(repo), '--json', 'comments'])).comments, RATE_LIMIT_MARK);
     } catch (e) {

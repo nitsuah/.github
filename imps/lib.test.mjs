@@ -1458,8 +1458,8 @@ test('isRateLimitError detects 429 and rate limit language', () => {
     assert.equal(isRateLimitError('API Error: 429 Too Many Requests'), true);
     assert.equal(isRateLimitError('rate limit exceeded'), true);
     assert.equal(isRateLimitError('Rate Limit: too many requests'), true);
-    assert.equal(isRateLimitError('retry after 60 seconds'), true);
-    assert.equal(isRateLimitError('Retry-After: 30'), true);
+    assert.equal(isRateLimitError('API Error: 503 [provider/model:free] [429]: Rate limit exceeded'), true);
+    assert.equal(isRateLimitError('503 Service Unavailable; Retry-After: 30'), false);
     assert.equal(isRateLimitError('503 Service Unavailable'), false);
     assert.equal(isRateLimitError('upstream connection lost'), false);
     assert.equal(isRateLimitError('401 invalid x-api-key'), false);
