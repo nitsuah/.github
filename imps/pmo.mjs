@@ -113,7 +113,7 @@ function pulse(rs) {
       ...checks.filter((c) => ['failure', 'timed_out', 'action_required'].includes(c.conclusion)).map((c) => c.name),
       ...statuses.filter((s) => ['failure', 'error'].includes(s.state)).map((s) => s.context),
     ];
-    if (bad.length) broken.push({ repo: r.full, names: [...new Set(bad)].slice(0, 5) });
+    if (bad.length) broken.push({ repo: r.full, names: [...new Set(bad)].sort() });
     const dep1 = tryJson(['api', `repos/${r.full}/deployments?per_page=1`], [])[0];
     if (dep1) {
       const st = tryJson(['api', `repos/${r.full}/deployments/${dep1.id}/statuses?per_page=1`], [])[0];
@@ -125,13 +125,13 @@ function pulse(rs) {
   // Sorted, so the same state hashes the same whatever order the repos were listed in.
   vulns.sort((a, b) => a.repo.localeCompare(b.repo));
   broken.sort((a, b) => a.repo.localeCompare(b.repo) || a.names.join().localeCompare(b.names.join()));
-  for (const b of broken) b.names.sort();
+  // Names are sorted in full when collected; only the report trims them to five.
   const unknown = vulns.some((v) => [v.dep, v.cs, v.ss].includes(null));
   const alertKey = JSON.stringify({ v: vulns.map((v) => [v.repo, v.dep, v.cs, v.ss]), b: broken, f: imp['imp:failed'] >= 10 });
   const fmt = (d) => new Date(d).toLocaleString('en-US', { timeZone: 'America/New_York', hour12: true, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const alerts = [
     vulns.length ? `- Security alerts open (counts only): ${vulns.map((v) => `${v.repo} dep=${v.dep ?? '?'} code=${v.cs ?? '?'} secret=${v.ss ?? '?'}`).join('; ')}${unknown ? ' (? = lookup failed, count unknown)' : ''}` : `- Security alerts open: 0`,
-    broken.length ? `- Red default branch / failed deploy: ${broken.map((b) => `${b.repo} (${b.names.join(', ')})`).join('; ')}` : `- Red default branch / failed deploy: none`,
+    broken.length ? `- Red default branch / failed deploy: ${broken.map((b) => `${b.repo} (${b.names.slice(0, 5).join(', ')}${b.names.length > 5 ? ', …' : ''})`).join('; ')}` : `- Red default branch / failed deploy: none`,
     `- imp:failed open: ${imp['imp:failed']} (${staleFailed.length} idle > 6h, need a rebrief)`,
   ].join('\n');
   const lines = [
@@ -262,6 +262,11 @@ function merge(rs) {
 async function triage(rs) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) { log('triage: GEMINI_API_KEY not set; skipping'); return; }
+  // PMO posts drafts as the account this gh is signed in as; only that account's draft counts as one.
+  // An Actions token can't read /user, so CI sets PMO_BOT_LOGIN to the login its comments carry.
+  let me = process.env.PMO_BOT_LOGIN || null;
+  if (!me) try { me = gh(['api', 'user', '--jq', '.login']).trim() || null; } catch { me = null; }
+  if (!me) { ghFailures++; log('triage: cannot identify the gh account (set PMO_BOT_LOGIN); skipping'); return; }
   const model = process.env.PMO_GEMINI_MODEL ?? 'gemini-3.8-flash';
   const perRepo = Number(process.env.PMO_MAX_TRIAGE ?? 3); // drafts per repo per run, so one busy repo can't starve the rest
   for (const r of rs.filter((x) => x.vis === 'PUBLIC')) {
@@ -270,7 +275,7 @@ async function triage(rs) {
       if (n >= perRepo) break;
       if (Date.now() - Date.parse(i.updatedAt) < 6 * 3600e3) continue;
       // Only PMO's own draft counts: the comment must start with the marker, not merely mention it.
-      if (i.comments.some((c) => String(c.body || '').startsWith('<!-- imp-brief-draft -->') && Date.parse(c.createdAt) > Date.parse(i.updatedAt) - 36e5)) {
+      if (i.comments.some((c) => c.author?.login === me && String(c.body || '').startsWith('<!-- imp-brief-draft -->') && Date.parse(c.createdAt) > Date.parse(i.updatedAt) - 36e5)) {
         // A draft is already there but the issue still has imp:failed: the relabel failed last time. Retry only that.
         if (LIVE) gh(['issue', 'edit', String(i.number), '-R', r.full, '--remove-label', 'imp:failed', '--add-label', 'imp:needs-brief']);
         continue;
