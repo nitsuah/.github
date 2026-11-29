@@ -279,7 +279,7 @@ try {
         }
         const tmp = staleTmpFiles(entries);
         const more = tmp.length > 3 ? ` (+${tmp.length - 3} more)` : '';
-        check('no crash leftovers in imps home', !tmp.length, tmp.length ? `${tmp.length} stale *.tmp (a writer died mid-save; safe to delete): ${tmp.slice(0, 3).join(', ')}${more}` : 'none');
+        check('no crash leftovers in imps home', !tmp.length, tmp.length ? `${tmp.length} stale *.tmp (or unreadable; likely a writer died mid-save, check before deleting): ${tmp.slice(0, 3).join(', ')}${more}` : 'none');
     }
 }
 
