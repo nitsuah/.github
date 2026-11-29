@@ -47,9 +47,9 @@ const log = (...a) => console.log(...a);
 /** Total items across every page of a list endpoint; a failed page is logged and counted. */
 const countAll = (path) => {
   try { return gh(['api', '--paginate', path, '--jq', 'length']).split('\n').filter(Boolean).reduce((t, n) => t + Number(n), 0); } catch (e) {
-    // A repo with the feature turned off (no code scanning, secret scanning disabled, Dependabot alerts off)
-    // answers 404/403: that is zero alerts, not an outage.
-    if (/HTTP 40[34]|not enabled|disabled|no analysis found/i.test(String(e.stderr || e.message))) return 0;
+    // Only GitHub's own "feature is off" answers mean zero alerts. A bare 403/404 can also be missing
+    // permissions or a rate limit, so those stay failures (counted below) instead of a silent zero.
+    if (/is not enabled|are disabled|is disabled|no analysis found|advanced security must be enabled/i.test(String(e.stderr || e.message))) return 0;
     ghFailures++;
     console.error(`gh api ${path.split('?')[0]} failed: ${String(e.stderr || e.message).split('\n')[0]}`);
     return 0;
