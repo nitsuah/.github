@@ -142,7 +142,7 @@ stage and names one more if there is one.
 | `model` | at least 4 checked runs and 25% or more switched served model mid-run (or got `<synthetic>`) | treat the switch as infra and retry |
 | `imp` | at least 4 gated runs and 60% or more failed the gate | tighten briefs (exact file, function, test) when the top reason is `no commits` / `tests not run` |
 | `review` | bugbot 3+ errors in the last hour, or blocking 3+ open PRs | read `bugbot.jsonl` errors / answer the threads |
-| `human` | 2+ imp PRs need the owner | review needs-human and risk:high PRs |
+| `human` | 2+ imp PRs or vuln items need the owner | review needs-human and risk:high PRs |
 | `vuln` | vuln items open and the train idle over 2 h | run `vuln/train.mjs` |
 
 The thresholds come from the all-time ledger (2026-10-22 to 2026-11-29): runs

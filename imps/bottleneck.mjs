@@ -38,7 +38,7 @@ function topReason(events) {
  * @param {object[]} [i.runs]   runs.jsonl rows merged by id
  * @param {object}   [i.bugbot] bugbotSummary() result
  * @param {object}   [i.vuln]   vuln watch summary
- * @param {number}   [i.needYou] imp PRs waiting on the owner
+ * @param {number}   [i.needYou] imp PRs plus vuln items waiting on the owner
  * @returns {{stage:string, severity:number, evidence:string, action:string}[]} worst first, at most 2
  */
 export function findBottlenecks({ events = [], runs = [], bugbot = null, vuln = null, needYou = 0, now = Date.now(), windowMs = WINDOW_MS } = {}) {
@@ -72,7 +72,7 @@ export function findBottlenecks({ events = [], runs = [], bugbot = null, vuln = 
 
     // model: a run that changed served model part-way (models.length > 1) or got <synthetic>.
     const checked = rs.filter((r) => Array.isArray(r.servedCheck?.models) && r.servedCheck.models.length);
-    const mixed = checked.filter((r) => r.servedCheck.models.length > 1 || r.servedCheck.models.some((m) => /synthetic/.test(m)));
+    const mixed = checked.filter((r) => r.servedCheck.models.length > 1 || r.servedCheck.models.includes('<synthetic>'));
     if (checked.length >= 4 && mixed.length / checked.length >= 0.25) {
         add('model', 2, `${mixed.length}/${checked.length} runs switched model mid-run`, 'treat a mid-run model switch as infra and retry, not gate');
     }
@@ -94,7 +94,7 @@ export function findBottlenecks({ events = [], runs = [], bugbot = null, vuln = 
     }
 
     // human: PRs only the owner can move.
-    if (needYou >= 2) add('human', needYou >= 4 ? 2 : 1, `${needYou} PRs need you`, 'review needs-human / risk:high PRs');
+    if (needYou >= 2) add('human', needYou >= 4 ? 2 : 1, `${needYou} items need you`, 'review needs-human / risk:high PRs and vuln attention items');
 
     // vuln: train not ticking while work is open.
     if (vuln && (vuln.open || 0) > 0 && vuln.lastTick?.t && now - ts(vuln.lastTick.t) > 2 * 3600_000) {
