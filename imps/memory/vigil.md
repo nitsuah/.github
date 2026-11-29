@@ -1,0 +1,6 @@
+- TypeScript repos need `tsc --noEmit` in `test:`; vitest passes but `tsc` fails CI (vigil#320). Add `tsc --noEmit` to brief's test command.
+- Brief metadata must be canonical marker-first comment with exact `repo:`, `issue:`, `test:`, `lint:`, `allow:`, `maxLines` — `brieflint.mjs` rejects alt field names (vigil#425, darkmoon#520, ats-fill#224).
+- One allowed command per Bash call; tests only via `node C:/Users/ajhar/AppData/Local/imps-runner/imps/runtest.mjs` (15 denies in vigil runs).
+- Use forward-slash repo-relative paths (`imps/memory/vigil.md`), never Windows backslash paths (3 missing-path errors in vigil runs).
+- Commit immediately after RUNTEST passes: `git add <files>` then `git commit -m ...`; uncommitted work lost (8 runs with no commits, vigil#276, #313, #345).
+- Edit misses old_string: re-Read the file and copy old_string exactly (5 misses in vigil runs).
