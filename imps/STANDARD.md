@@ -31,6 +31,9 @@ lint: docker run --rm -v {wt}://app -v imp-nm-fire://app/node_modules -w //app n
 maxLines: 60
 allow: app/lib/
 ---
+
+`test:` and `lint:` must be `docker` commands; a test that points at a new file needs `--passWithNoTests` (vitest) or `--no-error-on-unmatched-pattern` (eslint), and only a NEW brief comment resets the attempt cap (edits do not).
+
 ## Issue nitsuah/fire#166
 <the problem, where it is, what done looks like, and repo facts the imp would otherwise burn turns discovering>
 ```
