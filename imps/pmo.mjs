@@ -122,6 +122,14 @@ function homeIsPublic() {
   }
 }
 
+/** The health row: red repos, then any whose health reads failed. "none" only when every read succeeded. */
+function healthLine(broken, healthUnknown = []) {
+  const red = broken.map((b) => `${b.repo} (${b.names.slice(0, 5).join(', ')}${b.names.length > 5 ? ', …' : ''})`).join('; ');
+  const unk = healthUnknown.length ? `health unknown (read failed): ${healthUnknown.join(', ')}` : '';
+  if (!red && !unk) return '- Red default branch / failed deploy: none';
+  return `- Red default branch / failed deploy: ${[red, unk].filter(Boolean).join('; ')}`;
+}
+
 function pulse(allRepos, { homePublic = true } = {}) {
   // A public pulse issue lists public repos only: private names, titles and counts never reach it.
   const publicSet = new Set(allRepos.filter((r) => r.vis === 'PUBLIC').map((r) => r.full.toLowerCase()));
@@ -138,6 +146,7 @@ function pulse(allRepos, { homePublic = true } = {}) {
   const failedIssues = [];
   const vulns = [];
   const broken = [];
+  const healthUnknown = [];
   for (const r of rs) {
     for (const p of tryJson(['pr', 'list', '-R', r.full, '--state', 'open', '-L', '100', '--json', 'number,title,isDraft,mergeStateStatus,reviewDecision,statusCheckRollup,updatedAt'], [])) {
       openPrs.push({ repo: r.full, n: p.number, title: p.title, state: p.mergeStateStatus, review: p.reviewDecision, ci: checkHealth(p.statusCheckRollup), draft: p.isDraft });
@@ -154,6 +163,7 @@ function pulse(allRepos, { homePublic = true } = {}) {
     };
     if (Object.values(counts).some((n) => n === null || n > 0)) vulns.push({ repo: r.full, ...counts });
     // deploy / default-branch health: Netlify, Vercel, Render and Actions all report here, no email needed
+    const failsBeforeHealth = ghFailures;
     const checks = tryJson(['api', `repos/${r.full}/commits/${r.branch}/check-runs?per_page=100`], { check_runs: [] }).check_runs ?? [];
     const statuses = tryJson(['api', `repos/${r.full}/commits/${r.branch}/status`], { statuses: [] }).statuses ?? [];
     const bad = [
@@ -166,6 +176,8 @@ function pulse(allRepos, { homePublic = true } = {}) {
       const st = tryJson(['api', `repos/${r.full}/deployments/${dep1.id}/statuses?per_page=1`], [])[0];
       if (st && ['failure', 'error'].includes(st.state)) broken.push({ repo: r.full, names: [`deployment:${dep1.environment}`] });
     }
+    // A failed health read means this repo's health is unknown, never "not red".
+    if (ghFailures > failsBeforeHealth) healthUnknown.push(r.full);
   }
   const staleFailed = failedIssues.filter((i) => Date.now() - Date.parse(i.updatedAt) > 6 * 3600e3);
   const ready = openPrs.filter((p) => p.ci === 'green' && p.state === 'CLEAN' && p.review !== 'CHANGES_REQUESTED' && !p.draft);
@@ -180,7 +192,7 @@ function pulse(allRepos, { homePublic = true } = {}) {
   const fmt = (d) => new Date(d).toLocaleString('en-US', { timeZone: 'America/New_York', hour12: true, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const alerts = [
     vulns.length ? `- Security alerts open (counts only): ${vulns.map((v) => `${v.repo} dep=${v.dep ?? '?'} code=${v.cs ?? '?'} secret=${v.ss ?? '?'}`).join('; ')}${unknown ? ' (? = lookup failed, count unknown)' : ''}` : `- Security alerts open: 0`,
-    broken.length ? `- Red default branch / failed deploy: ${broken.map((b) => `${b.repo} (${b.names.slice(0, 5).join(', ')}${b.names.length > 5 ? ', …' : ''})`).join('; ')}` : `- Red default branch / failed deploy: none`,
+    healthLine(broken, healthUnknown),
     `- imp:failed open: ${imp['imp:failed']} (${staleFailed.length} idle > 6h, need a rebrief)`,
   ].join('\n');
   const lines = [
@@ -389,7 +401,7 @@ async function triage(rs) {
 }
 
 // Pure helpers, exported for pmo.test.mjs. Importing the module runs nothing; only the CLI does.
-export { checkHealth, isMajorBump, isOwnDraft, isFeatureOff, publicOnly, searchSince, SENSITIVE };
+export { healthLine, checkHealth, isMajorBump, isOwnDraft, isFeatureOff, publicOnly, searchSince, SENSITIVE };
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolvePath(process.argv[1])) {
   const rs = repos();

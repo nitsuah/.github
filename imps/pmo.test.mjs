@@ -55,3 +55,11 @@ test('isFeatureOff: only a known feature-off message on 403/404', () => {
     assert.equal(isFeatureOff('gh: API rate limit exceeded (HTTP 403)'), false);
     assert.equal(isFeatureOff('gh: Server Error (HTTP 500)'), false);
 });
+
+test('healthLine: "none" only when every health read succeeded', async () => {
+    const { healthLine } = await import('./pmo.mjs');
+    assert.equal(healthLine([], []), '- Red default branch / failed deploy: none');
+    assert.match(healthLine([], ['nitsuah/fire']), /health unknown \(read failed\): nitsuah\/fire/);
+    assert.doesNotMatch(healthLine([], ['nitsuah/fire']), /: none/);
+    assert.match(healthLine([{ repo: 'nitsuah/vigil', names: ['ci'] }], ['nitsuah/fire']), /nitsuah\/vigil \(ci\); health unknown/);
+});
