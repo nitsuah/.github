@@ -1,5 +1,5 @@
 - TypeScript repos need `tsc --noEmit` in `test:`; vitest passes but `tsc` fails CI (vigil#320). Add `tsc --noEmit` to brief's test command.
-- Brief metadata must be a canonical marker-first comment with exact `repo:`, `issue:`, `test:`, `lint:`, `allow:`, `maxLines`; `brieflint.mjs` fails a brief that is missing one, so a renamed field counts as missing (vigil#425, darkmoon#520, ats-fill#224).
+- Brief metadata must be a canonical marker-first comment with exact keys; `brieflint.mjs` requires `repo:`, `issue:`, `test:`, `allow:`, `maxLines:`, so a renamed one counts as missing (vigil#425, darkmoon#520, ats-fill#224).
 - Open the file "The fix" names first and edit it within your first few turns (turn-cap and no-edit stops in vigil runs).
 - Leave files outside the brief alone, e.g. `app/HomeDashboard.tsx`, `components/ExpandableRow.tsx`, `components/GuidedTour.tsx`; the runner throws those edits away.
 - One allowed command per Bash call; run tests only through the RUNTEST command given in your prompt's gate limits (15 denies in vigil runs).
