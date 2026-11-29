@@ -1511,8 +1511,42 @@ export function parseJsonLenient(text) {
     }
 }
 
+/**
+ * The last top-level `{...}` in free text that mentions `key`, found by brace balancing that skips
+ * braces inside JSON strings. Models often answer with the object but no fence, and a reply that
+ * quotes code (JSDoc `{string}`, a template literal) broke the old `[^{}]*` regex: 18 bugbot
+ * judgements logged "no json block" while holding a valid answer (2026-11-21..29).
+ */
+export function lastJsonObject(text = '', key = '') {
+    const s = String(text);
+    const found = [];
+    for (let start = s.indexOf('{'); start !== -1; start = s.indexOf('{', start + 1)) {
+        let depth = 0;
+        let inStr = false;
+        for (let i = start; i < s.length; i++) {
+            const ch = s[i];
+            if (inStr) {
+                if (ch === '\\') i++;
+                else if (ch === '"') inStr = false;
+            } else if (ch === '"') inStr = true;
+            else if (ch === '{') depth++;
+            else if (ch === '}' && --depth === 0) {
+                const obj = s.slice(start, i + 1);
+                if (!key || obj.includes(`"${key}"`)) found.push(obj);
+                start = i; // the next candidate starts after this object
+                break;
+            }
+        }
+    }
+    return found.length ? found[found.length - 1] : null;
+}
+
 export function parseReview(text = '') {
-    const blocks = [...String(text).matchAll(/```json\s*\n([\s\S]*?)\n```/g)];
+    const blocks = [...String(text).matchAll(/```(?:json)?\s*\n([\s\S]*?)\n```/g)];
+    if (!blocks.length) {
+        const bare = lastJsonObject(text, 'verdict') || lastJsonObject(text, 'findings');
+        if (bare) blocks.push([null, bare]);
+    }
     if (!blocks.length) return { error: 'no json block in the reviewer output' };
     let raw;
     try {

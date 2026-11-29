@@ -2395,3 +2395,13 @@ test('floatConcurrency floats 3..5 lanes by queue depth and backs off on infra f
     assert.equal(floatConcurrency({ base: 3, burst: 2, repos: 9, rows: [run(90, true), run(95, true), run(99, true), run(100, true)], now }), 5);
     assert.equal(floatConcurrency({ base: 3, burst: 2, repos: 9, rows: [run(5, true), run(6, true)], now }), 5);
 });
+
+test('parseReview: an unfenced object or a plain ``` fence is read; lastJsonObject skips braces in strings', async () => {
+    const { lastJsonObject } = await import('./lib.mjs');
+    assert.equal(lastJsonObject('a {"x":"}{"} b {"y":{"z":1}}', 'y'), '{"y":{"z":1}}');
+    assert.equal(lastJsonObject('{"x":1}', 'nope'), null);
+    const bare = parseReview('Here it is:\n{"verdict":"approve","summary":"Fine.","findings":[]}');
+    assert.equal(bare.error, undefined);
+    const plain = parseReview('```\n{"verdict":"approve","summary":"Fine.","findings":[]}\n```');
+    assert.equal(plain.error, undefined);
+});
