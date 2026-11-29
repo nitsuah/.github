@@ -7,7 +7,7 @@
 // 1 if any fail. The point is to catch the two silent breaks — a runner that
 // is not a git checkout, and a second warlock on the same machine — before
 // they turn into unexplainable gate failures.
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -25,6 +25,15 @@ export function countDispatchSchedulers(cronLines, hourlyPath, systemdActive) {
     if (systemdActive) names.push('systemd: imps-hourly.timer');
     return { count: names.length, names };
 }
+/**
+ * Atomic-write leftovers (`<file>.<pid>.tmp`) older than an hour: a writer was killed between
+ * write and rename. Nothing reads them, but each one is a crash nobody saw (a 1.1 MB
+ * runs.jsonl.<pid>.tmp sat in ~/.imps for two days, 2026-11-27).
+ */
+export function staleTmpFiles(entries, now = Date.now(), maxAgeMs = 3600_000) {
+    return entries.filter((e) => /\.\d+\.tmp$/.test(e.name) && now - e.mtimeMs > maxAgeMs).map((e) => e.name).sort();
+}
+
 const results = [];
 const check = (name, ok, detail) => results.push({ name, ok, detail });
 const git = (args, cwd) => spawnSync('git', args, { cwd, encoding: 'utf8', windowsHide: true });
@@ -248,6 +257,30 @@ try {
     check('9router answers a MAX probe', r.ok, `${base} → ${r.status} (${describeRouter(router)})`);
 } catch (e) {
     check('9router answers a MAX probe', false, `${base} → ${e.message} (${describeRouter(router)})`);
+}
+
+// ── crash leftovers ───────────────────────────────────────────────────────
+{
+    let names = null;
+    try {
+        names = readdirSync(HOME);
+    } catch (e) {
+        // A missing home is reported by the ledger check above; any other error (EACCES, EIO) is this check's failure.
+        if (e.code !== 'ENOENT') check('no crash leftovers in imps home', false, `cannot read ${HOME}: ${e.code || e.message}`);
+    }
+    if (names) {
+        const entries = [];
+        for (const name of names) {
+            try {
+                entries.push({ name, mtimeMs: statSync(join(HOME, name)).mtimeMs });
+            } catch (e) {
+                if (e.code !== 'ENOENT') entries.push({ name, mtimeMs: 0 }); // unreadable: report it rather than hide it; ENOENT = removed meanwhile
+            }
+        }
+        const tmp = staleTmpFiles(entries);
+        const more = tmp.length > 3 ? ` (+${tmp.length - 3} more)` : '';
+        check('no crash leftovers in imps home', !tmp.length, tmp.length ? `${tmp.length} stale *.tmp (likely a writer died mid-save; check no imps process is running before deleting): ${tmp.slice(0, 3).join(', ')}${more}` : 'none');
+    }
 }
 
 // ── report ────────────────────────────────────────────────────────────────

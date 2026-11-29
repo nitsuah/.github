@@ -1511,8 +1511,55 @@ export function parseJsonLenient(text) {
     }
 }
 
+/**
+ * The last top-level `{...}` in free text that mentions `key`, found by brace balancing that skips
+ * braces inside JSON strings. Models often answer with the object but no fence, and a reply that
+ * quotes code (JSDoc `{string}`, a template literal) broke the old `[^{}]*` regex: 18 bugbot
+ * judgements logged "no json block" while holding a valid answer (2026-11-21..29).
+ */
+export function lastJsonObject(text = '', key = '') {
+    const s = String(text);
+    const found = [];
+    for (let start = s.indexOf('{'); start !== -1; start = s.indexOf('{', start + 1)) {
+        let depth = 0;
+        let inStr = false;
+        for (let i = start; i < s.length; i++) {
+            const ch = s[i];
+            if (inStr) {
+                if (ch === '\\') i++;
+                else if (ch === '"') inStr = false;
+            } else if (ch === '"') inStr = true;
+            else if (ch === '{') depth++;
+            else if (ch === '}' && --depth === 0) {
+                const obj = s.slice(start, i + 1);
+                // The key as a property (`"key":`), not merely as text inside a string value.
+                if (!key || new RegExp(`"${key}"\\s*:`).test(obj)) found.push(obj);
+                start = i; // the next candidate starts after this object
+                break;
+            }
+        }
+    }
+    return found.length ? found[found.length - 1] : null;
+}
+
 export function parseReview(text = '') {
-    const blocks = [...String(text).matchAll(/```json\s*\n([\s\S]*?)\n```/g)];
+    // An explicit ```json fence wins. A plain fence counts only when it holds review fields, so a
+    // trailing code sample (even `{}`) never replaces the review. With no fence, take the last bare
+    // object that has either key, so a later findings-only object beats an earlier verdict one.
+    const isReview = (body) => {
+        try {
+            const o = parseJsonLenient(body);
+            return !!o && typeof o === 'object' && !Array.isArray(o) && ('verdict' in o || 'findings' in o);
+        } catch {
+            return false;
+        }
+    };
+    let blocks = [...String(text).matchAll(/```json\s*\n([\s\S]*?)\n```/g)];
+    if (!blocks.length) blocks = [...String(text).matchAll(/```\s*\n([\s\S]*?)\n```/g)].filter((b) => isReview(b[1]));
+    if (!blocks.length) {
+        const bare = lastJsonObject(text, '(?:verdict|findings)');
+        if (bare) blocks.push([null, bare]);
+    }
     if (!blocks.length) return { error: 'no json block in the reviewer output' };
     let raw;
     try {

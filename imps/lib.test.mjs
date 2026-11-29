@@ -2396,6 +2396,22 @@ test('floatConcurrency floats 3..5 lanes by queue depth and backs off on infra f
     assert.equal(floatConcurrency({ base: 3, burst: 2, repos: 9, rows: [run(5, true), run(6, true)], now }), 5);
 });
 
+test('parseReview: an unfenced object or a plain ``` fence is read; lastJsonObject skips braces in strings', async () => {
+    const { lastJsonObject } = await import('./lib.mjs');
+    assert.equal(lastJsonObject('a {"x":"}{"} b {"y":{"z":1}}', 'y'), '{"y":{"z":1}}');
+    assert.equal(lastJsonObject('{"x":1}', 'nope'), null);
+    assert.equal(lastJsonObject('{"reply":"the \"decision\" was made"}', 'decision'), null, 'the key as text in a value is not a match');
+    const bare = parseReview('Here it is:\n{"verdict":"approve","summary":"Fine.","findings":[]}');
+    assert.equal(bare.error, undefined);
+    const plain = parseReview('```\n{"verdict":"approve","summary":"Fine.","findings":[]}\n```');
+    assert.equal(plain.error, undefined);
+    const major = '{"verdict":"request_changes","findings":[{"severity":"major","title":"Breaks caller"}]}';
+    assert.equal(parseReview('```json\n' + major + '\n```\nexample:\n```\n{}\n```').verdict, 'request_changes', 'a trailing plain fence without review fields never replaces the review');
+    assert.equal(parseReview('```\n' + major + '\n```\n```\nconst x = {};\n```').verdict, 'request_changes', 'plain fences count only with review fields');
+    assert.equal(parseReview('```\n' + major + '\n```\n```\n{"example":{"findings":[]}}\n```').verdict, 'request_changes', 'a review key nested below the root does not make a plain fence a review');
+    assert.equal(parseReview('{"verdict":"approve","findings":[]} then {"findings":[{"severity":"major","title":"Breaks caller"}]}').verdict, 'request_changes', 'the last object with either key wins');
+});
+
 test('loopBudget: a gate failure marked infra (model switch) never starts a repo cooldown', async () => {
     const { loopBudget } = await import('./lib.mjs');
     const at = (m) => new Date(Date.now() - m * 60_000).toISOString();
