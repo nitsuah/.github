@@ -638,7 +638,7 @@ async function work(issue) {
             note(repo, number, `The imp passed the gate but the PR couldn't be opened (run \`${id}\`).`);
             return log({ event: 'pr-error', repo, number, id, out: pr.out.slice(-500) });
         }
-        // A run the model ended without committing anything (a failover model or free-model stall) is the router's fault:
+        // A run that ended without committing anything (a no-op run on any model, or a free-model stall; see isFreeRun) is the router's fault:
         // put the issue straight back on imp:ready, at most NOOP_FREE times (see noopRetryOk), without spending an attempt.
         if (isFreeRun(row) && noopRetryOk(readLedger(), repo, number, issue.briefAt || 0)) {
             relabel(repo, number, 'imp:ready', ['imp:working']);
