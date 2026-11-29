@@ -21,15 +21,15 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseReview, maxRisk } from './lib.mjs';
-import { evaluateChecks, prRisk, fetchPrPaths, fetchAckEvents, ownerAcknowledged, riskMergeGate } from './checks.mjs';
+import { evaluateChecks, prRisk, fetchPrPaths, fetchAckEvents, ownerAcknowledged, riskMergeGate, rollupCheck, dropSupersededRuns } from './checks.mjs';
 import { DEFAULTS } from './defaults.mjs';
 import { HOME, sh, chat, rows } from './runner.mjs';
 import {
     BUGBOT_DEFAULTS, STATUS_CONTEXT, codeRabbitStatus, bugbotVerdictFor, buildBugbotReview, shouldDismissCodeRabbit,
     reviewGate, sweepCandidates, reviewsInLastDay, isCodeRabbit, THREAD_MARK, threadsAwaitingBugbot, parseThreadJudgement,
     ACCEPTED_MARK, acceptedButOpen, settledFindings, withoutSettled, requireEvidence, headArrival, canClearVerdict, APPROVE_ASK_MARK, shouldAskCodeRabbitApproval,
-    latestPassedVerdict, ownChanges, sameOwnChanges, excerptLines, citedLocations, decodeContents,
-    canRerollVerdict, REFUSED_ANCHORS_HEADING,
+    latestPassedVerdict, ownChanges, sameOwnChanges, excerptLines, citedLocations, diffPaths, decodeContents,
+    canRerollVerdict, REFUSED_ANCHORS_HEADING, splitDiff, mergeReviews, shouldSupersedePartial,
 } from './bugbot-lib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -88,7 +88,8 @@ const PR_QUERY = `query($owner:String!,$repo:String!,$n:Int!){repository(owner:$
   url number title body state isDraft reviewDecision baseRefName author{login} labels(first:20){nodes{name}}
   closingIssuesReferences(first:3){nodes{number title body}}
   commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{
-    __typename ... on CheckRun{name status conclusion} ... on StatusContext{context state}}}}}}}
+    __typename ... on CheckRun{name status conclusion databaseId checkSuite{workflowRun{databaseId event workflow{id}}}}
+    ... on StatusContext{context state}}}}}}}
   reviews(last:100){pageInfo{hasPreviousPage} nodes{databaseId author{login} state submittedAt body url commit{oid}}}
   comments(last:100){pageInfo{hasPreviousPage} nodes{author{login} createdAt body}}
   reviewThreads(first:100){pageInfo{hasNextPage} nodes{id isResolved isOutdated path line originalLine
@@ -121,9 +122,7 @@ function loadPr(slug, number) {
     const [own, repo] = slug.split('/');
     const d = ghJson(['api', 'graphql', '-f', `query=${PR_QUERY}`, '-F', `owner=${own}`, '-F', `repo=${repo}`, '-F', `n=${number}`]).data.repository.pullRequest;
     const head = d.commits.nodes[0]?.commit || {};
-    const checks = (head.statusCheckRollup?.contexts?.nodes || []).map((c) => c.__typename === 'CheckRun'
-        ? { name: c.name, state: c.status === 'COMPLETED' ? c.conclusion : c.status }
-        : { name: c.context, state: c.state });
+    const checks = dropSupersededRuns((head.statusCheckRollup?.contexts?.nodes || []).map(rollupCheck));
     const reviews = d.reviews.nodes.map((r) => ({ id: r.databaseId, author: r.author?.login || '', state: r.state, submittedAt: r.submittedAt, body: r.body, url: r.url, commit: r.commit?.oid }));
     // Fail closed: a response without pageInfo cannot prove the history is complete.
     const commentsComplete = d.comments.pageInfo ? !d.comments.pageInfo.hasPreviousPage : false;
@@ -165,7 +164,8 @@ function assess(pr) {
     return { crStatus, bugbot, gate, dismiss };
 }
 
-const MAX_DIFF = 60_000;
+const MAX_DIFF = 60_000; // one prompt's worth of diff
+const MAX_PARTS = 8; // a diff beyond MAX_PARTS prompts is reviewed in part and never passes
 
 /** Who may write bugbot markers: the gh account bugbot posts as, plus any configured extra. */
 let trusted = null;
@@ -195,29 +195,41 @@ async function runReview(pr, reason, { reroll = false } = {}) {
         return null;
     }
     const fullDiff = d.out;
-    const partial = fullDiff.length > MAX_DIFF;
-    const diff = partial ? fullDiff.slice(0, MAX_DIFF) + '\n… (diff truncated)' : fullDiff;
+    const { parts, truncated: partial } = splitDiff(fullDiff, MAX_DIFF, MAX_PARTS);
     const settled = settledFindings(pr.threads);
     const issues = pr.issues.map((i) => `### Issue #${i.number}: ${i.title}\n\n${(i.body || '').slice(0, 4000)}`).join('\n\n') || '(no linked issue)';
-    const prompt = [
+    const promptFor = (diff, index) => [
         readFileSync(join(HERE, 'BUGBOT.md'), 'utf8'),
         `---\n\n## PR ${pr.slug}#${pr.number}: ${pr.title}\n\n${pr.body.slice(0, 6000)}`,
         `## Linked issues (background)\n\n${issues}`,
+        parts.length > 1 ? `## Part ${index + 1} of ${parts.length}\n\nThe diff is split; the other parts are reviewed separately. Do not report something as missing because it may be in another part. Files changed in the whole PR:\n\n${[...diffPaths(fullDiff)].map((f) => `- \`${f}\``).join('\n')}` : '',
         `## The diff (head ${pr.headSha})\n\n\`\`\`diff\n${diff}\n\`\`\``,
         settled.length ? `## Already settled on this PR\n\nYou raised these on an earlier head and accepted the pushback. Do not raise them again.\n\n${settled.map((x) => `- \`${x.path}\`: ${x.title}. Answer: ${x.reply.replace(/\s+/g, ' ')}`).join('\n')}` : '',
     ].filter(Boolean).join('\n\n');
     const RETRY = `\n\n**Your previous answer ended without the \`json\` block. Output only that block, nothing before it.**`;
     let metrics;
     let rv;
-    for (const [maxTokens, extra] of [[6000, ''], [16000, RETRY]]) {
-        metrics = await chat({ model: o.model, maxTokens, minutes: 12, stream: true, prompt: prompt + extra });
-        rv = parseReview(metrics.finalText);
-        if (!rv.error) break;
+    const reviews = [];
+    const served = new Set();
+    const tokens = {};
+    for (const [index, diff] of parts.entries()) {
+        const prompt = promptFor(diff, index);
+        for (const [maxTokens, extra] of [[6000, ''], [16000, RETRY]]) {
+            metrics = await chat({ model: o.model, maxTokens, minutes: 12, stream: true, prompt: prompt + extra });
+            rv = parseReview(metrics.finalText);
+            if (!rv.error) break;
+        }
+        // One unread part means unread code: no verdict at all, and the next sweep tries again.
+        if (rv.error) break;
+        reviews.push(rv);
+        for (const m of [metrics.served].flat().filter(Boolean)) served.add(m);
+        for (const [k, v] of Object.entries(metrics.tokens || {})) if (typeof v === 'number') tokens[k] = (tokens[k] || 0) + v;
     }
     if (rv.error) {
         log({ event: 'bugbot-error', pr: pr.url, sha: pr.headSha, error: rv.error, end: metrics.end, detail: metrics.error ? String(metrics.error).slice(0, 200) : undefined });
         return null;
     }
+    if (reviews.length > 1) rv = mergeReviews(reviews);
     // Deterministic backstop: the model may raise a settled finding anyway.
     const kept = withoutSettled(rv, settled);
     if (kept.dropped.length) log({ event: 'bugbot-settled-dropped', pr: pr.url, sha: pr.headSha, dropped: kept.dropped.map((f) => `${f.file}: ${f.title}`) });
@@ -225,7 +237,7 @@ async function runReview(pr, reason, { reroll = false } = {}) {
     const proven = requireEvidence(rv, fullDiff);
     if (proven.downgraded.length) log({ event: 'bugbot-downgraded', pr: pr.url, sha: pr.headSha, downgraded: proven.downgraded.map((f) => `${f.file}: ${f.title} (${f.why})`) });
     rv = proven.rv;
-    const payload = buildBugbotReview(rv, { diff: fullDiff, headSha: pr.headSha, reason, model: o.model, served: metrics.served, partial, reroll });
+    const payload = buildBugbotReview(rv, { diff: fullDiff, headSha: pr.headSha, reason, model: o.model, served: [...served], partial, reroll, parts: parts.length });
     let url = null;
     if (!o['dry-run']) {
         const post = (comments) => gh(['api', `repos/${pr.slug}/pulls/${pr.number}/reviews`, '-X', 'POST', '--input', '-', '--jq', '.html_url'], {
@@ -250,7 +262,7 @@ async function runReview(pr, reason, { reroll = false } = {}) {
         console.log(payload.body);
         for (const c of payload.comments) console.log(`  inline ${c.path}:${c.line} ${c.body.split('\n')[0]}`);
     }
-    log({ event: 'bugbot-review', pr: pr.url, sha: pr.headSha, reason, verdict: rv.verdict, partial: partial || undefined, counts: rv.counts, inline: payload.comments.length, reroll: reroll || undefined, url, served: metrics.served, tokens: metrics.tokens, dryRun: o['dry-run'] || undefined });
+    log({ event: 'bugbot-review', pr: pr.url, sha: pr.headSha, reason, verdict: rv.verdict, partial: partial || undefined, counts: rv.counts, inline: payload.comments.length, reroll: reroll || undefined, url, parts: parts.length > 1 ? parts.length : undefined, served: [...served], tokens, dryRun: o['dry-run'] || undefined });
     return { verdict: rv.verdict, url };
 }
 
@@ -260,6 +272,8 @@ const JUDGE = `You are bugbot. Earlier you raised the review finding below on a 
 - **keep**: the reply does not answer the finding, the claimed fix is not in the current diff, or the evidence does not hold.
 
 The excerpts of files at the PR head show the code as it is now, including lines outside the diff. Code that already existed before this PR counts as evidence: do not keep a thread only because a cited line is not in the diff.
+
+A fix can land in a different file from the thread's (a new test, a helper, a config). Check the list of changed files and the excerpts of the files the reply names before saying a fix is missing or not in the PR.
 
 Be fair: you were wrong sometimes, and a correct pushback should be accepted. Do not keep a thread just to be safe. Reply in one or two sentences.
 
@@ -279,18 +293,26 @@ function fileAt(slug, path, sha) {
     return text;
 }
 
-/** Head-file context for the judge: the thread's own file around its line, plus up to three cited locations. */
-function headContext(pr, t, replies) {
+/**
+ * Head-file context for the judge: the thread's own file around its line, plus up to three files the
+ * replies name (`path:line` around that line; a bare path, or a `known` changed file, from the top).
+ */
+function headContext(pr, t, replies, known = []) {
     const fence = '```';
     const at = t.line ?? t.originalLine ?? null;
     const parts = [];
     const own = fileAt(pr.slug, t.path, pr.headSha);
     if (own !== null) parts.push(`### ${t.path} at the PR head (around line ${at ?? 1})\n\n${fence}\n${excerptLines(own, at, 60)}\n${fence}`);
-    for (const loc of citedLocations(replies, 3)) {
-        if (loc.path === t.path && at && Math.abs(loc.line - at) <= 60) continue;
+    let cited = 0;
+    // Ask for more than three: a backticked name may not be a file at the head.
+    for (const loc of citedLocations(replies, 6, { known })) {
+        if (cited >= 3) break;
+        if (loc.path === t.path && (loc.line === null || (at && Math.abs(loc.line - at) <= 60))) continue;
         const text = fileAt(pr.slug, loc.path, pr.headSha);
         if (text === null) continue;
-        parts.push(`### ${loc.path} at the PR head (cited line ${loc.line})\n\n${fence}\n${excerptLines(text, loc.line, 25)}\n${fence}`);
+        cited++;
+        const where = loc.line === null ? 'top of the file, no line cited' : `cited line ${loc.line}`;
+        parts.push(`### ${loc.path} at the PR head (${where})\n\n${fence}\n${excerptLines(text, loc.line, loc.line === null ? 40 : 25)}\n${fence}`);
     }
     return parts.length ? parts.join('\n\n').slice(0, 40_000) : '(no head-file context available)';
 }
@@ -320,19 +342,25 @@ async function answerThreads(pr, budget) {
         // What changed in this file since the finding was posted: where a claimed fix has to be.
         const since = t.comments[0]?.originalCommit;
         let delta = '(could not compute the change since the finding)';
+        // A fix can land in another file: list every file changed since the finding (else the PR's files).
+        let changed = null;
         if (since && since !== pr.headSha) {
             // Filter in JS: a path with quotes or backslashes must never become part of a jq program.
             const cmp = gh(['api', `repos/${pr.slug}/compare/${since}...${pr.headSha}`]);
             if (!cmp.code) {
                 let patch = '';
                 try {
-                    patch = (JSON.parse(cmp.out).files || []).find((f) => f.filename === t.path)?.patch || '';
+                    const files = JSON.parse(cmp.out).files || [];
+                    changed = files.map((f) => f.filename);
+                    patch = files.find((f) => f.filename === t.path)?.patch || '';
                 } catch { /* unreadable compare: keep the fallback text */ }
                 delta = patch.trim() ? patch.slice(0, 30_000) : '(no change to this file since the finding)';
             }
         } else if (since === pr.headSha) delta = '(no new commit since the finding)';
+        const changedList = (changed ?? diffPaths(fullDiff)).slice(0, 150);
+        const changedText = `## ${changed ? 'Files changed since the finding was posted' : 'Files in the PR'} (a fix may be in any of them)\n\n${changedList.map((f) => `- ${f}`).join('\n') || '(none)'}`;
         const conversation = t.comments.map((c) => `**${c.author}:** ${stripComments(c.body)}`).join('\n\n');
-        const ask = `${JUDGE}\n\n## The thread (${t.path}:${t.line ?? '?'})\n\n${conversation}\n\n## Changes to ${t.path} since the finding was posted (where a claimed fix must be)\n\n\`\`\`diff\n${delta}\n\`\`\`\n\n## The PR's current diff of ${t.path} (context, may be cut)\n\n\`\`\`diff\n${fileDiff}\n\`\`\`\n\n## Files at the PR head (the code as it is now, including lines outside the diff)\n\n${headContext(pr, t, t.comments.slice(1).map((c) => c.body || '').join('\n'))}`;
+        const ask = `${JUDGE}\n\n## The thread (${t.path}:${t.line ?? '?'})\n\n${conversation}\n\n## Changes to ${t.path} since the finding was posted\n\n\`\`\`diff\n${delta}\n\`\`\`\n\n## The PR's current diff of ${t.path} (context, may be cut)\n\n\`\`\`diff\n${fileDiff}\n\`\`\`\n\n${changedText}\n\n## Files at the PR head (the code as it is now, including lines outside the diff)\n\n${headContext(pr, t, t.comments.slice(1).map((c) => c.body || '').join('\n'), changedList)}`;
         // A reasoning model can spend the budget before the block: one retry with more room and a terser ask.
         let metrics;
         let j;
@@ -470,6 +498,13 @@ async function handle(slug, number, { force = false, budget = { left: Infinity }
         pr = loadPr(slug, number);
         a = assess(pr);
     }
+    // A partial verdict left a failing status, but CodeRabbit has since reviewed this head and nothing is open.
+    const own = pr.checks.find((c) => c.name === STATUS_CONTEXT);
+    if (a.bugbot && shouldSupersedePartial({
+        bugbot: a.bugbot, reviewBody: pr.reviews.find((r) => r.url === a.bugbot.url)?.body, crStatus: a.crStatus,
+        crBlocksHead: pr.crBlocksHead, openThreads: pr.openThreads, statusState: own?.state,
+    }) && !o['dry-run'] && writeStatus(pr, 'success', 'Superseded: CodeRabbit reviewed this commit', a.bugbot.url))
+        log({ event: 'bugbot-superseded', pr: pr.url, sha: pr.headSha });
     // --force on a head that already has a verdict: one more review, only if every finding was refuted.
     let reroll = false;
     let refused = null;
@@ -543,7 +578,8 @@ async function main() {
         const a = assess(pr);
         // The run record holds a brief's raised class even if the label was since removed.
         const recorded = maxRisk(...rows().filter((x) => x.pr === pr.url).map((x) => x.risk));
-        const risk = prRisk({ ...fetchPrPaths(slug, n, { run: gh }), recorded, labels: pr.labels });
+        // Paths from the assessed head itself, so the risk class and the returned `head` are the same commit.
+        const risk = prRisk({ ...fetchPrPaths(slug, n, { run: gh, base: pr.baseRef, head: pr.headSha }), recorded, labels: pr.labels });
         const ownerAcked = ownerAcknowledged({ labels: pr.labels, events: fetchAckEvents(slug, n, { run: gh }), owners: [owner] });
         const riskGate = riskMergeGate({ risk, checksGreen: pr.checksGreen, openThreads: pr.openThreads, headSha: pr.headSha, bugbot: a.bugbot, crApprovedHead: pr.crApprovedHead, ownerAcked });
         const ok = pr.state === 'OPEN' && !pr.isDraft && a.gate.ok && riskGate.ok;

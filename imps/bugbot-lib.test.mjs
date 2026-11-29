@@ -4,7 +4,8 @@ import {
     codeRabbitStatus, parseBugbotMarker, bugbotVerdictFor, rightSideLines, buildBugbotReview,
     shouldDismissCodeRabbit, reviewGate, sweepCandidates, reviewsInLastDay, CR_STALL_TEXT,
     THREAD_MARK, threadsAwaitingBugbot, parseThreadJudgement, bugbotPassed,
-    latestPassedVerdict, ownChanges, sameOwnChanges, excerptLines, citedLocations, decodeContents,
+    latestPassedVerdict, ownChanges, sameOwnChanges, excerptLines, citedLocations, decodeContents, diffPaths,
+    splitDiff, mergeReviews, shouldSupersedePartial, REFUSED_ANCHORS_HEADING,
 } from './bugbot-lib.mjs';
 
 const HEAD = 'a'.repeat(40);
@@ -352,6 +353,35 @@ test('citedLocations: repo paths with a line, deduped, no URLs or escapes', () =
     assert.equal(citedLocations('a.js:1 b.js:2 c.js:3 d.js:4').length, 3);
 });
 
+test('citedLocations: a backticked path with no line is cited from the top, after path:line ones', () => {
+    // nitsuah/.github#438: the fix was a new test file named in the reply, not the thread's file.
+    const reply = 'Fixed: added `claude/install.test.ps1` covering it; see `lib/x.js:9`, `lib/x.js` and `../etc/passwd.txt`.';
+    assert.deepEqual(citedLocations(reply), [
+        { path: 'lib/x.js', line: 9 },
+        { path: 'claude/install.test.ps1', line: null },
+    ]);
+    assert.deepEqual(citedLocations('`./a.md` and `b.md`', 1), [{ path: 'a.md', line: null }]);
+    assert.deepEqual(citedLocations('a.js:1 b.js:2 c.js:3 `d.js`'), citedLocations('a.js:1 b.js:2 c.js:3'));
+});
+
+test('citedLocations: a known changed path named without backticks counts, but only as a whole path', () => {
+    const known = ['claude/install.test.ps1', 'a.js', 'imps/bugbot.mjs'];
+    assert.deepEqual(citedLocations('Added claude/install.test.ps1. Also see data.js and imps/bugbot.mjs.bak.', 3, { known }), [
+        { path: 'claude/install.test.ps1', line: null },
+    ]);
+    // A backticked mention and a known one for the same file are one location.
+    assert.deepEqual(citedLocations('see `a.js` (a.js)', 3, { known }), [{ path: 'a.js', line: null }]);
+    assert.deepEqual(citedLocations('no files here', 3, { known: ['', 'x.js'] }), []);
+});
+
+test('diffPaths: the b/ path of every file in a unified diff', () => {
+    const diff = 'diff --git a/imps/x.mjs b/imps/x.mjs\n--- a/imps/x.mjs\n+++ b/imps/x.mjs\n@@ -1 +1 @@\n-a\n+b\n'
+        + 'diff --git a/old.md b/docs/new.md\nsimilarity index 90%\n'
+        + 'diff --git a/claude/install.test.ps1 b/claude/install.test.ps1\nnew file mode 100644\n';
+    assert.deepEqual(diffPaths(diff), ['imps/x.mjs', 'docs/new.md', 'claude/install.test.ps1']);
+    assert.deepEqual(diffPaths(''), []);
+});
+
 test('ownChanges: lines that start with ++ or -- are content, not headers', () => {
     const a = ownChanges([{ filename: 'c.js', status: 'modified', patch: '@@ -1 +1,2 @@\n-reset();\n+++attempts;\n+++failures;' }]);
     const b = ownChanges([{ filename: 'c.js', status: 'modified', patch: '@@ -1 +1,2 @@\n-reset();\n+++attempts;\n+--failures;' }]);
@@ -553,3 +583,121 @@ test('decodeContents: keeps leading blank lines so line numbers stay exact', () 
         refused({ bugbot: { sha, verdict: 'comment', scope: 'full', url: 'elsewhere' } }, /not found/);
     });
 }
+
+// CodeRabbit edits its first summary comment in place; these are the shapes it uses.
+const PRIOR = 'b'.repeat(40);
+const limited = (sha) => ['<!-- This is an auto-generated comment: summarize by coderabbit.ai -->',
+    '<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->', '> ## Review limit reached',
+    `> Reviewing files that changed from the base of the PR and between ${PRIOR} and ${sha}.`,
+    '<!-- end of auto-generated comment: rate limited by coderabbit.ai -->'].join('\n');
+const clean = (sha, kind = 'reviewed') => ['<!-- recent_review_status_start -->', 'No actionable comments were generated in the recent review.',
+    '<!-- recent_review_status_end -->', `<!-- final_review_risk_coverage:{"sourceCommitId":"${sha}","coveredCommitId":"${sha}","kind":"${kind}"} -->`].join('\n');
+const edited = (body) => [{ author: 'coderabbitai', createdAt: minsAgo(600), body }];
+const check = (state) => [{ name: 'CodeRabbit', state }];
+
+test('codeRabbitStatus: a rate-limit block naming the head stalls at once, even in an old comment', () => {
+    const s = codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(1), now: NOW, comments: edited(limited(HEAD)), checks: check('NEUTRAL') });
+    assert.equal(s.state, 'rate-limited');
+    assert.equal(s.stalled, true);
+});
+
+test('codeRabbitStatus: a rate-limit block about another commit does not stall the head', () => {
+    assert.equal(codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(1), now: NOW, comments: edited(limited('c'.repeat(40))) }).state, 'waiting');
+    // The head named outside CodeRabbit's rate-limit block (a quote, a summary of the diff) is not a notice.
+    const quoted = `Adds the text "rate limited by coderabbit.ai" between ${PRIOR} and ${HEAD}.`;
+    assert.equal(codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(1), now: NOW, comments: edited(quoted) }).state, 'waiting');
+    assert.equal(codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(1), now: NOW, comments: [{ author: 'someone', createdAt: minsAgo(1), body: limited(HEAD) }] }).state, 'waiting');
+});
+
+test('codeRabbitStatus: a clean review without a review object counts only with full proof', () => {
+    const run = (body, state = 'SUCCESS') => codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(90), now: NOW, comments: edited(body), checks: check(state) }).state;
+    assert.equal(run(clean(HEAD)), 'reviewed');
+    assert.equal(run(clean(PRIOR)), 'silent');
+    assert.equal(run(clean(HEAD, 'skipped')), 'silent');
+    assert.equal(run(clean(HEAD), 'NEUTRAL'), 'silent');
+    assert.equal(run(clean(HEAD).replace('No actionable comments were generated', 'Actionable comments posted: 1')), 'silent');
+    assert.equal(run(clean(HEAD).replace(/\{.*\}/, '{broken}')), 'silent');
+});
+
+const fileDiff = (name, hunks) => `diff --git a/${name} b/${name}\n--- a/${name}\n+++ b/${name}\n${hunks.join('')}`;
+const hunk = (n, size) => `@@ -${n},1 +${n},1 @@\n+${'x'.repeat(size)}\n`;
+
+test('codeRabbitStatus: a proven clean review of the head outranks a leftover rate-limit block', () => {
+    const both = edited([limited(HEAD), clean(HEAD)].join('|'));
+    assert.equal(codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(1), now: NOW, comments: both, checks: check('SUCCESS') }).state, 'reviewed');
+    assert.equal(codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(1), now: NOW, comments: both, checks: check('NEUTRAL') }).state, 'rate-limited');
+});
+
+test('splitDiff: every hunk of an over-limit diff lands in exactly one part', () => {
+    const diff = fileDiff('a', [hunk(1, 300)]) + fileDiff('big', [hunk(1, 300), hunk(2, 300), hunk(3, 300)]) + fileDiff('z', [hunk(1, 50)]);
+    const { parts, truncated } = splitDiff(diff, 500);
+    assert.equal(truncated, false);
+    assert.ok(parts.length > 1 && parts.every((p) => p.length <= 500 && p.startsWith('diff --git ')));
+    const all = (text) => text.match(/^@@.*\n.*$/gm);
+    assert.deepEqual(parts.flatMap(all), all(diff));
+});
+
+test('splitDiff: a small diff is one part; a cut line or too many parts is truncated', () => {
+    const small = fileDiff('a', [hunk(1, 10)]);
+    assert.deepEqual(splitDiff(small, 500), { parts: [small], truncated: false });
+    const long = splitDiff(fileDiff('a', [hunk(1, 700)]), 500);
+    assert.equal(long.truncated, false);
+    assert.ok(long.parts.join('').includes('x'.repeat(700)));
+    assert.equal(splitDiff(fileDiff('a', [hunk(1, 1500)]), 500).truncated, true);
+    const many = splitDiff([1, 2, 3].map((n) => fileDiff(`f${n}`, [hunk(1, 300)])).join(''), 500, 2);
+    assert.equal(many.parts.length, 2);
+    assert.equal(many.truncated, true);
+});
+
+test('splitDiff: a new file in one huge hunk is split by lines, keeping every line number', () => {
+    const body = Array.from({ length: 60 }, (_, i) => `+line ${i} ${'y'.repeat(20)}\n`).join('');
+    const diff = `diff --git a/new.md b/new.md\n--- /dev/null\n+++ b/new.md\n@@ -0,0 +1,60 @@\n${body}`;
+    const { parts, truncated } = splitDiff(diff, 500, 20);
+    assert.equal(truncated, false);
+    assert.ok(parts.length > 1 && parts.every((p) => p.length <= 500));
+    assert.deepEqual(parts.flatMap((p) => p.match(/^\+line.*$/gm)), diff.match(/^\+line.*$/gm));
+    const lines = parts.flatMap((p) => [...(rightSideLines(p).get('new.md') || [])]);
+    assert.deepEqual(lines, [...rightSideLines(diff).get('new.md')]);
+});
+
+test('splitDiff: removed and context lines keep both sides in step across a cut', () => {
+    const body = Array.from({ length: 30 }, (_, i) => ` keep ${i}\n-old ${i}\n+new ${i}\n`).join('');
+    const diff = `diff --git a/f b/f\n--- a/f\n+++ b/f\n@@ -5,60 +9,60 @@\n${body}`;
+    const { parts, truncated } = splitDiff(diff, 300, 20);
+    assert.equal(truncated, false);
+    let [oldAt, newAt] = [5, 9];
+    for (const m of parts.join('').matchAll(/^@@ -(\d+),(\d+) \+(\d+),(\d+) @@$/gm)) {
+        assert.deepEqual([Number(m[1]), Number(m[3])], [oldAt, newAt]);
+        oldAt += Number(m[2]);
+        newAt += Number(m[4]);
+    }
+    assert.deepEqual([oldAt, newAt], [65, 69]);
+});
+
+test('mergeReviews: one blocking finding in any part blocks, duplicates count once', () => {
+    const f = (severity, title) => ({ severity, file: 'a', line: 1, title });
+    const merged = mergeReviews([{ summary: 'one', findings: [f('minor', 'm')] }, { summary: 'two', findings: [f('major', 'M'), f('minor', 'm')] }]);
+    assert.equal(merged.verdict, 'request_changes');
+    assert.deepEqual(merged.counts, { blocker: 0, major: 1, minor: 1, nit: 0 });
+    assert.equal(merged.summary, 'one two');
+    // The same finding reported milder first must not hide the blocking copy.
+    const worse = mergeReviews([{ findings: [f('minor', 'same')] }, { findings: [f('blocker', 'same')] }]);
+    assert.deepEqual([worse.verdict, worse.findings.length, worse.findings[0].severity], ['request_changes', 1, 'blocker']);
+    assert.equal(mergeReviews([{ findings: [f('minor', 'm')] }, { findings: [] }]).verdict, 'comment');
+    assert.equal(mergeReviews([{ findings: [f('nit', 'n')] }]).verdict, 'approve');
+});
+
+test('shouldSupersedePartial: only a failing partial verdict, once CodeRabbit covered the head with nothing open', () => {
+    const base = { bugbot: { scope: 'partial', verdict: 'request_changes' }, reviewBody: 'inline only', crStatus: { state: 'reviewed' }, statusState: 'FAILURE' };
+    assert.equal(shouldSupersedePartial(base), true);
+    for (const change of [{ bugbot: { scope: 'full', verdict: 'request_changes' } }, { crStatus: { state: 'silent' } }, { crBlocksHead: true },
+        { openThreads: 1 }, { statusState: 'SUCCESS' }, { reviewBody: '**Findings outside the diff lines:**' }, { reviewBody: REFUSED_ANCHORS_HEADING }])
+        assert.equal(shouldSupersedePartial({ ...base, ...change }), false, JSON.stringify(change));
+});
+
+test('parseThreadJudgement: a bare object whose reply quotes code with braces', () => {
+    const text = 'Checked the head.\n{"decision":"accept","reply":"The JSDoc for `briefRisk` now says `@param {string} meta`, and `{a: 1}` is gone."}';
+    assert.deepEqual(parseThreadJudgement(text), { decision: 'accept', reply: 'The JSDoc for `briefRisk` now says `@param {string} meta`, and `{a: 1}` is gone.' });
+    assert.equal(parseThreadJudgement('{"other":1} then {"decision":"keep","reply":"Still \\"open\\" {x}"}').decision, 'keep');
+    assert.equal(parseThreadJudgement('no object here').error, 'no json block');
+});

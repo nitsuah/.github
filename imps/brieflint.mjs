@@ -68,6 +68,13 @@ export function lintBrief(text, { exists } = {}) {
     for (const k of ['allow', 'maxLines', 'repo', 'issue']) if (/\s#\s/.test(meta[k] || '')) problems.push(`trailing # comment in ${k}`);
     const dockerGit = dockerGitProblem(meta);
     if (dockerGit) problems.push(dockerGit);
+    // test: and lint: must be docker commands (the runner host cannot be assumed to have node/npm)
+    for (const k of ['test', 'lint']) {
+        const v = (meta[k] || '').trim();
+        if (v && !v.startsWith('docker ')) {
+            problems.push(`${k}: must be a docker command: the gate runs it on the runner host, which cannot be assumed to have node or npm`);
+        }
+    }
     // The dispatcher's own structural check (no test, bad mode, no named file): fail here, before an attempt is spent.
     const structural = meta.test ? briefProblem(extracted.brief) : null;
     if (structural) problems.push(structural);

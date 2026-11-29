@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { effectiveMaxLines, TEST_PATH, validateBriefMaxLines, validateBriefMeta, noopRetryOk, isNoopRun, NOOP_FREE, lastLines, feedbackEligible, feedbackSection, parseDepends, unmetDepends, deriveFormat, isSizeOnlyFailure, INFRA_RETRY_CAP, infraRuns, floatConcurrency, isApiInfraError, parseBrief, summarizeRun, errorKind, repeatFailureGuard, REPEAT_GUARD_KINDS, gate, humanOnlyPaths, report, pickIssues, repoTable, tokenTable, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, tailOutput, outputSection, redactSecrets, kitTable, triageWork, briefFromComments, missingBriefRequiresUnready, BRIEF_MARK, parseReview, renderReview,
+import { effectiveMaxLines, TEST_PATH, validateBriefMaxLines, validateBriefMeta, noopRetryOk, isNoopRun, isModelStall, isFreeRun, NOOP_FREE, lastLines, feedbackEligible, feedbackSection, parseDepends, unmetDepends, deriveFormat, isSizeOnlyFailure, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, parseBrief, summarizeRun, errorKind, repeatFailureGuard, REPEAT_GUARD_KINDS, gate, humanOnlyPaths, report, pickIssues, repoTable, tokenTable, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, tailOutput, outputSection, redactSecrets, kitTable, triageWork, briefFromComments, missingBriefRequiresUnready, BRIEF_MARK, parseReview, renderReview,
     feedbackItems, shouldAskCodeRabbitApprove, parseFixDecisions, latestDecisiveReviews, loopBudget, configNumber, riskClass, maxRisk, activeCooldowns, briefSourceHash, isStaleFailure, coveringMergeAt, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, staleImpLabels, STALE_ON_CLOSE, lockIsStale,
     parseClaim, claimExpired, CLAIM_MARK, claimBody, routerWaitDelays, foreignLiveClaim,
     closesIssue, duplicateImpPrs, withKind, issueFailures, briefCommentAt, parseBriefAuthors, resolveQueueOwners, normalizeRepoExclusions, hasMark, outcomeFromPr, NO_BRIEF_MARK, shouldResolveFixDecision, writeStreamJsonMessage, EPIC_MARK, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, uniqueImpBranchName, normalizeModelStrategy, extractFailureDiagnostic, sanitizeDiagnostic, formatFailureDiagnostic, failureDiagnosticSummary, fixRoundProgress, feedbackCutoff, formatMergedByAgentTrailer, mergedByAgentCommitBody } from './lib.mjs';
@@ -1420,6 +1420,54 @@ test('infraRuns counts only infra-flagged runs of this issue inside the window',
     assert.ok(INFRA_RETRY_CAP >= 2);
 });
 
+test('infraCooling: 2 recent infra rows is false, 3 is true, 3 rows older than 6 hours is false, rows for another issue do not count', () => {
+    const now = Date.parse('2026-10-29T12:00:00Z');
+    const row = (id, startedAt, extra = {}) => ({ id, repo: 'r', issue: 1, startedAt, metrics: { finalText: 'API Error: 429' }, ...extra });
+    const rows = [
+        row('imp_1', '2026-10-29T11:00:00Z', { infra: 'api-error' }),
+        row('imp_2', '2026-10-29T10:00:00Z', { infra: 'api-error' }),
+        row('imp_3', '2026-10-29T03:00:00Z', { infra: 'api-error' }),
+        row('imp_4', '2026-10-29T11:30:00Z', { infra: 'api-error' }),
+        { ...row('imp_5', '2026-10-29T11:30:00Z', { infra: 'api-error' }), issue: 2 },
+    ];
+    assert.equal(infraCooling(rows, 'r', 1, now), true, '4 infra rows in last 6h: cooling');
+    // 2 rows in window
+    const rows2 = [row('imp_1', '2026-10-29T11:00:00Z', { infra: 'api-error' }), row('imp_2', '2026-10-29T10:00:00Z', { infra: 'api-error' })];
+    assert.equal(infraCooling(rows2, 'r', 1, now), false, '2 infra rows in last 6h: not cooling');
+    // 3 rows older than 6h
+    const rows3 = [
+        row('imp_1', '2026-10-29T05:00:00Z', { infra: 'api-error' }),
+        row('imp_2', '2026-10-29T04:00:00Z', { infra: 'api-error' }),
+        row('imp_3', '2026-10-29T03:00:00Z', { infra: 'api-error' }),
+    ];
+    assert.equal(infraCooling(rows3, 'r', 1, now), false, '3 infra rows older than 6h: not cooling');
+    // rows for another issue
+    const rows4 = [
+        { ...row('imp_1', '2026-10-29T11:00:00Z', { infra: 'api-error' }), issue: 2 },
+        { ...row('imp_2', '2026-10-29T10:00:00Z', { infra: 'api-error' }), issue: 2 },
+        { ...row('imp_3', '2026-10-29T09:00:00Z', { infra: 'api-error' }), issue: 2 },
+    ];
+    assert.equal(infraCooling(rows4, 'r', 1, now), false, '3 infra rows for issue 2: not cooling for issue 1');
+    // the latest infra run decides: an outage that is not a rate limit does not hold a re-queue back
+    const outage = row('imp_9', '2026-10-29T11:45:00Z', { infra: 'api-error', metrics: { finalText: '503 Service Unavailable' } });
+    assert.equal(infraCooling([...rows, outage], 'r', 1, now), false);
+});
+
+test('isRateLimitError detects 429 and rate limit language', () => {
+    assert.equal(isRateLimitError('429 Too Many Requests'), true);
+    assert.equal(isRateLimitError('API Error: 429 Too Many Requests'), true);
+    assert.equal(isRateLimitError('rate limit exceeded'), true);
+    assert.equal(isRateLimitError('Rate Limit: too many requests'), true);
+    assert.equal(isRateLimitError('API Error: 503 [provider/model:free] [429]: Rate limit exceeded'), true);
+    assert.equal(isRateLimitError('503 Service Unavailable; Retry-After: 30'), false);
+    assert.equal(isRateLimitError('503 Service Unavailable'), false);
+    assert.equal(isRateLimitError('upstream connection lost'), false);
+    assert.equal(isRateLimitError('401 invalid x-api-key'), false);
+    assert.equal(isRateLimitError(''), false);
+    assert.equal(isRateLimitError(null), false);
+    assert.equal(isRateLimitError(undefined), false);
+});
+
 test('loopBudget cooldown follows defaults.cooldownMs: two straight gate failures cool a repo for 24 h', () => {
     const now = Date.parse('2026-10-29T12:00:00Z');
     const fail = (id, hoursAgo) => ({ id, repo: 'r', issue: 1, startedAt: new Date(now - hoursAgo * 3600_000).toISOString(), gate: { pass: false, reasons: ['x'] } });
@@ -1566,10 +1614,53 @@ test('isNoopRun: the tool-turn boundary is exactly two', () => {
     assert.equal(isNoopRun(run(3)), false, 'three tool turns is real work');
 });
 
+test('isModelStall: a free-model run with no commits, no uncommitted edits, 3-25 turns is a model stall', () => {
+    const base = {
+        metrics: { end: 'success', served: ['some-model:free'], turns: 21 },
+        gate: { pass: false, reasons: ['no commits', 'tests not run'] }
+    };
+    assert.equal(isModelStall(base), true);
+    assert.equal(isModelStall({ ...base, metrics: { ...base.metrics, turns: 3 } }), true, '3 turns qualifies');
+    assert.equal(isModelStall({ ...base, metrics: { ...base.metrics, turns: 25 } }), true, '25 turns qualifies');
+    assert.equal(isModelStall({ ...base, metrics: { ...base.metrics, turns: 2 } }), false, '2 turns is a noop, not a stall');
+    assert.equal(isModelStall({ ...base, metrics: { ...base.metrics, turns: 26 } }), false, '26 turns exceeds stall window');
+    assert.equal(isModelStall({ ...base, metrics: { ...base.metrics, served: ['paid-model'] } }), false, 'paid model not a stall');
+    assert.equal(isModelStall({ ...base, gate: { ...base.gate, reasons: ['no commits', 'edits left uncommitted'] } }), false, 'uncommitted edits disqualifies');
+    assert.equal(isModelStall({ ...base, gate: { ...base.gate, pass: true } }), false, 'gate pass disqualifies');
+    assert.equal(isModelStall({ ...base, metrics: { ...base.metrics, end: 'no-edit-timeout' } }), false, 'non-success end disqualifies');
+    assert.equal(isModelStall({ ...base, gate: undefined }), false, 'missing gate returns false');
+    assert.equal(isModelStall({ ...base, metrics: undefined }), false, 'missing metrics returns false');
+    assert.equal(isModelStall(undefined), false, 'missing r returns false');
+});
+
+test('isFreeRun: 21-turn free-model no-commit run is a free run', () => {
+    const stall = {
+        metrics: { end: 'success', served: ['some-model:free'], turns: 21 },
+        gate: { pass: false, reasons: ['no commits', 'tests not run'] }
+    };
+    assert.equal(isFreeRun(stall), true, 'model stall is free run');
+    const noop = { metrics: { end: 'success', toolTurns: 1, turns: 2 }, gate: { pass: false, reasons: ['no commits'] } };
+    assert.equal(isFreeRun(noop), true, 'noop is free run');
+    assert.equal(isFreeRun({ ...stall, metrics: { ...stall.metrics, served: ['paid-model'] } }), false, 'paid model not free run');
+    assert.equal(isFreeRun({ ...stall, gate: { ...stall.gate, reasons: ['no commits', 'edits left uncommitted'] } }), false, 'uncommitted edits not free run');
+    assert.equal(isFreeRun({ ...stall, metrics: { ...stall.metrics, turns: 40 } }), false, '40 turns not free run');
+});
+
 test('issueFailures: only the first NOOP_FREE do-nothing runs are free, however many there are', () => {
     const noop = (n) => ({ id: `imp_${n}`, repo: 'r', issue: 7, startedAt: `2026-10-30T0${n}:00:00Z`, endedAt: `2026-10-30T0${n}:01:00Z`, metrics: { end: 'success', toolTurns: 0, turns: 1 }, gate: { pass: false, reasons: ['no commits'] } });
     assert.equal(issueFailures([1, 2, 3, 4].map(noop), 'r', 7), 2, 'four no-ops: two free, two count');
     assert.equal(issueFailures([1, 2, 3, 4, 5].map(noop), 'r', 7), 3);
+});
+
+test('issueFailures: free-model stall runs share the NOOP_FREE allowance', () => {
+    const stall = (n) => ({ id: `imp_${n}`, repo: 'r', issue: 7, startedAt: `2026-10-30T0${n}:00:00Z`, endedAt: `2026-10-30T0${n}:01:00Z`, metrics: { end: 'success', served: ['model:free'], turns: 21 }, gate: { pass: false, reasons: ['no commits', 'tests not run'] } });
+    const noop = (n) => ({ id: `imp_${n}`, repo: 'r', issue: 7, startedAt: `2026-10-30T0${n}:00:00Z`, endedAt: `2026-10-30T0${n}:01:00Z`, metrics: { end: 'success', toolTurns: 0, turns: 1 }, gate: { pass: false, reasons: ['no commits'] } });
+    // Two free-model stalls: both free
+    assert.equal(issueFailures([stall(1), stall(2)], 'r', 7), 0, 'two stalls: both free');
+    // Three stalls: third counts
+    assert.equal(issueFailures([stall(1), stall(2), stall(3)], 'r', 7), 1, 'three stalls: one counts');
+    // Mixed: one noop + one stall = two free, third stall counts
+    assert.equal(issueFailures([noop(1), stall(2), stall(3)], 'r', 7), 1, 'noop + two stalls: one counts');
 });
 
 test('loopBudget: two real failures cool the repo even when a do-nothing run sits between them', () => {
@@ -2394,4 +2485,42 @@ test('floatConcurrency floats 3..5 lanes by queue depth and backs off on infra f
     // Runs older than an hour and samples under 4 don't throttle.
     assert.equal(floatConcurrency({ base: 3, burst: 2, repos: 9, rows: [run(90, true), run(95, true), run(99, true), run(100, true)], now }), 5);
     assert.equal(floatConcurrency({ base: 3, burst: 2, repos: 9, rows: [run(5, true), run(6, true)], now }), 5);
+});
+
+test('parseReview: an unfenced object or a plain ``` fence is read; lastJsonObject skips braces in strings', async () => {
+    const { lastJsonObject } = await import('./lib.mjs');
+    assert.equal(lastJsonObject('a {"x":"}{"} b {"y":{"z":1}}', 'y'), '{"y":{"z":1}}');
+    assert.equal(lastJsonObject('{"x":1}', 'nope'), null);
+    assert.equal(lastJsonObject('{"reply":"the \"decision\" was made"}', 'decision'), null, 'the key as text in a value is not a match');
+    const bare = parseReview('Here it is:\n{"verdict":"approve","summary":"Fine.","findings":[]}');
+    assert.equal(bare.error, undefined);
+    const plain = parseReview('```\n{"verdict":"approve","summary":"Fine.","findings":[]}\n```');
+    assert.equal(plain.error, undefined);
+    const major = '{"verdict":"request_changes","findings":[{"severity":"major","title":"Breaks caller"}]}';
+    assert.equal(parseReview('```json\n' + major + '\n```\nexample:\n```\n{}\n```').verdict, 'request_changes', 'a trailing plain fence without review fields never replaces the review');
+    assert.equal(parseReview('```\n' + major + '\n```\n```\nconst x = {};\n```').verdict, 'request_changes', 'plain fences count only with review fields');
+    assert.equal(parseReview('```\n' + major + '\n```\n```\n{"example":{"findings":[]}}\n```').verdict, 'request_changes', 'a review key nested below the root does not make a plain fence a review');
+    assert.equal(parseReview('{"verdict":"approve","findings":[]} then {"findings":[{"severity":"major","title":"Breaks caller"}]}').verdict, 'request_changes', 'the last object with either key wins');
+});
+
+test('loopBudget: a gate failure marked infra (model switch) never starts a repo cooldown', async () => {
+    const { loopBudget } = await import('./lib.mjs');
+    const at = (m) => new Date(Date.now() - m * 60_000).toISOString();
+    const row = (id, m, infra) => ({ id, repo: 'fire', issue: 1, startedAt: at(m), endedAt: at(m - 1), gate: { pass: false, reasons: ['no commits'] }, ...(infra ? { infra: 'model-switch' } : {}) });
+    const both = loopBudget([row('imp_1', 30, true), row('imp_2', 20, true)]);
+    const real = loopBudget([row('imp_1', 30, false), row('imp_2', 20, false)]);
+    assert.equal(both.cooldown.fire, undefined);
+    assert.ok(real.cooldown.fire, 'two real gate failures still cool the repo down');
+});
+
+test('noopRetryOk: infra rows do not use up the free retry allowance', () => {
+    const noop = (n, extra = {}) => ({ id: `imp_${n}`, repo: 'r', issue: 7, startedAt: `2026-10-30T0${n}:00:00Z`, metrics: { end: 'success', toolTurns: 0, turns: 1 }, gate: { pass: false, reasons: ['no commits'] }, ...extra });
+    assert.equal(noopRetryOk([noop(1, { infra: 'model-switch' }), noop(2, { infra: 'model-switch' }), noop(3)], 'r', 7), true);
+});
+
+test('noopRetryOk skips a run that a retry superseded', () => {
+    const row = (extra) => ({ repo: 'r', issue: 1, startedAt: '2026-11-29T00:00:00Z', metrics: { end: 'success', toolTurns: 0 }, gate: { pass: false, reasons: ['no commits'] }, ...extra });
+    const rows = Array.from({ length: NOOP_FREE }, () => row());
+    assert.equal(noopRetryOk([...rows, row({ retriedBy: 'imp_2' })], 'r', 1), true);
+    assert.equal(noopRetryOk([...rows, row()], 'r', 1), false);
 });

@@ -180,6 +180,6 @@ test('README statusLine snippet: no raw CR/LF in the command, and it runs agains
     const h = home();
     put(h, 'kit-path.txt', `${dirname(dirname(WATCH))}\r\n`);
     const r = spawnSync(bash, ['-c', command], { encoding: 'utf8', timeout: 10000, env: { ...process.env, IMPS_HOME: h } });
-    assert.match(r.stdout, /imps idle/, r.stderr);
+    assert.match(r.stdout, /warlock.*idle/, r.stderr);
     rmSync(h, { recursive: true });
 });

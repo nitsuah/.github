@@ -141,3 +141,14 @@ test("auditServed: the CLI's <synthetic> error turns are not a served model (#42
     assert.equal(bad.ok, false);
     assert.deepEqual(bad.unexpected, ['recursive/flint-v1.0', '<other>']);
 });
+
+test('modelSwitched: two distinct models or a synthetic turn next to a real one', async () => {
+    const { modelSwitched } = await import('./served-model.mjs');
+    const U = 'nvidia/nemotron-3-ultra-550b-a55b';
+    assert.equal(modelSwitched([U, U, U]), null);
+    assert.equal(modelSwitched([]), null);
+    assert.equal(modelSwitched(['<synthetic>']), null, 'nothing served at all is an api error, handled elsewhere');
+    assert.deepEqual(modelSwitched([U, `${U}:free`]), [U, `${U}:free`]);
+    assert.deepEqual(modelSwitched([U, '<synthetic>', U]), [U, '<synthetic>']);
+    assert.equal(modelSwitched(U), null);
+});

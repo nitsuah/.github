@@ -10,7 +10,7 @@
 // bugbot passed that same head, and no thread is open.
 // Contract: imps/STANDARD.md § Bugbot.
 
-import { parseJsonLenient } from './lib.mjs';
+import { parseJsonLenient, lastJsonObject } from './lib.mjs';
 
 export const BUGBOT_MARK = '<!-- bugbot';
 export const STATUS_CONTEXT = 'bugbot';
@@ -35,6 +35,38 @@ export const CR_STALL_TEXT =
 // Its reply when the head commit was in fact already reviewed.
 const CR_ALREADY_REVIEWED = /already reviewed the last commit/i;
 
+/** The text between one of CodeRabbit's own HTML comment markers, or '' when the block is not there. */
+function crBlock(body, start, end) {
+    const from = body.indexOf(start);
+    const to = from < 0 ? -1 : body.indexOf(end, from + start.length);
+    return to < 0 ? '' : body.slice(from + start.length, to);
+}
+
+/**
+ * CodeRabbit edits its first summary comment in place, so a notice about a new head keeps the old
+ * creation time. These read what the comment says about a commit, whenever it was written.
+ */
+export function crSkippedCommit(body = '', sha = '') {
+    const block = crBlock(String(body), '<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->',
+        '<!-- end of auto-generated comment: rate limited by coderabbit.ai -->');
+    return Boolean(sha) && new RegExp(`between [0-9a-f]{40} and ${sha}\\b`).test(block);
+}
+
+/** A clean incremental review posts no review object, only this: nothing actionable, and the commit it covered. */
+export function crCleanCommit(body = '', sha = '') {
+    const text = String(body);
+    const status = crBlock(text, '<!-- recent_review_status_start -->', '<!-- recent_review_status_end -->');
+    if (!sha || !/No actionable comments were generated/i.test(status)) return false;
+    const covered = text.match(/<!-- final_review_risk_coverage:(\{[^}\n]*\}) -->/);
+    if (!covered) return false;
+    try {
+        const c = JSON.parse(covered[1]);
+        return c.kind === 'reviewed' && c.coveredCommitId === sha;
+    } catch {
+        return false;
+    }
+}
+
 const ts = (s) => {
     const t = Date.parse(s || '');
     return Number.isFinite(t) ? t : 0;
@@ -43,7 +75,7 @@ const ts = (s) => {
 /**
  * Where does CodeRabbit stand on the PR's current head commit?
  * Pure; every input is passed in.
- *  reviewed      it submitted a review for the head commit (it is working; defer to it)
+ *  reviewed      it submitted a review for the head commit, or its summary says a clean review covered it
  *  working       its check on the head is still pending (give it time)
  *  waiting       the head is younger than the grace period
  *  rate-limited  its latest note after the head says it will not review (stalled)
@@ -64,6 +96,11 @@ export function codeRabbitStatus({ headSha, headAt, reviews = [], comments = [],
         return out('working', 'CodeRabbit check is still running');
 
     const crComments = comments.filter((c) => isCodeRabbit(c.author)).sort((a, b) => ts(a.createdAt) - ts(b.createdAt));
+    // A proven clean review of the head outranks a rate-limit block left beside it.
+    if (/^success$/i.test(crCheck?.state || '') && crComments.some((c) => crCleanCommit(c.body, headSha)))
+        return out('reviewed', 'CodeRabbit reviewed the head with no actionable comments');
+    if (crComments.some((c) => crSkippedCommit(c.body, headSha))) return out('rate-limited', 'CodeRabbit says it skipped the head (rate limit)');
+
     const afterHead = crComments.filter((c) => ts(c.createdAt) >= headTime);
     const latest = afterHead[afterHead.length - 1];
     if (latest && CR_STALL_TEXT.test(latest.body || '')) return out('rate-limited', 'CodeRabbit says it is rate-limited for this head');
@@ -72,6 +109,109 @@ export function codeRabbitStatus({ headSha, headAt, reviews = [], comments = [],
     if (age < graceMinutes * 60_000) return out('waiting', `head is ${Math.round(age / 60_000)} min old (grace ${graceMinutes} min)`);
     if (!crReviews.length && !crComments.length && !crCheck) return out('absent', 'CodeRabbit has not touched this PR');
     return out('silent', `no CodeRabbit review of the head after ${graceMinutes} min`);
+}
+
+/**
+ * One hunk cut at line boundaries into hunks of at most `room` characters, each with its own header,
+ * so line numbers stay right. A line too long to fit by itself stays in an over-limit piece.
+ */
+function splitHunk(hunk, room) {
+    const head = hunk.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@[^\n]*\n/);
+    if (hunk.length <= room || !head) return [hunk];
+    let oldAt = Number(head[1]);
+    let newAt = Number(head[2]);
+    const out = [];
+    let body = '';
+    let olds = 0;
+    let news = 0;
+    const flush = () => {
+        if (!body) return;
+        out.push(`@@ -${oldAt},${olds} +${newAt},${news} @@\n${body}`);
+        oldAt += olds;
+        newAt += news;
+        body = '';
+        olds = 0;
+        news = 0;
+    };
+    for (const line of hunk.slice(head[0].length).split(/(?<=\n)/)) {
+        // 60 covers the rewritten header.
+        if (body && body.length + line.length + 60 > room) flush();
+        body += line;
+        if (line[0] === '-') olds++;
+        else if (line[0] === '+') news++;
+        else if (line[0] !== '\\') {
+            olds++;
+            news++;
+        }
+    }
+    flush();
+    return out;
+}
+
+/**
+ * Split a unified diff into prompt-sized parts: whole files together where they fit, a big file
+ * split between hunks (then between lines) with its header repeated. `truncated` is true only when one
+ * line alone is over twice the limit and had to be cut, or there would be more than `maxParts` parts.
+ */
+export function splitDiff(diff = '', maxChars = 60_000, maxParts = 8) {
+    let truncated = false;
+    const pieces = [];
+    for (const file of String(diff).split(/^(?=diff --git )/m).filter(Boolean)) {
+        if (file.length <= maxChars) {
+            pieces.push(file);
+            continue;
+        }
+        const [header, ...hunks] = file.split(/^(?=@@ )/m);
+        let cur = header;
+        for (const hunk of hunks.length ? hunks.flatMap((h) => splitHunk(h, maxChars - header.length)) : ['']) {
+            if (cur !== header && cur.length + hunk.length > maxChars) {
+                pieces.push(cur);
+                cur = header;
+            }
+            cur += hunk;
+            // One indivisible line may take a part of its own at up to twice the size, read in full.
+            if (cur.length > maxChars * 2) {
+                truncated = true;
+                pieces.push(`${cur.slice(0, maxChars * 2)}\n… (diff truncated)\n`);
+                cur = header;
+            }
+        }
+        if (cur !== header || !hunks.length) pieces.push(cur);
+    }
+    const parts = [];
+    for (const piece of pieces) {
+        const last = parts.length - 1;
+        if (last >= 0 && parts[last].length + piece.length <= maxChars) parts[last] += piece;
+        else parts.push(piece);
+    }
+    return { parts: parts.slice(0, maxParts), truncated: truncated || parts.length > maxParts };
+}
+
+/** One review from the per-part reviews: every finding once at its worst severity, and the verdict recomputed. */
+export function mergeReviews(reviews = []) {
+    const rank = ['blocker', 'major', 'minor', 'nit'];
+    const worst = new Map();
+    for (const f of reviews.flatMap((r) => r.findings || [])) {
+        const key = `${f.file}:${f.line}:${f.title}`;
+        const kept = worst.get(key);
+        if (!kept || rank.indexOf(f.severity) < rank.indexOf(kept.severity)) worst.set(key, f);
+    }
+    const findings = [...worst.values()];
+    const counts = Object.fromEntries(['blocker', 'major', 'minor', 'nit'].map((s) => [s, findings.filter((f) => f.severity === s).length]));
+    const verdict = counts.blocker || counts.major ? 'request_changes' : counts.minor ? 'comment' : 'approve';
+    return { verdict, summary: reviews.map((r) => r.summary).filter(Boolean).join(' '), findings, counts };
+}
+
+/**
+ * A partial verdict stops mattering once CodeRabbit itself reviewed the head and left nothing open.
+ * Not when bugbot's own findings could be lost: a request_changes with findings listed only in the
+ * summary has no thread anyone had to answer.
+ */
+export function shouldSupersedePartial({ bugbot, reviewBody = '', crStatus, crBlocksHead = false, openThreads = 0, statusState = '' } = {}) {
+    if (bugbot?.scope !== 'partial' || !/^(failure|error)$/i.test(statusState)) return false;
+    if (crStatus?.state !== 'reviewed' || crBlocksHead || openThreads > 0) return false;
+    return bugbot.verdict !== 'request_changes'
+        || !(String(reviewBody).includes(OUTSIDE_HEADING) || String(reviewBody).includes(REFUSED_ANCHORS_HEADING));
 }
 
 /** Read `<!-- bugbot sha=<sha> verdict=<verdict> scope=<full|partial> -->` from a review body. */
@@ -164,7 +304,7 @@ const VERDICT_LABEL = { approve: '✅ No blocking issues', comment: '💬 Minor 
  * threads (no `<!-- imp-` marker, so the imp fix round treats them as
  * feedback); the rest go in the summary.
  */
-export function buildBugbotReview(rv, { diff = '', headSha, reason = '', model = 'MAX', served = [], partial = false, reroll = false } = {}) {
+export function buildBugbotReview(rv, { diff = '', headSha, reason = '', model = 'MAX', served = [], partial = false, reroll = false, parts = 1 } = {}) {
     const lines = rightSideLines(diff);
     const comments = [];
     const unplaced = [];
@@ -192,6 +332,7 @@ export function buildBugbotReview(rv, { diff = '', headSha, reason = '', model =
         '',
         `CodeRabbit could not review this head (${reason || 'unavailable'}), so this adversarial review stands in for it. ${comments.length} finding(s) are inline threads.`,
     ];
+    if (parts > 1) body.push('', `The diff was reviewed in ${parts} parts, so a problem that only shows across two parts can be missed.`);
     if (partial) body.push('', '**The diff was too large to review in full**, so this review does not count as a pass: the `bugbot` status stays failing until CodeRabbit or a human reviews the rest.');
     if (unplaced.length) {
         body.push('', OUTSIDE_HEADING, '', '| | Finding | Where |', '| --- | --- | --- |');
@@ -289,8 +430,8 @@ export function parseThreadJudgement(text = '') {
     const blocks = [...String(text).matchAll(/```(?:json)?\s*\n([\s\S]*?)\n```/g)].map((m) => m[1]);
     // Models sometimes answer with a bare object: take the last {...} that names a decision.
     if (!blocks.length) {
-        const bare = String(text).match(/\{[^{}]*"decision"\s*:[^{}]*\}/g);
-        if (bare) blocks.push(bare[bare.length - 1]);
+        const bare = lastJsonObject(text, 'decision');
+        if (bare) blocks.push(bare);
     }
     if (!blocks.length) return { error: 'no json block' };
     try {
@@ -337,6 +478,7 @@ export function bugbotSummary(events = [], now = Date.now(), { open = null } = {
     const latest = new Map(); // pr -> { verdict, partial, sha, at, counts }
     for (const e of day) {
         if (e.event === 'bugbot-review') latest.set(e.pr, { verdict: e.verdict, partial: !!e.partial, sha: e.sha, at: e.at, counts: e.counts || {} });
+        if (e.event === 'bugbot-superseded' && latest.get(e.pr)?.sha === e.sha) latest.set(e.pr, { ...latest.get(e.pr), verdict: 'comment', partial: false });
         if (e.event === 'bugbot-verdict-cleared' && latest.get(e.pr)?.sha === e.sha) latest.set(e.pr, { ...latest.get(e.pr), verdict: 'comment', partial: false });
     }
     const blocked = [...latest.entries()]
@@ -448,8 +590,10 @@ export function excerptLines(text = '', line = null, radius = 60) {
 /**
  * `path:line` locations cited in reply text (e.g. "app/lib/db.js:140"), deduped,
  * at most `max`. URLs are ignored; only repo-relative paths with an extension.
+ * After those, paths named without a line (line: null, read from the top): backticked
+ * ones, then any `known` path (e.g. the files changed since the finding) the text names.
  */
-export function citedLocations(text = '', max = 3) {
+export function citedLocations(text = '', max = 3, { known = [] } = {}) {
     const out = [];
     const seen = new Set();
     const cleaned = String(text).replace(/https?:\/\/\S+/g, ' ');
@@ -462,7 +606,25 @@ export function citedLocations(text = '', max = 3) {
         out.push({ path, line: Number(m[2]) });
         if (out.length >= max) break;
     }
+    const bare = [...cleaned.matchAll(/`((?:\.\/)?(?:[\w@-]+\/)*[\w@.-]+\.[A-Za-z0-9]{1,8})`/g)].map((m) => m[1].replace(/^\.\//, ''));
+    const named = (p) => {
+        for (let i = cleaned.indexOf(p); i >= 0; i = cleaned.indexOf(p, i + 1))
+            // A sentence's full stop may follow; `.bak` or `/more` may not.
+            if (!/[\w/.-]/.test(cleaned[i - 1] || '') && !/^(?:[\w/-]|\.\w)/.test(cleaned.slice(i + p.length, i + p.length + 2))) return true;
+        return false;
+    };
+    bare.push(...known.filter((p) => p && named(p)));
+    for (const path of bare) {
+        if (out.length >= max) break;
+        if (path.startsWith('/') || path.includes('..') || out.some((l) => l.path === path)) continue;
+        out.push({ path, line: null });
+    }
     return out;
+}
+
+/** Paths in a unified diff (`diff --git a/x b/x` headers), in order. */
+export function diffPaths(diff = '') {
+    return [...String(diff).matchAll(/^diff --git a\/.+? b\/(.+)$/gm)].map((m) => m[1]);
 }
 
 /**
