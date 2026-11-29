@@ -2400,6 +2400,7 @@ test('parseReview: an unfenced object or a plain ``` fence is read; lastJsonObje
     const { lastJsonObject } = await import('./lib.mjs');
     assert.equal(lastJsonObject('a {"x":"}{"} b {"y":{"z":1}}', 'y'), '{"y":{"z":1}}');
     assert.equal(lastJsonObject('{"x":1}', 'nope'), null);
+    assert.equal(lastJsonObject('{"reply":"the \"decision\" was made"}', 'decision'), null, 'the key as text in a value is not a match');
     const bare = parseReview('Here it is:\n{"verdict":"approve","summary":"Fine.","findings":[]}');
     assert.equal(bare.error, undefined);
     const plain = parseReview('```\n{"verdict":"approve","summary":"Fine.","findings":[]}\n```');

@@ -1532,7 +1532,8 @@ export function lastJsonObject(text = '', key = '') {
             else if (ch === '{') depth++;
             else if (ch === '}' && --depth === 0) {
                 const obj = s.slice(start, i + 1);
-                if (!key || obj.includes(`"${key}"`)) found.push(obj);
+                // The key as a property (`"key":`), not merely as text inside a string value.
+                if (!key || new RegExp(`"${key}"\\s*:`).test(obj)) found.push(obj);
                 start = i; // the next candidate starts after this object
                 break;
             }

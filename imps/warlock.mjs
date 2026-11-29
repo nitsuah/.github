@@ -260,11 +260,28 @@ try {
 }
 
 // ── crash leftovers ───────────────────────────────────────────────────────
-try {
-    const entries = readdirSync(HOME).map((name) => ({ name, mtimeMs: statSync(join(HOME, name)).mtimeMs }));
-    const tmp = staleTmpFiles(entries);
-    check('no crash leftovers in imps home', !tmp.length, tmp.length ? `${tmp.length} stale *.tmp (a writer died mid-save; safe to delete): ${tmp.slice(0, 3).join(', ')}` : 'none');
-} catch { /* no home yet: the ledger check above already says so */ }
+{
+    let names = null;
+    try {
+        names = readdirSync(HOME);
+    } catch (e) {
+        // A missing home is reported by the ledger check above; any other error (EACCES, EIO) is this check's failure.
+        if (e.code !== 'ENOENT') check('no crash leftovers in imps home', false, `cannot read ${HOME}: ${e.code || e.message}`);
+    }
+    if (names) {
+        const entries = [];
+        for (const name of names) {
+            try {
+                entries.push({ name, mtimeMs: statSync(join(HOME, name)).mtimeMs });
+            } catch (e) {
+                if (e.code !== 'ENOENT') entries.push({ name, mtimeMs: 0 }); // unreadable: report it rather than hide it; ENOENT = removed meanwhile
+            }
+        }
+        const tmp = staleTmpFiles(entries);
+        const more = tmp.length > 3 ? ` (+${tmp.length - 3} more)` : '';
+        check('no crash leftovers in imps home', !tmp.length, tmp.length ? `${tmp.length} stale *.tmp (a writer died mid-save; safe to delete): ${tmp.slice(0, 3).join(', ')}${more}` : 'none');
+    }
+}
 
 // ── report ────────────────────────────────────────────────────────────────
 const failed = results.filter((r) => !r.ok);

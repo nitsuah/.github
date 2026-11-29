@@ -121,3 +121,22 @@ test('a stale <file>.<pid>.tmp in the imps home is reported; a fresh one or a pl
         rmSync(home, { recursive: true, force: true });
     }
 });
+
+test('crash leftovers: more than three are counted with "+N more"; a missing home is left to the ledger check', async () => {
+    const { utimesSync } = await import('node:fs');
+    const home = mkdtempSync(join(tmpdir(), 'imps-warlock-'));
+    try {
+        const old = (Date.now() - 2 * 3600_000) / 1000;
+        for (const n of [11, 12, 13, 14, 15]) {
+            writeFileSync(join(home, `runs.jsonl.${n}.tmp`), '{}');
+            utimesSync(join(home, `runs.jsonl.${n}.tmp`), old, old);
+        }
+        const c = byName(run(home).json, 'no crash leftovers in imps home');
+        assert.equal(c.ok, false);
+        assert.match(c.detail, /^5 stale .*: runs\.jsonl\.11\.tmp, runs\.jsonl\.12\.tmp, runs\.jsonl\.13\.tmp \(\+2 more\)$/);
+    } finally {
+        rmSync(home, { recursive: true, force: true });
+    }
+    const gone = byName(run(join(tmpdir(), `imps-warlock-missing-${process.pid}`)).json, 'no crash leftovers in imps home');
+    assert.equal(gone, undefined);
+});
