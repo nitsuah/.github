@@ -183,3 +183,15 @@ test('an unparseable depends: is a problem, a note after ; is fine', () => {
     assert.match(lintBrief(brief('depends: "fire#444"\n')).problems.join(), /no parseable reference/);
     assert.deepEqual(lintBrief(brief('depends: #444; must merge first\n')).problems, []);
 });
+
+test('test: and lint: must be docker commands', () => {
+    // npm test should fail
+    const r1 = lintBrief(brief('test: npm test\n'));
+    assert.ok(r1.problems.some(p => p.includes('test: must be a docker run or docker build command')));
+    // npx eslint should fail for lint
+    const r2 = lintBrief(brief('lint: npx eslint .\n'));
+    assert.ok(r2.problems.some(p => p.includes('lint: must be a docker run or docker build command')));
+    // existing brief() helper has docker run test: and should pass
+    const r3 = lintBrief(brief(''), { exists: () => true });
+    assert.deepEqual(r3.problems.filter(p => p.includes('docker')), []);
+});
