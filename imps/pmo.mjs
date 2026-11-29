@@ -211,10 +211,11 @@ async function triage(rs) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) { log('triage: GEMINI_API_KEY not set; skipping'); return; }
   const model = process.env.PMO_GEMINI_MODEL ?? 'gemini-3.8-flash';
-  let n = 0;
+  const perRepo = Number(process.env.PMO_MAX_TRIAGE ?? 3); // drafts per repo per run, so one busy repo can't starve the rest
   for (const r of rs.filter((x) => x.vis === 'PUBLIC')) {
+    let n = 0;
     for (const i of tryJson(['issue', 'list', '-R', r.full, '--state', 'open', '--label', 'imp:failed', '-L', '20', '--json', 'number,title,body,updatedAt,comments'], [])) {
-      if (n >= Number(process.env.PMO_MAX_TRIAGE ?? 3)) return;
+      if (n >= perRepo) break;
       if (Date.now() - Date.parse(i.updatedAt) < 6 * 3600e3) continue;
       if (i.comments.some((c) => /imp-brief-draft/.test(c.body) && Date.parse(c.createdAt) > Date.parse(i.updatedAt) - 36e5)) continue;
       const recent = i.comments.slice(-6).map((c) => `[${c.author.login}] ${c.body.slice(0, 1500)}`).join('\n---\n');
