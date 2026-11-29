@@ -52,7 +52,7 @@ const countAll = (path) => {
     if (/is not enabled|are disabled|is disabled|no analysis found|advanced security must be enabled/i.test(String(e.stderr || e.message))) return 0;
     ghFailures++;
     console.error(`gh api ${path.split('?')[0]} failed: ${String(e.stderr || e.message).split('\n')[0]}`);
-    return 0;
+    return null; // unknown, never a false zero: pulse shows "?" and holds the alert-change ping
   }
 };
 
@@ -105,7 +105,7 @@ function pulse(rs) {
       cs: countAll(`repos/${r.full}/code-scanning/alerts?state=open&per_page=100`),
       ss: countAll(`repos/${r.full}/secret-scanning/alerts?state=open&per_page=100`),
     };
-    if (counts.dep + counts.cs + counts.ss > 0) vulns.push({ repo: r.full, ...counts });
+    if (Object.values(counts).some((n) => n === null || n > 0)) vulns.push({ repo: r.full, ...counts });
     // deploy / default-branch health: Netlify, Vercel, Render and Actions all report here, no email needed
     const checks = tryJson(['api', `repos/${r.full}/commits/${r.branch}/check-runs?per_page=100`], { check_runs: [] }).check_runs ?? [];
     const statuses = tryJson(['api', `repos/${r.full}/commits/${r.branch}/status`], { statuses: [] }).statuses ?? [];
@@ -122,10 +122,15 @@ function pulse(rs) {
   }
   const staleFailed = failedIssues.filter((i) => Date.now() - Date.parse(i.updatedAt) > 6 * 3600e3);
   const ready = openPrs.filter((p) => p.ci === 'green' && p.state === 'CLEAN' && p.review !== 'CHANGES_REQUESTED' && !p.draft);
+  // Sorted, so the same state hashes the same whatever order the repos were listed in.
+  vulns.sort((a, b) => a.repo.localeCompare(b.repo));
+  broken.sort((a, b) => a.repo.localeCompare(b.repo) || a.names.join().localeCompare(b.names.join()));
+  for (const b of broken) b.names.sort();
+  const unknown = vulns.some((v) => [v.dep, v.cs, v.ss].includes(null));
   const alertKey = JSON.stringify({ v: vulns.map((v) => [v.repo, v.dep, v.cs, v.ss]), b: broken, f: imp['imp:failed'] >= 10 });
   const fmt = (d) => new Date(d).toLocaleString('en-US', { timeZone: 'America/New_York', hour12: true, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   const alerts = [
-    vulns.length ? `- Security alerts open (counts only): ${vulns.map((v) => `${v.repo} dep=${v.dep} code=${v.cs} secret=${v.ss}`).join('; ')}` : `- Security alerts open: 0`,
+    vulns.length ? `- Security alerts open (counts only): ${vulns.map((v) => `${v.repo} dep=${v.dep ?? '?'} code=${v.cs ?? '?'} secret=${v.ss ?? '?'}`).join('; ')}${unknown ? ' (? = lookup failed, count unknown)' : ''}` : `- Security alerts open: 0`,
     broken.length ? `- Red default branch / failed deploy: ${broken.map((b) => `${b.repo} (${b.names.join(', ')})`).join('; ')}` : `- Red default branch / failed deploy: none`,
     `- imp:failed open: ${imp['imp:failed']} (${staleFailed.length} idle > 6h, need a rebrief)`,
   ].join('\n');
@@ -149,10 +154,10 @@ function pulse(rs) {
     `## imp:failed idle > 6h`,
     ...staleFailed.slice(0, 40).map((i) => `- ${i.repo}#${i.n} ${i.title}`),
   ];
-  return { body: lines.join('\n'), alertKey, alerts };
+  return { body: lines.join('\n'), alertKey, alerts, unknown };
 }
 
-function publishPulse({ body, alertKey, alerts }) {
+function publishPulse({ body, alertKey, alerts, unknown = false }) {
   // A hash of the whole alert state: the old truncated encoding missed changes past its first 40 characters.
   const marker = `<!-- alerts:${createHash('sha256').update(alertKey).digest('hex').slice(0, 16)} -->`;
   const full = `${body}\n\n${marker}`;
@@ -166,6 +171,11 @@ function publishPulse({ body, alertKey, alerts }) {
     return;
   }
   const prevMarker = /<!-- alerts:[^ ]+ -->/.exec(found.body ?? '')?.[0];
+  if (unknown) {
+    // A failed lookup is not a change: keep the old marker so neither this run nor the next pings a false change.
+    gh(['issue', 'edit', String(found.number), '-R', HOME_REPO, '--body-file', '-'], `${body}\n\n${prevMarker ?? ''}`);
+    return;
+  }
   gh(['issue', 'edit', String(found.number), '-R', HOME_REPO, '--body-file', '-'], full);
   if (prevMarker && prevMarker !== marker) {
     gh(['issue', 'comment', String(found.number), '-R', HOME_REPO, '--body', `@${OWNERS[0]} alerts changed:\n\n${alerts}`]);
@@ -189,6 +199,7 @@ function merge(rs) {
     for (const p of prs) {
       if (done >= MAX_MERGES) break;
       const why = [];
+      let gatedHead = null;
       if (p.isDraft) why.push('draft');
       if (!p.author?.login) why.push('author unknown (deleted account)');
       else if (!MERGE_AUTHORS.has(p.author.login)) why.push(`author ${p.author.login} not allow-listed`);
@@ -215,8 +226,12 @@ function merge(rs) {
       if (!why.length) {
         // The same review/risk gate every other merger uses (CodeRabbit or bugbot on the head, open threads,
         // risk:high needs risk-ack). Exit 0 = mergeable; anything else, including a crash, holds the PR.
+        // The merge is bound to the commit the gate assessed (its `head`), not the head listed earlier.
         try {
-          execFileSync(process.execPath, [BUGBOT, 'merge-check', `${r.full}#${p.number}`], { stdio: 'pipe', encoding: 'utf8' });
+          const out = execFileSync(process.execPath, [BUGBOT, 'merge-check', `${r.full}#${p.number}`], { stdio: 'pipe', encoding: 'utf8' });
+          gatedHead = JSON.parse(out.slice(out.indexOf('{'))).head || null;
+          if (!gatedHead) why.push('bugbot merge-check: no head in its answer');
+          else if (gatedHead !== p.headRefOid) why.push('head moved while the gate ran');
         } catch (e) {
           why.push(e.status === 3 ? 'bugbot merge-check: not ready' : `bugbot merge-check failed (${e.status ?? 'error'})`);
         }
@@ -225,7 +240,7 @@ function merge(rs) {
       log(`${LIVE ? 'MERGE' : '[dry-run] would merge'} ${r.full}#${p.number} ${p.title}`);
       if (LIVE) {
         try { // another agent (ChatGPT, demonguard) may have merged it first; that is fine
-          gh(['pr', 'merge', String(p.number), '-R', r.full, '--squash', '--match-head-commit', p.headRefOid, '--body', TRAILER]);
+          gh(['pr', 'merge', String(p.number), '-R', r.full, '--squash', '--match-head-commit', gatedHead, '--body', TRAILER]);
           done++;
         } catch (e) {
           const msg = String(e.stderr || e.message).split('\n')[0];
@@ -253,7 +268,8 @@ async function triage(rs) {
     for (const i of tryJson(['issue', 'list', '-R', r.full, '--state', 'open', '--label', 'imp:failed', '-L', '20', '--json', 'number,title,body,updatedAt,comments'], [])) {
       if (n >= perRepo) break;
       if (Date.now() - Date.parse(i.updatedAt) < 6 * 3600e3) continue;
-      if (i.comments.some((c) => /imp-brief-draft/.test(c.body) && Date.parse(c.createdAt) > Date.parse(i.updatedAt) - 36e5)) {
+      // Only PMO's own draft counts: the comment must start with the marker, not merely mention it.
+      if (i.comments.some((c) => String(c.body || '').startsWith('<!-- imp-brief-draft -->') && Date.parse(c.createdAt) > Date.parse(i.updatedAt) - 36e5)) {
         // A draft is already there but the issue still has imp:failed: the relabel failed last time. Retry only that.
         if (LIVE) gh(['issue', 'edit', String(i.number), '-R', r.full, '--remove-label', 'imp:failed', '--add-label', 'imp:needs-brief']);
         continue;
