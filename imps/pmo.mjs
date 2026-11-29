@@ -410,7 +410,10 @@ export { healthLine, checkHealth, isMajorBump, isOwnDraft, isFeatureOff, publicO
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolvePath(process.argv[1])) {
   const rs = repos();
   log(`mode=${MODE} live=${LIVE} repos=${rs.length}`);
-  if (MODE === 'pulse' || MODE === 'all') publishPulse(pulse(rs, { homePublic: homeIsPublic() }));
+  // Public-only by default, whatever the home's visibility: private repo data reaches the pulse only
+  // when the owner opts in (PMO_PULSE_INCLUDE_PRIVATE=1) AND the home repo is private.
+  const includePrivate = process.env.PMO_PULSE_INCLUDE_PRIVATE === '1' && !homeIsPublic();
+  if (MODE === 'pulse' || MODE === 'all') publishPulse(pulse(rs, { homePublic: !includePrivate }));
   if (MODE === 'merge' || MODE === 'all') merge(rs);
   if (MODE === 'triage' || MODE === 'all') await triage(rs);
   if (ghFailures) { console.error(`pmo: ${ghFailures} gh call(s) failed; results are incomplete`); process.exitCode = 1; }
