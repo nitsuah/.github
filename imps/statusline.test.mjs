@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { vulnActive, vulnIdleLine, vulnRows, vulnDir, statusRows } from './statusline.mjs';
+import { vulnActive, vulnRow, vulnDir, statusRows, layout, warlockRows } from './statusline.mjs';
 import { collect, compact, tiles, loopHealth } from './watch.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -48,21 +48,42 @@ test('collect + tiles: running imps, PRs that need you, waiting PRs, queue and 2
     assert.ok(rows.some((r) => /b PR #9 needs-human/.test(r)));
 });
 
-test('vuln section: full rows only while active, one dim line when idle', () => {
+test('vuln row: dim when idle, working with open items, stale when the train stops', () => {
     const idle = { open: 0, running: 0, attention: [], merged: 11, lastTick: { t: iso(12 * 86400e3) } };
     assert.equal(vulnActive(idle), false);
-    assert.equal(vulnIdleLine(idle, { color: false }), '○ vuln idle · 11 merged · train 12d ago');
-    const busy = { open: 2, running: 1, attention: [{ r: { repo: 'o/fire', number: 5 }, a: { action: 'needs-human' } }], merged: 3, latest: new Map(), lastTick: { t: iso(60e3) } };
-    assert.equal(vulnActive(busy), true);
-    const rows = vulnRows(busy, { color: false, tiles: () => '■ ■' });
-    assert.match(rows[0], /^● vuln · ■ ■ · 2 open · 1 worker · ⚠ 1 needs you · train 60s ago/);
-    assert.match(rows[1], /fire#5 needs-human/);
+    assert.equal(vulnRow(idle, { color: false }), '○ vuln    idle · 0 open · 11 merged · train 12d ago');
+    const busy = { open: 2, running: 1, attention: [{ r: { repo: 'o/fire', number: 5 }, a: { action: 'needs-human' } }], merged: 3, lastTick: { t: iso(60e3) } };
+    assert.equal(vulnRow(busy, { color: false }), '● vuln    working · 2 open · 1 worker · 3 merged · train 60s ago');
+    assert.match(vulnRow({ ...busy, lastTick: { t: iso(3 * 3600e3) } }, { color: false }), /^◐ vuln {4}working .* train 3h ago$/);
+});
+
+test('layout: fixed group order, owner items merged into one "you" row, bottleneck last', () => {
+    const now = Date.now();
+    const d = { now, health: { state: 'ok', lastCycle: now - 120e3 }, running: [], prs: [{ repo: 'fire', pr: '9', needsYou: true }], cycle: { queued: 0, picked: [] }, day: { pr: 2, fail: 0 } };
+    const events = Array.from({ length: 6 }, (_, i) => ({ event: 'cycle', at: iso(i * 600e3), queued: 0 }));
+    const bugbot = { reviews: 1, changes: 1, passed: 0, partial: 0, accepted: 0, kept: 0, lifted: 0, errorsLastHour: 0, blocked: [{ pr: 'vigil#3', why: '2 blocking' }], lastAt: now - 60e3 };
+    const vuln = { open: 0, running: 0, attention: [{ r: { repo: 'o/stash', number: 4 }, a: { action: 'needs-human' } }], merged: 1 };
+    const rows = layout({ d, events, bugbot, vuln, color: false, now });
+    assert.deepEqual(rows.map((r) => r.split(' ')[1]), ['warlock', 'bugbot', 'vuln', 'you', 'slow']);
+    assert.equal(rows[0], '○ warlock idle · cycle 2m ago · lanes 0/3 · queue 0 · 24h 2 pr / 0 fail');
+    assert.equal(rows[3], '⚠ you     fire#9 needs-human │ vigil#3 2 blocking │ stash#4 needs-human');
+    assert.match(rows[4], /^▲ slow {4}supply: queue empty 6\/6 cycles → /);
+});
+
+test('warlockRows: running imps get their own rows, capped at 3', () => {
+    const now = Date.now();
+    const run = (i) => ({ repo: 'fire', issue: i, t0: now - 65e3, turns: 4, toolErrors: 0, tool: 'Edit' });
+    const rows = warlockRows({ now, lock: { startedAt: now - 70e3 }, health: { state: 'ok', lastCycle: now - 70e3 }, running: [1, 2, 3, 4].map(run), prs: [], cycle: { queued: 6, picked: [1, 2] }, day: null }, { color: false, lanes: 5 });
+    assert.equal(rows[0], '● warlock working · cycle 70s ago · lanes 4/5 · queue 4');
+    assert.equal(rows.length, 5);
+    assert.match(rows[1], /^ {2}■ fire#1 {15}1m05s {3}t4 {3}e0 Edit$/);
+    assert.equal(rows[4], '  +1 more running');
 });
 
 test('statusRows: imps rows alone when there is no vuln checkout; vulnDir honours IMPS_VULN=0', async () => {
     const h = home();
     const out = await statusRows({ home: h, vuln: null, color: false });
-    assert.match(out, /imps/);
+    assert.match(out, /warlock/);
     assert.equal(vulnDir({}, { IMPS_VULN: '0' }), null);
     assert.equal(vulnDir({ vuln: join(h, 'nope') }, {}), null);
 });
@@ -72,6 +93,6 @@ test('statusline.mjs runs fast against an empty home and prints one block', () =
     const t0 = Date.now();
     const r = spawnSync(process.execPath, [join(HERE, 'statusline.mjs'), '--no-color', '--home', h, '--vuln', join(h, 'none')], { encoding: 'utf8', timeout: 5000 });
     assert.equal(r.status, 0, r.stderr);
-    assert.match(r.stdout, /imps/);
+    assert.match(r.stdout, /warlock/);
     assert.ok(Date.now() - t0 < 3000);
 });

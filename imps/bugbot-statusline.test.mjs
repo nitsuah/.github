@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { bugbotSummary, bugbotActive } from './bugbot-lib.mjs';
-import { bugbotRows } from './statusline.mjs';
+import { bugbotRow } from './statusline.mjs';
 
 const NOW = Date.parse('2026-11-21T20:00:00Z');
 const at = (min) => new Date(NOW - min * 60_000).toISOString();
@@ -38,14 +38,13 @@ test('bugbotSummary: only PRs the last sweep saw open can be blocked', () => {
     assert.deepEqual(s.blocked.map((b) => b.pr), ['fire#2']);
 });
 
-test('bugbotRows: full rows while busy or blocking, one dim line when idle', () => {
-    const busy = bugbotRows(bugbotSummary(events, NOW), { color: false, now: NOW });
-    assert.match(busy[0], /^● bugbot · 24h 4 reviews · 2 ⛔ · 1 ✓ · 1 partial · threads 1✓ 1✗ · 1 CodeRabbit block lifted/);
-    assert.match(busy[1], /✗ fire#1 2 blocking │ fire#2 partial/);
+test('bugbotRow: one row, working while busy or blocking, dim idle line otherwise', () => {
+    const busy = bugbotRow(bugbotSummary(events, NOW), { color: false, now: NOW });
+    assert.match(busy, /^● bugbot  reviewing · 24h 4 reviews · 2 ⛔ \/ 1 ✓ \/ 1 partial · threads 1 ✓ \/ 1 ✗ · 1 lifted · last 5m ago$/);
 
     const quiet = bugbotSummary([{ event: 'bugbot-review', pr: PR(4), verdict: 'approve', at: at(120) }], NOW);
     assert.equal(bugbotActive(quiet, NOW), false);
-    assert.deepEqual(bugbotRows(quiet, { color: false, now: NOW }), ['○ bugbot idle · 24h 1 review · 0 lifted · last 2h ago']);
+    assert.equal(bugbotRow(quiet, { color: false, now: NOW }), '○ bugbot  idle · 24h 1 review · 0 ⛔ / 1 ✓ · last 2h ago');
 });
 
 test('a sweep heartbeat shows as "swept" but is not activity', () => {
@@ -54,5 +53,5 @@ test('a sweep heartbeat shows as "swept" but is not activity', () => {
         { event: 'bugbot-sweep', prs: 7, acted: 0, at: at(3) },
     ], NOW);
     assert.equal(bugbotActive(s, NOW), false);
-    assert.deepEqual(bugbotRows(s, { color: false, now: NOW }), ['○ bugbot idle · 24h 1 review · 0 lifted · last 2h ago · swept 3m ago']);
+    assert.equal(bugbotRow(s, { color: false, now: NOW }), '○ bugbot  idle · 24h 1 review · 0 ⛔ / 1 ✓ · last 2h ago · swept 3m ago');
 });
