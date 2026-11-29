@@ -15,7 +15,7 @@ import { homedir, hostname, uptime } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { isNoopRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, floatConcurrency, isApiInfraError, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, resolveQueueOwners, normalizeRepoExclusions, parseBriefAuthors, withKind, outcomeFromPr, CAP_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, repoRef, repoSlug, refDirName } from './lib.mjs';
+import { isNoopRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, resolveQueueOwners, normalizeRepoExclusions, parseBriefAuthors, withKind, outcomeFromPr, CAP_MARK, RATE_LIMIT_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, repoRef, repoSlug, refDirName } from './lib.mjs';
 import { MODEL_MISMATCH_MARK, expectedFamilies, modelSwitched } from './served-model.mjs';
 import { retryModel, allowedRequestModels } from './model-pin.mjs';
 import { kitSha, machineName, lookupIssueGuard, originUrl, update as updateRun } from './runner.mjs';
@@ -241,6 +241,23 @@ const note = (repo, number, body) => {
         log({ event: 'comment-error', repo, number, error: String(e.message).slice(0, 200) });
     }
 };
+
+// The retry cap was reached. A rate limit clears by itself, so the issue stays queued (the pick loop skips
+// it while infraCooling) with one note per issue. Any other router error goes to imp:failed.
+function giveUpInfra(repo, number, errorText, recent, failedNote) {
+    if (!isRateLimitError(errorText)) {
+        relabel(repo, number, 'imp:failed', ['imp:working']);
+        return note(repo, number, failedNote);
+    }
+    relabel(repo, number, 'imp:ready', ['imp:working']);
+    let noted = true; // an unreadable comment list must not risk a second note
+    try {
+        noted = !dry && hasMark(JSON.parse(gh(['issue', 'view', String(number), '-R', repoSlug(repo), '--json', 'comments'])).comments, RATE_LIMIT_MARK);
+    } catch (e) {
+        log({ event: 'comment-error', repo, number, error: String(e.message).slice(0, 200) });
+    }
+    if (!noted) note(repo, number, `${RATE_LIMIT_MARK}\nRate-limited by the router: ${recent} runs in 6 hours ended on it. The issue stays \`imp:ready\` and is skipped until those runs are older than 6 hours.`);
+}
 
 // ── claim heartbeat ───────────────────────────────────────────────────────
 // A run can take 25 minutes plus gate, PR and review, and while it runs the
@@ -487,11 +504,10 @@ async function work(issue) {
             // The router's upstream dropped before the imp did anything: put the issue back and don't count an attempt.
             const why = String(ledgerRow(id)?.metrics?.finalText || '').slice(0, 120);
             updateRun(id, { infra: 'api-error' });
-            const recent = infraRuns(readLedger(), repo, number, Date.now() - 6 * 3600_000);
+            const recent = infraRuns(readLedger(), repo, number, Date.now() - INFRA_COOLDOWN_MS);
             if (recent >= INFRA_RETRY_CAP) {
-                // The router keeps failing this issue: stop re-queueing it every cycle (each retry still spends a daily slot).
-                relabel(repo, number, 'imp:failed', ['imp:working']);
-                note(repo, number, `Stopped retrying: ${recent} runs in 6 hours ended on a router error before the imp did anything (\`${why}\`). Re-queue it with imp:ready once the router is healthy.`);
+                giveUpInfra(repo, number, String(ledgerRow(id)?.metrics?.finalText || ''), recent,
+                    `Stopped retrying: ${recent} runs in 6 hours ended on a router error before the imp did anything (\`${why}\`). Re-queue it with imp:ready once the router is healthy.`);
                 return log({ event: 'infra-giveup', repo, number, id, runs: recent, reason: `api error: ${why}` });
             }
             log({ event: 'infra-fail', repo, number, id, reason: `api error: ${why}` });
@@ -579,10 +595,10 @@ async function work(issue) {
             // turn). Such runs almost never pass, and the failure is the provider's, not the brief's: retry it
             // like an api error instead of marking the issue imp:failed.
             updateRun(id, { infra: 'model-switch' });
-            const recent = infraRuns(readLedger(), repo, number, Date.now() - 6 * 3600_000);
+            const recent = infraRuns(readLedger(), repo, number, Date.now() - INFRA_COOLDOWN_MS);
             if (recent >= INFRA_RETRY_CAP) {
-                relabel(repo, number, 'imp:failed', ['imp:working']);
-                note(repo, number, `Stopped retrying: ${recent} runs in 6 hours were cut short by the router (the last one switched model mid-run: ${switched.join(' → ')}). Re-queue it with imp:ready once the router is steady.`);
+                giveUpInfra(repo, number, String(row.metrics?.finalText || ''), recent,
+                    `Stopped retrying: ${recent} runs in 6 hours were cut short by the router (the last one switched model mid-run: ${switched.join(' → ')}). Re-queue it with imp:ready once the router is steady.`);
                 return log({ event: 'infra-giveup', repo, number, id, runs: recent, reason: `model switch: ${switched.join(' -> ')}` });
             }
             log({ event: 'infra-fail', repo, number, id, reason: `model switch: ${switched.join(' -> ')}` });
@@ -917,6 +933,11 @@ for (const i of pickable()) {
     // brief comment (a human re-brief) resets the count.
     const briefAt = briefCommentAt(comments, { allowedAuthors: briefAuthors });
     i.briefAt = briefAt;
+    // Rate-limit cooldown: the issue stays imp:ready but is not picked until the old runs age out.
+    if (infraCooling(readLedger(), i.repo, i.number)) {
+        log({ event: 'infra-cooldown', repo: i.repo, number: i.number });
+        continue;
+    }
     const fails = issueFailures(readLedger(), i.repo, i.number, briefAt);
     if (fails >= DEFAULTS.maxIssueFailures) {
         log({ event: 'issue-cap', repo: i.repo, number: i.number, failures: fails });

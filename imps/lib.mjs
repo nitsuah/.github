@@ -1973,6 +1973,35 @@ export function infraRuns(rows = [], repo, issue, sinceMs = 0) {
     return rows.filter((r) => r.repo === repo && Number(r.issue) === Number(issue) && r.infra && Date.parse(r.startedAt) >= sinceMs).length;
 }
 
+// 6-hour window for infra cooling (rate limits, router outages).
+export const INFRA_COOLDOWN_MS = 6 * 3600_000;
+
+// Posted once per issue when a rate limit uses up the infra retry cap.
+export const RATE_LIMIT_MARK = '<!-- imp-rate-limit -->';
+
+// "Cooling": INFRA_RETRY_CAP or more infra runs inside the window and the latest one ended on a rate limit.
+// Other router errors are not held back, so a human re-queue after an outage is picked up at once.
+export function infraCooling(rows = [], repo, issue, now = Date.now()) {
+    const since = now - INFRA_COOLDOWN_MS;
+    if (infraRuns(rows, repo, issue, since) < INFRA_RETRY_CAP) return false;
+    const latest = rows.filter((r) => r.repo === repo && Number(r.issue) === Number(issue) && r.infra && Date.parse(r.startedAt) >= since)
+        .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
+    return isRateLimitError(latest.metrics?.finalText);
+}
+
+/**
+ * Detects whether an infra error text indicates a 429/rate limit from the router.
+ * Decides between the rate-limit cooldown and imp:failed.
+ * @param {string} text - error text from metrics.finalText
+ * @returns {boolean}
+ */
+export function isRateLimitError(text) {
+    if (!text) return false;
+    const t = String(text);
+    // Retry-After alone is not enough (a 503 can carry it). The router can also wrap a 429 inside a 503.
+    return /\b429\b|rate.?limit|too many requests/i.test(t);
+}
+
 // A gate that failed only because the diff outgrew the brief's cap (tests, lint, scope and trailers were all fine).
 // That is a brief-sizing miss, not a sign the repo is unhealthy, so it must not count toward a repo cooldown.
 export function isSizeOnlyFailure(gate) {
