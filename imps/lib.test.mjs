@@ -2448,3 +2448,8 @@ test('loopBudget: a gate failure marked infra (model switch) never starts a repo
     assert.equal(both.cooldown.fire, undefined);
     assert.ok(real.cooldown.fire, 'two real gate failures still cool the repo down');
 });
+
+test('noopRetryOk: infra rows do not use up the free retry allowance', () => {
+    const noop = (n, extra = {}) => ({ id: `imp_${n}`, repo: 'r', issue: 7, startedAt: `2026-10-30T0${n}:00:00Z`, metrics: { end: 'success', toolTurns: 0, turns: 1 }, gate: { pass: false, reasons: ['no commits'] }, ...extra });
+    assert.equal(noopRetryOk([noop(1, { infra: 'model-switch' }), noop(2, { infra: 'model-switch' }), noop(3)], 'r', 7), true);
+});

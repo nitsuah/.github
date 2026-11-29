@@ -2018,7 +2018,7 @@ export function lastLines(text = '', n = 60) {
 /** A do-nothing or free-model stall run gets a free automatic retry: true while this issue has had at most NOOP_FREE of them. */
 export function noopRetryOk(rows = [], repo, issue, sinceMs = 0) {
     // Same cutoff as issueFailures: a newer brief comment starts a fresh allowance.
-    return rows.filter((r) => r.repo === repo && Number(r.issue) === Number(issue) && !(Date.parse(r.startedAt) < sinceMs) && isFreeRun(r)).length <= NOOP_FREE;
+    return rows.filter((r) => r.repo === repo && Number(r.issue) === Number(issue) && !r.infra && !(Date.parse(r.startedAt) < sinceMs) && isFreeRun(r)).length <= NOOP_FREE;
 }
 
 // ── failure diagnostic extractor ────────────────────────────────────────────
