@@ -187,11 +187,14 @@ test('an unparseable depends: is a problem, a note after ; is fine', () => {
 test('test: and lint: must be docker commands', () => {
     // npm test should fail
     const r1 = lintBrief(brief('test: npm test\n'));
-    assert.ok(r1.problems.some(p => p.includes('test: must be a docker run or docker build command')));
+    assert.ok(r1.problems.some(p => p.includes('test: must be a docker command')));
     // npx eslint should fail for lint
     const r2 = lintBrief(brief('lint: npx eslint .\n'));
-    assert.ok(r2.problems.some(p => p.includes('lint: must be a docker run or docker build command')));
+    assert.ok(r2.problems.some(p => p.includes('lint: must be a docker command')));
     // existing brief() helper has docker run test: and should pass
     const r3 = lintBrief(brief(''), { exists: () => true });
     assert.deepEqual(r3.problems.filter(p => p.includes('docker')), []);
+    // explicit valid docker commands produce zero problems
+    const r4 = lintBrief(brief('test: docker run --rm x\nlint: docker build -t y .\n'), { exists: () => true });
+    assert.deepEqual(r4.problems, []);
 });
