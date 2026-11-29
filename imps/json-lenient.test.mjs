@@ -28,3 +28,62 @@ test('parseReview and parseThreadJudgement accept a block with a raw newline in 
     const judge = `\`\`\`json${NL}{"decision":"accept","reply":"fixed${NL}in abc"}${NL}\`\`\``;
     assert.equal(parseThreadJudgement(judge).decision, 'accept');
 });
+
+test('parseJsonLenient: lone backslash before letter kept as literal', () => {
+    assert.deepEqual(parseJsonLenient('{"a":"\\x"}'), { a: '\\x' });
+    assert.deepEqual(parseJsonLenient('{"a":"\\z"}'), { a: '\\z' });
+    assert.deepEqual(parseJsonLenient('{"a":"\\q"}'), { a: '\\q' });
+});
+
+test('parseJsonLenient: valid escapes unchanged', () => {
+    assert.deepEqual(parseJsonLenient('{"a":"\\n"}'), { a: '\n' });
+    assert.deepEqual(parseJsonLenient('{"a":"\\t"}'), { a: '\t' });
+    assert.deepEqual(parseJsonLenient('{"a":"\\r"}'), { a: '\r' });
+    assert.deepEqual(parseJsonLenient('{"a":"\\b"}'), { a: '\b' });
+    assert.deepEqual(parseJsonLenient('{"a":"\\f"}'), { a: '\f' });
+    assert.deepEqual(parseJsonLenient('{"a":"\\""}'), { a: '"' });
+    assert.deepEqual(parseJsonLenient('{"a":"\\\\"}'), { a: '\\' });
+    assert.deepEqual(parseJsonLenient('{"a":"\\/"}'), { a: '/' });
+    assert.deepEqual(parseJsonLenient('{"a":"\\u0041"}'), { a: 'A' });
+    assert.deepEqual(parseJsonLenient('{"a":"\\u00e9"}'), { a: 'é' });
+    assert.deepEqual(parseJsonLenient('{"a":"\\uABCD"}'), { a: 'ꯍ' });
+});
+
+test('parseJsonLenient: escaped backslash + letter parsed as escaped backslash + letter', () => {
+    assert.deepEqual(parseJsonLenient('{"a":"\\\\x"}'), { a: '\\x' });
+    assert.deepEqual(parseJsonLenient('{"a":"\\\\n"}'), { a: '\\n' });
+    assert.deepEqual(parseJsonLenient('{"a":"\\\\t"}'), { a: '\\t' });
+});
+
+test('parseJsonLenient: raw control after lone backslash still repaired', () => {
+    const input = '{"a":"\\' + NL + '"}'; // backslash followed by raw newline
+    assert.deepEqual(parseJsonLenient(input), { a: '\n' });
+    const input2 = '{"a":"\\' + TAB + '"}'; // backslash followed by raw tab
+    assert.deepEqual(parseJsonLenient(input2), { a: '\t' });
+});
+
+test('parseJsonLenient: other broken input still throws the first error', () => {
+    const input = '{"a":1,}'; // trailing comma - still broken after repair
+    try {
+        JSON.parse(input);
+    } catch (first) {
+        try {
+            parseJsonLenient(input);
+            assert.fail('should have thrown');
+        } catch (e) {
+            assert.equal(e.message, first.message);
+        }
+    }
+    // another case: missing closing brace
+    const input2 = '{"a":1';
+    try {
+        JSON.parse(input2);
+    } catch (first) {
+        try {
+            parseJsonLenient(input2);
+            assert.fail('should have thrown');
+        } catch (e) {
+            assert.equal(e.message, first.message);
+        }
+    }
+});
