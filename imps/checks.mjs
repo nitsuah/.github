@@ -196,13 +196,25 @@ export function prRisk({ paths = [], error = null, recorded = null, labels = [] 
 // The files endpoint stops here, so a longer list cannot be proven complete.
 const PR_FILES_CAP = 3000;
 
-/** I/O: every path a PR touches, both names of a rename. `run(args)` invokes gh. */
-export function fetchPrPaths(slug, number, { run }) {
-    const r = run(['api', `repos/${slug}/pulls/${number}/files`, '--paginate', '--jq', '.[] | [.filename, .previous_filename // "", .status] | @tsv']);
+// The compare endpoint returns at most this many files, so a list this long cannot be proven complete.
+const COMPARE_FILES_CAP = 300;
+
+/**
+ * I/O: every path a PR touches, both names of a rename. `run(args)` invokes gh.
+ * With `head` (and `base`), the paths come from `compare/<base>...<head>`, i.e. from that exact
+ * commit, so a risk class can never describe a different head than the one a gate assessed
+ * (the PR files endpoint always reads the live head, which may move during the gate).
+ */
+export function fetchPrPaths(slug, number, { run, base = null, head = null }) {
+    const pinned = !!(head && base);
+    const r = pinned
+        ? run(['api', `repos/${slug}/compare/${base}...${head}`, '--jq', '.files[] | [.filename, .previous_filename // "", .status] | @tsv'])
+        : run(['api', `repos/${slug}/pulls/${number}/files`, '--paginate', '--jq', '.[] | [.filename, .previous_filename // "", .status] | @tsv']);
     if (r.code) return { paths: [], currentPaths: [], error: r.err || 'could not list PR files' };
     const rows = String(r.out || '').split('\n').filter(Boolean).map((row) => row.split('\t'));
     if (!rows.length) return { paths: [], currentPaths: [], error: 'PR lists no files' };
-    if (rows.length >= PR_FILES_CAP) return { paths: [], currentPaths: [], error: `PR lists ${PR_FILES_CAP} or more files` };
+    const cap = pinned ? COMPARE_FILES_CAP : PR_FILES_CAP;
+    if (rows.length >= cap) return { paths: [], currentPaths: [], error: `PR lists ${cap} or more files` };
     const paths = rows.flatMap(([filename, previous]) => [filename, previous]).map((p) => p.trim()).filter(Boolean);
     const currentPaths = rows.filter(([, , status]) => status !== 'removed').map(([filename]) => filename.trim()).filter(Boolean);
     return { paths, currentPaths, error: null };
