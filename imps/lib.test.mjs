@@ -2517,3 +2517,10 @@ test('noopRetryOk: infra rows do not use up the free retry allowance', () => {
     const noop = (n, extra = {}) => ({ id: `imp_${n}`, repo: 'r', issue: 7, startedAt: `2026-10-30T0${n}:00:00Z`, metrics: { end: 'success', toolTurns: 0, turns: 1 }, gate: { pass: false, reasons: ['no commits'] }, ...extra });
     assert.equal(noopRetryOk([noop(1, { infra: 'model-switch' }), noop(2, { infra: 'model-switch' }), noop(3)], 'r', 7), true);
 });
+
+test('noopRetryOk skips a run that a retry superseded', () => {
+    const row = (extra) => ({ repo: 'r', issue: 1, startedAt: '2026-11-29T00:00:00Z', metrics: { end: 'success', toolTurns: 0 }, gate: { pass: false, reasons: ['no commits'] }, ...extra });
+    const rows = Array.from({ length: NOOP_FREE }, () => row());
+    assert.equal(noopRetryOk([...rows, row({ retriedBy: 'imp_2' })], 'r', 1), true);
+    assert.equal(noopRetryOk([...rows, row()], 'r', 1), false);
+});
