@@ -440,6 +440,14 @@ function riskFacts(pr) {
     return { risk, holdReason, ownerAcked };
 }
 
+/** Was `risk-ack` last added after this head arrived? False when the timeline can't be read. */
+function ackAddedAfter(pr) {
+    const r = gh(['api', `repos/${pr.slug}/issues/${pr.number}/timeline`, '--paginate', '--jq',
+        '.[] | select(.event == "labeled" and .label.name == "risk-ack") | .created_at']);
+    const last = r.code ? null : r.out.split('\n').filter(Boolean).at(-1);
+    return Boolean(last && Date.parse(last) > Date.parse(pr.headAt));
+}
+
 const unjamEnabled = () => process.env.IMPS_UNJAM !== '0' && C.unjam !== false;
 
 /** Gets a PR past a stalled CodeRabbit (planUnjam). Returns the action taken, or null. */
@@ -452,6 +460,7 @@ function unjam(pr, a) {
         otherChecksGreen: pr.otherChecksGreen, ...riskFacts(pr), labels: pr.labels, ackedHeads,
         trustedAuthor: [owner, ...trustedAuthors()].some((x) => x.toLowerCase() === pr.author.toLowerCase()),
         crossRepository: pr.crossRepository, humanBlocks: pr.humanBlocks, conflicting: pr.conflicting,
+        ackAddedAfterHead: ackedHeads.length && ackedHeads.at(-1) !== pr.headSha ? ackAddedAfter(pr) : false,
         historyComplete: pr.reviewHistoryComplete && pr.commentsComplete,
     });
     if (plan.action === 'none') {

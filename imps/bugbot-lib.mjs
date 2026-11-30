@@ -816,13 +816,14 @@ export const checksBesidesRiskGuard = (checks = []) => checks.filter((c) => !RIS
 export function planUnjam({
     enabled = true, headSha, crStatus, bugbot, openThreads = 0, checksGreen = false, otherChecksGreen = false,
     risk = 'high', holdReason = null, labels = [], ackedHeads = [], ownerAcked = false,
-    trustedAuthor = false, crossRepository = true, humanBlocks = false, historyComplete = false, conflicting = false,
+    trustedAuthor = false, crossRepository = true, humanBlocks = false, historyComplete = false, conflicting = false, ackAddedAfterHead = false,
 } = {}) {
     const no = (reason) => ({ action: 'none', reason });
     const names = labels.map((l) => (typeof l === 'string' ? l : l?.name));
     if (!enabled) return no('unjam disabled');
     const last = ackedHeads.at(-1);
-    if (last && last !== headSha && names.includes('risk-ack')) return { action: 'drop-ack', reason: `risk-ack was given to ${last.slice(0, 7)}` };
+    // A label added after this head arrived was meant for it (a person acking by hand): keep it.
+    if (last && last !== headSha && names.includes('risk-ack') && !ackAddedAfterHead) return { action: 'drop-ack', reason: `risk-ack was given to ${last.slice(0, 7)}` };
     if (!crStatus?.stalled) return no(`CodeRabbit is ${crStatus?.state || 'unknown'} on the head`);
     if (crossRepository || !trustedAuthor) return no('not a same-repository PR by the owner');
     const held = UNJAM_HOLD_LABELS.find((l) => names.includes(l));

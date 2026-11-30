@@ -26,6 +26,7 @@ test('medium and low risk merge without an ack once checks are green', () => {
 test('takes the ack back when a new commit arrives, even while CodeRabbit is working', () => {
     const plan = planUnjam({ ...stuck, crStatus: { state: 'working', stalled: false }, labels: [{ name: 'risk-ack' }], ackedHeads: [OLD] });
     assert.equal(plan.action, 'drop-ack');
+    assert.equal(planUnjam({ ...stuck, labels: ['risk-ack'], ackedHeads: [OLD], ackAddedAfterHead: true, ownerAcked: true, checksGreen: true }).action, 'merge');
 });
 
 test('holds on anything real', () => {
