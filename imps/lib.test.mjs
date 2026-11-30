@@ -2524,3 +2524,11 @@ test('noopRetryOk skips a run that a retry superseded', () => {
     assert.equal(noopRetryOk([...rows, row({ retriedBy: 'imp_2' })], 'r', 1), true);
     assert.equal(noopRetryOk([...rows, row()], 'r', 1), false);
 });
+
+test('isVisualWork: ux-review issues are never imp work (string or object labels)', async () => {
+    const { isVisualWork } = await import('./lib.mjs');
+    assert.equal(isVisualWork(['enhancement', 'ux-review', 'imp:ready']), true);
+    assert.equal(isVisualWork([{ name: 'ux-review' }]), true);
+    assert.equal(isVisualWork(['bug', 'imp:ready']), false);
+    assert.equal(isVisualWork([]), false);
+});

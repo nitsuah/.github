@@ -153,6 +153,7 @@ Label changes automatically rerun the caller, so an owner-added `risk-ack` and `
 
 ## Guardrails
 
+- **No visual work.** The dispatcher never picks an issue labelled `ux-review` (promo spots, screenshots, layout judgement), whoever briefs it or re-adds `imp:ready`. It moves the issue to `imp:needs-human` with one `<!-- imp-visual -->` note. No test verifies that work, so those runs only ended at the no-edit watchdog.
 - **Clean environment.** The imp gets PATH and the 9router URL and key, nothing else. No Claude session tokens, no GitHub token.
 - **No push.** The worktree's push URL is `no_push`, set in that worktree's own config (`push-lock.mjs`), so the main checkout can still push. Only `imp.mjs pr` / `fix.mjs` push, and only after the gate passes.
 - **Tool allowlist.** Read, Edit, Write, Glob, Grep, limited `git …`, and `node …/runtest.mjs` only. No raw `docker run` / host npm for the model (the **gate** runs the brief's Docker test/lint). No `gh` in the sandbox.

@@ -999,6 +999,14 @@ export function briefCommentAt(comments = [], options = {}) {
 }
 
 export const CAP_MARK = '<!-- imp-cap -->';
+export const VISUAL_MARK = '<!-- imp-visual -->';
+/**
+ * Labels that mark visual or UX work: composing promo spots, capturing or judging screenshots.
+ * No test can verify that, so an imp explores until the no-edit watchdog ends it (11 such runs
+ * on 2026-11-30, all "no commits" at 21 turns). These issues are never picked, whoever briefs them.
+ */
+export const VISUAL_LABELS = ['ux-review'];
+export const isVisualWork = (labels = []) => labels.some((l) => VISUAL_LABELS.includes(typeof l === 'string' ? l : l?.name));
 export const NO_BRIEF_MARK = '<!-- imp-no-brief -->';
 export const EPIC_MARK = '<!-- imp-epic -->';
 
