@@ -68,7 +68,7 @@ Pilot: **nitsuah/fire** (`tests/journeys/`, `.github/workflows/journeys.yml`). C
 - **Journey passes and its issue is open** → `greens += 1`. At `green-runs` (3 by default) → close as completed, with a comment linking the run. **This is the fix verification.**
 - **Journey didn't run** (deleted, renamed, skipped) → issue untouched. Close it by hand if the journey is gone.
 - **Flaky** (failed, then passed on the CI retry) → no issue, counted in metrics. A flaky rate above ~5% is an RSI finding.
-- **Harness failure** (no report, webServer didn't start, config error) → one `(harness)` issue, which closes after N runs that produce journeys again. A second suite in the same repo (a live crawl) passes `suite:` (`suite: live-crawl`), so each suite opens and closes only its own harness issue.
+- **Harness failure** (no report, webServer didn't start, config error) → one `(harness)` issue, which closes after N runs that produce journeys again. If the report upload does not succeed, the run fails and nothing is filed or closed. A second suite in the same repo (a live crawl) passes `suite:` (`suite: live-crawl`), so each suite opens and closes only its own harness issue.
 - **Infra failure** (the first error line is `browserType.launch…:`, e.g. missing browser binary or system deps) → one `(harness): infra` issue for the whole run, not one per journey. The usual cause is a Dependabot bump of `@playwright/test` without the caller's `image`; vigil got five identical issues (#300–#304) from 1.63 → 1.64.
 - Issues are filed only on `schedule` / `workflow_dispatch` runs of the default branch. PR runs write the step summary only.
 

@@ -138,11 +138,14 @@ jobs:
           sparse-checkout: journeys
           persist-credentials: false
 
-      # A failed upload says nothing about the product or the harness.
-      - name: Stop if the report could not be uploaded
-        if: needs.journeys.outputs.upload == 'failure'
+      # Without a successful upload step, nothing here says anything about the
+      # product or the harness. Anything but 'success' stops, including an empty
+      # output (GitHub drops outputs that match a masked value). A test job that
+      # never reached the upload still fails the run; it just files nothing.
+      - name: Stop unless the report upload succeeded
+        if: needs.journeys.outputs.upload != 'success'
         run: |
-          echo "::error::The report upload failed, so no issues were filed or closed."
+          echo "::error::The report upload did not succeed, so no issues were filed or closed."
           exit 1
 
       # Into its own directory, so nothing in it can replace the checkout or the
