@@ -28,11 +28,12 @@ Files in this folder:
 |---|---|
 | `reporter.mjs` | Playwright JSON report → issues, BUGS.md, metrics. No deps, Node 18+. |
 | `metrics.mjs` | Monthly table: flaky rate, reopen rate, time-to-fix, coverage. No deps. |
+| `attachments.mjs` | Which report attachments the report job may publish. The report is untrusted input. |
 | `lib.mjs` / `lib.test.mjs` | Pure logic (fingerprints, plan, BUGS.md). `node --test journeys/*.test.mjs` |
 | `templates/journey.js` | The `step()` helper each repo vendors into `tests/journeys/journey.js`. |
 | `templates/journeys.yml` | Caller workflow for a repo. |
 | `templates/playwright.journeys.config.js` | Journeys config that extends a repo's Playwright config. |
-| `../.github/workflows/journeys.yml` | The reusable workflow: Docker, run, report, upload. |
+| `../.github/workflows/journeys.yml` | The reusable workflow: a read-only job runs the journeys in Docker; a second job files issues. |
 
 Pilot: **nitsuah/fire** (`tests/journeys/`, `.github/workflows/journeys.yml`). Copy from there when a template isn't enough.
 
@@ -67,7 +68,7 @@ Pilot: **nitsuah/fire** (`tests/journeys/`, `.github/workflows/journeys.yml`). C
 - **Journey passes and its issue is open** → `greens += 1`. At `green-runs` (3 by default) → close as completed, with a comment linking the run. **This is the fix verification.**
 - **Journey didn't run** (deleted, renamed, skipped) → issue untouched. Close it by hand if the journey is gone.
 - **Flaky** (failed, then passed on the CI retry) → no issue, counted in metrics. A flaky rate above ~5% is an RSI finding.
-- **Harness failure** (no report, webServer didn't start, config error) → one `(harness)` issue, which closes after N runs that produce journeys again.
+- **Harness failure** (no report, webServer didn't start, config error) → one `(harness)` issue, which closes after N runs that produce journeys again. A second suite in the same repo (a live crawl) passes `suite:` (`suite: live-crawl`), so each suite opens and closes only its own harness issue.
 - **Infra failure** (the first error line is `browserType.launch…:`, e.g. missing browser binary or system deps) → one `(harness): infra` issue for the whole run, not one per journey. The usual cause is a Dependabot bump of `@playwright/test` without the caller's `image`; vigil got five identical issues (#300–#304) from 1.63 → 1.64.
 - Issues are filed only on `schedule` / `workflow_dispatch` runs of the default branch. PR runs write the step summary only.
 
@@ -92,7 +93,7 @@ Pilot: **nitsuah/fire** (`tests/journeys/`, `.github/workflows/journeys.yml`). C
    - Set the viewport inside `projects[].use`, not top-level `use`: a project's `devices['Desktop Chrome']` silently overrides it with 1280×720.
    - `"type": "module"` repos (skyview): the templates are CommonJS; port them to `journey.ts` / `playwright.journeys.config.ts`.
    - No Playwright yet (motor-pool): add `@playwright/test` pinned to the journeys image's version, and keep any other e2e Docker image on the same version (ats-fill had 1.62.1 vs 1.64.0).
-4. Copy `templates/journeys.yml` → `.github/workflows/journeys.yml`. Set `image` to the Playwright version in package.json **and the same OS flavour as the image that drew the baselines** (a repo whose `Dockerfile.test` is `-noble` needs a `-noble` caller, or baselines drift). Add the app's source paths (`src/**`, `public/**`) to the PR trigger so UI changes run the journeys, and replace `KIT_SHA` with the current `nitsuah/.github` main commit (the workflow ref and `kit-ref` stay equal; the workflow's own `kit-ref` default is a pinned commit, bumped with the kit). Pull requests get a read-only job and only nightly or manual runs get write permissions: a PR run executes repo code (`npm ci`, the journeys) next to `GITHUB_TOKEN`, and the shared workflow writes only in `file` mode (skyview#191 review).
+4. Copy `templates/journeys.yml` → `.github/workflows/journeys.yml`. Set `image` to the Playwright version in package.json **and the same OS flavour as the image that drew the baselines** (a repo whose `Dockerfile.test` is `-noble` needs a `-noble` caller, or baselines drift). Add the app's source paths (`src/**`, `public/**`) to the PR trigger so UI changes run the journeys, and replace `KIT_SHA` with the current `nitsuah/.github` main commit (the workflow ref and `kit-ref` stay equal; without `kit-ref` the reporter comes from the workflow's own commit). Never call it `@main`. Pull requests get a read-only job and only nightly or manual runs get write permissions: a PR run needs nothing more (skyview#191 review). Inside the shared workflow, repo code (`npm ci`, the journeys) runs only in a `contents: read` job. The write-capable job runs just the kit's reporter and treats the test job's artifact as untrusted. A report forged by that code can still open or close `bot:journey` issues, so those issues are not a security signal.
    - If the repo already has a `playwright-nightly.yml` (ats-fill, nitsuah-io), **replace it** with the caller rather than running both.
 5. Write the journeys (see below), generate baselines in Docker, and soak them: `CI=true … --retries 0 --repeat-each 3`, three times, 0 failures. Don't merge a journey that fails the soak.
 6. In the same PR: README Testing line, CHANGELOG, TASKS/ROADMAP rollout item, FEATURES.md Testing bullet. Then trigger the workflow once by hand (`gh workflow run journeys.yml`) and check the summary.

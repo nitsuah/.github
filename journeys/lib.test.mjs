@@ -203,3 +203,17 @@ test('vercelSkipFiles disables Vercel deploys of the bot branch at every root', 
     assert.deepEqual(JSON.parse(files[0].content), { git: { deploymentEnabled: { 'bot/journeys': false } } });
     assert.deepEqual(vercelSkipFiles('bot/journeys').map((f) => f.path), ['vercel.json']);
 });
+
+test('a green run of one suite does not green another suite\'s harness issue', () => {
+    // darkmoon and games run journeys.yml and live-crawl.yml against one repo.
+    const issue = {
+        number: 1, state: 'open', fp: 'aaaaaaaaaaaa',
+        meta: { journey: '(harness)', greens: 2 },
+    };
+    const crawl = [{ file: 'live.spec.js', journey: 'routes answer', project: '', status: 'expected' }];
+    const { actions } = plan({
+        failures: [], records: crawl, issues: [issue], greenRuns: 3, maxNew: 5,
+        today: '2026-11-29', suite: 'live-crawl',
+    });
+    assert.deepEqual(actions, []);
+});

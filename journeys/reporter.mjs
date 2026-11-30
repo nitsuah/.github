@@ -4,7 +4,11 @@
 //
 //   node reporter.mjs --report journeys-report/report.json \
 //     [--mode file|summary] [--features promo/spots.json] [--green-runs 3] \
-//     [--max-new 5] [--repro "docker ..."] [--dry-run]
+//     [--max-new 5] [--repro "docker ..."] [--suite live-crawl] [--dry-run]
+//     [--artifact dir --workspace /__w/repo/repo]
+//
+// --artifact  directory the test job's report and results were downloaded to.
+//             Its contents are untrusted: see attachments.mjs.
 //
 // --mode file     nightly/main: create/update/reopen/close bot:journey issues,
 //                 publish failure screenshots, BUGS.md and metrics to the
@@ -14,12 +18,13 @@
 //      GITHUB_SHA, GITHUB_STEP_SUMMARY (all set by Actions).
 import { readFileSync, existsSync, appendFileSync, writeFileSync, mkdirSync, readdirSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { basename } from 'node:path';
+import { join } from 'node:path';
 import {
     FP_MARK, META_MARK, flattenReport, failureOf, readMarker, pickImages,
     issueTitle, issueBody, plan, bugsMarkdown, coverage, fingerprint, journeyId, isInfraError,
-    vercelSkipFiles,
+    vercelSkipFiles, harnessId,
 } from './lib.mjs';
+import { resolveImage, safeName } from './attachments.mjs';
 
 const { values: opt } = parseArgs({
     options: {
@@ -31,6 +36,9 @@ const { values: opt } = parseArgs({
         repro: { type: 'string', default: '' },
         branch: { type: 'string', default: 'bot/journeys' },
         out: { type: 'string', default: 'journeys-report' },
+        suite: { type: 'string', default: '' },
+        artifact: { type: 'string', default: '' },
+        workspace: { type: 'string', default: '' },
         'dry-run': { type: 'boolean', default: false },
     },
 });
@@ -97,26 +105,36 @@ async function ensureLabels(names) {
     }
 }
 
-// One commit on the bot branch via the Git Data API (no git binary needed,
-// works in any container). files: [{ path, content: Buffer|string }].
-async function commitToBranch(files, message) {
-    if (!files.length) return null;
-    const ref = await gh('GET', `/repos/${repo}/git/ref/heads/${opt.branch}`, null, { ok404: true });
-    const parent = ref?.object?.sha;
-    const baseTree = parent ? (await gh('GET', `/repos/${repo}/git/commits/${parent}`)).tree.sha : undefined;
-    const tree = [];
-    for (const f of files) {
-        const blob = await gh('POST', `/repos/${repo}/git/blobs`, {
-            content: Buffer.from(f.content).toString('base64'),
-            encoding: 'base64',
-        });
-        tree.push({ path: f.path, mode: '100644', type: 'blob', sha: blob.sha });
+// One commit on the bot branch via the Git Data API (no git binary needed).
+// files: [{ path, content: Buffer|string }], or a function returning them. Two
+// workflows can share the branch, so the ref update is never forced: if the
+// branch moved, rebuild on the new tip (the function re-reads what it appends to).
+async function commitToBranch(files, message, attempts = 4) {
+    for (let attempt = 1; ; attempt++) {
+        const list = typeof files === 'function' ? await files() : files;
+        if (!list.length) return null;
+        const ref = await gh('GET', `/repos/${repo}/git/ref/heads/${opt.branch}`, null, { ok404: true });
+        const parent = ref?.object?.sha;
+        const baseTree = parent ? (await gh('GET', `/repos/${repo}/git/commits/${parent}`)).tree.sha : undefined;
+        const tree = [];
+        for (const f of list) {
+            const blob = await gh('POST', `/repos/${repo}/git/blobs`, {
+                content: Buffer.from(f.content).toString('base64'),
+                encoding: 'base64',
+            });
+            tree.push({ path: f.path, mode: '100644', type: 'blob', sha: blob.sha });
+        }
+        const t = await gh('POST', `/repos/${repo}/git/trees`, { base_tree: baseTree, tree });
+        const c = await gh('POST', `/repos/${repo}/git/commits`, { message, tree: t.sha, parents: parent ? [parent] : [] });
+        try {
+            if (parent) await gh('PATCH', `/repos/${repo}/git/refs/heads/${opt.branch}`, { sha: c.sha });
+            else await gh('POST', `/repos/${repo}/git/refs`, { ref: `refs/heads/${opt.branch}`, sha: c.sha });
+            return c.sha;
+        } catch (e) {
+            if (attempt >= attempts || !/→ 422:/.test(e.message)) throw e;
+            console.log(`${opt.branch} moved while committing; retrying (${attempt}/${attempts - 1})`);
+        }
     }
-    const t = await gh('POST', `/repos/${repo}/git/trees`, { base_tree: baseTree, tree });
-    const c = await gh('POST', `/repos/${repo}/git/commits`, { message, tree: t.sha, parents: parent ? [parent] : [] });
-    if (parent) await gh('PATCH', `/repos/${repo}/git/refs/heads/${opt.branch}`, { sha: c.sha });
-    else await gh('POST', `/repos/${repo}/git/refs`, { ref: `refs/heads/${opt.branch}`, sha: c.sha });
-    return c.sha;
 }
 
 // Directories (top level) of the checked-out repo that hold a vercel.json, so
@@ -140,7 +158,7 @@ async function readBranchFile(path) {
 function loadRun() {
     let report;
     try {
-        report = JSON.parse(readFileSync(opt.report, 'utf8'));
+        report = JSON.parse(readFileSync(join(opt.artifact || '.', opt.report), 'utf8'));
     } catch (e) {
         return { records: [], harness: `No readable Playwright JSON report at ${opt.report}: ${e.message}` };
     }
@@ -154,9 +172,10 @@ function loadRun() {
 
 function harnessFailure(message, errClass = 'harness') {
     const step = '(harness)';
+    const id = harnessId(opt.suite);
     return {
-        fp: fingerprint({ repo, file: '(harness)', journey: 'journey run', step, errClass }),
-        journeyId: '(harness)',
+        fp: fingerprint({ repo, file: id, journey: 'journey run', step, errClass }),
+        journeyId: id,
         file: opt.report,
         journey: 'journey run',
         step,
@@ -206,7 +225,9 @@ let deferred = [];
 if (opt.mode === 'file') {
     await ensureLabels(['bot:journey', 'bot:review']);
     const issues = await listIssues('bot:journey', 'all');
-    const p = plan({ failures, records, issues, greenRuns, maxNew: Number(opt['max-new']), today });
+    const p = plan({
+        failures, records, issues, greenRuns, maxNew: Number(opt['max-new']), today, suite: opt.suite,
+    });
     deferred = p.deferred;
 
     // 1. Failure screenshots first, so issue bodies can pin to the commit.
@@ -215,9 +236,10 @@ if (opt.mode === 'file') {
     for (const a of p.actions.filter((x) => x.f)) {
         imagesByFp[a.f.fp] = [];
         for (const im of pickImages(a.f.attachments)) {
-            if (!existsSync(im.path)) continue;
-            const name = basename(im.path);
-            imgFiles.push({ path: `failures/${a.f.fp}/${name}`, content: readFileSync(im.path) });
+            const file = resolveImage(im.path, { workspace: opt.workspace, artifact: opt.artifact });
+            if (!file) continue;
+            const name = safeName(im.path);
+            imgFiles.push({ path: `failures/${a.f.fp}/${name}`, content: readFileSync(file) });
             imagesByFp[a.f.fp].push({ name, path: `failures/${a.f.fp}/${name}` });
         }
     }
@@ -277,17 +299,17 @@ if (opt.mode === 'file') {
         date: today,
         run: runUrl,
         sha: env.GITHUB_SHA || null,
+        ...(opt.suite && { suite: opt.suite }),
         ...counts,
         coverage: cov && { covered: cov.covered, total: cov.total },
         failures: failures.map((f) => f.fp),
         flakyJourneys: flaky.map(journeyId),
         actions: actionsDone,
     });
-    const prev = await readBranchFile(`metrics/${month}.jsonl`);
     await commitToBranch(
-        [
+        async () => [
             { path: 'BUGS.md', content: bugs },
-            { path: `metrics/${month}.jsonl`, content: prev + line + '\n' },
+            { path: `metrics/${month}.jsonl`, content: (await readBranchFile(`metrics/${month}.jsonl`)) + line + '\n' },
             ...vercelSkipFiles(opt.branch, vercelRoots()),
         ],
         `journeys: ${counts.passed}/${counts.total} green on ${today}`,
