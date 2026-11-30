@@ -74,6 +74,7 @@ jobs:
     outputs:
       workspace: ${{ steps.workspace.outputs.dir }}
       artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      upload: ${{ steps.upload.outcome }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -137,10 +138,17 @@ jobs:
           sparse-checkout: journeys
           persist-credentials: false
 
+      # A failed upload says nothing about the product or the harness.
+      - name: Stop if the report could not be uploaded
+        if: needs.journeys.outputs.upload == 'failure'
+        run: |
+          echo "::error::The report upload failed, so no issues were filed or closed."
+          exit 1
+
       # Into its own directory, so nothing in it can replace the checkout or the
-      # kit. No artifact means the run never got that far: the reporter files
-      # that as a harness failure. A failed download of an existing one fails
-      # the job instead, so it never looks like a broken harness.
+      # kit. No artifact after a successful upload step means the run produced no
+      # report: the reporter files that as a harness failure. A failed download
+      # fails the job instead, so it never looks like a broken harness.
       - name: Download report
         if: needs.journeys.outputs.artifact-id != ''
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
