@@ -889,21 +889,23 @@ function* pickable() {
     }
 }
 for (const i of pickable()) {
-    const issueData = ghJson(['issue', 'view', String(i.number), '-R', repoSlug(i.repo), '--json', 'body,comments']);
+    const issueData = ghJson(['issue', 'view', String(i.number), '-R', repoSlug(i.repo), '--json', 'body,comments,labels']);
     const comments = issueData.comments || [];
+    const liveLabels = (issueData.labels || []).map((label) => label.name);
     if (isEpicIssueBody(issueData.body)) {
         log({ event: 'skip-epic', repo: i.repo, number: i.number });
         continue;
     }
     // Visual/UX work is never imp work, even when a brief is posted and imp:ready re-added.
-    if (isVisualWork(i.labels)) {
+    if (isVisualWork(liveLabels)) {
         log({ event: 'skip-visual', repo: i.repo, number: i.number });
         if (!dry) {
             try {
-                relabel(i.repo, i.number, 'imp:needs-human', ['imp:ready']);
+                // Keep imp:ready until the durable explanation exists; a failed comment must be retryable.
                 if (!hasMark(comments, VISUAL_MARK))
                     comment(i.repo, i.number, `${VISUAL_MARK}
 This issue is labelled \`ux-review\` (visual work: promo spots, screenshots), which imps never take. No test can verify it, and those runs end at the no-edit watchdog. Labelled \`imp:needs-human\`: do it in a \`/promo\` session, or remove \`ux-review\` if it's really a code task with a test.`);
+                relabel(i.repo, i.number, 'imp:needs-human', ['imp:ready']);
             } catch (e) {
                 log({ event: 'issue-note-error', repo: i.repo, number: i.number, error: e.message });
             }
