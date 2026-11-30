@@ -45,7 +45,7 @@ test('codeRabbitStatus: a rate-limit notice from before the head push does not c
 
 test('codeRabbitStatus: a pending CodeRabbit check gets time, then counts as stalled', () => {
     const checks = [{ name: 'CodeRabbit', state: 'PENDING' }];
-    assert.equal(codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(30), now: NOW, checks }).state, 'working');
+    assert.equal(codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(15), now: NOW, checks }).state, 'working');
     assert.equal(codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(90), now: NOW, checks }).state, 'silent');
 });
 
@@ -101,7 +101,7 @@ test('a partial (truncated) bugbot review never passes the gate or lifts CodeRab
 
 test('codeRabbitStatus: a running CodeRabbit check wins over a later rate-limit notice', () => {
     const s = codeRabbitStatus({
-        headSha: HEAD, headAt: minsAgo(30), now: NOW,
+        headSha: HEAD, headAt: minsAgo(15), now: NOW,
         checks: [{ name: 'CodeRabbit', state: 'PENDING' }],
         comments: [{ author: 'coderabbitai', createdAt: minsAgo(1), body: 'Rate Limit Exceeded: exceeded the limit for the number of chat messages' }],
     });

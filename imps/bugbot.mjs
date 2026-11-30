@@ -20,7 +20,7 @@ import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { parseReview, maxRisk } from './lib.mjs';
+import { parseReview, maxRisk, highRiskReason } from './lib.mjs';
 import { evaluateChecks, prRisk, fetchPrPaths, fetchAckEvents, ownerAcknowledged, riskMergeGate, rollupCheck, dropSupersededRuns } from './checks.mjs';
 import { DEFAULTS } from './defaults.mjs';
 import { HOME, sh, chat, rows } from './runner.mjs';
@@ -30,6 +30,7 @@ import {
     ACCEPTED_MARK, acceptedButOpen, settledFindings, withoutSettled, requireEvidence, headArrival, canClearVerdict, APPROVE_ASK_MARK, shouldAskCodeRabbitApproval,
     latestPassedVerdict, ownChanges, sameOwnChanges, excerptLines, citedLocations, diffPaths, decodeContents,
     canRerollVerdict, REFUSED_ANCHORS_HEADING, splitDiff, mergeReviews, shouldSupersedePartial,
+    planUnjam, unjamRecord, unjamHeads, checksBesidesRiskGuard, UNJAM_HOLD_REASONS,
 } from './bugbot-lib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -85,7 +86,7 @@ const ghJson = (args) => {
 };
 
 const PR_QUERY = `query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$n){
-  url number title body state isDraft reviewDecision baseRefName author{login} labels(first:20){nodes{name}}
+  url number title body state isDraft reviewDecision baseRefName isCrossRepository mergeable author{login} labels(first:20){nodes{name}}
   closingIssuesReferences(first:3){nodes{number title body}}
   commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{
     __typename ... on CheckRun{name status conclusion databaseId checkSuite{workflowRun{databaseId event workflow{id}}}}
@@ -148,6 +149,11 @@ function loadPr(slug, number) {
         slug, number, url: d.url, title: d.title, body: d.body || '', state: d.state, baseRef: d.baseRefName, isDraft: d.isDraft, labels: d.labels.nodes,
         issues: d.closingIssuesReferences.nodes, headSha: head.oid, headAt: headArrival({ committedAt: head.committedDate, firstSeenAt: firstSeen(d.url, head.oid) }), checks, reviews, comments, threads, openThreads,
         commentsComplete,
+        author: d.author?.login || '', crossRepository: d.isCrossRepository !== false, conflicting: d.mergeable === 'CONFLICTING',
+        otherChecksGreen: !moreChecks && evaluateChecks(checksBesidesRiskGuard(gateChecks)).green,
+        // A person's latest decisive review that still requests changes.
+        humanBlocks: [...new Map(reviews.filter((r) => !isCodeRabbit(r.author) && ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state))
+            .sort((a, b) => Date.parse(a.submittedAt) - Date.parse(b.submittedAt)).map((r) => [r.author, r.state])).values()].includes('CHANGES_REQUESTED'),
         // Same rule for reviews and threads: needed before a head may be reviewed a second time.
         reviewHistoryComplete: !moreThreads && Boolean(d.reviews.pageInfo) && !d.reviews.pageInfo.hasPreviousPage,
         checksGreen: !moreChecks && evaluateChecks(gateChecks).green, crLatestState, hasBugbotStatus: checks.some((c) => c.name === STATUS_CONTEXT),
@@ -424,6 +430,64 @@ function dismissCodeRabbit(pr, why) {
     }
 }
 
+/** The risk class of the assessed head, any reason the kit must not acknowledge it, and the owner ack. */
+function riskFacts(pr) {
+    const files = fetchPrPaths(pr.slug, pr.number, { run: gh, base: pr.baseRef, head: pr.headSha });
+    const recorded = maxRisk(...rows().filter((x) => x.pr === pr.url).map((x) => x.risk));
+    const risk = prRisk({ ...files, recorded, labels: pr.labels });
+    const holdReason = files.error ? 'unreadable file list' : files.paths.map(highRiskReason).find((why) => UNJAM_HOLD_REASONS.includes(why)) || null;
+    const ownerAcked = ownerAcknowledged({ labels: pr.labels, events: fetchAckEvents(pr.slug, pr.number, { run: gh }), owners: [owner] });
+    return { risk, holdReason, ownerAcked };
+}
+
+/** Was `risk-ack` last added after this head arrived? False when the timeline can't be read. */
+function ackAddedAfter(pr) {
+    const r = gh(['api', `repos/${pr.slug}/issues/${pr.number}/timeline`, '--paginate', '--jq',
+        '.[] | select(.event == "labeled" and .label.name == "risk-ack") | .created_at']);
+    const last = r.code ? null : r.out.split('\n').filter(Boolean).at(-1);
+    return Boolean(last && Date.parse(last) > Date.parse(pr.headAt));
+}
+
+const unjamEnabled = () => process.env.IMPS_UNJAM !== '0' && C.unjam !== false;
+
+/** Gets a PR past a stalled CodeRabbit (planUnjam). Returns the action taken, or null. */
+function unjam(pr, a) {
+    const ackedHeads = unjamHeads(pr.comments, trustedAuthors());
+    // Cheap exits first: the risk lookups below cost API calls.
+    if (!unjamEnabled() || (!ackedHeads.length && !(a.crStatus.stalled && a.bugbot && !pr.openThreads))) return null;
+    const plan = planUnjam({
+        headSha: pr.headSha, crStatus: a.crStatus, bugbot: a.bugbot, openThreads: pr.openThreads, checksGreen: pr.checksGreen,
+        otherChecksGreen: pr.otherChecksGreen, ...riskFacts(pr), labels: pr.labels, ackedHeads,
+        trustedAuthor: [owner, ...trustedAuthors()].some((x) => x.toLowerCase() === pr.author.toLowerCase()),
+        crossRepository: pr.crossRepository, humanBlocks: pr.humanBlocks, conflicting: pr.conflicting,
+        ackAddedAfterHead: ackedHeads.length && ackedHeads.at(-1) !== pr.headSha ? ackAddedAfter(pr) : false,
+        historyComplete: pr.reviewHistoryComplete && pr.commentsComplete,
+    });
+    if (plan.action === 'none') {
+        log({ event: 'bugbot-unjam-wait', pr: pr.url, sha: pr.headSha, reason: plan.reason });
+        return null;
+    }
+    if (o['dry-run']) {
+        console.log(`would unjam ${pr.url}: ${plan.action} (${plan.reason})`);
+        return `would-${plan.action}`;
+    }
+    const done = (res, action) => {
+        log({ event: res.code ? 'bugbot-error' : `bugbot-unjam-${action}`, pr: pr.url, sha: pr.headSha, reason: plan.reason, error: res.code ? res.err.slice(0, 200) : undefined });
+        return res.code ? `unjam-${action}-failed` : `unjam-${action}`;
+    };
+    const edit = (...args) => gh(['pr', 'edit', String(pr.number), '-R', pr.slug, ...args]);
+    if (plan.action === 'drop-ack') return done(edit('--remove-label', 'risk-ack'), 'drop-ack');
+    if (plan.action === 'ack') {
+        // The record goes first: an ack without one is never added.
+        const record = gh(['pr', 'comment', String(pr.number), '-R', pr.slug, '--body', unjamRecord({ headSha: pr.headSha, risk: 'high', crStatus: a.crStatus, bugbot: a.bugbot })]);
+        if (record.code) return done(record, 'ack');
+        gh(['label', 'create', 'risk-ack', '-R', pr.slug, '--color', 'B60205']); // already there on most repos
+        return done(edit('--add-label', 'risk-ack'), 'ack');
+    }
+    dismissCodeRabbit(pr, a.crStatus.state);
+    return done(gh(['pr', 'merge', String(pr.number), '-R', pr.slug, '--squash', '--match-head-commit', pr.headSha]), 'merge');
+}
+
 /** One PR: review if CodeRabbit is stalled on the head, then lift its block if our gate passed. */
 /** The PR's own changes at a commit (base...sha, so measured from the merge base), or null. */
 function ownChangesAt(pr, sha) {
@@ -530,6 +594,8 @@ async function handle(slug, number, { force = false, budget = { left: Infinity }
         pr = loadPr(slug, number);
         a = assess(pr);
     }
+    const unjammed = unjam(pr, a);
+    if (unjammed) return { pr: pr.url, action: unjammed, gate: a.gate };
     // CodeRabbit reviewed the head and only its stale block remains: ask it to approve, once per head.
     const ask = shouldAskCodeRabbitApproval({
         crStatus: a.crStatus, crLatestState: pr.crLatestState, openThreads: pr.openThreads, checksGreen: pr.checksGreen,
@@ -581,7 +647,7 @@ async function main() {
         // Paths from the assessed head itself, so the risk class and the returned `head` are the same commit.
         const risk = prRisk({ ...fetchPrPaths(slug, n, { run: gh, base: pr.baseRef, head: pr.headSha }), recorded, labels: pr.labels });
         const ownerAcked = ownerAcknowledged({ labels: pr.labels, events: fetchAckEvents(slug, n, { run: gh }), owners: [owner] });
-        const riskGate = riskMergeGate({ risk, checksGreen: pr.checksGreen, openThreads: pr.openThreads, headSha: pr.headSha, bugbot: a.bugbot, crApprovedHead: pr.crApprovedHead, ownerAcked });
+        const riskGate = riskMergeGate({ risk, checksGreen: pr.checksGreen, openThreads: pr.openThreads, headSha: pr.headSha, bugbot: a.bugbot, crApprovedHead: pr.crApprovedHead, ownerAcked, crStalled: unjamEnabled() && a.crStatus.stalled });
         const ok = pr.state === 'OPEN' && !pr.isDraft && a.gate.ok && riskGate.ok;
         console.log(JSON.stringify({ pr: pr.url, head: pr.headSha, ok, risk, reviewGate: a.gate, riskGate }, null, 2));
         process.exit(ok ? 0 : 3);
