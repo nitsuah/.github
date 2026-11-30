@@ -262,16 +262,21 @@ export const bugbotApproved = (bugbot, headSha) => Boolean(headSha && bugbot && 
  *   medium  also a bugbot `approve` on the head
  *   high    also a CodeRabbit approval of the head and an owner's `risk-ack`
  * `needsHuman` marks a high-risk PR that lacks either review.
+ *
+ * `crStalled` (CodeRabbit rate-limited, silent or absent on the head): bugbot stands in for both
+ * reviews. Any full-scope verdict on the head that doesn't request changes counts, `comment` included,
+ * because every thread must already be resolved. High risk still needs `risk-ack`.
  */
-export function riskMergeGate({ risk, checksGreen = false, openThreads = 0, headSha, bugbot = null, crApprovedHead = false, ownerAcked = false } = {}) {
+export function riskMergeGate({ risk, checksGreen = false, openThreads = 0, headSha, bugbot = null, crApprovedHead = false, ownerAcked = false, crStalled = false } = {}) {
     const level = RISK_LEVELS.includes(risk) ? risk : 'high';
-    const approved = bugbotApproved(bugbot, headSha);
-    const needsHuman = level === 'high' && !(crApprovedHead && approved);
+    const standIn = Boolean(crStalled && headSha && bugbot && bugbot.sha === headSha && bugbot.verdict !== 'request_changes' && bugbot.scope !== 'partial');
+    const approved = bugbotApproved(bugbot, headSha) || standIn;
+    const needsHuman = level === 'high' && !((crApprovedHead || standIn) && approved);
     const no = (why) => ({ ok: false, needsHuman, reason: `risk:${level}: ${why}` });
     if (!checksGreen) return no('checks are not green');
     if (openThreads > 0) return no(`${openThreads} review thread(s) still open`);
     if (level !== 'low' && !approved) return no('needs a bugbot approve verdict on the head commit');
-    if (level === 'high' && !crApprovedHead) return no('needs a CodeRabbit approval of the head commit');
+    if (level === 'high' && !crApprovedHead && !standIn) return no('needs a CodeRabbit approval of the head commit');
     if (level === 'high' && !ownerAcked) return no(`needs an owner to add the ${RISK_ACK_LABEL} label`);
     return { ok: true, needsHuman, reason: `risk:${level} requirements met` };
 }

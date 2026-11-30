@@ -389,17 +389,17 @@ Each tick logs one `demonguard` event with the counts. It never uses `--admin`. 
 
 CodeRabbit is the primary reviewer on every PR. Its free tier runs out often (review quota, hourly chat limit), and a PR then waits an hour or more with nothing reviewing its latest commit (2026-11-21: most of a day's swarm wait was this). `bugbot.mjs` runs on every dispatch tick, after demonguard, over **every open PR in the owner's repos** (imp, swarm and human PRs alike; not drafts, not bot-authored, not `security-program`/`9router`, not labelled `bugbot:skip`).
 
-**It only reviews.** It never edits code, pushes or merges. Fixing stays with the PR's owner: on an imp PR the fix-sweep takes the threads one by one (fix, pushback or skip, `FIX.md`); on any other PR the hypervisor answers them the same way it answers CodeRabbit.
+**It reviews, and unjams.** It never edits code or pushes. It merges only through **Unjam** below. Fixing stays with the PR's owner: on an imp PR the fix-sweep takes the threads one by one (fix, pushback or skip, `FIX.md`); on any other PR the hypervisor answers them the same way it answers CodeRabbit.
 
 Per PR, each tick, decided by the pure functions in `bugbot-lib.mjs`:
 
 | CodeRabbit on the head commit (`codeRabbitStatus`) | Bugbot |
 | --- | --- |
 | `reviewed`: it reviewed this exact commit, says it already did, or its summary comment records a clean review of it with no review object (no actionable comments, `final_review_risk_coverage` naming the head as `reviewed`, and a successful CodeRabbit check) | nothing; CodeRabbit is working |
-| `working`: its check is still pending (under 45 min) | nothing yet |
-| `waiting`: the head is younger than the grace period (20 min) | nothing yet |
+| `working`: its check is still pending (under 20 min) | nothing yet |
+| `waiting`: the head is younger than the grace period (10 min) | nothing yet |
 | `rate-limited`: the rate-limit block of any of its comments names the head (it edits its first comment in place, so the comment's age says nothing), or its latest note after the push is a rate-limit / review-limit / paused notice | reviews now |
-| `silent`: no review of the head after the grace period | reviews |
+| `silent`: no review of the head after the 10 min grace period | reviews |
 | `absent`: CodeRabbit never touched the PR | reviews |
 
 **Large diffs** (`splitDiff`, `mergeReviews`): a diff over 60 KB is reviewed in up to 8 parts, one completion each, whole files together where they fit, then split between hunks and between lines with correct hunk headers. Findings are merged and the verdict recomputed, so one blocking finding in any part blocks. The review says how many parts it used, since a problem visible only across two parts can be missed. If any part fails, no verdict is posted. The review is `scope=partial` only when a single line is over 120 KB or the diff needs more than 8 parts.
@@ -433,6 +433,8 @@ The new review is an ordinary one: the settled filter below drops the refuted fi
 - Every check is green (bugbot's own status and CodeRabbit's check are left out; a failed Actions run is ignored once the same job of the same workflow and event passed in a later, separate run, `dropSupersededRuns`).
 
 **Asking CodeRabbit to approve** (`shouldAskCodeRabbitApproval`): when CodeRabbit reviewed the head, its old `CHANGES_REQUESTED` is the only blocker, no thread is open and checks are green, bugbot comments `@coderabbitai approve` once per head (a hidden `<!-- bugbot-approve-ask sha=… -->` marks it, so there is no local state). Imp PRs are skipped: the fix round already asks for them.
+
+**Unjam** (`planUnjam`): a stalled CodeRabbit must not leave a finished PR open. When CodeRabbit is stalled on the head, bugbot's full-scope verdict on it doesn't request changes (`comment` counts) and no thread is open, the sweep: (1) for `risk:high` without an ack, once every check besides the risk guard is green, posts a decision record and adds `risk-ack`; (2) once every check is green, dismisses CodeRabbit's stale `CHANGES_REQUESTED` and squash-merges with `--match-head-commit`. A new commit makes the next sweep remove the kit's `risk-ack`. It never acts on a fork or another author's PR, over a person's change request, on a PR labelled `hold`, `do-not-merge` or `bugbot:skip`, or with incomplete history or a conflict, and it leaves high risk from CI workflows or actions, CODEOWNERS or environment files to the owner. While CodeRabbit is stalled, `merge-check` accepts bugbot in place of both reviews (`riskMergeGate` `crStalled`). This overrides the `risk:high` "never automatic" rule above, on the owner's order of 2026-11-29. Kill switch: `IMPS_UNJAM=0` or `bugbot.unjam: false`.
 
 **The review gate for merging** (`reviewGate`, `node imps/bugbot.mjs status <owner/repo#n>` prints it and exits 0 only when it passes): checks green, no open thread, and either CodeRabbit approved the head, or CodeRabbit reviewed the head without requesting changes on it (repos with CodeRabbit approvals disabled only ever get `COMMENTED` reviews, and refuse `@coderabbitai approve`), or, while CodeRabbit is stalled, bugbot passed the head. This is the "clean independent review" the hypervisor and swarm require before merging a non-imp PR; imp PRs keep demonguard's rules and gain bugbot's threads on top.
 
