@@ -1,4 +1,6 @@
-After RUNTEST passes, commit immediately with the three-paragraph PREAMBLE trailer:
-- `<commit message>`
-- `Fixes #<issue>`
-- `Co-Authored-By: 9router imp <noreply@anthropic.com>`
+- Never run `docker`, `npm`, `npx`, `vitest`, `eslint`, `prettier`, or `playwright` directly — only use `node C:/Users/ajhar/AppData/Local/imps-runner/imps/runtest.mjs` for tests and lint (Rule 4, 10).
+- Only edit files under `imps/memory/vhs.md` — the gate fails on any other path (allow: scope).
+- Commit immediately after RUNTEST passes with three plain `-m` flags including `Fixes #<issue>` and `Co-Authored-By: 9router imp <noreply@anthropic.com>` (Rule 5).
+- Use forward-slash repo-relative paths in Bash (e.g., `imps/memory/vhs.md`), never Windows backslash paths (lost 5 tool calls to missing paths).
+- Don't write scratch files or test logs outside the brief's allow list (1 run left files that failed the gate).
+- Edit exactly — re-read the file and copy `old_string` verbatim; 3 edits missed old_string here (Rule 2).
