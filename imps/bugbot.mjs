@@ -1,26 +1,19 @@
 #!/usr/bin/env node
-// bugbot: the PR reviewer that covers every open head in the owner's repos.
+// bugbot: reviews every open PR head in the owner's repos (quality gate).
 //
 //   node bugbot.mjs sweep  [--dry-run] [--max 2]        every open PR in the owner's repos
 //   node bugbot.mjs review <owner/repo#n> [--dry-run] [--force]
-//          --force reviews even when CodeRabbit is not stalled (or, with always=false, is the only
-//          way to review a head CodeRabbit is still handling). On a head that already has a verdict
-//          it works once, and only for a `comment` whose findings were all accepted as pushbacks
-//          (canRerollVerdict).
+//          --force reviews even when CodeRabbit is not stalled. On a head that already has a verdict it works once,
+//          and only for a `comment` whose findings were all accepted as pushbacks (canRerollVerdict).
 //   node bugbot.mjs status <owner/repo#n>               print CodeRabbit state and the review gate
 //
-// Per PR, each sweep (default `bugbot.always=true`; `bugbot.always=false` or IMPS_BUGBOT_ALWAYS=0
-// restores fallback-only):
-//   1. Skip drafts, forks, skip-labelled PRs, skipRepos, and Dependabot PRs that touch only lockfiles
-//      when the file list is cheap to read. Other bot-authored PRs are skipped.
-//   2. If this head has no bugbot verdict, run one adversarial 9router review (BUGBOT.md, REVIEW.md's
-//      JSON), whether or not CodeRabbit already reviewed or is still working. Fallback-only instead
-//      waits until CodeRabbit is stalled (rate-limited, silent past the grace period, or absent).
-//      Findings become inline review threads; a `bugbot` commit status records the verdict. Bugbot
-//      never edits code: the imp fix round answers the threads on imp PRs, the hypervisor elsewhere.
-//   3. If CodeRabbit is stalled on the head, bugbot passed this head, every thread is resolved and
-//      checks are green, dismiss CodeRabbit's stale CHANGES_REQUESTED so it no longer blocks the
-//      merge. A fresh CodeRabbit review is never dismissed.
+// Per PR, each sweep (default always=true; bugbot.always=false or IMPS_BUGBOT_ALWAYS=0 is fallback-only):
+//   1. Skip drafts, forks, skipLabel, skipRepos, other bots, and Dependabot PRs that are lockfile-only
+//      when the file list is cheap to read. Fallback-only also skips heads CodeRabbit is still handling.
+//   2. If this head has no bugbot verdict, one adversarial 9router review (BUGBOT.md, REVIEW.md's JSON).
+//      Findings become inline threads; a `bugbot` status records the verdict. Bugbot never edits code.
+//   3. If CodeRabbit is stalled, bugbot passed this head, threads are resolved and checks are green,
+//      dismiss CodeRabbit's stale CHANGES_REQUESTED. A fresh CodeRabbit review is never dismissed.
 // Kill switch: IMPS_BUGBOT=0. Events go to ~/.imps/bugbot.jsonl. Contract: imps/STANDARD.md § Bugbot.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -191,8 +184,8 @@ function trustedAuthors() {
     return list;
 }
 
-const statusDescription = (verdict, partial) => (partial ? 'Diff too large for a complete bugbot review'
-    : verdict === 'request_changes' ? 'Changes needed (bugbot review)' : 'Passed bugbot review');
+const statusDescription = (verdict, partial) => (partial ? 'Diff too large for a complete fallback review'
+    : verdict === 'request_changes' ? 'Changes needed (fallback review)' : 'Passed fallback review');
 
 function writeStatus(pr, state, description, url) {
     const res = gh(['api', `repos/${pr.slug}/statuses/${pr.headSha}`, '-X', 'POST', '-f', `state=${state}`, '-f', `context=${STATUS_CONTEXT}`,
@@ -496,7 +489,7 @@ function unjam(pr, a) {
     return done(gh(['pr', 'merge', String(pr.number), '-R', pr.slug, '--squash', '--match-head-commit', pr.headSha]), 'merge');
 }
 
-/** One PR: review the head when shouldReviewHead says so, then lift a stalled CodeRabbit block if our gate passed. */
+/** One PR: review the head when shouldReviewHead says so, then lift a stalled CodeRabbit block if the gate passed. */
 /** The PR's own changes at a commit (base...sha, so measured from the merge base), or null. */
 function ownChangesAt(pr, sha) {
     if (!pr.baseRef) return null;
@@ -560,7 +553,7 @@ async function handle(slug, number, { force = false, budget = { left: Infinity }
                 input: JSON.stringify({ commit_id: pr.headSha, event: 'COMMENT', body }),
             });
             if (!post.code) {
-                writeStatus(pr, 'success', 'Findings answered (bugbot review)', post.out);
+                writeStatus(pr, 'success', 'Findings answered (fallback review)', post.out);
                 log({ event: 'bugbot-verdict-cleared', pr: pr.url, sha: pr.headSha, url: post.out });
                 pr = loadPr(slug, number);
                 a = assess(pr);
@@ -683,22 +676,11 @@ async function main() {
     if (cmd !== 'sweep') throw new Error(`unknown command ${cmd}`);
     const found = sweepCandidates(ghJson(['search', 'prs', '--owner', owner, '--state', 'open', '--limit', '100',
         '--json', 'number,repository,author,labels,isDraft,url']), { skipRepos: C.skipRepos, skipLabel: C.skipLabel });
-    // Load each candidate so we can sort oldest-head-first (preferring imp PRs and green checks)
-    // and drop forks / lockfile-only Dependabot PRs the search result cannot show.
     const loaded = [];
     for (const p of found) {
-        const slug = `${owner}/${p.repository.name}`;
         try {
-            const pr = loadPr(slug, p.number);
-            if (pr.state !== 'OPEN' || pr.isDraft || pr.crossRepository) continue;
-            if (isDependabot(pr.author)) {
-                const files = fetchPrPaths(pr.slug, pr.number, { run: gh, base: pr.baseRef, head: pr.headSha });
-                if (!files.error && isLockfileOnly(files.currentPaths.length ? files.currentPaths : files.paths)) {
-                    log({ event: 'bugbot-skip', pr: pr.url, sha: pr.headSha, reason: 'dependabot lockfile-only' });
-                    continue;
-                }
-            }
-            loaded.push(pr);
+            const pr = loadPr(`${owner}/${p.repository.name}`, p.number);
+            if (pr.state === 'OPEN' && !pr.isDraft && !pr.crossRepository) loaded.push(pr);
         } catch (e) {
             log({ event: 'bugbot-error', pr: p.url, error: String(e.message).slice(0, 200) });
         }

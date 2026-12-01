@@ -394,14 +394,16 @@ CodeRabbit is still a reviewer on every PR, but its free tier runs out often (re
 
 Per PR, each tick, decided by the pure functions in `bugbot-lib.mjs`:
 
-| CodeRabbit on the head commit (`codeRabbitStatus`) | Bugbot in always mode (default) | Bugbot in fallback-only (`always=false`) |
-| --- | --- | --- |
-| `reviewed`: it reviewed this exact commit, says it already did, or its summary comment records a clean review of it with no review object (no actionable comments, `final_review_risk_coverage` naming the head as `reviewed`, and a successful CodeRabbit check) | reviews if this head has no bugbot verdict | nothing; CodeRabbit is working |
-| `working`: its check is still pending (under 20 min) | reviews if no bugbot verdict | nothing yet |
-| `waiting`: the head is younger than the grace period (10 min) | reviews if no bugbot verdict | nothing yet |
-| `rate-limited`: the rate-limit block of any of its comments names the head (it edits its first comment in place, so the comment's age says nothing), or its latest note after the push is a rate-limit / review-limit / paused notice | reviews if no bugbot verdict | reviews now |
-| `silent`: no review of the head after the 10 min grace period | reviews if no bugbot verdict | reviews |
-| `absent`: CodeRabbit never touched the PR | reviews if no bugbot verdict | reviews |
+In always mode (default) the table's first three rows also review when the head has no bugbot verdict. Fallback-only (`bugbot.always=false` or `IMPS_BUGBOT_ALWAYS=0`) keeps the column below.
+
+| CodeRabbit on the head commit (`codeRabbitStatus`) | Bugbot (fallback-only) |
+| --- | --- |
+| `reviewed`: it reviewed this exact commit, says it already did, or its summary comment records a clean review of it with no review object (no actionable comments, `final_review_risk_coverage` naming the head as `reviewed`, and a successful CodeRabbit check) | nothing; CodeRabbit is working |
+| `working`: its check is still pending (under 20 min) | nothing yet |
+| `waiting`: the head is younger than the grace period (10 min) | nothing yet |
+| `rate-limited`: the rate-limit block of any of its comments names the head (it edits its first comment in place, so the comment's age says nothing), or its latest note after the push is a rate-limit / review-limit / paused notice | reviews now |
+| `silent`: no review of the head after the 10 min grace period | reviews |
+| `absent`: CodeRabbit never touched the PR | reviews |
 
 **Large diffs** (`splitDiff`, `mergeReviews`): a diff over 60 KB is reviewed in up to 8 parts, one completion each, whole files together where they fit, then split between hunks and between lines with correct hunk headers. Findings are merged and the verdict recomputed, so one blocking finding in any part blocks. The review says how many parts it used, since a problem visible only across two parts can be missed. If any part fails, no verdict is posted. The review is `scope=partial` only when a single line is over 120 KB or the diff needs more than 8 parts.
 

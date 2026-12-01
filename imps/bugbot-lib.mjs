@@ -1,15 +1,11 @@
 // bugbot: pure decisions for the PR reviewer (imps/bugbot.mjs).
 //
-// By default bugbot reviews every open PR head that does not yet have a
-// bugbot verdict (a quality gate alongside CodeRabbit). CodeRabbit remains
-// a reviewer, but its free tier is often rate-limited, so a CodeRabbit
-// review is no longer required before bugbot looks at the head. Set
-// `bugbot.always=false` or `IMPS_BUGBOT_ALWAYS=0` to restore fallback-only
-// (review only when CodeRabbit is stalled). It only reviews; it never edits
-// code. The PR's owner fixes the threads (the imp fix round on imp PRs, the
-// hypervisor elsewhere). CodeRabbit's stale CHANGES_REQUESTED is dismissed
-// only when CodeRabbit is stalled on the head, bugbot passed that same head,
-// and no thread is open. A fresh CodeRabbit review is never dismissed.
+// Default always=true: review every open head with no bugbot verdict, even if
+// CodeRabbit already reviewed it. `bugbot.always=false` or IMPS_BUGBOT_ALWAYS=0
+// restores fallback-only (review only when CodeRabbit is stalled). It only
+// reviews; it never edits code. Stale CodeRabbit CHANGES_REQUESTED is dismissed
+// only when CodeRabbit is stalled on the head, bugbot passed that head, and no
+// thread is open. A fresh CodeRabbit review is never dismissed.
 // Contract: imps/STANDARD.md § Bugbot.
 
 import { parseJsonLenient, lastJsonObject } from './lib.mjs';
@@ -31,19 +27,11 @@ export const BUGBOT_DEFAULTS = {
 
 /** `bugbot.always=false` or `IMPS_BUGBOT_ALWAYS=0` restores fallback-only. */
 export function alwaysEnabled(cfg = {}, env = process.env) {
-    if (String(env.IMPS_BUGBOT_ALWAYS ?? '') === '0') return false;
-    if (cfg.always === false) return false;
+    if (String(env.IMPS_BUGBOT_ALWAYS ?? '') === '0' || cfg.always === false) return false;
     return cfg.always !== undefined ? Boolean(cfg.always) : BUGBOT_DEFAULTS.always;
 }
 
-/**
- * Should bugbot run a new review of this head?
- * In always mode every head without a bugbot verdict is a candidate, even if
- * CodeRabbit already reviewed it or is still working. Fallback-only reviews
- * only when CodeRabbit is stalled, or when `--force` is set. A head that
- * already has a bugbot verdict is left alone here (`--force` rerolls are
- * decided separately by canRerollVerdict).
- */
+/** New review of this head? Always (or --force) reviews any head with no verdict; fallback-only only when CodeRabbit is stalled. Rerolls are decided by canRerollVerdict. */
 export function shouldReviewHead({ bugbot = null, crStatus = null, always = BUGBOT_DEFAULTS.always, force = false } = {}) {
     if (bugbot) return false;
     return Boolean(always || force || crStatus?.stalled);
@@ -342,7 +330,7 @@ export function buildBugbotReview(rv, { diff = '', headSha, reason = '', model =
             path: f.file,
             line: f.line,
             side: 'RIGHT',
-            body: `${THREAD_MARK}\n**${f.severity}** · ${f.title}\n\n${f.detail}\n\n<sub>bugbot: adversarial review. Fix it, or reply with evidence; bugbot reads the reply and resolves the thread if it holds.</sub>`,
+            body: `${THREAD_MARK}\n**${f.severity}** · ${f.title}\n\n${f.detail}\n\n<sub>bugbot: fallback review while CodeRabbit is unavailable. Fix it, or reply with evidence; bugbot reads the reply and resolves the thread if it holds.</sub>`,
         });
     }
     const nits = (rv.findings || []).filter((f) => f.severity === 'nit').slice(0, 3);
@@ -353,7 +341,7 @@ export function buildBugbotReview(rv, { diff = '', headSha, reason = '', model =
         '',
         rv.summary || '(no summary)',
         '',
-        `This is an adversarial bugbot review of the head (${reason || 'always'}). ${comments.length} finding(s) are inline threads.`,
+        `CodeRabbit could not review this head (${reason || 'unavailable'}), so this adversarial review stands in for it. ${comments.length} finding(s) are inline threads.`,
     ];
     if (parts > 1) body.push('', `The diff was reviewed in ${parts} parts, so a problem that only shows across two parts can be missed.`);
     if (partial) body.push('', '**The diff was too large to review in full**, so this review does not count as a pass: the `bugbot` status stays failing until CodeRabbit or a human reviews the rest.');
@@ -383,12 +371,7 @@ export function shouldDismissCodeRabbit({ crLatestState, crStatus, bugbot, openT
     return { ok: true, reason: 'CodeRabbit is stalled; bugbot passed the head with every thread resolved and green checks' };
 }
 
-/**
- * The independent-review half of the merge rule: CodeRabbit passed the head,
- * or bugbot passed the head. Either way no thread may be open and checks must
- * be green. A fresh CodeRabbit CHANGES_REQUESTED is not dismissed here; it
- * only fails the gate when bugbot has not also passed.
- */
+/** Merge review rule: CodeRabbit or bugbot passed the head; no open thread; checks green. */
 export function reviewGate({ crApprovedHead = false, crBlocksHead = false, crStatus, bugbot, openThreads = 0, checksGreen = false } = {}) {
     if (!checksGreen) return { ok: false, reason: 'checks are not green' };
     if (openThreads > 0) return { ok: false, reason: `${openThreads} review thread(s) still open` };
@@ -468,53 +451,31 @@ export function parseThreadJudgement(text = '') {
     }
 }
 
-export function isDependabot(login = '') {
-    return /dependabot/i.test(String(login));
-}
-
-/** Bot authors bugbot never reviews. Dependabot is allowed through so lockfile-only PRs can be skipped later if the file list is cheap to read; otherwise they are reviewed too. */
-export function isBotAuthor(login = '') {
-    const author = String(login);
-    if (isDependabot(author)) return false;
-    return /\[bot\]$|^app\/|^(renovate|github-actions)$/i.test(author);
-}
-
+export const isDependabot = (login = '') => /dependabot/i.test(String(login));
+export const isBotAuthor = (login = '') => !isDependabot(login) && /\[bot\]$|^app\/|^(renovate|github-actions)$/i.test(String(login));
 export const LOCKFILE_NAME = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.ya?ml|bun\.lockb?|Cargo\.lock|Gemfile\.lock|composer\.lock|poetry\.lock|Pipfile\.lock|uv\.lock|go\.sum|go\.work\.sum|flake\.lock|Podfile\.lock|Package\.resolved|gradle\.lockfile|packages\.lock\.json|paket\.lock)$/i;
-
-/** True when every path is a known lockfile. An empty list is inconclusive, so it is not skipped. */
-export function isLockfileOnly(paths = []) {
+export const isLockfileOnly = (paths = []) => {
     const list = (paths || []).map((p) => (p && p.filename) || p).filter(Boolean);
     return list.length > 0 && list.every((p) => LOCKFILE_NAME.test(String(p)));
-}
+};
+export const isImpPr = (labels = []) => (labels || []).some((l) => {
+    const n = String(l?.name || l || '');
+    return n === 'imp' || n.startsWith('imp:');
+});
 
-export function isImpPr(labels = []) {
-    return (labels || []).some((l) => {
-        const n = String(l?.name || l || '');
-        return n === 'imp' || n.startsWith('imp:');
-    });
-}
-
-/**
- * Oldest head first, but imp PRs before others and green checks before red or pending.
- * Missing headAt sorts last so an unloaded search hit is not preferred over a dated one.
- */
+/** Imp PRs, then green checks, then oldest head (missing headAt sorts last). */
 export function prioritizeCandidates(prs = []) {
-    const age = (p) => {
-        const t = ts(p.headAt);
-        return t || Number.POSITIVE_INFINITY;
-    };
+    const age = (p) => ts(p.headAt) || Number.POSITIVE_INFINITY;
     return [...prs].sort((a, b) => {
-        const impA = isImpPr(a.labels), impB = isImpPr(b.labels);
-        if (impA !== impB) return impA ? -1 : 1;
-        const gA = !!a.checksGreen, gB = !!b.checksGreen;
-        if (gA !== gB) return gA ? -1 : 1;
-        const d = age(a) - age(b);
-        if (d) return d;
-        return (a.number || 0) - (b.number || 0);
+        const imp = isImpPr(b.labels) - isImpPr(a.labels);
+        if (imp) return imp;
+        const green = !!b.checksGreen - !!a.checksGreen;
+        if (green) return green;
+        return age(a) - age(b) || (a.number || 0) - (b.number || 0);
     });
 }
 
-/** Open PRs bugbot may look at: not drafts, not forks, not skipped repos or labelled bugbot:skip. Bot authors other than Dependabot are dropped. Dependabot PRs that are lockfile-only are dropped when the file list is already present; otherwise they stay and are checked after load. */
+/** Not drafts, forks, skipRepos, skipLabel, or bot authors (except Dependabot). Lockfile-only Dependabot PRs drop when a file list is already present. */
 export function sweepCandidates(prs = [], { skipRepos = BUGBOT_DEFAULTS.skipRepos, skipLabel = BUGBOT_DEFAULTS.skipLabel } = {}) {
     return prs.filter((p) => {
         if (p.isDraft) return false;
@@ -525,8 +486,7 @@ export function sweepCandidates(prs = [], { skipRepos = BUGBOT_DEFAULTS.skipRepo
         if (isBotAuthor(author)) return false;
         if ((p.labels || []).some((l) => (l.name || l) === skipLabel)) return false;
         const files = p.files || p.paths || p.currentPaths;
-        if (files && isDependabot(author) && isLockfileOnly(files)) return false;
-        return true;
+        return !(files && isDependabot(author) && isLockfileOnly(files));
     });
 }
 
@@ -818,7 +778,7 @@ export function requireEvidence(rv, diff = '') {
 // dropped from the new review as usual. Everything here fails closed.
 
 /** The line buildBugbotReview writes with its thread count. Only a direct review of a head has it. */
-const INLINE_COUNT = /^(?:CodeRabbit could not review this head \(.*\), so this adversarial review stands in for it|This is an adversarial bugbot review of the head \(.*\))\. (\d+) finding\(s\) are inline threads\.\r?$/gm;
+const INLINE_COUNT = /^CodeRabbit could not review this head \(.*\), so this adversarial review stands in for it\. (\d+) finding\(s\) are inline threads\.\r?$/gm;
 
 /**
  * May `--force` review a head that already has this verdict? Only a full-scope
