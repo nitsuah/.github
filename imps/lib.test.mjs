@@ -145,6 +145,15 @@ test('feedbackItems keeps real feedback and drops the noise', () => {
     assert.equal(feedbackItems({ impReview: { verdict: 'request_changes', handled: true, findings: [{ severity: 'major', title: 'x' }] } }).length, 0);
 });
 
+test('feedbackItems parses a bugbot hand-back into file:line items', () => {
+    const body = `<!-- bugbot-handoff sha=abc -->\n### Bugbot hand-back\n\n\`\`\`json\n${JSON.stringify({ sha: 'abc', findings: [{ severity: 'major', file: 'src/a.js', line: 4, title: 'bug', detail: 'd', fix: 'f' }] })}\n\`\`\``;
+    const items = feedbackItems({ comments: [{ id: 9, author: 'nitsuah', body }] });
+    assert.equal(items.length, 1);
+    assert.equal(items[0].path, 'src/a.js');
+    assert.equal(items[0].line, 4);
+    assert.match(items[0].text, /major: bug/);
+});
+
 test('feedbackItems ignores comments and thread replies from authors outside the allowlist', () => {
     const items = feedbackItems({
         threads: [

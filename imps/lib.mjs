@@ -1703,6 +1703,16 @@ export function feedbackItems({ threads = [], comments = [], checks = [], impRev
         if (botLogin(c.author) || IMP_MARK.test(c.body || '') || !trusted.has(norm(c.author))) continue;
         if (since && c.createdAt <= since) continue;
         if (!(c.body || '').trim() || /^@coderabbitai\b/i.test(c.body.trim())) continue;
+        if ((c.body || '').includes('<!-- bugbot-handoff')) {
+            let findings = [];
+            const block = (c.body || '').match(/```(?:json)?\s*\n([\s\S]*?)\n```/);
+            try { findings = JSON.parse(block?.[1] || '{"findings":[]}').findings || []; } catch { /* raw comment below */ }
+            if (findings.length) {
+                for (const [i, f] of findings.entries())
+                    items.push({ kind: 'comment', id: `c${c.id}:${i}`, author: norm(c.author), path: f.file, line: f.line, text: `${f.severity}: ${f.title}\n${f.detail || ''}\n${f.fix || ''}`.trim().slice(0, 4000) });
+                continue;
+            }
+        }
         items.push({ kind: 'comment', id: `c${c.id}`, author: norm(c.author), text: c.body.slice(0, 4000) });
     }
     if (impReview && !impReview.error && impReview.verdict === 'request_changes' && !impReview.handled)
