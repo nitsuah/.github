@@ -6,7 +6,7 @@ export function routerSwitchParkNote({ models = [], at = Date.now(), cooldownMs 
     const when = new Date(at).toISOString();
     const due = new Date(at + cooldownMs).toISOString();
     return `${ROUTER_SWITCH_PARK_MARK}
-Router infrastructure switched models mid-run: ${models.join(' → ') || 'unknown model pair'} at ${when}. This is not a brief failure. The dispatcher will automatically re-queue this issue at ${due} (30-minute cooldown) if no PR has resolved it.
+Router infrastructure switched models mid-run: ${models.join(' → ') || 'unknown model pair'} at ${when}. This is not a brief failure. The dispatcher will automatically re-queue this issue at ${due} (${Math.round(cooldownMs / 60_000)}-minute cooldown) if no PR has resolved it.
 requeue-after: ${due}`;
 }
 
