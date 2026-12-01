@@ -18,8 +18,8 @@ test('a newer park marker resets the cooldown and malformed markers fail closed'
     assert.equal(routerSwitchRequeueAt([]), null);
 });
 
-test('structured imp result carries model-switch data without a ledger read', async () => {
-    assert.deepEqual(parseImpResult('noise\\nimp-result: {"end":"model-switched","modelSwitch":["a","b"]}\\n'), {
+test('structured imp result carries model-switch data without a ledger read', () => {
+    assert.deepEqual(parseImpResult('noise\nimp-result: {"end":"model-switched","modelSwitch":["a","b"]}\n'), {
         end: 'model-switched',
         modelSwitch: ['a', 'b'],
     });
