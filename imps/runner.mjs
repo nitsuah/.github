@@ -391,6 +391,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     let stderrTail = '';
     let stalled = null;
     let pendingTools = 0;
+    let resultAt = null; // when the CLI's result event arrived: one written after the watchdog fired doesn't count
 
     const writeStdin = (msg) => writeStreamJsonMessage(child.stdin, msg, stdinState);
 
@@ -476,6 +477,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
                     }
                 }
             } else if (ev.type === 'result') {
+                resultAt = ev._ts;
                 // Final result event: close stdin in streaming mode
                 if (guardEnabled) closeStdin();
             }
@@ -488,7 +490,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
         if (stalled) return;
         const v = stallVerdict({ now: Date.now(), startedAt: t0, firstReplyAt, lastEventAt, pendingTools, ...limits });
         if (!v) return;
-        stalled = v;
+        stalled = { ...v, at: Date.now() };
         console.log(`  router stall: ${v.kind === 'first-reply' ? 'no model reply' : 'no model event'} in ${v.sec}s; stopping`);
         child.kill('SIGTERM');
     }, watchPollMs(limits));
@@ -526,10 +528,12 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     }
     if (switchedModels) metrics.modelSwitch = switchedModels;
     if (continuedAfterSwitch) metrics.continuedAfterSwitch = true;
-    // A result event written while the CLI handles the watchdog's SIGTERM must not hide the stall.
-    if (stalled && !capped && !noEdit && (metrics.end === 'no-result' || metrics.isError)) {
+    // The watchdog's verdict stands unless the run had already finished (a result before the kill), another stop
+    // reason fired first, or the router switched models (model-switched keeps its own handling). A result written
+    // while the CLI handles the SIGTERM, success or not, does not hide the stall.
+    if (stalled && !capped && !noEdit && metrics.end !== 'model-switched' && !(resultAt !== null && resultAt < stalled.at)) {
         metrics.end = 'router-stall';
-        metrics.watchdog = stalled;
+        metrics.watchdog = { kind: stalled.kind, sec: stalled.sec };
         metrics.finalText = `Router stall: ${stalled.kind === 'first-reply' ? 'no model reply' : 'no model event'} within ${stalled.sec}s; stopped by the watchdog.`;
     } else if (capped) metrics.end = 'killed-max-turns';
     else if (noEdit) metrics.end = 'no-edit-timeout';
