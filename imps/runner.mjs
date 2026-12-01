@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { memorySection } from './memory.mjs';
-import { summarizeRun, effectiveMaxLines, effectiveMaxTestLines, parseBrief, briefRepoName, closesIssue, resolveRouter, errorKind, repeatFailureGuard, REPEAT_GUARD_KINDS, inScopeChanged, isDeniedPath, writeStreamJsonMessage, isPidAlive, foldChatStream } from './lib.mjs';
+import { summarizeRun, effectiveMaxLines, effectiveMaxTestLines, parseBrief, briefRepoName, closesIssue, resolveRouter, errorKind, repeatFailureGuard, REPEAT_GUARD_KINDS, nmVolumes, inScopeChanged, isDeniedPath, writeStreamJsonMessage, isPidAlive, foldChatStream } from './lib.mjs';
 import { DEFAULTS } from './defaults.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -511,6 +511,35 @@ export async function chat({ prompt, model = 'MAX', maxTokens = 6000, minutes = 
 // ── brief ─────────────────────────────────────────────────────────────────
 // Every brief gets PREAMBLE.md (the shared, RSI-maintained rules) in front.
 // The hash of the combined prompt ties each outcome to a prompt version.
+/**
+ * Wait (bounded) until no running container mounts the brief's shared `imp-nm-*` volume, so this
+ * step's `npm ci` cannot race another one (a container left running after a timed-out runtest call,
+ * or a second imp in the same repo). npm's ENOTEMPTY (exit 217) was 24 gate failures in 2026-11-17..12-01.
+ * Fail-open: no docker, an unreadable `docker ps`, or no imp-nm volume returns at once.
+ * Returns the milliseconds waited. Kill switch: IMPS_VOLUME_WAIT=0.
+ */
+export function waitForFreeVolumes(cmd, { maxMs = 300_000, pollMs = 5_000, ps = dockerPsVolume, sleep = sleepSync, log = console.log } = {}) {
+    if (process.env.IMPS_VOLUME_WAIT === '0') return 0;
+    const vols = nmVolumes(cmd);
+    let waited = 0;
+    for (const v of vols) {
+        let noted = false;
+        while (waited < maxMs) {
+            const busy = ps(v);
+            if (!busy) break;
+            if (!noted) { log(`waiting for ${busy} running container(s) on volume ${v} to finish (npm ENOTEMPTY guard)`); noted = true; }
+            sleep(pollMs);
+            waited += pollMs;
+        }
+    }
+    return waited;
+}
+function dockerPsVolume(volume) {
+    const r = spawnSync('docker', ['ps', '-q', '--filter', `volume=${volume}`], { encoding: 'utf8', windowsHide: true, timeout: 15_000 });
+    if (r.status !== 0 || r.error) return 0;
+    return String(r.stdout || '').split(/\r?\n/).filter(Boolean).length;
+}
+
 export function loadBrief(path, wt) {
     const { meta, body } = parseBrief(readFileSync(path, 'utf8'));
     const preamble = readFileSync(join(HERE, 'PREAMBLE.md'), 'utf8');

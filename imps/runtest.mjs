@@ -8,7 +8,7 @@ import { openSync, closeSync, fstatSync, readSync, rmSync, mkdtempSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolve } from 'node:path';
-import { rows, loadBrief, gateShell } from './runner.mjs';
+import { rows, loadBrief, gateShell, waitForFreeVolumes } from './runner.mjs';
 import { lastLines, exitHint, isNpmEnotempty } from './lib.mjs';
 
 // The last 256 KiB of a file (enough for 60 lines of any normal log), without reading the whole thing.
@@ -47,6 +47,8 @@ for (const [name, cmd] of [['test', meta.test], ['lint', meta.lint]]) {
     let status;
     let spawnError;
     try {
+        // Bounded to 90 s here: the imp's Bash call has its own timeout, and the gate waits longer.
+        waitForFreeVolumes(cmd, { maxMs: 90_000 });
         for (let attempt = 1; attempt <= 2; attempt++) {
             const fd = openSync(outPath, attempt === 1 ? 'wx' : 'w', 0o600);
             const r = spawnSync(cmd, { cwd: run.worktree, shell: gateShell(), stdio: ['ignore', fd, fd], windowsHide: true, env: { ...process.env, MSYS_NO_PATHCONV: '1' } });

@@ -80,3 +80,22 @@ test('failureDiagnosticSummary falls back to the exit-code hint when no diagnost
     assert.match(s, /test: exit 217 = npm ENOTEMPTY/);
     assert.match(failureDiagnosticSummary({ testExit: 1, testEnd: { exitCode: 1 } }), /unavailable/);
 });
+
+test('nmVolumes finds the shared node_modules volumes a brief command mounts', async () => {
+    const { nmVolumes } = await import('./lib.mjs');
+    assert.deepEqual(nmVolumes('docker run --rm -v "{wt}:/app" -v imp-nm-vigil:/app/node_modules -w /app node:22 sh -c "npm ci"'), ['imp-nm-vigil']);
+    assert.deepEqual(nmVolumes('docker run --mount type=volume,source=imp-nm-a.b,target=/x z'), ['imp-nm-a.b']);
+    assert.deepEqual(nmVolumes('docker run --rm -v "{wt}:/app" node:22 npm test'), []);
+});
+
+test('waitForFreeVolumes waits while a container holds the volume, bounded and fail-open', async () => {
+    const { waitForFreeVolumes } = await import('./runner.mjs');
+    const cmd = 'docker run -v imp-nm-vigil:/app/node_modules x';
+    let busy = 2;
+    const slept = [];
+    const waited = waitForFreeVolumes(cmd, { ps: () => busy--, sleep: (ms) => slept.push(ms), pollMs: 10, log: () => {} });
+    assert.equal(waited, 20);
+    assert.deepEqual(slept, [10, 10]);
+    assert.equal(waitForFreeVolumes(cmd, { ps: () => 1, sleep: () => {}, pollMs: 10, maxMs: 30, log: () => {} }), 30);
+    assert.equal(waitForFreeVolumes('npm test', { ps: () => { throw new Error('not called'); }, log: () => {} }), 0);
+});

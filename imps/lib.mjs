@@ -2290,6 +2290,11 @@ export function failureDiagnosticSummary(gate) {
 // node_modules volume being rewritten by a second `npm ci`, not the imp's code (24 gate failures in
 // 2026-11-17..12-01 with no diagnostic: vigil, darkmoon, merman, games, vhs, motor-pool).
 export const NPM_ENOTEMPTY_EXIT = 217;
+/** The shared `imp-nm-*` named volumes a brief command mounts (`-v imp-nm-vigil:/app/node_modules`). */
+export function nmVolumes(cmd = '') {
+    return [...new Set([...String(cmd).matchAll(/(?:-v|--volume|--mount\s+\S*source=)\s*=?\s*["']?(imp-nm-[A-Za-z0-9_.-]+)(?=[:,"'\s])/g)].map((m) => m[1]))];
+}
+
 /** True when a test/lint step failed on npm's ENOTEMPTY race rather than on the code. */
 export function isNpmEnotempty(status, output = '') {
     return status === NPM_ENOTEMPTY_EXIT || (status !== 0 && status != null && /\bENOTEMPTY\b/.test(String(output)));
