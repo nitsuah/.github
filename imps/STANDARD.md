@@ -469,3 +469,9 @@ Every agent-initiated squash merge must include a commit-body trailer identifyin
 Preserve the original squash commit list and every distinct `Co-Authored-By:` trailer when supplying a custom merge body. Do not replace existing attribution with the agent trailer alone.
 
 Sensitive changes require explicit owner approval before merge: `.github/workflows/**`, `**/auth/**`, `**/security/**`, `SECURITY.md`, lockfiles, or PRs labeled `security`/`auth`. The owner approval marker is `owner-approved`. CI green is not a substitute for owner approval on these paths.
+
+## Failure point on failed runs
+
+Every failure comment (gate fail, retry-with-feedback, free no-op retry) ends with a **Failure point** line and one machine-readable `<!-- imp-run {...} -->` record (`failurePointBlock` in `lib.mjs`). The phase is one of `router` (model switch or `<synthetic>`), `explore` (no Edit/Write before the run stopped), `commit` (edited, never committed), `test`, `lint`, `scope` or `unknown`. The record holds counts and tool names only: turns, first-edit turn, tool counts, error kinds, the last six tool names, runtest calls, diff lines and files, test/lint exits and minutes. Never tool inputs, paths or command output. Before this, a failed run's comment said only "N turns, M tool errors", so failed runs could not be compared with passing ones from GitHub.
+
+**npm ENOTEMPTY (exit 217).** npm exits 217 when another npm is rewriting the shared `imp-nm-<repo>` node_modules volume. The gate and `runtest.mjs` wait 45 s and run the step once more, and the diagnostic summary names the exit instead of "unavailable". Kill switch: `IMPS_ENOTEMPTY_RETRY=0`; wait: `IMPS_ENOTEMPTY_WAIT_MS` (gate only).

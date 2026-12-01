@@ -25,7 +25,7 @@ import { createHash } from 'node:crypto';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { parseBrief, validateBriefMaxLines, summarizeRun, effectiveMaxLines, effectiveMaxTestLines, strayUntracked, outOfScopeTracked, gate, humanOnlyPaths, report, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, outcomeFromPr, tailOutput, deriveFormat, uniqueImpBranchName, extractFailureDiagnostic, resolveRouter, briefRepoName, brokenCommandSignature, inScopeChanged, riskClass, maxRisk, targetCheckout, refDirName } from './lib.mjs';
+import { isNpmEnotempty, parseBrief, validateBriefMaxLines, summarizeRun, effectiveMaxLines, effectiveMaxTestLines, strayUntracked, outOfScopeTracked, gate, humanOnlyPaths, report, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, outcomeFromPr, tailOutput, deriveFormat, uniqueImpBranchName, extractFailureDiagnostic, resolveRouter, briefRepoName, brokenCommandSignature, inScopeChanged, riskClass, maxRisk, targetCheckout, refDirName } from './lib.mjs';
 import { mergedByAgentCommitBody } from './merge-attribution.mjs';
 import { expectedFamilies, mismatchLine, auditServed, auditLine, MODEL_MISMATCH_MARK } from './served-model.mjs';
 import { isComboModel, allowedRequestModels, orderRequestModels, probeCandidates, quotaPool, comboCandidates } from './model-pin.mjs';
@@ -299,6 +299,8 @@ function scriptRun(id, wt, bm) {
     };
 }
 
+const ENOTEMPTY_WAIT_MS = Number(process.env.IMPS_ENOTEMPTY_WAIT_MS) >= 0 ? Number(process.env.IMPS_ENOTEMPTY_WAIT_MS) : 45_000;
+
 async function runGate(id) {
     const r = rows().find((x) => x.id === id);
     const { meta } = loadBrief(r.brief, r.worktree);
@@ -306,7 +308,15 @@ async function runGate(id) {
     const tails = {};
     const ends = {};
     const shell = (c, key) => {
-        const p = spawnSync(c, { cwd: r.worktree, shell: gateShell(), stdio: ['inherit', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true, env: { ...process.env, MSYS_NO_PATHCONV: '1' } });
+        const spawnStep = () => spawnSync(c, { cwd: r.worktree, shell: gateShell(), stdio: ['inherit', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true, env: { ...process.env, MSYS_NO_PATHCONV: '1' } });
+        let p = spawnStep();
+        // npm's ENOTEMPTY (exit 217) is a race on the shared node_modules volume, not the imp's code:
+        // wait for the other npm to finish and run the step once more. Kill switch: IMPS_ENOTEMPTY_RETRY=0.
+        if (key && process.env.IMPS_ENOTEMPTY_RETRY !== '0' && isNpmEnotempty(p.status, `${p.stdout || ''}\n${p.stderr || ''}`)) {
+            console.log(`${key}: npm ENOTEMPTY (exit ${p.status}) on the shared node_modules volume; retrying once in ${ENOTEMPTY_WAIT_MS / 1000}s`);
+            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ENOTEMPTY_WAIT_MS);
+            p = spawnStep();
+        }
         process.stdout.write(p.stdout || '');
         process.stderr.write(p.stderr || '');
         // Each stream keeps its own bounded tail so a noisy stderr cannot push the failure out of stdout.

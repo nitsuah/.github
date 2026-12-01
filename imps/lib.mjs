@@ -378,6 +378,8 @@ export function validateBriefMaxLines(value) {
         throw new Error('Brief maxLines must be a finite number');
 }
 
+const LAST_TOOLS = 6;
+
 // One pass over a `claude -p --output-format stream-json` transcript.
 // Everything the RSI loop wants per run: turns and their timing, tool use and
 // tool errors by kind, permission denials, tokens, served models (and how
@@ -390,6 +392,9 @@ export function summarizeRun(events, { startedAt, endedAt } = {}) {
         costEstimateUsd: null, end: 'no-result', isError: true, durationMs: null, finalText: '',
         // How big the per-turn context was, and how long the worker explored before its first edit.
         init: null, firstEditTurn: null, unmetered: true,
+        // Where the run was when it stopped (#failure-point): the last few tool names (never inputs),
+        // how many times it ran the brief's tests, and the last tool-error kind.
+        lastTools: [], testRuns: 0, lastErrorKind: null,
     };
     let toolTurn = 0;
     const stamps = [];
@@ -411,6 +416,9 @@ export function summarizeRun(events, { startedAt, endedAt } = {}) {
             for (const c of uses) {
                 s.tools[c.name] = (s.tools[c.name] || 0) + 1;
                 if (s.firstEditTurn == null && (c.name === 'Edit' || c.name === 'Write')) s.firstEditTurn = toolTurn;
+                s.lastTools.push(String(c.name || '?').slice(0, 40));
+                if (s.lastTools.length > LAST_TOOLS) s.lastTools.shift();
+                if (c.name === 'Bash' && /runtest\.mjs/.test(String(c.input?.command || ''))) s.testRuns++;
             }
         } else if (e.type === 'user') {
             for (const c of e.message?.content || []) {
@@ -418,6 +426,7 @@ export function summarizeRun(events, { startedAt, endedAt } = {}) {
                 s.toolErrors++;
                 const k = errorKind(typeof c.content === 'string' ? c.content : JSON.stringify(c.content));
                 s.errorKinds[k] = (s.errorKinds[k] || 0) + 1;
+                s.lastErrorKind = k;
             }
         } else if (e.type === 'system' && e.subtype === 'init') {
             s.init = { tools: (e.tools || []).length, slashCommands: (e.slash_commands || []).length, skills: (e.skills || []).length };
@@ -2266,10 +2275,25 @@ export function failureDiagnosticSummary(gate) {
     const lintDiag = failedStep(exitOf(gate?.lintExit, gate?.lintEnd), gate?.lintEnd) ? gate?.lintEnd?.diagnostic : null;
     if (testDiag?.kind === 'test') parts.push('test: ' + formatFailureDiagnostic(testDiag));
     if (lintDiag?.kind === 'lint') parts.push('lint: ' + formatFailureDiagnostic(lintDiag));
+    // No parsed diagnostic: a known exit code still says what kind of failure it was (127, 125, 137, 217).
+    for (const [name, exit, diag] of [['test', exitOf(gate?.testExit, gate?.testEnd), testDiag], ['lint', exitOf(gate?.lintExit, gate?.lintEnd), lintDiag]]) {
+        if (diag?.kind === name || exit == null || exit === 0) continue;
+        const hint = exitHint(exit);
+        if (hint) parts.push(`${name}: ${hint}`);
+    }
     if (!parts.length) return '\n\n**Diagnostic summary unavailable** — run ID retained for debugging.';
     return '\n\n**Diagnostic summary (untrusted command output):**\n' + parts.map((part) => '- ' + part).join('\n');
 }
 
+
+// npm exits 217 (256 - 39) on ENOTEMPTY. In the gate this has always been the shared imp-nm-<repo>
+// node_modules volume being rewritten by a second `npm ci`, not the imp's code (24 gate failures in
+// 2026-11-17..12-01 with no diagnostic: vigil, darkmoon, merman, games, vhs, motor-pool).
+export const NPM_ENOTEMPTY_EXIT = 217;
+/** True when a test/lint step failed on npm's ENOTEMPTY race rather than on the code. */
+export function isNpmEnotempty(status, output = '') {
+    return status === NPM_ENOTEMPTY_EXIT || (status !== 0 && status != null && /\bENOTEMPTY\b/.test(String(output)));
+}
 
 /** One-line reading of a test/lint exit the imp would otherwise guess at (friction #20-#28: exit-only failures with no first diagnostic). */
 export function exitHint(status, error) {
@@ -2279,6 +2303,7 @@ export function exitHint(status, error) {
     if (status === 126) return 'exit 126 = command found but not executable (permissions or wrong platform)';
     if (status === 125) return 'exit 125 = docker itself failed (daemon down, bad flag or mount), not the tests';
     if (status === 137) return 'exit 137 = killed (out of memory or docker stop)';
+    if (status === NPM_ENOTEMPTY_EXIT) return 'exit 217 = npm ENOTEMPTY (errno -39): another npm process was changing the shared node_modules volume (often a container left running after a timed-out command); not a test assertion';
     return null;
 }
 
@@ -2331,4 +2356,65 @@ export function foldChatStream(state, buffer) {
         if (ev.usage) next.usage = ev.usage;
     }
     return { state: next, rest };
+}
+
+
+/**
+ * Where a failed run stopped, from the ledger row alone (no transcript): one of
+ * router | explore | commit | test | lint | scope | unknown, plus a one-line reason.
+ * The comment used to say only "N turns, M tool errors"; this names the phase so failed
+ * runs can be compared with passing ones (see imps/FAILURE-STUDY-2026-12-01.md).
+ */
+export function failurePoint(row = {}) {
+    const m = row.metrics || {};
+    const g = row.gate || {};
+    const reasons = Array.isArray(g.reasons) ? g.reasons : [];
+    const served = Array.isArray(m.served) ? m.served : [];
+    const tools = m.tools || {};
+    const reads = (tools.Read || 0) + (tools.Grep || 0) + (tools.Glob || 0) + (tools.LS || 0);
+    const edits = (tools.Edit || 0) + (tools.Write || 0) + (tools.MultiEdit || 0);
+    const has = (re) => reasons.some((r) => re.test(String(r)));
+    if (served.includes('<synthetic>') || new Set(served.filter((x) => x !== '<synthetic>')).size > 1 || has(/^served model mismatch/))
+        return { phase: 'router', why: `served ${served.join(' → ') || '?'}` };
+    if (has(/^(denied path|outside scope|diff \d+ lines)/)) return { phase: 'scope', why: reasons.filter((r) => /^(denied path|outside scope|diff )/.test(r)).join('; ') };
+    if (m.firstEditTurn == null && !edits) {
+        const why = m.end === 'no-edit-timeout'
+            ? `no Edit/Write in ${m.noEditTurns ?? '?'} tool turns (watchdog stop)`
+            : `no Edit/Write before the run ended (${m.end || '?'})`;
+        return { phase: 'explore', why: `${why}; ${reads} reads/searches, ${tools.Bash || 0} shell calls` };
+    }
+    if (has(/^edits left uncommitted$/) || (has(/^no commits$/) && edits))
+        return { phase: 'commit', why: `first edit at turn ${m.firstEditTurn ?? '?'}, ${edits} edits, never committed` };
+    const testExit = g.testExit ?? g.testEnd?.exitCode;
+    if (has(/^tests (exit|not run)/)) {
+        const hint = exitHint(testExit);
+        return { phase: 'test', why: `tests exit ${testExit ?? '?'} after ${m.testRuns ?? '?'} runtest call(s) in the run${hint ? ` (${hint.split(':')[0]})` : ''}` };
+    }
+    if (has(/^lint (exit|not run)/)) return { phase: 'lint', why: reasons.filter((r) => /^lint /.test(r)).join('; ') };
+    return { phase: 'unknown', why: reasons.join('; ').slice(0, 200) || (m.end || 'no gate result') };
+}
+
+/**
+ * Markdown for a failure comment: a readable "Failure point" line and one
+ * machine-readable `<!-- imp-run {...} -->` record. Counts and tool names only:
+ * never tool inputs, paths, command output or prompt text.
+ */
+export function failurePointBlock(row = {}) {
+    const m = row.metrics || {};
+    const g = row.gate || {};
+    const fp = failurePoint(row);
+    const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : null);
+    const topTools = Object.entries(m.tools || {}).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => `${k}:${v}`).join(' ');
+    const record = {
+        v: 1, phase: fp.phase, end: String(m.end || '').slice(0, 40) || null,
+        turns: num(m.turns), toolTurns: num(m.toolTurns), firstEditTurn: num(m.firstEditTurn), noEditTurns: num(m.noEditTurns),
+        toolErrors: num(m.toolErrors), errorKinds: m.errorKinds || {}, lastErrorKind: m.lastErrorKind || null,
+        lastTools: Array.isArray(m.lastTools) ? m.lastTools.slice(-6) : [], testRuns: num(m.testRuns),
+        diffLines: num(g.lines), files: Array.isArray(g.files) ? g.files.length : null,
+        testExit: num(g.testExit ?? g.testEnd?.exitCode), lintExit: num(g.lintExit ?? g.lintEnd?.exitCode),
+        minutes: m.durationMs ? +(m.durationMs / 60000).toFixed(1) : null,
+    };
+    const json = JSON.stringify(record).replace(/--/g, '-\\u002d');
+    const last = record.lastTools.length ? `; last tools: ${record.lastTools.join(' → ')}` : '';
+    return `\n\n**Failure point:** ${fp.phase} — ${fp.why}${last}${topTools ? `\n<sub>tools ${topTools}</sub>` : ''}\n<!-- imp-run ${json} -->`;
 }
