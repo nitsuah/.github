@@ -105,7 +105,9 @@ hourly (:07) + label-watch (*/5) ──► dispatch.lock? ──► 9router MAX 
 | Signal | Behaviour |
 | --- | --- |
 | Lock file `~/.imps/dispatch.lock` | Skip if held by a live pid; a dead pid, a pre-boot lock, or &lt; 3h age is cleared and the cycle runs |
-| 9router probe | Wait up to 10 min with backoff before giving up a cycle (boot, provider blip) |
+| 9router probe | Wait up to 10 min with backoff before giving up a cycle (boot, provider blip). The probe (`circuit.mjs routerHealth`) logs a reason (`timeout`, `refused`, `rate-limited`, `upstream-503`, `auth`, `no-key`) and 9router's `GET /api/health`, and runs again before each launch (`router-unhealthy` stops the cycle's remaining launches; `IMPS_PREDISPATCH_PROBE=0` skips it) |
+| Circuit breaker | 3 consecutive router stalls on this machine (`infra` = router-stall / silent-timeout / transport / api-error) → pick nothing for 15 → 30 → 60 min (`~/.imps/circuit.json`, `circuit-open`/`circuit-close` events). Sweeps and heartbeat still run. Kill switch `IMPS_CIRCUIT=0` |
+| Requeue pacing | router-switch parks are released at most `IMPS_REQUEUE_CAP` (default 2) per cycle, and none while the circuit is open |
 | WIP / daily caps | Stop when the review pile or 24h run budget is full |
 | Repo cooldown | 24h pause after two straight gate failures |
 | Issue attempt cap | 2 failed/killed runs on one issue (since its latest brief) → `imp:needs-human` and one comment; a new brief comment resets it |
