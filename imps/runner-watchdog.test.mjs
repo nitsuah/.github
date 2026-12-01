@@ -57,9 +57,10 @@ test('no model reply: the watchdog stops the run as router-stall and keeps the r
     assert.match(block, /"watchdog":"first-reply"/);
 });
 
-test('a reply then silence: the idle limit stops the run and records time to first reply', { skip }, async () => {
+test('a tool round-trip then router silence: the idle limit stops the run and records time to first reply', { skip }, async () => {
     const bin = fake('idle', [
-        "emit({ type: 'assistant', message: { model: 'm', content: [{ type: 'tool_use', name: 'Read', input: {} }] } });",
+        "emit({ type: 'assistant', message: { model: 'm', content: [{ type: 'tool_use', id: 'r1', name: 'Read', input: {} }] } });",
+        "emit({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'r1', content: 'file' }] } });",
         'setInterval(() => {}, 1000);',
     ].join('\n'));
     const m = await run(bin, { firstReplySec: 30, idleSec: 1 });
@@ -67,6 +68,16 @@ test('a reply then silence: the idle limit stops the run and records time to fir
     assert.equal(m.watchdog.kind, 'idle');
     assert.ok(m.firstReplyMs >= 0 && m.firstReplyMs < 5_000);
     assert.equal(m.toolTurns, 1);
+});
+
+test('a long tool call (tool_use with no result yet) does not trip the idle limit', { skip }, async () => {
+    const bin = fake('longtool', [
+        "emit({ type: 'assistant', message: { model: 'm', content: [{ type: 'tool_use', id: 't1', name: 'Bash', input: {} }] } });",
+        "setTimeout(() => { emit({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } });",
+        "  process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'done', num_turns: 2 }) + '\\n', () => process.exit(0)); }, 2500);",
+    ].join('\n'));
+    const m = await run(bin, { firstReplySec: 30, idleSec: 1 });
+    assert.equal(m.end, 'success');
 });
 
 test('a normal run is untouched by the watchdog', { skip }, async () => {
