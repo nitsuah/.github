@@ -21,7 +21,7 @@ export function routerSwitchRequeueAt(comments = []) {
 
 /** Parse the structured completion line emitted after imp.mjs has persisted its metrics. */
 export function parseImpResult(output = '') {
-    const match = String(output).match(/^imp-result: (\\{.*\\})$/m);
+    const match = String(output).match(/^imp-result: (\{.*\})$/m);
     if (!match) return null;
     try {
         const value = JSON.parse(match[1]);
