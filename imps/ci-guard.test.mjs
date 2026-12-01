@@ -70,6 +70,12 @@ test('a docs-only PR passes with no CHANGELOG', () => {
     assert.deepEqual(check({ paths: ['README.md', 'docs/TASKS.md', 'docs/shot.png'] }), []);
 });
 
+test('Dependabot non-docs changes are exempt from CHANGELOG while human PRs are not', () => {
+    assert.deepEqual(check({ paths: ['package.json', 'package-lock.json'], author: 'dependabot[bot]' }), []);
+    assert.match(check({ paths: ['package.json'], author: 'nitsuah' })[0], /CHANGELOG/);
+    assert.match(check({ paths: ['.github/workflows/ci.yml'], author: 'dependabot[bot]' })[0], /risk-ack/);
+});
+
 test('a non-docs change needs a root or docs/ CHANGELOG.md line, or the no-changelog label', () => {
     for (const path of ['src/app.ts', 'tests/app.test.ts']) {
         assert.match(check({ paths: [path] })[0], /CHANGELOG/, path);
