@@ -198,3 +198,23 @@ test('test: and lint: must be docker commands', () => {
     const r4 = lintBrief(brief('test: docker run --rm x\nlint: docker build -t y .\n'), { exists: () => true });
     assert.deepEqual(r4.problems, []);
 });
+
+test('briefScore: four measured features, advice never a problem', async () => {
+    const { briefScore, BRIEF_SCORE_RATES } = await import('./brieflint.mjs');
+    const good = briefScore({ allow: 'src/a.js, tests/a.test.js', test: 'docker run --rm node:22 sh -c "npm ci && npx vitest run tests/a.test.js"', maxLines: '60' }, '## The fix\nIn `src/a.js`, change x.\n## Done when\nok\n');
+    assert.equal(good.score, 4);
+    assert.equal(good.rate, BRIEF_SCORE_RATES[4]);
+    assert.deepEqual(good.warnings, []);
+    const bad = briefScore({ allow: 'src/, app/', test: 'docker run --rm node:22 sh -c "npm ci && npm test && npm run build"', maxLines: '200' }, '## The fix\nMake it better.\n');
+    assert.equal(bad.score, 0);
+    assert.equal(bad.warnings.length, 4);
+    assert.match(bad.warnings.join('\n'), /directory/);
+    assert.match(bad.warnings.join('\n'), /whole suite/);
+    assert.match(bad.warnings.join('\n'), /maxLines 200/);
+    const snippet = briefScore({ allow: 'a.js', test: 'docker run x', maxLines: '40' }, '## The fix\n~~~js\nx();\n~~~\n');
+    assert.equal(snippet.score, 4);
+    const r = lintBrief(brief(''), { exists: () => true });
+    assert.equal(typeof r.score, 'number');
+    assert.ok(Array.isArray(r.advice));
+    assert.deepEqual(r.problems, []);
+});

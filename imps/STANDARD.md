@@ -458,6 +458,7 @@ An advisory, per-run guard can nudge the worker when the same coarse tool error 
 - **Bounds:** each counter saturates at 5; at most `allowlist.length` signatures are tracked; at most one nudge per kind per run. State is local to the `runClaude` invocation — no ledger, no file, no cross-run persistence.
 - **Fail-open:** if the stdin write errors or backpressures, the guard disables itself for the rest of the run and the worker continues unchanged. The child process is never killed, the handler never throws, and no tool allowances, budgets, turn caps, gate, review, or merge behavior is altered.
 - **Advisory only:** the guard cannot terminate a run, authorize a tool, widen scope, alter the diff/test gate, or influence PR/review/merge decisions.
+- **Progress nudges (same opt-in):** `progressNudge` sends at most one **edit** nudge, when half the no-edit budget (default turn 10 of 20) has passed with no Edit/Write, and at most one **budget** reminder at 75% of `maxTurns`. Each names the turns left and says to make the brief's change, run the runtest command and commit. They never contain paths, inputs or output. Why: passing runs edit by turn 4 (p50) and 9 (p90), while 41% of failed runs (2026-11-17 → 12-01) never edited and were stopped at turn 21. Remaining-turn reminders improve solve rate in [More with Less (2025)](https://arxiv.org/pdf/2510.16786). Kill switch: `IMPS_PROGRESS_NUDGE=0`.
 
 
 ## Merge attribution and owner review

@@ -499,6 +499,30 @@ export function repeatFailureGuard(kind, state = { counts: new Map(), nudged: ne
 }
 
 /**
+ * Progress nudges for a streaming worker (opt-in with the repeat-failure guard). Pure: returns the
+ * message to send after this tool turn, or null. At most one of each per run (tracked in `sent`).
+ * - edit: at half the no-edit budget with no Edit/Write yet. Passing runs edit by turn 4 (p50) / 9 (p90);
+ *   41% of failed runs (2026-11-17..12-01) never edited and were stopped at turn 21.
+ * - budget: at 75% of maxTurns, a remaining-turns reminder ("More with Less", arXiv 2510.16786).
+ * Text names no path, input or output. Kill switch: IMPS_PROGRESS_NUDGE=0.
+ */
+export function progressNudge({ toolTurns, edited, noEditByTurn = 0, maxTurns = 0, sent = new Set() } = {}) {
+    if (noEditByTurn > 0 && !edited && !sent.has('edit')) {
+        const at = Math.max(4, Math.ceil(noEditByTurn / 2));
+        if (toolTurns >= at && toolTurns < noEditByTurn) {
+            sent.add('edit');
+            const left = noEditByTurn - toolTurns;
+            return `Progress check: ${toolTurns} tool turns and no file edited yet. The run is stopped if there is still no edit in ${left} more turns. Stop exploring: open the file named in "## The fix", make that change with Edit now, then run the runtest command and commit.`;
+        }
+    }
+    if (maxTurns > 0 && !sent.has('budget') && toolTurns >= Math.ceil(maxTurns * 0.75) && toolTurns < maxTurns) {
+        sent.add('budget');
+        return `Budget check: ${maxTurns - toolTurns} tool turns left of ${maxTurns}. Finish the smallest change that makes the brief's test pass, run the runtest command, and commit. Do not start new exploration.`;
+    }
+    return null;
+}
+
+/**
  * Write one JSONL message to a streaming worker's stdin.
  * A false write result means Node accepted the chunk but needs backpressure relief;
  * disable subsequent guard messages and let the worker continue.

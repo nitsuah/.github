@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { memorySection } from './memory.mjs';
-import { summarizeRun, effectiveMaxLines, effectiveMaxTestLines, parseBrief, briefRepoName, closesIssue, resolveRouter, errorKind, repeatFailureGuard, REPEAT_GUARD_KINDS, nmVolumes, inScopeChanged, isDeniedPath, writeStreamJsonMessage, isPidAlive, foldChatStream } from './lib.mjs';
+import { summarizeRun, effectiveMaxLines, effectiveMaxTestLines, parseBrief, briefRepoName, closesIssue, resolveRouter, errorKind, repeatFailureGuard, REPEAT_GUARD_KINDS, progressNudge, nmVolumes, inScopeChanged, isDeniedPath, writeStreamJsonMessage, isPidAlive, foldChatStream } from './lib.mjs';
 import { DEFAULTS } from './defaults.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -369,6 +369,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     // Guard state (local to this run). A failed/backpressured stdin write disables
     // only future guard messages; it never terminates or gates the worker.
     const guardState = { counts: new Map(), nudged: new Set() };
+    const progressSent = new Set();
     const stdinState = { disabled: false, closed: false };
     let promptSent = false;
 
@@ -408,6 +409,10 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
                 }
                 if (uses.length) {
                     toolTurns++;
+                    if (guardEnabled && process.env.IMPS_PROGRESS_NUDGE !== '0' && !noEdit && !capped) {
+                        const nudge = progressNudge({ toolTurns, edited, noEditByTurn, maxTurns, sent: progressSent });
+                        if (nudge) writeStdin({ type: 'user', message: { role: 'user', content: nudge } });
+                    }
                     if (maxTurns > 0 && toolTurns > maxTurns && !capped) {
                         capped = true;
                         console.log(`  turn cap ${maxTurns} reached; stopping`);
