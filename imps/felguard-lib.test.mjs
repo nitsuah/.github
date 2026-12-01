@@ -58,6 +58,7 @@ test('signature ignores felguard\'s own comments and changes when the item chang
     const a = failed({ end: 'x' });
     assert.equal(signature(a), signature({ ...a, comments: [...a.comments, '<!-- felguard {"x":1} -->'] }));
     assert.notEqual(signature(a), signature({ ...a, labels: ['imp:ready'] }));
+    assert.equal(signature(a), signature({ ...a, labels: [...a.labels, 'felguard:needs-austin', 'felguard:triaged'] }));
 });
 
 test('recurring classes across distinct items feed kit proposals; human items never do', () => {

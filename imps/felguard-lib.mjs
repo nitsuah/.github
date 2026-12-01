@@ -105,10 +105,10 @@ export function chooseRemedy(cls, triedOnItem = [], stats = {}) {
     return good[0] || open.at(-1) || ladder.at(-1);
 }
 
-/** Stable signature of an item's current state: unchanged state → no re-triage. */
+/** Stable signature of an item's current state (felguard's own labels and comments ignored): unchanged → no re-triage. */
 export function signature(ev = {}) {
     const last = (ev.comments || []).filter((c) => !String(c).startsWith(FELGUARD_MARK)).slice(-1)[0] || '';
-    return createHash('sha1').update([ev.repo, ev.number, [...(ev.labels || [])].sort().join(','), String(last).slice(0, 2000)].join('\n')).digest('hex').slice(0, 12);
+    return createHash('sha1').update([ev.repo, ev.number, [...(ev.labels || [])].filter((l) => !String(l).startsWith('felguard:')).sort().join(','), String(last).slice(0, 2000)].join('\n')).digest('hex').slice(0, 12);
 }
 
 /** Classes that recur across distinct items in the window: candidates for a kit improvement (RSI). */
