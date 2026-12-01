@@ -15,18 +15,20 @@
 //   3. If bugbot approved the stalled head (no open threads, checks green), post a GitHub APPROVE
 //      (or keep the `bugbot` success status if self-approval is blocked) and dismiss CodeRabbit's
 //      stale CHANGES_REQUESTED. A fresh CodeRabbit review is never dismissed.
+//   4. On blocker/major findings: one auto-fix (≤30 lines, PR branch only) or a hand-back comment.
 // Kill switch: IMPS_BUGBOT=0. Events go to ~/.imps/bugbot.jsonl. Contract: imps/STANDARD.md § Bugbot.
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseReview, maxRisk, highRiskReason } from './lib.mjs';
 import { evaluateChecks, prRisk, fetchPrPaths, fetchAckEvents, ownerAcknowledged, riskMergeGate, rollupCheck, dropSupersededRuns } from './checks.mjs';
 import { DEFAULTS } from './defaults.mjs';
-import { HOME, sh, chat, rows } from './runner.mjs';
+import { HOME, sh, git, chat, rows } from './runner.mjs';
 import {
     BUGBOT_DEFAULTS, STATUS_CONTEXT, codeRabbitStatus, bugbotVerdictFor, buildBugbotReview, parseBugbotMarker, shouldDismissCodeRabbit,
     reviewGate, sweepCandidates, prioritizeCandidates, shouldReviewHead, alwaysEnabled, shouldApproveInPlace, isDependabot, isLockfileOnly,
+    canAutoFix, extractPatch, autofixAttempts, buildHandoffComment, alreadyHandedBack, findingsFromThreads, isImpPr, patchStats,
     reviewsInLastDay, isCodeRabbit, THREAD_MARK, threadsAwaitingBugbot, parseThreadJudgement,
     ACCEPTED_MARK, acceptedButOpen, settledFindings, withoutSettled, requireEvidence, headArrival, canClearVerdict, APPROVE_ASK_MARK, shouldAskCodeRabbitApproval,
     latestPassedVerdict, ownChanges, sameOwnChanges, excerptLines, citedLocations, diffPaths, decodeContents,
@@ -88,7 +90,7 @@ const ghJson = (args) => {
 };
 
 const PR_QUERY = `query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$n){
-  url number title body state isDraft reviewDecision baseRefName isCrossRepository mergeable author{login} labels(first:20){nodes{name}}
+  url number title body state isDraft reviewDecision baseRefName headRefName isCrossRepository mergeable author{login} labels(first:20){nodes{name}}
   closingIssuesReferences(first:3){nodes{number title body}}
   commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{
     __typename ... on CheckRun{name status conclusion databaseId checkSuite{workflowRun{databaseId event workflow{id}}}}
@@ -148,7 +150,7 @@ function loadPr(slug, number) {
     for (const r of [...reviews].sort((a, b) => Date.parse(a.submittedAt) - Date.parse(b.submittedAt)))
         if (isCodeRabbit(r.author) && ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)) crLatestState = r.state;
     return {
-        slug, number, url: d.url, title: d.title, body: d.body || '', state: d.state, baseRef: d.baseRefName, isDraft: d.isDraft, labels: d.labels.nodes,
+        slug, number, url: d.url, title: d.title, body: d.body || '', state: d.state, baseRef: d.baseRefName, headRef: d.headRefName, isDraft: d.isDraft, labels: d.labels.nodes,
         issues: d.closingIssuesReferences.nodes, headSha: head.oid, headAt: headArrival({ committedAt: head.committedDate, firstSeenAt: firstSeen(d.url, head.oid) }), checks, reviews, comments, threads, openThreads,
         commentsComplete,
         author: d.author?.login || '', crossRepository: d.isCrossRepository !== false, conflicting: d.mergeable === 'CONFLICTING',
@@ -272,7 +274,7 @@ async function runReview(pr, reason, { reroll = false } = {}) {
         for (const c of payload.comments) console.log(`  inline ${c.path}:${c.line} ${c.body.split('\n')[0]}`);
     }
     log({ event: 'bugbot-review', pr: pr.url, sha: pr.headSha, reason, verdict: rv.verdict, partial: partial || undefined, counts: rv.counts, inline: payload.comments.length, reroll: reroll || undefined, url, parts: parts.length > 1 ? parts.length : undefined, served: [...served], tokens, dryRun: o['dry-run'] || undefined });
-    return { verdict: rv.verdict, url };
+    return { verdict: rv.verdict, url, findings: rv.findings || [] };
 }
 
 const JUDGE = `You are bugbot. Earlier you raised the review finding below on a pull request. Someone has since replied: a fix ("Fixed in <sha>"), a pushback with evidence, or a "not in this PR". Decide whether the thread can be resolved.
@@ -492,6 +494,76 @@ function unjam(pr, a) {
 }
 
 
+
+function cheapTests(dir, files) {
+    return [...new Set((files || []).flatMap((f) => { const s = f.replace(/\.[^.]+$/, ''); return [`${s}.test.mjs`, `${s}.test.js`]; }))].filter((rel) => existsSync(join(dir, rel)));
+}
+
+async function applyAutoFix(pr, findings, prPaths, defaultBranch) {
+    log({ event: 'bugbot-autofix-attempt', pr: pr.url, sha: pr.headSha });
+    const diff = gh(['pr', 'diff', String(pr.number), '-R', pr.slug]).out || '';
+    const list = (findings || []).filter((f) => f.severity === 'blocker' || f.severity === 'major')
+        .map((f) => `- **${f.severity}** \`${f.file}:${f.line || '?'}\` ${f.title}\n  ${String(f.detail || '').slice(0, 800)}`).join('\n');
+    const prompt = `${readFileSync(join(HERE, 'BUGBOT-FIX.md'), 'utf8')}\n\n## Findings\n\n${list}\n\n## The diff (head ${pr.headSha})\n\n\`\`\`diff\n${diff.slice(0, 60_000)}\n\`\`\``;
+    const metrics = await chat({ model: o.model, maxTokens: 8000, minutes: 8, stream: true, prompt });
+    const patch = extractPatch(metrics.finalText || '');
+    const check = canAutoFix({ fork: false, isDefaultBranch: false, findings, prPaths, patch, attemptsThisHead: 0, attemptsToday: 0 });
+    if (!check.ok) {
+        log({ event: 'bugbot-autofix-failed', pr: pr.url, sha: pr.headSha, reason: check.reason, served: metrics.served, tokens: metrics.tokens });
+        return { ok: false, reason: check.reason };
+    }
+    if (!pr.headRef || pr.headRef === defaultBranch) return { ok: false, reason: 'default branch' };
+    const dir = mkdtempSync('/tmp/bugbot-fix-XXXXXX');
+    const fail = (reason) => { log({ event: 'bugbot-autofix-failed', pr: pr.url, sha: pr.headSha, reason }); return { ok: false, reason }; };
+    try {
+        const clone = gh(['repo', 'clone', pr.slug, dir, '--', '--depth', '1', '--branch', pr.headRef]);
+        if (clone.code) return fail(`clone failed: ${clone.err.slice(0, 120)}`);
+        if ((git(dir, 'rev-parse', '--abbrev-ref', 'HEAD').out || '') === defaultBranch) return fail('default branch');
+        writeFileSync(join(dir, '.bugbot.patch'), patch);
+        const applied = git(dir, 'apply', '--whitespace=nowarn', '.bugbot.patch');
+        rmSync(join(dir, '.bugbot.patch'), { force: true });
+        if (applied.code) return fail(`apply failed: ${applied.err.slice(0, 120)}`);
+        const tests = cheapTests(dir, patchStats(patch).files);
+        if (tests.length && sh('node', ['--test', ...tests], { cwd: dir }).code) return fail('focused tests failed');
+        git(dir, 'add', '-u');
+        if (git(dir, 'commit', '-m', `fix: bugbot auto-fix on ${pr.slug}#${pr.number}`).code) return fail('nothing to commit');
+        const push = git(dir, 'push', 'origin', `HEAD:${pr.headRef}`);
+        if (push.code) return fail(`push failed: ${push.err.slice(0, 120)}`);
+        log({ event: 'bugbot-autofix', pr: pr.url, sha: pr.headSha, files: patchStats(patch).files, lines: patchStats(patch).lines, tests: tests.length || undefined, served: metrics.served, tokens: metrics.tokens });
+        return { ok: true };
+    } finally { try { rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ } }
+}
+
+function postHandoff(pr, findings, reason) {
+    const isImp = isImpPr(pr.labels);
+    const body = buildHandoffComment({ sha: pr.headSha, findings, autoFixReason: reason, isImp });
+    if (o['dry-run']) { console.log(body); return 'handoff-dry-run'; }
+    const res = gh(['pr', 'comment', String(pr.number), '-R', pr.slug, '--body', body]);
+    if (res.code) { log({ event: 'bugbot-error', pr: pr.url, sha: pr.headSha, error: `handoff failed: ${res.err.slice(0, 200)}` }); return 'handoff-failed'; }
+    if (!isImp) {
+        gh(['label', 'create', 'needs-human', '-R', pr.slug, '-c', 'd93f0b', '-d', 'Needs a human; bugbot could not auto-fix', '--force']);
+        gh(['pr', 'edit', String(pr.number), '-R', pr.slug, '--add-label', 'needs-human']);
+    }
+    log({ event: 'bugbot-handoff', pr: pr.url, sha: pr.headSha, reason, isImp });
+    return isImp ? 'handed-back' : 'needs-human';
+}
+
+async function fixOrHandBack(pr, findings) {
+    if (alreadyHandedBack(pr.comments, pr.headSha) && autofixAttempts(events(), pr.url, pr.headSha).thisHead) return null;
+    const paths = fetchPrPaths(pr.slug, pr.number, { run: gh, base: pr.baseRef, head: pr.headSha });
+    const def = (gh(['api', `repos/${pr.slug}`, '--jq', '.default_branch']).out || '').trim();
+    const attempts = autofixAttempts(events(), pr.url, pr.headSha);
+    const prPaths = paths.currentPaths || paths.paths || [];
+    const gate = canAutoFix({ fork: !!pr.crossRepository, isDefaultBranch: !!pr.headRef && pr.headRef === def, findings, prPaths, attemptsThisHead: attempts.thisHead, attemptsToday: attempts.today });
+    if (gate.ok && o['dry-run']) { log({ event: 'bugbot-autofix-attempt', pr: pr.url, sha: pr.headSha, dryRun: true }); return 'autofix-dry-run'; }
+    if (gate.ok) {
+        const applied = await applyAutoFix(pr, findings, prPaths, def);
+        if (applied.ok) return 'autofixed';
+        gate.reason = applied.reason;
+    } else log({ event: 'bugbot-autofix-skip', pr: pr.url, sha: pr.headSha, reason: gate.reason });
+    return alreadyHandedBack(pr.comments, pr.headSha) ? null : postHandoff(pr, findings, gate.reason);
+}
+
 /** Approve a stalled head in place of CodeRabbit, then dismiss a stale CHANGES_REQUESTED. */
 function signOff(pr, a) {
     const want = shouldApproveInPlace({
@@ -634,6 +706,13 @@ async function handle(slug, number, { force = false, budget = { left: Infinity }
         // Reload both: the review took minutes, and checks or CodeRabbit may have moved meanwhile.
         pr = loadPr(slug, number);
         a = assess(pr);
+        if (done.verdict === 'request_changes') {
+            const acted = await fixOrHandBack(pr, done.findings || findingsFromThreads(pr.threads));
+            if (acted) return { pr: pr.url, action: acted, gate: a.gate };
+        }
+    } else if (a.bugbot?.verdict === 'request_changes') {
+        const acted = await fixOrHandBack(pr, findingsFromThreads(pr.threads));
+        if (acted) return { pr: pr.url, action: acted, gate: a.gate };
     }
     const signed = signOff(pr, a);
     if (signed && !o['dry-run']) { pr = loadPr(slug, number); a = assess(pr); }

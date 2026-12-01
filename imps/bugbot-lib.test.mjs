@@ -5,6 +5,7 @@ import {
     shouldDismissCodeRabbit, shouldApproveInPlace, reviewGate, sweepCandidates, reviewsInLastDay, CR_STALL_TEXT,
     THREAD_MARK, threadsAwaitingBugbot, parseThreadJudgement, bugbotPassed,
     alwaysEnabled, shouldReviewHead, prioritizeCandidates, isDependabot, isLockfileOnly, isImpPr, BUGBOT_DEFAULTS,
+    canAutoFix, patchStats, extractPatch, autofixAttempts, buildHandoffComment, parseHandoffComment, alreadyHandedBack, findingsFromThreads, HANDOFF_MARK, AUTOFIX_MAX_LINES,
     latestPassedVerdict, ownChanges, sameOwnChanges, excerptLines, citedLocations, decodeContents, diffPaths,
     splitDiff, mergeReviews, shouldSupersedePartial, REFUSED_ANCHORS_HEADING,
 } from './bugbot-lib.mjs';
@@ -317,6 +318,53 @@ test('shouldApproveInPlace: approve plus dismiss only on a stalled, fully approv
     // reviewGate accepts the sign-off (GitHub APPROVE or a bugbot pass) while CodeRabbit is stalled
     assert.equal(reviewGate({ ...base, bugbotApprovedHead: true }).ok, true);
     assert.equal(shouldDismissCodeRabbit({ ...base, crLatestState: 'CHANGES_REQUESTED' }).ok, true);
+});
+
+test('canAutoFix: refuses forks, the default branch, oversize patches, outside files, and caps', () => {
+    const finding = { severity: 'blocker', file: 'src/a.js', line: 10, title: 'bug' };
+    const base = { findings: [finding], prPaths: ['src/a.js'] };
+    assert.equal(canAutoFix(base).ok, true);
+    assert.equal(canAutoFix({ ...base, fork: true }).reason, 'fork');
+    assert.equal(canAutoFix({ ...base, isDefaultBranch: true }).reason, 'default branch');
+    assert.equal(canAutoFix({ ...base, attemptsThisHead: 1 }).reason, 'already tried this head');
+    assert.equal(canAutoFix({ ...base, attemptsToday: 2 }).ok, false);
+    assert.equal(canAutoFix({ ...base, findings: [{ ...finding, file: 'src/b.js' }] }).reason, 'finding is outside the PR diff');
+    const small = 'diff --git a/src/a.js b/src/a.js\n--- a/src/a.js\n+++ b/src/a.js\n@@ -1 +1,2 @@\n keep\n+new\n';
+    assert.equal(canAutoFix({ ...base, patch: small }).ok, true);
+    const big = 'diff --git a/src/a.js b/src/a.js\n+++ b/src/a.js\n' + Array.from({ length: 31 }, (_, i) => `+L${i}`).join('\n') + '\n';
+    assert.equal(canAutoFix({ ...base, patch: big }).ok, false);
+    assert.equal(canAutoFix({ ...base, patch: 'diff --git a/src/b.js b/src/b.js\n+++ b/src/b.js\n+x\n' }).reason, 'patch touches a file outside the PR');
+    assert.equal(canAutoFix({ ...base, findings: [{ severity: 'minor', file: 'src/a.js' }] }).reason, 'no blocking findings');
+    assert.equal(AUTOFIX_MAX_LINES, 30);
+    assert.deepEqual(patchStats(small).files, ['src/a.js']);
+    assert.equal(patchStats(small).lines, 1);
+    assert.match(extractPatch('intro\n```diff\n' + small + '```\n'), /diff --git a\/src\/a\.js/);
+});
+
+test('autofixAttempts counts this head and this PR today, ignoring dry-run', () => {
+    const ev = [
+        { event: 'bugbot-autofix-attempt', pr: 'p1', sha: HEAD, at: minsAgo(60) },
+        { event: 'bugbot-autofix-attempt', pr: 'p1', sha: 'b'.repeat(40), at: minsAgo(30) },
+        { event: 'bugbot-autofix-attempt', pr: 'p1', sha: HEAD, at: minsAgo(10), dryRun: true },
+        { event: 'bugbot-autofix-attempt', pr: 'p2', sha: HEAD, at: minsAgo(10) },
+        { event: 'bugbot-review', pr: 'p1', sha: HEAD, at: minsAgo(5) },
+    ];
+    assert.deepEqual(autofixAttempts(ev, 'p1', HEAD, NOW), { today: 2, thisHead: 1 });
+});
+
+test('hand-back comment is machine-readable and once per head', () => {
+    const findings = [{ severity: 'major', file: 'src/a.js', line: 12, title: 'off-by-one', quote: 'n + 1', detail: 'wraps', fix: 'use n - 1' }];
+    const body = buildHandoffComment({ sha: HEAD, findings, autoFixReason: 'fork', isImp: true });
+    assert.match(body, new RegExp(HANDOFF_MARK));
+    const parsed = parseHandoffComment(body);
+    assert.equal(parsed.sha, HEAD);
+    assert.equal(parsed.findings[0].file, 'src/a.js');
+    assert.equal(parsed.findings[0].line, 12);
+    assert.equal(parsed.findings[0].fix.includes('n - 1'), true);
+    assert.equal(alreadyHandedBack([{ body }], HEAD), true);
+    assert.equal(alreadyHandedBack([{ body }], 'c'.repeat(40)), false);
+    const threads = [{ isResolved: false, path: 'src/a.js', line: 12, comments: [{ body: '<!-- bugbot-thread -->\n**major** · off-by-one\n\nwraps' }] }];
+    assert.deepEqual(findingsFromThreads(threads).map((f) => f.title), ['off-by-one']);
 });
 
 test('isLockfileOnly: known lockfiles only; empty or mixed lists are not skipped', () => {
