@@ -238,8 +238,10 @@ const comment = (repo, number, body) => !dry && gh(['issue', 'comment', String(n
 const note = (repo, number, body) => {
     try {
         comment(repo, number, body);
+        return true;
     } catch (e) {
         log({ event: 'comment-error', repo, number, error: String(e.message).slice(0, 200) });
+        return false;
     }
 };
 
@@ -371,7 +373,7 @@ async function requeueRouterSwitchParks() {
     for (const label of ['imp:failed', 'imp:working']) {
         try {
             for (const issue of searchOwners('issues', ['--state', 'open', '--label', label, '--limit', '100', '--json', 'repository,number,labels'])) {
-                candidates.set(\`\${issue.repo}#\${issue.number}\`, issue);
+                candidates.set(String(issue.repo) + '#' + String(issue.number), issue);
             }
         } catch (e) {
             log({ event: 'router-requeue-scan-error', label, error: e.message });
@@ -399,15 +401,15 @@ async function requeueRouterSwitchParks() {
             }
             // Catch failures per issue so one GitHub edit cannot stop the rest of the sweep.
             relabel(issue.repo, issue.number, 'imp:ready', ['imp:failed', 'imp:working']);
-            const posted = note(issue.repo, issue.number, \`\${ROUTER_SWITCH_REQUEUED_MARK}\\nRouter cooldown elapsed; returning this unchanged brief to \\\`imp:ready\\\`. The previous model-switch failure did not count against the brief.\`);
-            if (!posted) {
+            const requeueComment = ROUTER_SWITCH_REQUEUED_MARK + '\nRouter cooldown elapsed; returning this unchanged brief to imp:ready. The previous model-switch failure did not count against the brief.';
+            if (!note(issue.repo, issue.number, requeueComment)) {
                 // Keep the old deadline retryable; do not let a future brief failure reuse it.
                 relabel(issue.repo, issue.number, 'imp:failed', ['imp:ready']);
                 log({ event: 'router-requeue-marker-failed', repo: issue.repo, number: issue.number });
                 continue;
             }
             log({ event: 'router-requeued', repo: issue.repo, number: issue.number, dueAt: new Date(dueAt).toISOString() });
-            requeued.push(\`\${issue.repo}#\${issue.number}\`);
+            requeued.push(String(issue.repo) + '#' + String(issue.number));
         } catch (e) {
             log({ event: 'router-requeue-issue-error', repo: issue.repo, number: issue.number, error: String(e.message).slice(0, 250) });
             continue;
