@@ -779,10 +779,11 @@ if (!overflow) {
         }
     }
 
-    // bugbot: the fallback reviewer for every open PR (not just imp ones) whose head CodeRabbit cannot review
-    // (rate-limited, silent past the grace period, or absent). It posts inline threads and a `bugbot` status,
-    // never edits code, and lifts CodeRabbit's stale block only once its own review passed with every thread
-    // resolved and checks green. A PR CodeRabbit is handling costs only gh calls. Kill switch: IMPS_BUGBOT=0.
+    // bugbot: reviews every open PR head in the owner's repos that does not yet have a bugbot verdict
+    // (default always mode; IMPS_BUGBOT_ALWAYS=0 or bugbot.always=false restores fallback-only, i.e. only
+    // heads CodeRabbit cannot review). It posts inline threads and a `bugbot` status, never edits code,
+    // and lifts CodeRabbit's stale block only once its own review passed with every thread resolved and
+    // checks green. A fresh CodeRabbit review is never dismissed. Kill switch: IMPS_BUGBOT=0.
     if (process.env.IMPS_BUGBOT !== '0' && !dry) {
         try {
             const bb = await node(['bugbot', 'sweep'], 'bugbot.mjs');
