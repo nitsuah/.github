@@ -199,6 +199,6 @@ test('runner commits only allowed uncommitted edits before the gate (#497)', () 
     assert.deepEqual(result.paths, ['imps-runner.mjs']);
     assert.equal(execFileSync('git', ['-C', repo, 'status', '--porcelain'], { encoding: 'utf8' }).trim(), '');
     const message = execFileSync('git', ['-C', repo, 'log', '-1', '--format=%B'], { encoding: 'utf8' });
-    assert.match(message, /imp: work for #497 \\(runner commit\\)/);
+    assert.match(message, /imp: work for #497 \(runner commit\)/);
     assert.match(message, /Co-Authored-By: 9router imp/);
 });
