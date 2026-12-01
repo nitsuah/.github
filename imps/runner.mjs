@@ -364,6 +364,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     let toolTurns = 0;
     let capped = false;
     let edited = false;
+    let firstEditTurn = null; // tool turn of the first Edit/Write, for tuning noEditTurns from data
     let noEdit = false;
     // Guard state (local to this run). A failed/backpressured stdin write disables
     // only future guard messages; it never terminates or gates the worker.
@@ -395,7 +396,10 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
                 const uses = (ev.message?.content || []).filter((c) => c.type === 'tool_use');
                 for (const c of uses) {
                     console.log(`  ${c.name} ${JSON.stringify(c.input).slice(0, 110)}`);
-                    if (c.name === 'Edit' || c.name === 'Write') edited = true;
+                    if (c.name === 'Edit' || c.name === 'Write') {
+                        edited = true;
+                        if (firstEditTurn === null) firstEditTurn = toolTurns + 1;
+                    }
                 }
                 if (uses.length && noEditByTurn && !edited && toolTurns + 1 > noEditByTurn && !capped && !noEdit) {
                     noEdit = true;
@@ -455,6 +459,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     else if (noEdit) metrics.end = 'no-edit-timeout';
     else if (metrics.end === 'no-result') metrics.end = code == null ? 'killed-timeout' : `exit-${code}`;
     metrics.toolTurns = toolTurns;
+    metrics.firstEditTurn = firstEditTurn;
     if (noEdit) metrics.noEditTurns = noEditByTurn;
     if (!metrics.turns) metrics.turns = toolTurns;
     return metrics;

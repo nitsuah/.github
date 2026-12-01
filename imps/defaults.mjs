@@ -33,6 +33,11 @@ export const DEFAULTS = {
     // Fail fast: stop a run that made this many tool calls without a single
     // Edit/Write (ends `no-edit-timeout`). Override in ~/.imps/config.json
     // (`noEditTurns`) or IMPS_NO_EDIT_TURNS; 0 turns the check off.
+    // Measured 2026-11-30 over 525 transcripts: passing runs make their first edit
+    // by turn 4 (p50), 9 (p90) and 13 (p95); only 1 of 213 after turn 20. A cut at 16
+    // would lose 7 passes (3.3%) to save ~540 turns on runs that fail anyway, which pays
+    // only when lanes are saturated (they are supply-starved). Revisit from the ledger's
+    // `metrics.firstEditTurn`.
     noEditTurns: 20,
 
     // Cap total tool-call turns for a run (ends `killed-max-turns`). Override in
