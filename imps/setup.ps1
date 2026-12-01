@@ -24,6 +24,7 @@ param(
     [switch]$EnableLabelWatch, # deprecated alias: label watch is ON by default
     [switch]$WithGroomer,      # opt-in: register the daily imps-groom task
     [switch]$SkipGroomer,      # deprecated: the groomer is off unless -WithGroomer
+    [switch]$EnableRepeatFailureGuard,  # opt-in: set IMPS_REPEAT_FAILURE_GUARD=1 for hourly task
     [switch]$SkipDoctor
 )
 
@@ -335,6 +336,7 @@ setlocal
 set IMPS_HOME=$HomePath
 set IMPS_CODE=$CodePath
 set IMPS_KIT_PATH=$RunnerPath
+$if ($EnableRepeatFailureGuard) { 'set IMPS_REPEAT_FAILURE_GUARD=1' } else { '' }
 if defined IMPS_DRY_RUN set IMPS_DRY_ARGS=--dry-run
 cd /d "$RunnerPath"
 REM Only merged kit code runs unattended, and only if the reset actually worked:

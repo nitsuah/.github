@@ -212,6 +212,7 @@ export PATH="$PATH"
 export IMPS_HOME="$IMPS_HOME_DIR"
 export IMPS_CODE="$CODE"
 export IMPS_KIT_PATH="$RUNNER"
+${IMPS_REPEAT_FAILURE_GUARD:+export IMPS_REPEAT_FAILURE_GUARD=1}
 cd "$RUNNER"
 # set -e covers these, but only merged kit code may run unattended, and only if
 # the reset actually worked — a failed reset used to run stale code silently (#62).

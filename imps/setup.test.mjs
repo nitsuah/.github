@@ -41,3 +41,20 @@ test('setup.ps1 never hard-codes a backslash-quote in a task command (cmd.exe ig
 test('setup.ps1 uses a finite repetition duration (TimeSpan.MaxValue is out of range for the task XML)', () => {
   assert.doesNotMatch(ps1, /\[TimeSpan\]::MaxValue/);
 });
+
+test('setup.ps1 has EnableRepeatFailureGuard switch', () => {
+  assert.match(ps1, /EnableRepeatFailureGuard/);
+});
+
+test('setup.ps1 sets IMPS_REPEAT_FAILURE_GUARD only when switch passed', () => {
+  assert.match(ps1, /\$if \(\$EnableRepeatFailureGuard\)/);
+  assert.match(ps1, /set IMPS_REPEAT_FAILURE_GUARD=1/);
+  // Default behavior: no unconditional set
+  assert.doesNotMatch(ps1, /^set IMPS_REPEAT_FAILURE_GUARD=1/m);
+});
+
+test('setup.sh exports IMPS_REPEAT_FAILURE_GUARD only when env var is set', () => {
+  assert.match(sh, /\${IMPS_REPEAT_FAILURE_GUARD:\+export IMPS_REPEAT_FAILURE_GUARD=1}/);
+  // Default behavior: no unconditional export
+  assert.doesNotMatch(sh, /^export IMPS_REPEAT_FAILURE_GUARD=1/m);
+});
