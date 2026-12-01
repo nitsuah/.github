@@ -1,13 +1,11 @@
-// bugbot: pure decisions for the fallback PR reviewer (imps/bugbot.mjs).
+// bugbot: pure decisions for the PR reviewer (imps/bugbot.mjs).
 //
-// CodeRabbit is the primary reviewer. When it cannot review the current head
-// commit (its free tier is rate-limited, or it has gone silent), bugbot runs an
-// adversarial 9router review and posts it the way CodeRabbit does: one inline
-// review thread per finding, plus a `bugbot` commit status on the head. It only
-// reviews; it never edits code. The PR's owner fixes the threads (the imp fix
-// round on imp PRs, the hypervisor elsewhere). CodeRabbit's stale
-// CHANGES_REQUESTED is dismissed only when CodeRabbit is stalled on the head,
-// bugbot passed that same head, and no thread is open.
+// Default always=true: review every open head with no bugbot verdict, even if
+// CodeRabbit already reviewed it. `bugbot.always=false` or IMPS_BUGBOT_ALWAYS=0
+// restores fallback-only (review only when CodeRabbit is stalled). It only
+// reviews; it never edits code. Stale CodeRabbit CHANGES_REQUESTED is dismissed
+// only when CodeRabbit is stalled on the head, bugbot passed that head, and no
+// thread is open. A fresh CodeRabbit review is never dismissed.
 // Contract: imps/STANDARD.md § Bugbot.
 
 import { parseJsonLenient, lastJsonObject } from './lib.mjs';
@@ -18,13 +16,26 @@ export const STATUS_CONTEXT = 'bugbot';
 export const THREAD_MARK = '<!-- bugbot-thread -->';
 
 export const BUGBOT_DEFAULTS = {
+    always: true, // review every head without a bugbot verdict, not only CodeRabbit-stalled ones
     graceMinutes: 10, // how long CodeRabbit gets to review a new head before it counts as silent
     pendingMaxMinutes: 20, // a CodeRabbit check still pending after this long counts as stalled
-    maxPerSweep: 4, // bugbot reviews per sweep (each one is a 9router completion)
+    maxPerSweep: 6, // bugbot reviews per sweep (each one is a 9router completion)
     perPrPerDay: 6, // bugbot reviews of one PR in 24 h, so a fix/re-review loop cannot spin
     skipLabel: 'bugbot:skip',
     skipRepos: ['security-program', '9router', '9router-fork'],
 };
+
+/** `bugbot.always=false` or `IMPS_BUGBOT_ALWAYS=0` restores fallback-only. */
+export function alwaysEnabled(cfg = {}, env = process.env) {
+    if (String(env.IMPS_BUGBOT_ALWAYS ?? '') === '0' || cfg.always === false) return false;
+    return cfg.always !== undefined ? Boolean(cfg.always) : BUGBOT_DEFAULTS.always;
+}
+
+/** New review of this head? Always (or --force) reviews any head with no verdict; fallback-only only when CodeRabbit is stalled. Rerolls are decided by canRerollVerdict. */
+export function shouldReviewHead({ bugbot = null, crStatus = null, always = BUGBOT_DEFAULTS.always, force = false } = {}) {
+    if (bugbot) return false;
+    return Boolean(always || force || crStatus?.stalled);
+}
 
 const CR_LOGIN = /^coderabbitai(\[bot\])?$/i;
 export const isCodeRabbit = (login = '') => CR_LOGIN.test(String(login));
@@ -360,11 +371,7 @@ export function shouldDismissCodeRabbit({ crLatestState, crStatus, bugbot, openT
     return { ok: true, reason: 'CodeRabbit is stalled; bugbot passed the head with every thread resolved and green checks' };
 }
 
-/**
- * The independent-review half of the merge rule: CodeRabbit approved the head,
- * or (when it is stalled) bugbot passed the head. Either way no thread may be
- * open and checks must be green.
- */
+/** Merge review rule: CodeRabbit or bugbot passed the head; no open thread; checks green. */
 export function reviewGate({ crApprovedHead = false, crBlocksHead = false, crStatus, bugbot, openThreads = 0, checksGreen = false } = {}) {
     if (!checksGreen) return { ok: false, reason: 'checks are not green' };
     if (openThreads > 0) return { ok: false, reason: `${openThreads} review thread(s) still open` };
@@ -372,9 +379,10 @@ export function reviewGate({ crApprovedHead = false, crBlocksHead = false, crSta
     // Repos with CodeRabbit approvals disabled only ever get COMMENTED reviews (`@coderabbitai approve` is refused,
     // stash#425): a review of the head that requests nothing, with every thread answered, is the clean review.
     if (crStatus?.state === 'reviewed' && !crBlocksHead) return { ok: true, reason: 'CodeRabbit reviewed the head and left nothing open' };
-    if (crStatus?.stalled && bugbotPassed(bugbot)) return { ok: true, reason: `CodeRabbit ${crStatus.state}; bugbot passed the head` };
-    if (crStatus?.stalled) return { ok: false, reason: !bugbot ? 'CodeRabbit stalled and bugbot has not reviewed the head' : bugbot.scope === 'partial' ? 'bugbot only reviewed part of the diff' : 'bugbot requests changes on the head' };
-    return { ok: false, reason: `waiting for CodeRabbit (${crStatus?.state || 'unknown'})` };
+    if (bugbotPassed(bugbot)) return { ok: true, reason: crStatus?.stalled ? `CodeRabbit ${crStatus.state}; bugbot passed the head` : 'bugbot passed the head' };
+    if (bugbot) return { ok: false, reason: bugbot.scope === 'partial' ? 'bugbot only reviewed part of the diff' : 'bugbot requests changes on the head' };
+    if (crStatus?.stalled) return { ok: false, reason: 'CodeRabbit stalled and bugbot has not reviewed the head' };
+    return { ok: false, reason: `waiting for a review (${crStatus?.state || 'unknown'})` };
 }
 
 /**
@@ -443,16 +451,42 @@ export function parseThreadJudgement(text = '') {
     }
 }
 
-/** Open PRs bugbot may look at: not drafts, not bot-authored, not skipped repos or labelled bugbot:skip. */
+export const isDependabot = (login = '') => /dependabot/i.test(String(login));
+export const isBotAuthor = (login = '') => !isDependabot(login) && /\[bot\]$|^app\/|^(renovate|github-actions)$/i.test(String(login));
+export const LOCKFILE_NAME = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.ya?ml|bun\.lockb?|Cargo\.lock|Gemfile\.lock|composer\.lock|poetry\.lock|Pipfile\.lock|uv\.lock|go\.sum|go\.work\.sum|flake\.lock|Podfile\.lock|Package\.resolved|gradle\.lockfile|packages\.lock\.json|paket\.lock)$/i;
+export const isLockfileOnly = (paths = []) => {
+    const list = (paths || []).map((p) => (p && p.filename) || p).filter(Boolean);
+    return list.length > 0 && list.every((p) => LOCKFILE_NAME.test(String(p)));
+};
+export const isImpPr = (labels = []) => (labels || []).some((l) => {
+    const n = String(l?.name || l || '');
+    return n === 'imp' || n.startsWith('imp:');
+});
+
+/** Imp PRs, then green checks, then oldest head (missing headAt sorts last). */
+export function prioritizeCandidates(prs = []) {
+    const age = (p) => ts(p.headAt) || Number.POSITIVE_INFINITY;
+    return [...prs].sort((a, b) => {
+        const imp = isImpPr(b.labels) - isImpPr(a.labels);
+        if (imp) return imp;
+        const green = !!b.checksGreen - !!a.checksGreen;
+        if (green) return green;
+        return age(a) - age(b) || (a.number || 0) - (b.number || 0);
+    });
+}
+
+/** Not drafts, forks, skipRepos, skipLabel, or bot authors (except Dependabot). Lockfile-only Dependabot PRs drop when a file list is already present. */
 export function sweepCandidates(prs = [], { skipRepos = BUGBOT_DEFAULTS.skipRepos, skipLabel = BUGBOT_DEFAULTS.skipLabel } = {}) {
     return prs.filter((p) => {
         if (p.isDraft) return false;
         const repo = p.repository?.name || p.repo;
         if (skipRepos.includes(repo)) return false;
-        const author = p.author?.login || '';
-        if (/\[bot\]$|^app\/|^(dependabot|renovate|github-actions)$/i.test(author)) return false;
+        if (p.isCrossRepository === true || p.crossRepository === true) return false;
+        const author = p.author?.login || p.author || '';
+        if (isBotAuthor(author)) return false;
         if ((p.labels || []).some((l) => (l.name || l) === skipLabel)) return false;
-        return true;
+        const files = p.files || p.paths || p.currentPaths;
+        return !(files && isDependabot(author) && isLockfileOnly(files));
     });
 }
 

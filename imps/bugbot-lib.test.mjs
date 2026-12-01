@@ -4,6 +4,7 @@ import {
     codeRabbitStatus, parseBugbotMarker, bugbotVerdictFor, rightSideLines, buildBugbotReview,
     shouldDismissCodeRabbit, reviewGate, sweepCandidates, reviewsInLastDay, CR_STALL_TEXT,
     THREAD_MARK, threadsAwaitingBugbot, parseThreadJudgement, bugbotPassed,
+    alwaysEnabled, shouldReviewHead, prioritizeCandidates, isDependabot, isLockfileOnly, isImpPr, BUGBOT_DEFAULTS,
     latestPassedVerdict, ownChanges, sameOwnChanges, excerptLines, citedLocations, decodeContents, diffPaths,
     splitDiff, mergeReviews, shouldSupersedePartial, REFUSED_ANCHORS_HEADING,
 } from './bugbot-lib.mjs';
@@ -209,15 +210,17 @@ test('shouldDismissCodeRabbit: only when stalled, bugbot passed the head, no thr
     assert.equal(shouldDismissCodeRabbit({ ...base, crLatestState: 'APPROVED' }).ok, false);
 });
 
-test('reviewGate: CodeRabbit approval, or bugbot pass while CodeRabbit is stalled', () => {
+test('reviewGate: CodeRabbit approval, or a bugbot pass of the head', () => {
     assert.equal(reviewGate({ crApprovedHead: true, checksGreen: true }).ok, true);
     assert.equal(reviewGate({ crApprovedHead: true, checksGreen: false }).ok, false);
     assert.equal(reviewGate({ crApprovedHead: true, checksGreen: true, openThreads: 2 }).ok, false);
     assert.equal(reviewGate({ crStatus: { state: 'silent', stalled: true }, bugbot: { verdict: 'comment' }, checksGreen: true }).ok, true);
     assert.equal(reviewGate({ crStatus: { state: 'silent', stalled: true }, bugbot: { verdict: 'request_changes' }, checksGreen: true }).ok, false);
     assert.equal(reviewGate({ crStatus: { state: 'silent', stalled: true }, checksGreen: true }).ok, false);
-    // a working CodeRabbit is waited for, even with a bugbot pass on record
-    assert.equal(reviewGate({ crStatus: { state: 'working', stalled: false }, bugbot: { verdict: 'approve' }, checksGreen: true }).ok, false);
+    // bugbot pass is enough even while CodeRabbit is still working
+    assert.equal(reviewGate({ crStatus: { state: 'working', stalled: false }, bugbot: { verdict: 'approve' }, checksGreen: true }).ok, true);
+    assert.equal(reviewGate({ crStatus: { state: 'reviewed', stalled: false }, crBlocksHead: true, bugbot: { verdict: 'approve' }, checksGreen: true }).ok, true);
+    assert.equal(reviewGate({ crStatus: { state: 'working', stalled: false }, bugbot: { verdict: 'request_changes' }, checksGreen: true }).ok, false);
 });
 
 test('reviewGate: a CodeRabbit review of the head that requests nothing passes (approvals disabled)', () => {
@@ -231,15 +234,68 @@ test('reviewGate: a CodeRabbit review of the head that requests nothing passes (
     assert.equal(reviewGate({ crStatus: { state: 'waiting', stalled: false }, checksGreen: true }).ok, false);
 });
 
-test('sweepCandidates drops drafts, bot authors, skipped repos and skip-labelled PRs', () => {
+test('sweepCandidates drops drafts, bot authors, skipped repos, forks and skip-labelled PRs', () => {
     const prs = [
         { number: 1, repository: { name: 'fire' }, author: { login: 'nitsuah' }, labels: [] },
         { number: 2, repository: { name: 'fire' }, author: { login: 'nitsuah' }, isDraft: true, labels: [] },
         { number: 3, repository: { name: 'fire' }, author: { login: 'app/dependabot' }, labels: [] },
         { number: 4, repository: { name: 'security-program' }, author: { login: 'nitsuah' }, labels: [] },
         { number: 5, repository: { name: 'vhs' }, author: { login: 'nitsuah' }, labels: [{ name: 'bugbot:skip' }] },
+        { number: 6, repository: { name: 'fire' }, author: { login: 'renovate[bot]' }, labels: [] },
+        { number: 7, repository: { name: 'fire' }, author: { login: 'outsider' }, isCrossRepository: true, labels: [] },
+        { number: 8, repository: { name: 'fire' }, author: { login: 'dependabot[bot]' }, files: ['package-lock.json', 'yarn.lock'], labels: [] },
     ];
-    assert.deepEqual(sweepCandidates(prs).map((p) => p.number), [1]);
+    assert.deepEqual(sweepCandidates(prs).map((p) => p.number), [1, 3]);
+});
+
+test('alwaysEnabled: default on; config or env IMPS_BUGBOT_ALWAYS=0 restores fallback-only', () => {
+    assert.equal(BUGBOT_DEFAULTS.always, true);
+    assert.equal(BUGBOT_DEFAULTS.maxPerSweep, 6);
+    assert.equal(alwaysEnabled({}), true);
+    assert.equal(alwaysEnabled({ always: true }), true);
+    assert.equal(alwaysEnabled({ always: false }), false);
+    assert.equal(alwaysEnabled({ always: true }, { IMPS_BUGBOT_ALWAYS: '0' }), false);
+    assert.equal(alwaysEnabled({}, { IMPS_BUGBOT_ALWAYS: '0' }), false);
+    assert.equal(alwaysEnabled({ always: false }, { IMPS_BUGBOT_ALWAYS: '1' }), false);
+    assert.equal(alwaysEnabled({}, { IMPS_BUGBOT_ALWAYS: '1' }), true);
+});
+
+test('shouldReviewHead: always mode reviews a CodeRabbit-reviewed head; fallback-only does not', () => {
+    const reviewed = { state: 'reviewed', stalled: false };
+    const stalled = { state: 'silent', stalled: true };
+    const working = { state: 'working', stalled: false };
+    assert.equal(shouldReviewHead({ bugbot: null, crStatus: reviewed, always: true }), true);
+    assert.equal(shouldReviewHead({ bugbot: null, crStatus: working, always: true }), true);
+    assert.equal(shouldReviewHead({ bugbot: null, crStatus: reviewed, always: false }), false);
+    assert.equal(shouldReviewHead({ bugbot: null, crStatus: working, always: false }), false);
+    assert.equal(shouldReviewHead({ bugbot: null, crStatus: stalled, always: false }), true);
+    assert.equal(shouldReviewHead({ bugbot: { verdict: 'approve' }, crStatus: reviewed, always: true }), false);
+    assert.equal(shouldReviewHead({ bugbot: null, crStatus: reviewed, always: false, force: true }), true);
+});
+
+test('prioritizeCandidates: imp PRs, then green checks, then oldest head', () => {
+    const t = (mins) => minsAgo(mins);
+    const prs = [
+        { number: 1, labels: [], checksGreen: false, headAt: t(10) },
+        { number: 2, labels: [{ name: 'imp' }], checksGreen: false, headAt: t(5) },
+        { number: 3, labels: [{ name: 'imp:pr' }], checksGreen: true, headAt: t(1) },
+        { number: 4, labels: [], checksGreen: true, headAt: t(30) },
+        { number: 5, labels: [{ name: 'imp' }], checksGreen: true, headAt: t(20) },
+    ];
+    assert.deepEqual(prioritizeCandidates(prs).map((p) => p.number), [5, 3, 2, 4, 1]);
+    assert.equal(isImpPr([{ name: 'imp:working' }]), true);
+    assert.equal(isImpPr([{ name: 'bug' }]), false);
+});
+
+test('isLockfileOnly: known lockfiles only; empty or mixed lists are not skipped', () => {
+    assert.equal(isDependabot('app/dependabot'), true);
+    assert.equal(isDependabot('dependabot[bot]'), true);
+    assert.equal(isDependabot('nitsuah'), false);
+    assert.equal(isLockfileOnly(['package-lock.json', 'yarn.lock']), true);
+    assert.equal(isLockfileOnly(['pnpm-lock.yaml']), true);
+    assert.equal(isLockfileOnly(['src/index.js', 'package-lock.json']), false);
+    assert.equal(isLockfileOnly([]), false);
+    assert.equal(isLockfileOnly([{ filename: 'Cargo.lock' }]), true);
 });
 
 test('reviewsInLastDay counts only this PR in the last 24 h', () => {
