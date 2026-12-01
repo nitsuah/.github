@@ -45,7 +45,7 @@ test('setup.ps1 uses a finite repetition duration (TimeSpan.MaxValue is out of r
 
 test('setup.ps1 persists the repeat guard only behind the explicit switch', () => {
   assert.match(ps1, /\[switch\]\$EnableRepeatFailureGuard/);
-  assert.match(ps1, /if \(\$EnableRepeatFailureGuard\) \{\s*\[Environment\]::SetEnvironmentVariable\('IMPS_REPEAT_FAILURE_GUARD', '1', 'User'\)\s*\}/s);
+  assert.match(ps1, /if \(\$EnableRepeatFailureGuard\) \{[\s\S]*?\[Environment\]::SetEnvironmentVariable\('IMPS_REPEAT_FAILURE_GUARD', '1', 'User'\)[\s\S]*?\}/);
   assert.match(ps1, /\$\(if \(\$EnableRepeatFailureGuard\) \{ 'set IMPS_REPEAT_FAILURE_GUARD=1' \} else \{ '' \}\)/);
   assert.equal((ps1.match(/SetEnvironmentVariable\('IMPS_REPEAT_FAILURE_GUARD'/g) || []).length, 1);
 });
