@@ -31,11 +31,11 @@
 
 Counting the four that `brieflint` can check (exact files, focused test, `maxLines` ≤ 150, a named file or snippet), the PR rate is **14% / 30% / 54% / 77%** with 1 / 2 / 3 / 4 of them (29 / 79 / 72 / 98 runs). This is in-sample, and the features overlap (big fire briefs tend to have all four problems), so treat it as a strong correlation, not a causal effect. Still, the same model goes from roughly 1 PR in 7 to 3 in 4 on brief shape alone, which supports Austin's read: **the model is not the main limit; how the work is framed and how failure is handled is.** Tool-error count does not predict failure (0 errors: 37%, 5+: 38%).
 
-**What the logs can't show.** The GitHub comment for a failed run was `N turns, M tool errors, served X` plus gate reasons. **0 of 105 no-commit failures and 0 of 24 exit-217 failures had any diagnostic**, and 57 of 127 test failures did. Nothing on GitHub says which file the imp was reading when it stalled, whether it ever opened the brief's file, or whether it ran the test. Fixed in #486: every failure comment now names the phase and carries an `<!-- imp-run {...} -->` record.
+**What the logs can't show.** The GitHub comment for a failed run was `N turns, M tool errors, served X` plus gate reasons. **0 of 105 no-commit failures and 0 of 24 exit-217 failures had any diagnostic**, and 57 of 127 test failures did. Nothing on GitHub says which file the imp was reading when it stalled, whether it ever opened the brief's file, or whether it ran the test. #486 fixes this: every failure comment now names the phase and carries an `<!-- imp-run {...} -->` record.
 
 ## What others do (2025–2026)
 
-- **Bound exploration and say how much budget is left.** Most successes land within about 25 rounds, and failures have a long tail of "extended but futile exploration" ([Empirical Study on Failures in Automated Issue Solving, 2025](https://arxiv.org/abs/2509.13941)). Telling the agent "you have X turns left" after each tool result raised solve rates and cut cost ([More with Less: turn-control strategies, 2025](https://arxiv.org/pdf/2510.16786)), and a budget tracker improved accuracy across tool budgets ([Budget-Aware Tool Use, 2025](https://arxiv.org/abs/2511.17006)). → a mid-run "make the edit now" nudge at half the no-edit budget (#487).
+- **Bound exploration and say how much budget is left.** Most successes land within about 25 rounds, and failures have a long tail of "extended but futile exploration" ([Empirical Study on Failures in Automated Issue Solving, 2025](https://arxiv.org/abs/2509.13941)). Telling the agent "you have X turns left" after each tool result raised solve rates and cut cost ([More with Less: turn-control strategies, 2025](https://arxiv.org/pdf/2510.16786)), and a budget tracker improved accuracy across tool budgets ([Budget-Aware Tool Use, 2025](https://arxiv.org/abs/2511.17006)). → a mid-run "make the edit now" nudge at half the no-edit budget (#488).
 - **Localize, then repair, then validate, with the human or pipeline doing localization.** Agentless's fixed pipeline fails mostly in localization; agentic tools fail mostly in iteration and validation ([same study](https://arxiv.org/abs/2509.13941); [Agentless](https://arxiv.org/abs/2407.01489)). Our briefs already localize. The data says to finish the job: exact files, the function, a snippet, and one focused test.
 - **Edit guardrails and concise feedback.** SWE-agent's linter-on-edit and short, informative observations were worth +3 and +6–8 points ([SWE-agent ACI](https://arxiv.org/abs/2405.15793)). For us that means the test feedback should name the failure (exit-code hints, the ENOTEMPTY retry), not dump logs.
 - **Trajectory anti-patterns are detectable.** Repeated identical reads or searches, edits with no test, and backtracking mark failed runs ([Thought-Action-Result trajectories, 2025](https://arxiv.org/abs/2506.18824); [Graphectory, 2025](https://arxiv.org/html/2512.02393v1)). The repeat-failure guard covers tool errors. The next step is repeated `Read` of the same path.
@@ -46,9 +46,9 @@ Counting the four that `brieflint` can check (exact files, focused test, `maxLin
 
 ## Changes, ranked
 
-1. **Capture the failure point** on every failed run: phase, last tools, first-edit turn, runtest calls, diff size. → #486 (merged).
-2. **Treat exit 217 as a race and retry it once**, and name it in the diagnostic. → #486.
-3. **Score briefs at lint time** on the four measured features. This is advice, never a problem. → this PR (`brieflint` `~` lines, `briefScore`).
-4. **Mid-run edit nudge plus a turn-budget reminder** at half the no-edit budget. → #487 (needs `IMPS_REPEAT_FAILURE_GUARD=1` on YOKAI).
-5. **Per-run node_modules volume** (`imp-nm-<repo>-<run>` or a volume lock) to remove the 217 race at the source. → issue (#488), needs a brief-template and runner decision.
-6. **A/B a bash-only harness** (mini-swe-agent or OpenHands) on 20 replayed briefs. → issue (#488), YOKAI only.
+1. **Capture the failure point** on every failed run: phase, last tools, first-edit turn, runtest calls, diff size. → #486.
+2. **Remove the exit-217 race:** wait until no container holds the `imp-nm-*` volume before each test/lint step, retry a remaining 217 once, and name it in the diagnostic. → #486.
+3. **Score briefs at lint time** on the four measured features. This is advice, never a problem. → #487 (`brieflint` `~` lines, `briefScore`).
+4. **Mid-run edit nudge plus a turn-budget reminder** at half the no-edit budget. → #488 (needs `IMPS_REPEAT_FAILURE_GUARD=1` on YOKAI, #489).
+5. **Check the explore finding against YOKAI's transcripts:** did stalled runs ever open the brief's file? → #489.
+6. **A/B a bash-only harness** (mini-swe-agent or OpenHands) on 20 replayed briefs. → #489, YOKAI only.
