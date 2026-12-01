@@ -1,5 +1,6 @@
 export const ROUTER_SWITCH_PARK_MARK = '<!-- imp-router-switch-parked -->';
 export const ROUTER_SWITCH_COOLDOWN_MS = 30 * 60_000;
+export const ROUTER_SWITCH_REQUEUED_MARK = '<!-- imp-router-switch-requeued -->';
 
 /** Human-readable diagnostic plus a machine-readable cooldown deadline. */
 export function routerSwitchParkNote({ models = [], at = Date.now(), cooldownMs = ROUTER_SWITCH_COOLDOWN_MS } = {}) {
@@ -12,9 +13,19 @@ requeue-after: ${due}`;
 
 /** Read the latest park marker; a later park resets the cooldown. */
 export function routerSwitchRequeueAt(comments = []) {
-    const marked = comments.filter((c) => String(c.body || '').includes(ROUTER_SWITCH_PARK_MARK));
-    const latest = marked.at(-1)?.body || '';
-    const match = latest.match(/^requeue-after:\s*(.+)$/m);
+    let latestPark = -1;
+    let latestRequeue = -1;
+    let latestParkBody = '';
+    for (let i = 0; i < comments.length; i++) {
+        const body = String(comments[i].body || '');
+        if (body.includes(ROUTER_SWITCH_PARK_MARK)) {
+            latestPark = i;
+            latestParkBody = body;
+        }
+        if (body.includes(ROUTER_SWITCH_REQUEUED_MARK)) latestRequeue = i;
+    }
+    if (latestPark < 0 || latestRequeue > latestPark) return null;
+    const match = latestParkBody.match(/^requeue-after:\s*(.+)$/m);
     const at = match ? Date.parse(match[1].trim()) : NaN;
     return Number.isFinite(at) ? at : null;
 }
