@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { isFreeRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, resolveQueueOwners, normalizeRepoExclusions, parseBriefAuthors, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, RATE_LIMIT_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, repoRef, repoSlug, refDirName } from './lib.mjs';
 import { MODEL_MISMATCH_MARK, expectedFamilies, modelSwitched } from './served-model.mjs';
+import { routerSwitchParkNote, routerSwitchRequeueAt } from './router-switch-park.mjs';
 import { retryModel, allowedRequestModels } from './model-pin.mjs';
 import { kitSha, machineName, lookupIssueGuard, originUrl, update as updateRun } from './runner.mjs';
 import { DEFAULTS } from './defaults.mjs';
@@ -244,10 +245,12 @@ const note = (repo, number, body) => {
 
 // The retry cap was reached. A rate limit clears by itself, so the issue stays queued (the pick loop skips
 // it while infraCooling) with one note per issue. Any other router error goes to imp:failed.
-function giveUpInfra(repo, number, errorText, recent, failedNote) {
+function giveUpInfra(repo, number, errorText, recent, failedNote, { routerSwitch = null } = {}) {
     if (!isRateLimitError(errorText)) {
         relabel(repo, number, 'imp:failed', ['imp:working']);
-        return note(repo, number, failedNote);
+        return note(repo, number, routerSwitch?.length
+            ? routerSwitchParkNote({ models: routerSwitch })
+            : failedNote);
     }
     relabel(repo, number, 'imp:ready', ['imp:working']);
     let noted = true; // an unreadable comment list must not risk a second note
@@ -349,6 +352,40 @@ async function releaseStrandedClaims(ledgerRows) {
         stranded.push(key);
     }
     return stranded;
+}
+
+
+// Router-switch failures are infrastructure, not brief failures. Park them briefly, then
+// automatically return them to the queue even if no human rewrites the brief.
+async function requeueRouterSwitchParks() {
+    let issues = [];
+    try {
+        issues = searchOwners('issues', ['--state', 'open', '--label', 'imp:failed', '--limit', '100', '--json', 'repository,number']);
+    } catch (e) {
+        log({ event: 'router-requeue-scan-error', error: e.message });
+        return [];
+    }
+    const requeued = [];
+    for (const issue of issues) {
+        let comments = [];
+        try {
+            comments = ghJson(['issue', 'view', String(issue.number), '-R', repoSlug(issue.repo), '--json', 'comments']).comments || [];
+        } catch (e) {
+            log({ event: 'router-requeue-read-error', repo: issue.repo, number: issue.number, error: e.message });
+            continue;
+        }
+        const dueAt = routerSwitchRequeueAt(comments);
+        if (!dueAt || dueAt > Date.now()) continue;
+        if (dry) {
+            log({ event: 'router-requeue-dry', repo: issue.repo, number: issue.number, dueAt: new Date(dueAt).toISOString() });
+            continue;
+        }
+        relabel(issue.repo, issue.number, 'imp:ready', ['imp:failed']);
+        note(issue.repo, issue.number, 'Router cooldown elapsed; returning this unchanged brief to `imp:ready`. The previous model-switch failure did not count against the brief.');
+        log({ event: 'router-requeued', repo: issue.repo, number: issue.number, dueAt: new Date(dueAt).toISOString() });
+        requeued.push(`${issue.repo}#${issue.number}`);
+    }
+    return requeued;
 }
 
 // ── closed issues keep imp:* state labels forever ─────────────────────────
@@ -598,7 +635,7 @@ async function work(issue) {
             const recent = infraRuns(readLedger(), repo, number, Date.now() - INFRA_COOLDOWN_MS);
             if (recent >= INFRA_RETRY_CAP) {
                 giveUpInfra(repo, number, String(row.metrics?.finalText || ''), recent,
-                    `Stopped retrying: ${recent} runs in 6 hours were cut short by the router (the last one switched model mid-run: ${switched.join(' → ')}). Re-queue it with imp:ready once the router is steady.`);
+                    `Stopped retrying: ${recent} runs in 6 hours were cut short by the router (the last one switched model mid-run: ${switched.join(' → ')}).`, { routerSwitch: switched });
                 return log({ event: 'infra-giveup', repo, number, id, runs: recent, reason: `model switch: ${switched.join(' -> ')}` });
             }
             log({ event: 'infra-fail', repo, number, id, reason: `model switch: ${switched.join(' -> ')}` });
@@ -696,6 +733,8 @@ if (!overflow) {
 
     const labelCleared = await clearStaleLabels();
     if (labelCleared.length) console.log(`cleared stale imp:* labels on ${labelCleared.length}: ${labelCleared.join(', ')}`);
+    const routerRequeued = await requeueRouterSwitchParks();
+    if (routerRequeued.length) console.log(`requeued router-switch parks: ${routerRequeued.join(', ')}`);
 
     // Sweep the open imp PRs first (owner-approved 2026-10-22): answer review
     // feedback and red CI with a 9router fix round. fix.mjs pushes only to the
