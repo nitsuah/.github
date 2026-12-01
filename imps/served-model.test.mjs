@@ -152,3 +152,18 @@ test('modelSwitched: two distinct models or a synthetic turn next to a real one'
     assert.deepEqual(modelSwitched([U, '<synthetic>', U]), [U, '<synthetic>']);
     assert.equal(modelSwitched(U), null);
 });
+
+
+test('model switch before the first edit continues; after an edit it aborts', async () => {
+    const { shouldAbortModelSwitch, isModelSwitchInfrastructureFailure } = await import('./served-model.mjs');
+    assert.equal(shouldAbortModelSwitch({ edited: false }), false);
+    assert.equal(shouldAbortModelSwitch({ edited: true }), true);
+    assert.equal(shouldAbortModelSwitch({ edited: true, continuedAfterSwitch: true, transitioned: false }), false,
+        'stable responses from the continued model remain valid after edits');
+    assert.equal(shouldAbortModelSwitch({ edited: true, continuedAfterSwitch: true, transitioned: true }), true,
+        'a new model transition after edits aborts the run');
+    const models = ['nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning'];
+    assert.equal(isModelSwitchInfrastructureFailure({ served: models, continuedAfterSwitch: true }), false);
+    assert.equal(isModelSwitchInfrastructureFailure({ served: models, continuedAfterSwitch: false }), true);
+    assert.equal(isModelSwitchInfrastructureFailure({ served: models }), true);
+});

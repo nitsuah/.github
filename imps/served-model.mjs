@@ -126,3 +126,13 @@ export function modelSwitched(served = []) {
     if (real.length > 1 || (real.length >= 1 && all.includes(SYNTHETIC_MODEL))) return all;
     return null;
 }
+
+/** A mid-run model switch is infrastructure-fatal only after edits have begun. */
+export function shouldAbortModelSwitch({ edited = false, continuedAfterSwitch = false, transitioned = false } = {}) {
+    return Boolean(edited && (!continuedAfterSwitch || transitioned));
+}
+
+/** Continued switches must reach the normal gate, which can safely runner-commit scoped edits. */
+export function isModelSwitchInfrastructureFailure(metrics = {}) {
+    return Boolean(modelSwitched(metrics.served) && !metrics.continuedAfterSwitch);
+}

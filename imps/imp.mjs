@@ -239,7 +239,7 @@ function finishRun(id, meta, metrics) {
     update(id, { endedAt: new Date().toISOString(), metrics, servedCheck });
     writeTelemetry({ home: HOME, runId: id, repo: meta.repo, event: 'run-end', outcome: runOutcome(metrics), failureSignatures: metrics.errorKinds });
     console.log(`${id} ended: ${metrics.end} · ${metrics.turns} turns · ${metrics.toolErrors} tool errors · served ${(metrics.served || []).join(', ') || 'none'}`);
-    console.log(`imp-result: ${JSON.stringify({ end: metrics.end, modelSwitch: metrics.modelSwitch || [] })}`);
+    console.log(`imp-result: ${JSON.stringify({ end: metrics.end, modelSwitch: metrics.modelSwitch || [], continuedAfterSwitch: Boolean(metrics.continuedAfterSwitch) })}`);
     console.log(metrics.finalText || '');
     console.log(`next: node imp.mjs gate ${id}`);
 }

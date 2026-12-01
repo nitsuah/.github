@@ -3,7 +3,7 @@
 // Everything that talks to a model goes through runClaude, so both workers
 // get the same guardrails (clean env, 9router only, no shell splitting).
 import { pinnedModelEnv } from './model-pin.mjs';
-import { modelSwitched } from './served-model.mjs';
+import { modelSwitched, shouldAbortModelSwitch } from './served-model.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, createWriteStream, renameSync, appendFileSync, openSync, closeSync, unlinkSync, statSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
@@ -375,6 +375,8 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     let promptSent = false;
     const servedModels = new Set();
     let switchedModels = null;
+    let continuedAfterSwitch = false;
+    let lastServedModel = '';
 
     const writeStdin = (msg) => writeStreamJsonMessage(child.stdin, msg, stdinState);
 
@@ -399,12 +401,23 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
             if (ev.type === 'assistant') {
                 const servedModel = String(ev.message?.model || ev.model || '').trim();
                 if (servedModel) {
+                    const transitioned = Boolean(lastServedModel && servedModel !== lastServedModel);
                     servedModels.add(servedModel);
-                    switchedModels ||= modelSwitched([...servedModels]);
-                    if (switchedModels) {
-                        console.log(`  router model switched mid-run: ${switchedModels.join(' → ')}; stopping this run`);
-                        child.kill('SIGTERM');
+                    const detectedSwitch = modelSwitched([...servedModels]);
+                    if (detectedSwitch) {
+                        switchedModels ||= detectedSwitch;
+                        if (shouldAbortModelSwitch({ edited, continuedAfterSwitch, transitioned })) {
+                            continuedAfterSwitch = false;
+                            console.log(`  router model switched after edits began: ${switchedModels.join(' → ')}; stopping this run`);
+                            child.kill('SIGTERM');
+                        } else if (!continuedAfterSwitch) {
+                            // Continue through a pre-edit route change; a later transition after edits
+                            // is still fatal, but stable responses from the new model are not.
+                            continuedAfterSwitch = true;
+                            console.log(`  router model switched before first edit: ${switchedModels.join(' → ')}; continuing`);
+                        }
                     }
+                    lastServedModel = servedModel;
                 }
                 const uses = (ev.message?.content || []).filter((c) => c.type === 'tool_use');
                 for (const c of uses) {
@@ -472,12 +485,13 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     await new Promise((done) => out.end(done));
     if (spawnError) return spawnFailed(t0);
     const metrics = summarizeRun(events, { startedAt: t0, endedAt: Date.now() });
-    if (switchedModels) {
+    if (switchedModels && !continuedAfterSwitch) {
         metrics.end = 'model-switched';
         metrics.finalText = `Router changed serving models mid-run: ${switchedModels.join(' → ')}; aborted as infrastructure.`;
-        metrics.modelSwitch = switchedModels;
     }
-    else if (capped) metrics.end = 'killed-max-turns';
+    if (switchedModels) metrics.modelSwitch = switchedModels;
+    if (continuedAfterSwitch) metrics.continuedAfterSwitch = true;
+    if (capped) metrics.end = 'killed-max-turns';
     else if (noEdit) metrics.end = 'no-edit-timeout';
     else if (metrics.end === 'no-result') metrics.end = code == null ? 'killed-timeout' : `exit-${code}`;
     metrics.toolTurns = toolTurns;

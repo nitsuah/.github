@@ -4,11 +4,12 @@ import { after, test } from 'node:test';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 
 const tempHome = mkdtempSync(join(tmpdir(), 'imps-runner-stream-'));
 const previousHome = process.env.IMPS_HOME;
 process.env.IMPS_HOME = tempHome;
-const { runClaude, resolveMaxTurns, appendRow, claimCommitRecovery, update, resolveMachine, COMMIT_RECOVERY_CLAIM_TTL_MS } = await import('./runner.mjs');
+const { runClaude, resolveMaxTurns, appendRow, claimCommitRecovery, update, resolveMachine, COMMIT_RECOVERY_CLAIM_TTL_MS, autoCommitScoped } = await import('./runner.mjs');
 
 after(() => {
     if (previousHome === undefined) delete process.env.IMPS_HOME;
@@ -180,4 +181,24 @@ test('runClaude passes a caller-supplied env to the child; default env does not 
 test('a spawn that throws synchronously ends as spawn-failed', { skip: process.platform === 'win32' }, async () => {
     const metrics = await runWithFake({ guard: false, prompt: 'P', name: 'nul-env', env: { PATH: process.env.PATH, BAD: 'a b' } });
     assert.equal(metrics.end, 'spawn-failed');
+});
+
+
+test('runner commits only allowed uncommitted edits before the gate (#497)', () => {
+    const repo = mkdtempSync(join(tempHome, 'runner-commit-'));
+    execFileSync('git', ['init', '-q', repo]);
+    execFileSync('git', ['-C', repo, 'config', 'user.name', 'Test Runner']);
+    execFileSync('git', ['-C', repo, 'config', 'user.email', 'runner@example.invalid']);
+    writeFileSync(join(repo, 'imps-runner.mjs'), 'base\\n');
+    execFileSync('git', ['-C', repo, 'add', 'imps-runner.mjs']);
+    execFileSync('git', ['-C', repo, 'commit', '-qm', 'base']);
+    writeFileSync(join(repo, 'imps-runner.mjs'), 'runner edit\\n');
+
+    const result = autoCommitScoped(repo, ['imps-runner.mjs'], 497);
+    assert.equal(result.pass, true, result.reason);
+    assert.deepEqual(result.paths, ['imps-runner.mjs']);
+    assert.equal(execFileSync('git', ['-C', repo, 'status', '--porcelain'], { encoding: 'utf8' }).trim(), '');
+    const message = execFileSync('git', ['-C', repo, 'log', '-1', '--format=%B'], { encoding: 'utf8' });
+    assert.match(message, /imp: work for #497 \(runner commit\)/);
+    assert.match(message, /Co-Authored-By: 9router imp/);
 });
