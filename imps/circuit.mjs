@@ -1,8 +1,5 @@
-// Router health with a reason (not a boolean) and a per-machine circuit breaker (.github#499).
-// On 2026-12-01 the dispatcher kept launching three runs at a time into a route that answered a 5-token
-// probe but stalled real requests, and requeued six parked issues at once into it. This module:
-// - routerHealth(): probes 9router's GET /api/health and an authenticated POST /messages, and says why it failed
-// - nextCircuit(): opens after N consecutive infra stalls on this machine and backs off 15 → 30 → 60 min
+// Router health with a reason (not a boolean) and a per-machine circuit breaker (.github#499): on 2026-12-01 the
+// dispatcher kept launching into a route that answered a 5-token probe but stalled real requests.
 // State lives in IMPS_HOME/circuit.json. Kill switch: IMPS_CIRCUIT=0.
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
@@ -79,9 +76,7 @@ export function trailingStalls(rows = [], machine = null) {
 export function nextCircuit({ rows = [], prev = {}, now = Date.now(), machine = null, threshold = CIRCUIT_THRESHOLD, baseMs = CIRCUIT_BASE_MS, maxMs = CIRCUIT_MAX_MS } = {}) {
     const stalls = trailingStalls(rows, machine);
     const level0 = Number(prev.level) || 0;
-    if (!stalls.length) {
-        return { open: false, openUntil: null, level: 0, consecutive: 0, trippedOn: prev.trippedOn || null, reason: null };
-    }
+    if (!stalls.length) return { open: false, openUntil: null, level: 0, consecutive: 0, trippedOn: prev.trippedOn || null, reason: null };
     const newest = stalls[0].id || stalls[0].startedAt;
     const stillOpen = prev.open && Date.parse(prev.openUntil) > now;
     if (stalls.length >= threshold && newest !== prev.trippedOn && !stillOpen) {
