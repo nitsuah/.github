@@ -374,7 +374,8 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     const stdinState = { disabled: false, closed: false };
     let promptSent = false;
     const servedModels = new Set();
-    let switchedModels = null;\n    let continuedAfterSwitch = false;
+    let switchedModels = null;
+    let continuedAfterSwitch = false;
 
     const writeStdin = (msg) => writeStreamJsonMessage(child.stdin, msg, stdinState);
 
