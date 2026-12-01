@@ -2540,4 +2540,7 @@ test('briefProblem: allow with only directories and no file named anywhere is re
     assert.match(briefProblem(fm('src/,docs/TASKS.md,CHANGELOG.md') + '## Goal\nTighten the loader.\n'), /names no exact file/, 'tracking docs do not count as the target');
     assert.equal(briefProblem(fm('src,tests') + '## The fix\nIn `src/lib/loader.ts`, cap the retries.\n'), null, 'a file named in the body is enough');
     assert.equal(briefProblem(fm('src/lib/loader.ts,tests/loader.test.ts') + '## The fix\nCap the retries.\n'), null);
+    assert.match(briefProblem(fm('./TASKS.md,src/') + '## Goal\nTidy.\n'), /names no exact file/, './ is normalized before the tracking-doc check');
+    assert.equal(briefProblem(fm('./src/loader.ts') + '## Goal\nTidy.\n'), null, './ on a real file is still a file');
+    for (const dot of ['.gitignore', '.dockerignore', 'web/.prettierrc']) assert.equal(briefProblem(fm(dot) + '## Goal\nTidy.\n'), null, dot);
 });
