@@ -25,13 +25,16 @@ export function watchdogLimits(env = process.env, config = {}) {
 
 /**
  * Decide whether a live run has stalled. `firstReplyAt` is when the first assistant event arrived (null if none);
- * `lastEventAt` is the latest model-side event (assistant or tool result). Returns null or { kind, sec }.
+ * `lastEventAt` is the latest model-side event (assistant or tool result); `pendingTools` counts tool calls with no
+ * result yet (the idle limit waits for them). Returns null or { kind, sec }.
  */
-export function stallVerdict({ now, startedAt, firstReplyAt = null, lastEventAt = null, firstReplySec = FIRST_REPLY_SEC, idleSec = IDLE_SEC }) {
+export function stallVerdict({ now, startedAt, firstReplyAt = null, lastEventAt = null, pendingTools = 0, firstReplySec = FIRST_REPLY_SEC, idleSec = IDLE_SEC }) {
     if (firstReplyAt == null) {
         if (firstReplySec > 0 && now - startedAt >= firstReplySec * 1000) return { kind: 'first-reply', sec: firstReplySec };
         return null;
     }
+    // A tool still running (a long Bash/test call) is the harness working, not the router being silent.
+    if (pendingTools > 0) return null;
     const last = lastEventAt ?? firstReplyAt;
     if (idleSec > 0 && now - last >= idleSec * 1000) return { kind: 'idle', sec: idleSec };
     return null;
@@ -45,7 +48,8 @@ export function appendTail(prev, chunk, max = STDERR_KEEP) {
 
 /** The kept stderr tail for the ledger: redacted, ANSI stripped, at most `max` chars. */
 export function stderrForLedger(tail, max = 2000) {
-    const plain = redactSecrets(String(tail || '')).replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r/g, '').trim();
+    // Strip ANSI first: a colour reset between a key name and its value hides the assignment from redactSecrets.
+    const plain = redactSecrets(String(tail || '').replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\r/g, '')).trim();
     return plain.length > max ? plain.slice(plain.length - max) : plain;
 }
 
