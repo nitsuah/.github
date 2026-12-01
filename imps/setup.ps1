@@ -50,10 +50,6 @@ function Write-Ok($m) { Write-Host "  ok  $m" -ForegroundColor Green }
 function Write-Bad($m) { Write-Host "  !!  $m" -ForegroundColor Red }
 function Write-Hint($m) { Write-Host "      $m" -ForegroundColor Yellow }
 
-# Persist the guard only on explicit opt-in; never overwrite an existing value by default.
-if ($EnableRepeatFailureGuard) {
-    [Environment]::SetEnvironmentVariable('IMPS_REPEAT_FAILURE_GUARD', '1', 'User')
-}
 
 Write-Host "imps setup" -ForegroundColor Cyan
 Write-Host "  runner : $RunnerPath"
