@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Lint a brief before it is posted as an issue comment, the way the dispatcher will read it.
 //   node brieflint.mjs <brief.md ...> [--code-dir ~/code]
-// Exits 1 on any problem. Warnings (new files, size advice) do not fail the run.
+// Exits 1 on any problem. Warnings (new files, size advice) and `~` advice (the measured brief score) do not fail the run.
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
@@ -57,6 +57,29 @@ export function codeLines(body) {
     return n;
 }
 
+// Four brief features that predicted whether a paid-route Nemotron run opened a PR, measured on 282
+// single-model runs 2026-11-17..12-01 (imps/FAILURE-STUDY-2026-12-01.md). PR rate by how many hold:
+// 1 → 14%, 2 → 30%, 3 → 54%, 4 → 77% (in-sample; re-measure). Advisory: they become warnings, never problems.
+export const BRIEF_SCORE_RATES = { 0: 0, 1: 14, 2: 30, 3: 54, 4: 77 };
+const FULL_SUITE = /\bnpm (?:run )?test\b(?!\s+--\s+\S+\.(?:test|spec)\.)|\bnpm run build\b|\bplaywright\b|\bnpx vitest run\s*(?:&&|"|'|$)|\bpytest\s*(?:&&|"|'|$)/;
+
+/** Score a parsed brief on the four measured features; returns { score, rate, warnings }. */
+export function briefScore(meta = {}, body = '') {
+    const warnings = [];
+    const allow = String(meta.allow || '').split(',').map((x) => x.trim()).filter(Boolean);
+    const dirs = allow.filter((p) => p.endsWith('/'));
+    if (dirs.length) warnings.push(`allow: names a directory (${dirs.join(', ')}); briefs with a directory prefix opened a PR 14% of the time vs 54% with exact files. List the files`);
+    if (FULL_SUITE.test(String(meta.test || ''))) warnings.push('test: runs a whole suite, build or Playwright; those briefs opened a PR 26% of the time vs 57% for one focused test file. Run the one test file that proves the fix (CI runs the rest)');
+    const max = Number(meta.maxLines);
+    if (max > 150) warnings.push(`maxLines ${max}: briefs over 150 opened a PR 28% of the time vs 74% at 80 or less. Split the issue or narrow the change`);
+    const fix = (String(body).match(/## The fix([\s\S]*?)(?=\n## |$)/) || [])[1] || '';
+    const namesFile = /`[\w./-]+\.\w{1,5}`/.test(fix);
+    const hasCode = /^~~~/m.test(fix);
+    if (!namesFile && !hasCode) warnings.push('## The fix names no file in backticks and shows no code; briefs that did opened a PR 63% of the time vs 36%. Name `path/file.ext`, the function, and the exact change (a ~~~ snippet helps most: 79%)');
+    const score = [!dirs.length, !FULL_SUITE.test(String(meta.test || '')), !(max > 150), namesFile || hasCode].filter(Boolean).length;
+    return { score, rate: BRIEF_SCORE_RATES[score], warnings };
+}
+
 /** @param exists (path) => boolean, whether the path is on origin/main (omit to skip path checks) */
 export function lintBrief(text, { exists } = {}) {
     const problems = [];
@@ -100,7 +123,9 @@ export function lintBrief(text, { exists } = {}) {
         for (const p of (meta.allow || '').split(',').map((s) => s.trim()).filter(Boolean)) if (!exists(p)) warnings.push(`allow path not on origin/main (new file?): ${p}`);
         for (const m of (meta.test || '').matchAll(/--config\s+(\S+)/g)) if (!exists(m[1])) problems.push(`test config not on origin/main: ${m[1]}`);
     }
-    return { meta, problems, warnings };
+    // Measured-risk advice is kept apart from warnings: it never fails a run and callers opt in to showing it.
+    const scored = briefScore(meta, body);
+    return { meta, problems, warnings, advice: scored.warnings, score: scored.score, scoreRate: scored.rate };
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -113,9 +138,10 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
         const repo = parseBrief(text).meta.repo;
         const exists = repo ? (p) => spawnSync('git', ['-C', join(codeDir, repo), 'cat-file', '-e', `origin/main:${p.replace(/\/$/, '')}`]).status === 0 : undefined;
         const r = lintBrief(text, { exists });
-        console.log(`${r.problems.length ? 'FAIL' : 'ok  '} ${file}`);
+        console.log(`${r.problems.length ? 'FAIL' : 'ok  '} ${file}${r.score != null ? `  (brief score ${r.score}/4: ~${r.scoreRate}% of such briefs opened a PR)` : ''}`);
         for (const p of r.problems) console.log(`  - ${p}`);
         for (const w of r.warnings) console.log(`  ! ${w}`);
+        for (const a of r.advice || []) console.log(`  ~ ${a}`);
         bad += r.problems.length;
     }
     process.exit(bad ? 1 : 0);
