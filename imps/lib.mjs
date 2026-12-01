@@ -2286,9 +2286,7 @@ export function failureDiagnosticSummary(gate) {
 }
 
 
-// npm exits 217 (256 - 39) on ENOTEMPTY. In the gate this has always been the shared imp-nm-<repo>
-// node_modules volume being rewritten by a second `npm ci`, not the imp's code (24 gate failures in
-// 2026-11-17..12-01 with no diagnostic: vigil, darkmoon, merman, games, vhs, motor-pool).
+// npm exits 217 (256 - 39) on ENOTEMPTY: a second `npm ci` on the shared imp-nm-<repo> volume (24 gate failures, 2026-11-17..12-01).
 export const NPM_ENOTEMPTY_EXIT = 217;
 /** The shared `imp-nm-*` named volumes a brief command mounts (`-v imp-nm-vigil:/app/node_modules`). */
 export function nmVolumes(cmd = '') {
@@ -2364,12 +2362,7 @@ export function foldChatStream(state, buffer) {
 }
 
 
-/**
- * Where a failed run stopped, from the ledger row alone (no transcript): one of
- * router | explore | commit | test | lint | scope | unknown, plus a one-line reason.
- * The comment used to say only "N turns, M tool errors"; this names the phase so failed
- * runs can be compared with passing ones (see imps/FAILURE-STUDY-2026-12-01.md).
- */
+/** Where a failed run stopped, from the ledger row alone: router | explore | commit | test | lint | scope | unknown, plus why. */
 export function failurePoint(row = {}) {
     const m = row.metrics || {};
     const g = row.gate || {};
@@ -2399,11 +2392,7 @@ export function failurePoint(row = {}) {
     return { phase: 'unknown', why: reasons.join('; ').slice(0, 200) || (m.end || 'no gate result') };
 }
 
-/**
- * Markdown for a failure comment: a readable "Failure point" line and one
- * machine-readable `<!-- imp-run {...} -->` record. Counts and tool names only:
- * never tool inputs, paths, command output or prompt text.
- */
+/** "Failure point" line plus one `<!-- imp-run {...} -->` record: counts and tool names only, never inputs, paths or output. */
 export function failurePointBlock(row = {}) {
     const m = row.metrics || {};
     const g = row.gate || {};

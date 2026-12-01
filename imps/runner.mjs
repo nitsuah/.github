@@ -511,13 +511,8 @@ export async function chat({ prompt, model = 'MAX', maxTokens = 6000, minutes = 
 // ── brief ─────────────────────────────────────────────────────────────────
 // Every brief gets PREAMBLE.md (the shared, RSI-maintained rules) in front.
 // The hash of the combined prompt ties each outcome to a prompt version.
-/**
- * Wait (bounded) until no running container mounts the brief's shared `imp-nm-*` volume, so this
- * step's `npm ci` cannot race another one (a container left running after a timed-out runtest call,
- * or a second imp in the same repo). npm's ENOTEMPTY (exit 217) was 24 gate failures in 2026-11-17..12-01.
- * Fail-open: no docker, an unreadable `docker ps`, or no imp-nm volume returns at once.
- * Returns the milliseconds waited. Kill switch: IMPS_VOLUME_WAIT=0.
- */
+// Bounded wait until no running container mounts the brief's `imp-nm-*` volume, so this step's `npm ci` cannot
+// race another (npm ENOTEMPTY, exit 217). Fail-open without docker. Returns ms waited. Kill switch: IMPS_VOLUME_WAIT=0.
 export function waitForFreeVolumes(cmd, { maxMs = 300_000, pollMs = 5_000, ps = dockerPsVolume, sleep = sleepSync, log = console.log } = {}) {
     if (process.env.IMPS_VOLUME_WAIT === '0') return 0;
     const vols = nmVolumes(cmd);
