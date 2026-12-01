@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { routerSwitchParkNote, routerSwitchRequeueAt, ROUTER_SWITCH_PARK_MARK } from './router-switch-park.mjs';
+import { routerSwitchParkNote, routerSwitchRequeueAt, ROUTER_SWITCH_PARK_MARK, parseImpResult } from './router-switch-park.mjs';
 
 test('park note records the model pair and a bounded automatic requeue deadline', () => {
     const at = Date.parse('2026-12-01T12:00:00.000Z');
@@ -19,7 +19,6 @@ test('a newer park marker resets the cooldown and malformed markers fail closed'
 });
 
 test('structured imp result carries model-switch data without a ledger read', async () => {
-    const { parseImpResult } = await import('./router-switch-park.mjs');
     assert.deepEqual(parseImpResult('noise\\nimp-result: {"end":"model-switched","modelSwitch":["a","b"]}\\n'), {
         end: 'model-switched',
         modelSwitch: ['a', 'b'],
