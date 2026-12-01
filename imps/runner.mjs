@@ -376,6 +376,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     const servedModels = new Set();
     let switchedModels = null;
     let continuedAfterSwitch = false;
+    let lastServedModel = '';
 
     const writeStdin = (msg) => writeStreamJsonMessage(child.stdin, msg, stdinState);
 
@@ -400,21 +401,23 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
             if (ev.type === 'assistant') {
                 const servedModel = String(ev.message?.model || ev.model || '').trim();
                 if (servedModel) {
+                    const transitioned = Boolean(lastServedModel && servedModel !== lastServedModel);
                     servedModels.add(servedModel);
                     const detectedSwitch = modelSwitched([...servedModels]);
-                    if (detectedSwitch && !switchedModels) {
-                        switchedModels = detectedSwitch;
-                        if (shouldAbortModelSwitch({ edited })) {
+                    if (detectedSwitch) {
+                        switchedModels ||= detectedSwitch;
+                        if (shouldAbortModelSwitch({ edited, continuedAfterSwitch, transitioned })) {
+                            continuedAfterSwitch = false;
                             console.log(`  router model switched after edits began: ${switchedModels.join(' → ')}; stopping this run`);
                             child.kill('SIGTERM');
-                        } else {
-                            // Keep the same session alive on the model the router is now serving.
-                            // In particular, do not return model-switched: dispatch must reach gate,
-                            // where the runner can commit any in-scope edits left by the model.
+                        } else if (!continuedAfterSwitch) {
+                            // Continue through a pre-edit route change; a later transition after edits
+                            // is still fatal, but stable responses from the new model are not.
                             continuedAfterSwitch = true;
                             console.log(`  router model switched before first edit: ${switchedModels.join(' → ')}; continuing`);
                         }
                     }
+                    lastServedModel = servedModel;
                 }
                 const uses = (ev.message?.content || []).filter((c) => c.type === 'tool_use');
                 for (const c of uses) {
