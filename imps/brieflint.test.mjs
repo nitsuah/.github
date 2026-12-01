@@ -176,7 +176,7 @@ test('allow entries the gate always denies or can never match are problems (moto
     assert.match(mk('./src/'), /repo-relative/);
     assert.match(mk('src\\\\a.js'), /repo-relative/);
     assert.match(mk('src/**/*.js'), /glob/);
-    assert.equal(mk('src/, docs/CHANGELOG.md'), '');
+    assert.equal(mk('src/, src/a.js, docs/CHANGELOG.md'), '');
 });
 
 test('an unparseable depends: is a problem, a note after ; is fine', () => {
