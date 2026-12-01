@@ -24,6 +24,7 @@ param(
     [switch]$EnableLabelWatch, # deprecated alias: label watch is ON by default
     [switch]$WithGroomer,      # opt-in: register the daily imps-groom task
     [switch]$SkipGroomer,      # deprecated: the groomer is off unless -WithGroomer
+    [switch]$EnableRepeatFailureGuard,  # opt-in: set IMPS_REPEAT_FAILURE_GUARD=1 for hourly task
     [switch]$SkipDoctor
 )
 
@@ -48,6 +49,7 @@ if ($env:IMPS_GROOM -eq '0' -or $env:IMPS_GROOM -eq 'false') { $wantGroomer = $f
 function Write-Ok($m) { Write-Host "  ok  $m" -ForegroundColor Green }
 function Write-Bad($m) { Write-Host "  !!  $m" -ForegroundColor Red }
 function Write-Hint($m) { Write-Host "      $m" -ForegroundColor Yellow }
+
 
 Write-Host "imps setup" -ForegroundColor Cyan
 Write-Host "  runner : $RunnerPath"
@@ -335,6 +337,7 @@ setlocal
 set IMPS_HOME=$HomePath
 set IMPS_CODE=$CodePath
 set IMPS_KIT_PATH=$RunnerPath
+$(if ($EnableRepeatFailureGuard) { 'set IMPS_REPEAT_FAILURE_GUARD=1' } else { '' })
 if defined IMPS_DRY_RUN set IMPS_DRY_ARGS=--dry-run
 cd /d "$RunnerPath"
 REM Only merged kit code runs unattended, and only if the reset actually worked:
@@ -349,6 +352,13 @@ node imps\dispatch.mjs %IMPS_DRY_ARGS% >> "%IMPS_HOME%\hourly.log" 2>&1
 "@
 Set-Content -LiteralPath $hourly -Value $hourlyBody -Encoding ascii
 Write-Ok "wrote $hourly"
+
+# Persist IMPS_REPEAT_FAILURE_GUARD at User scope when switch is explicitly passed.
+# Default behavior (switch absent): do not touch the variable, preserving any existing setting.
+if ($EnableRepeatFailureGuard) {
+    [Environment]::SetEnvironmentVariable('IMPS_REPEAT_FAILURE_GUARD', '1', 'User')
+    Write-Ok "persisted IMPS_REPEAT_FAILURE_GUARD=1 at User scope"
+}
 
 $watch = Join-Path $HomePath 'label-watch.cmd'
 if ($wantLabelWatch) {

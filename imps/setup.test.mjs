@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 
@@ -40,4 +41,27 @@ test('setup.ps1 never hard-codes a backslash-quote in a task command (cmd.exe ig
 });
 test('setup.ps1 uses a finite repetition duration (TimeSpan.MaxValue is out of range for the task XML)', () => {
   assert.doesNotMatch(ps1, /\[TimeSpan\]::MaxValue/);
+});
+
+test('setup.ps1 persists the repeat guard only behind the explicit switch', () => {
+  assert.match(ps1, /\[switch\]\$EnableRepeatFailureGuard/);
+  assert.match(ps1, /if \(\$EnableRepeatFailureGuard\) \{[\s\S]*?\[Environment\]::SetEnvironmentVariable\('IMPS_REPEAT_FAILURE_GUARD', '1', 'User'\)[\s\S]*?\}/);
+  assert.match(ps1, /\$\(if \(\$EnableRepeatFailureGuard\) \{ 'set IMPS_REPEAT_FAILURE_GUARD=1' \} else \{ '' \}\)/);
+  assert.equal((ps1.match(/SetEnvironmentVariable\('IMPS_REPEAT_FAILURE_GUARD'/g) || []).length, 1);
+});
+
+test('setup.sh generated hourly wrapper enables the guard only for exact value 1', () => {
+  const match = sh.match(/cat >"\$HOURLY" <<EOF\n([\s\S]*?)\nEOF/);
+  assert.ok(match, 'hourly wrapper heredoc not found');
+  const command = 'cat <<EOF\n' + match[1] + '\nEOF';
+  const render = (value) => {
+    const env = { ...process.env, PATH: process.env.PATH || '/usr/bin', IMPS_HOME_DIR: '/tmp/imps', CODE: '/tmp/code', RUNNER: '/tmp/runner', BRANCH: 'main', WRAPPED_FROM: 'test' };
+    if (value === undefined) delete env.IMPS_REPEAT_FAILURE_GUARD;
+    else env.IMPS_REPEAT_FAILURE_GUARD = value;
+    return execFileSync('bash', ['-c', command], { encoding: 'utf8', env });
+  };
+  for (const value of [undefined, '', '0', 'false']) {
+    assert.doesNotMatch(render(value), /^export IMPS_REPEAT_FAILURE_GUARD=1$/m, String(value));
+  }
+  assert.match(render('1'), /^export IMPS_REPEAT_FAILURE_GUARD=1$/m);
 });
