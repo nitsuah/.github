@@ -352,6 +352,13 @@ node imps\dispatch.mjs %IMPS_DRY_ARGS% >> "%IMPS_HOME%\hourly.log" 2>&1
 Set-Content -LiteralPath $hourly -Value $hourlyBody -Encoding ascii
 Write-Ok "wrote $hourly"
 
+# Persist IMPS_REPEAT_FAILURE_GUARD at User scope when switch is explicitly passed.
+# Default behavior (switch absent): do not touch the variable, preserving any existing setting.
+if ($EnableRepeatFailureGuard) {
+    [Environment]::SetEnvironmentVariable('IMPS_REPEAT_FAILURE_GUARD', '1', 'User')
+    Write-Ok "persisted IMPS_REPEAT_FAILURE_GUARD=1 at User scope"
+}
+
 $watch = Join-Path $HomePath 'label-watch.cmd'
 if ($wantLabelWatch) {
     $watchBody = @"

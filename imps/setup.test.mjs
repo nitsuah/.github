@@ -53,6 +53,13 @@ test('setup.ps1 sets IMPS_REPEAT_FAILURE_GUARD only when switch passed', () => {
   assert.doesNotMatch(ps1, /^set IMPS_REPEAT_FAILURE_GUARD=1/m);
 });
 
+test('setup.ps1 persists IMPS_REPEAT_FAILURE_GUARD at User scope when switch passed', () => {
+  assert.match(ps1, /\[Environment\]::SetEnvironmentVariable\('IMPS_REPEAT_FAILURE_GUARD', '1', 'User'\)/);
+  // Default behavior: no call when switch absent
+  assert.doesNotMatch(ps1, /\[Environment\]::SetEnvironmentVariable\('IMPS_REPEAT_FAILURE_GUARD', '1', 'User'\).*\$EnableRepeatFailureGuard/m);
+  assert.doesNotMatch(ps1, /if \(\$EnableRepeatFailureGuard\).*\[Environment\]::SetEnvironmentVariable/m);
+});
+
 test('setup.sh exports IMPS_REPEAT_FAILURE_GUARD only when env var is set', () => {
   assert.match(sh, /\${IMPS_REPEAT_FAILURE_GUARD:\+export IMPS_REPEAT_FAILURE_GUARD=1}/);
   // Default behavior: no unconditional export
