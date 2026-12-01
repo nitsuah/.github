@@ -245,6 +245,13 @@ export function briefProblem(brief) {
     if (!String(meta.allow || '').trim() && !NAMED_FILE.test(body)) {
         return 'Brief names no file to change (no `allow:` and no file path in the body). Reviews, audits and epics are not imp work: split out a concrete fix first.';
     }
+    // Directories only, and no file named anywhere: the imp has to search for its target and
+    // ends at the no-edit watchdog (2026-11-30: darkmoon#604-608 and vigil#611/612, all
+    // `allow: src,tests` with a "## Goal" and no file). Name the file and function to change.
+    const allowFiles = String(meta.allow || '').split(',').map((s) => s.trim()).filter((p) => p && !p.endsWith('/') && NAMED_FILE.test(p) && !/^(docs\/)?(TASKS|CHANGELOG|ROADMAP)\.md$/i.test(p));
+    if (String(meta.allow || '').trim() && !allowFiles.length && !NAMED_FILE.test(body)) {
+        return 'Brief names no exact file: `allow:` lists only directories (or tracking docs) and the body names no file path. Name the file and the function or line to change (STANDARD "A brief": "## The fix"); a directory-only brief makes the imp search until the no-edit watchdog stops it.';
+    }
     return null;
 }
 

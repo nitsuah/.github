@@ -2188,7 +2188,7 @@ test('validateBriefMeta accepts the owner/repo slug for the same repo, not anoth
     assert.equal(briefRepoName('nitsuah/fire'), 'fire');
     assert.equal(briefRepoName('fire'), 'fire');
     assert.equal(briefRepoName('someone/fire'), 'someone/fire');
-    assert.equal(validateBriefMeta('---\nrepo: nitsuah/vhs\nissue: 180\ntest: npm test\nallow: src/\n---\nx', 'vhs', 180), null);
+    assert.equal(validateBriefMeta('---\nrepo: nitsuah/vhs\nissue: 180\ntest: npm test\nallow: src/vhs.js\n---\nx', 'vhs', 180), null);
     assert.match(validateBriefMeta('---\nrepo: someone/vhs\nissue: 180\n---\nx', 'vhs', 180), /does not match/);
 });
 
@@ -2531,4 +2531,13 @@ test('isVisualWork: ux-review issues are never imp work (string or object labels
     assert.equal(isVisualWork([{ name: 'ux-review' }]), true);
     assert.equal(isVisualWork(['bug', 'imp:ready']), false);
     assert.equal(isVisualWork([]), false);
+});
+
+test('briefProblem: allow with only directories and no file named anywhere is rejected before a run', async () => {
+    const { briefProblem } = await import('./lib.mjs');
+    const fm = (allow) => `---\nrepo: x\nissue: 1\ntest: docker run --rm img sh -c "npm test"\nmaxLines: 120\nallow: ${allow}\n---\n`;
+    assert.match(briefProblem(fm('e2e,src,tests') + '## Goal\nAdd a timing test using the app-ready signal.\n'), /names no exact file/);
+    assert.match(briefProblem(fm('src/,docs/TASKS.md,CHANGELOG.md') + '## Goal\nTighten the loader.\n'), /names no exact file/, 'tracking docs do not count as the target');
+    assert.equal(briefProblem(fm('src,tests') + '## The fix\nIn `src/lib/loader.ts`, cap the retries.\n'), null, 'a file named in the body is enough');
+    assert.equal(briefProblem(fm('src/lib/loader.ts,tests/loader.test.ts') + '## The fix\nCap the retries.\n'), null);
 });

@@ -16,7 +16,9 @@ test('briefProblem: a brief that names no file is not imp work (ats-fill#176)', 
     const epic = brief(['repo: ats-fill', 'issue: 176', 'test: npm test'], 'Audit OAuth state, extension storage and profile-data scopes.');
     assert.match(briefProblem(epic), /names no file/);
     assert.equal(briefProblem(brief(['repo: a', 'issue: 1', 'test: npm test'], 'Change `validate()` in lib/form.ts.')), null);
-    assert.equal(briefProblem(brief(['repo: a', 'issue: 1', 'test: npm test', 'allow: src/'], 'No path here.')), null);
+    // A directory alone no longer names a target: those runs searched until the watchdog (2026-11-30).
+    assert.match(briefProblem(brief(['repo: a', 'issue: 1', 'test: npm test', 'allow: src/'], 'No path here.')), /names no exact file/);
+    assert.equal(briefProblem(brief(['repo: a', 'issue: 1', 'test: npm test', 'allow: src/lib.js'], 'No path here.')), null);
     assert.equal(briefProblem(brief(['repo: a', 'issue: 1', 'test: npm test'], 'Edit README.md.')), null);
 });
 
