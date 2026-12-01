@@ -114,6 +114,7 @@ hourly (:07) + label-watch (*/5) ──► dispatch.lock? ──► 9router MAX 
 | One PR per issue | closed issue, open/merged `imp/<n>-*` PR, or a merged PR that closes it → skip; open duplicates of a merged fix are closed by the sweep |
 | No-edit fail-fast | `noEditTurns` (default 12, `config.json` / `IMPS_NO_EDIT_TURNS`) tool calls with no edit → run ends `no-edit-timeout` |
 | Router-stall watchdog | no assistant event within `IMPS_FIRST_REPLY_SEC` (default 360) or no model event for `IMPS_IDLE_SEC` (default 480) → run ends `router-stall`; `0` disables. The CLI's stderr tail (redacted, 2 KB) and `firstReplyMs`/`secPerTurn` go in the ledger and the `imp-run` record |
+| Outcome alarm | the heartbeat issue shows runs tried / produced / infra over `IMPS_OUTCOME_HOURS` (default 6), the last success and the circuit. ≥2 runs tried and 0 produced → one `<!-- imps-heartbeat:stalled -->` mention + `imps:stalled` label; one recovery note clears it. Kill switch `IMPS_OUTCOME_ALERT=0` |
 | `no-brief` | an `imp:ready` issue with no brief gets one explanatory comment (not repeated) |
 | Label watch (default on) | Extra 5‑min tick for new `imp:ready`; lock still prevents overlap |
 
