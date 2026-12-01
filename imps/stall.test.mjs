@@ -17,6 +17,8 @@ test('stallVerdict: first-reply limit before any assistant event, idle limit aft
     assert.equal(stallVerdict({ now: t0 + 100_000, startedAt: t0, firstReplyAt: t0 + 50_000, lastEventAt: t0 + 90_000, firstReplySec: 60, idleSec: 60 }), null);
     assert.deepEqual(stallVerdict({ now: t0 + 200_000, startedAt: t0, firstReplyAt: t0 + 50_000, lastEventAt: t0 + 90_000, firstReplySec: 60, idleSec: 60 }), { kind: 'idle', sec: 60 });
     assert.equal(stallVerdict({ now: t0 + 9e9, startedAt: t0, firstReplySec: 0, idleSec: 0 }), null);
+    // A long-running tool call (Bash, tests) is not idleness.
+    assert.equal(stallVerdict({ now: t0 + 200_000, startedAt: t0, firstReplyAt: t0 + 50_000, lastEventAt: t0 + 90_000, pendingTools: 1, firstReplySec: 60, idleSec: 60 }), null);
 });
 
 test('appendTail keeps only the last N characters; stderrForLedger redacts and strips ANSI', () => {
@@ -24,6 +26,9 @@ test('appendTail keeps only the last N characters; stderrForLedger redacts and s
     const kept = stderrForLedger('\u001b[31mAPI Error: 429\u001b[0m ANTHROPIC_API_KEY=sk-abcdefghijklmnopqrstu retrying in 8s');
     assert.match(kept, /API Error: 429/);
     assert.doesNotMatch(kept, /sk-abc|\u001b/);
+    // A colour reset between the name and the value must not defeat redaction.
+    const coloured = stderrForLedger('\u001b[32mAPI_KEY\u001b[0m=router-credential-123');
+    assert.doesNotMatch(coloured, /router-credential-123/);
 });
 
 test('transientText: rate limits, 5xx and resets are transient; permanent request errors are not', () => {
