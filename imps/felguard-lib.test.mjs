@@ -1,0 +1,95 @@
+// node --test imps/*.test.mjs
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { classify, lastImpRun, remedyStats, chooseRemedy, isPoor, signature, recurring, judgeOutcome, focusBrief, digestBody, LADDERS } from './felguard-lib.mjs';
+
+const run = (r) => `The imp didn't pass the gate.\n<!-- imp-run ${JSON.stringify({ v: 1, ...r })} -->\nNeeds a new brief or a human.`;
+const failed = (r, extra = {}) => ({ kind: 'issue', repo: 'osrs', number: 1, title: 'test(x): y', labels: ['imp', 'imp:failed'], comments: [run(r)], kitRepo: '.github', ...extra });
+
+test('lastImpRun picks the newest parseable record', () => {
+    assert.equal(lastImpRun([run({ end: 'a' }), 'x', run({ end: 'b' })]).end, 'b');
+    assert.equal(lastImpRun(['nothing']), null);
+});
+
+test('Dec 1 failures: 0-1 turn kills are infra, green-but-dirty is a gate artifact, 3 turns with a missing path is a brief fix', () => {
+    assert.equal(classify(failed({ phase: 'explore', end: 'killed-timeout', toolTurns: 0, firstEditTurn: null })).cls, 'infra');
+    assert.equal(classify(failed({ phase: 'explore', end: 'killed-timeout', toolTurns: 1, firstEditTurn: null })).cls, 'infra');
+    assert.equal(classify(failed({ phase: 'commit', end: 'killed-timeout', toolTurns: 8, firstEditTurn: 2, testExit: 0, lintExit: 0 })).cls, 'gate-artifact');
+    assert.equal(classify(failed({ phase: 'explore', end: 'killed-timeout', toolTurns: 3, firstEditTurn: null, errorKinds: { 'missing-path': 1 } })).cls, 'missing-path');
+    assert.equal(classify(failed({ phase: 'explore', end: 'no-edit-timeout', toolTurns: 20, firstEditTurn: null })).cls, 'slow-explore');
+    assert.equal(classify(failed({ phase: 'test', end: 'success', toolTurns: 9, firstEditTurn: 3, testExit: 1 })).cls, 'test-fail');
+    assert.equal(classify(failed({ phase: 'size', toolTurns: 9, firstEditTurn: 3 })).cls, 'too-big');
+});
+
+test('needs-human items: only machine, billing, destructive, credential and outreach reach Austin', () => {
+    const nh = (title, body, comments = []) => ({ kind: 'issue', repo: 'r', title, body, labels: ['imp:needs-human'], comments, kitRepo: '.github' });
+    assert.deepEqual(classify(nh('imps: YOKAI-side follow-ups', 'These steps only Austin can do on YOKAI.')).why, 'machine');
+    assert.equal(classify(nh('triage', 'Netlify retirement (owner cancels the site first)... cancel the Netlify site')).why, 'destructive');
+    assert.equal(classify(nh('Owner decisions', 'Cloudflare dashboard → Workers & Pages')).why, 'credential');
+    assert.equal(classify(nh('ci: adopt the risk guard', 'Not an imp task: the imp gate rejects every diff under `.github/`')).why, 'credential');
+    assert.equal(classify(nh('Media predates features', 'recapture', ['<!-- imp-visual -->\nux'])).cls, 'visual');
+    assert.equal(classify(nh('[FEATURE] Issues card', 'x', ['Re-read: this is dashboard-level live acceptance. no repo-side implementation remains.'])).cls, 'verify');
+    assert.equal(classify({ ...nh('imps: capture 9Router health', 'telemetry'), repo: '.github' }).cls, 'kit');
+    assert.equal(classify(nh('chore: bump minimatch to 11.0.7', 'lockfile bumps are maintainer-only')).cls, 'lockfile');
+});
+
+test('PRs: conflicts, red CI, otherwise a review/handoff', () => {
+    assert.equal(classify({ kind: 'pr', mergeState: 'DIRTY' }).cls, 'pr-conflict');
+    assert.equal(classify({ kind: 'pr', checks: { failed: 2 } }).cls, 'pr-ci');
+    assert.equal(classify({ kind: 'pr', checks: { failed: 0 } }).cls, 'pr-review');
+});
+
+test('remedy learning: stats, poor remedies skipped, tried rungs skipped, last rung kept', () => {
+    const log = [
+        ...Array.from({ length: 5 }, () => ({ event: 'outcome', cls: 'infra', remedy: 'requeue', result: 'loss' })),
+        { event: 'outcome', cls: 'infra', remedy: 'rebrief-focus', result: 'win' },
+    ];
+    const st = remedyStats(log);
+    assert.deepEqual(st['infra:requeue'], { tries: 5, wins: 0, losses: 5, rate: 0 });
+    assert.equal(isPoor(st['infra:requeue']), true);
+    assert.equal(chooseRemedy('infra', [], {}), 'requeue');
+    assert.equal(chooseRemedy('infra', [], st), 'rebrief-focus');
+    assert.equal(chooseRemedy('infra', ['requeue', 'rebrief-focus'], st), 'kit-proposal');
+    assert.equal(chooseRemedy('infra', LADDERS.infra, st), 'kit-proposal');
+    assert.equal(chooseRemedy('nope', [], {}), 'rebrief-focus');
+});
+
+test('signature ignores felguard\'s own comments and changes when the item changes', () => {
+    const a = failed({ end: 'x' });
+    assert.equal(signature(a), signature({ ...a, comments: [...a.comments, '<!-- felguard {"x":1} -->'] }));
+    assert.notEqual(signature(a), signature({ ...a, labels: ['imp:ready'] }));
+});
+
+test('recurring classes across distinct items feed kit proposals; human items never do', () => {
+    const now = Date.parse('2026-12-02T00:00:00Z');
+    const t = (ref, cls) => ({ event: 'triage', at: '2026-12-01T12:00:00Z', ref, cls });
+    const log = [t('a#1', 'infra'), t('b#2', 'infra'), t('c#3', 'infra'), t('c#3', 'infra'), t('d#4', 'human'), t('e#5', 'human'), t('f#6', 'human')];
+    assert.deepEqual(recurring(log, now), [{ cls: 'infra', count: 3, samples: ['a#1', 'b#2', 'c#3'] }]);
+});
+
+test('judgeOutcome', () => {
+    const at = '2026-12-01T00:00:00Z';
+    assert.equal(judgeOutcome({ at, state: 'CLOSED' }), 'win');
+    assert.equal(judgeOutcome({ at, labels: ['imp:pr'] }), 'win');
+    assert.equal(judgeOutcome({ at, failedSince: true }), 'loss');
+    assert.equal(judgeOutcome({ at, now: Date.parse(at) + 3600_000 }), null);
+    assert.equal(judgeOutcome({ at, now: Date.parse(at) + 4 * 86400_000 }), 'stale');
+});
+
+test('focusBrief keeps front matter, adds one Start here section, and is idempotent', () => {
+    const brief = '---\nrepo: osrs\nissue: 86\nmaxLines: 30\nallow: tests/test_checkpoint.py\ntest: docker run x\n---\n## Goal\nDo it.\n';
+    const a = focusBrief(brief, { cls: 'slow-explore', why: '3 turns without an edit' });
+    assert.ok(a.startsWith('---\nrepo: osrs\n'));
+    assert.match(a, /## Start here \(felguard\)\nPrevious attempt: 3 turns without an edit\.\n1\. Open `tests\/test_checkpoint\.py` first/);
+    assert.match(a, /## Goal\nDo it\./);
+    const b = focusBrief(a, { cls: 'missing-path', why: 'again' });
+    assert.equal(b.match(/## Start here/g).length, 1);
+    assert.match(b, /closest existing file/);
+    assert.equal(focusBrief('no front matter'), null);
+});
+
+test('digestBody lists each human item with its ask, or says nothing is needed', () => {
+    assert.match(digestBody([], { resolved: 3 }), /resolved 3 item\(s\)[\s\S]*Nothing needs you/);
+    const d = digestBody([{ ref: '.github#489', title: 'YOKAI follow-ups', ask: 'needs hands on the machine', exact: 'set IMPS_REPEAT_FAILURE_GUARD=1' }]);
+    assert.match(d, /- \[ \] \*\*\.github#489\*\*: YOKAI follow-ups\. Needs needs hands on the machine\. Ask: set IMPS_REPEAT_FAILURE_GUARD=1\./);
+});
