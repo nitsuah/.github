@@ -390,6 +390,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     let lastEventAt = null;
     let stderrTail = '';
     let stalled = null;
+    let pendingTools = 0;
 
     const writeStdin = (msg) => writeStreamJsonMessage(child.stdin, msg, stdinState);
 
@@ -414,6 +415,9 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
             if (ev.type === 'assistant' || ev.type === 'user') {
                 if (ev.type === 'assistant' && firstReplyAt === null) firstReplyAt = ev._ts;
                 lastEventAt = ev._ts;
+                const blocks = Array.isArray(ev.message?.content) ? ev.message.content : [];
+                if (ev.type === 'assistant') pendingTools += blocks.filter((c) => c.type === 'tool_use').length;
+                else pendingTools = Math.max(0, pendingTools - blocks.filter((c) => c.type === 'tool_result').length);
             }
             if (ev.type === 'assistant') {
                 const servedModel = String(ev.message?.model || ev.model || '').trim();
@@ -482,7 +486,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     const limits = watchdog || watchdogLimits();
     const watch = setInterval(() => {
         if (stalled) return;
-        const v = stallVerdict({ now: Date.now(), startedAt: t0, firstReplyAt, lastEventAt, ...limits });
+        const v = stallVerdict({ now: Date.now(), startedAt: t0, firstReplyAt, lastEventAt, pendingTools, ...limits });
         if (!v) return;
         stalled = v;
         console.log(`  router stall: ${v.kind === 'first-reply' ? 'no model reply' : 'no model event'} in ${v.sec}s; stopping`);
@@ -522,7 +526,8 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     }
     if (switchedModels) metrics.modelSwitch = switchedModels;
     if (continuedAfterSwitch) metrics.continuedAfterSwitch = true;
-    if (stalled && !capped && !noEdit && metrics.end === 'no-result') {
+    // A result event written while the CLI handles the watchdog's SIGTERM must not hide the stall.
+    if (stalled && !capped && !noEdit && (metrics.end === 'no-result' || metrics.isError)) {
         metrics.end = 'router-stall';
         metrics.watchdog = stalled;
         metrics.finalText = `Router stall: ${stalled.kind === 'first-reply' ? 'no model reply' : 'no model event'} within ${stalled.sec}s; stopped by the watchdog.`;
