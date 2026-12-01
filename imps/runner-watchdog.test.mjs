@@ -80,6 +80,30 @@ test('a long tool call (tool_use with no result yet) does not trip the idle limi
     assert.equal(m.end, 'success');
 });
 
+test('a result written while handling the watchdog SIGTERM (even success) keeps router-stall', { skip }, async () => {
+    const bin = fake('termresult', [
+        "emit({ type: 'system', subtype: 'init', tools: [] });",
+        "process.on('SIGTERM', () => { process.stdout.write(JSON.stringify({ type: 'result', subtype: 'success', is_error: false, result: 'bye', num_turns: 0 }) + '\\n', () => process.exit(0)); });",
+        'setInterval(() => {}, 1000);',
+    ].join('\n'));
+    const m = await run(bin, { firstReplySec: 1, idleSec: 1 });
+    assert.equal(m.end, 'router-stall');
+    assert.deepEqual(m.watchdog, { kind: 'first-reply', sec: 1 });
+});
+
+test('a model-switch stop keeps model-switched even if the watchdog fires while the child lingers', { skip }, async () => {
+    const bin = fake('switchstall', [
+        "process.on('SIGTERM', () => {});",
+        "emit({ type: 'assistant', message: { model: 'vendor/model-a', content: [{ type: 'tool_use', id: 'e1', name: 'Edit', input: {} }] } });",
+        "emit({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'e1', content: 'ok' }] } });",
+        "emit({ type: 'assistant', message: { model: 'vendor/model-b', content: [{ type: 'text', text: 'x' }] } });",
+        "setTimeout(() => process.exit(0), 2500);",
+    ].join('\n'));
+    const m = await run(bin, { firstReplySec: 30, idleSec: 1 });
+    assert.equal(m.end, 'model-switched');
+    assert.equal(m.watchdog, undefined);
+});
+
 test('a normal run is untouched by the watchdog', { skip }, async () => {
     const bin = fake('ok', [
         "emit({ type: 'assistant', message: { model: 'm', content: [{ type: 'text', text: 'hi' }] } });",
