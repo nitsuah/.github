@@ -17,3 +17,13 @@ test('a newer park marker resets the cooldown and malformed markers fail closed'
     assert.equal(routerSwitchRequeueAt([{ body: ROUTER_SWITCH_PARK_MARK }]), null);
     assert.equal(routerSwitchRequeueAt([]), null);
 });
+
+test('structured imp result carries model-switch data without a ledger read', async () => {
+    const { parseImpResult } = await import('./router-switch-park.mjs');
+    assert.deepEqual(parseImpResult('noise\\nimp-result: {"end":"model-switched","modelSwitch":["a","b"]}\\n'), {
+        end: 'model-switched',
+        modelSwitch: ['a', 'b'],
+    });
+    assert.equal(parseImpResult('imp-result: not-json'), null);
+    assert.equal(parseImpResult('no completion line'), null);
+});
