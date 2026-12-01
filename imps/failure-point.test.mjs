@@ -43,6 +43,8 @@ test('failurePoint: router, scope and lint phases', () => {
     assert.equal(failurePoint({ metrics: { served: [ultra], firstEditTurn: 3, tools: { Edit: 1 } }, gate: { reasons: ['diff 205 lines > 180'] } }).phase, 'scope');
     assert.equal(failurePoint({ metrics: { served: [ultra], firstEditTurn: 3, tools: { Edit: 1 } }, gate: { reasons: ['lint exit 1'] } }).phase, 'lint');
     assert.equal(failurePoint({}).phase, 'explore');
+    // committed through Bash (no Edit/Write recorded): the test result decides, not "explore"
+    assert.equal(failurePoint({ metrics: { firstEditTurn: null, served: [ultra], tools: { Bash: 5 } }, gate: { reasons: ['tests exit 1'], testExit: 1 } }).phase, 'test');
 });
 
 test('failurePointBlock: readable line plus a parseable imp-run record with no inputs and no comment terminator', () => {
@@ -59,6 +61,10 @@ test('failurePointBlock: readable line plus a parseable imp-run record with no i
     assert.equal(rec.v, 1);
     assert.equal(rec.phase, 'explore');
     assert.equal(rec.firstEditTurn, null);
+    const withNull = JSON.parse(failurePointBlock({ metrics: { firstEditTurn: null, noEditTurns: null, testRuns: 0, served: [ultra], tools: {} }, gate: {} }).match(/<!-- imp-run (\{.*\}) -->/)[1]);
+    assert.equal(withNull.firstEditTurn, null);
+    assert.equal(withNull.noEditTurns, null);
+    assert.equal(withNull.testRuns, 0);
     assert.equal(rec.diffLines, 0);
     assert.equal(rec.minutes, 5);
     const odd = failurePointBlock({ metrics: { end: 'a--b', served: [ultra], tools: {} }, gate: {} });

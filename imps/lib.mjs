@@ -2375,7 +2375,8 @@ export function failurePoint(row = {}) {
     if (served.includes('<synthetic>') || new Set(served.filter((x) => x !== '<synthetic>')).size > 1 || has(/^served model mismatch/))
         return { phase: 'router', why: `served ${served.join(' → ') || '?'}` };
     if (has(/^(denied path|outside scope|diff \d+ lines)/)) return { phase: 'scope', why: reasons.filter((r) => /^(denied path|outside scope|diff )/.test(r)).join('; ') };
-    if (m.firstEditTurn == null && !edits) {
+    // No Edit/Write and no commit evidence: a run that committed through Bash falls through to test/lint below.
+    if (m.firstEditTurn == null && !edits && (!reasons.length || has(/^no commits$/))) {
         const why = m.end === 'no-edit-timeout'
             ? `no Edit/Write in ${m.noEditTurns ?? '?'} tool turns (watchdog stop)`
             : `no Edit/Write before the run ended (${m.end || '?'})`;
@@ -2397,7 +2398,7 @@ export function failurePointBlock(row = {}) {
     const m = row.metrics || {};
     const g = row.gate || {};
     const fp = failurePoint(row);
-    const num = (x) => (Number.isFinite(Number(x)) ? Number(x) : null);
+    const num = (x) => (x != null && Number.isFinite(Number(x)) ? Number(x) : null);
     const topTools = Object.entries(m.tools || {}).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => `${k}:${v}`).join(' ');
     const record = {
         v: 1, phase: fp.phase, end: String(m.end || '').slice(0, 40) || null,
