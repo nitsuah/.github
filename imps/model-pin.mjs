@@ -122,6 +122,6 @@ export async function probeCandidates(candidates, opts = {}, probe = probeServed
 /** Claude Code also makes background calls under its own default model names: pin those too. */
 export function pinnedModelEnv(env, model) {
     if (isComboModel(model)) return env;
-    const names = ['ANTHROPIC_SMALL_FAST_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL'];
+    const names = ['ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL'];
     return { ...env, ...Object.fromEntries(names.map((n) => [n, model])) };
 }

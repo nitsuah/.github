@@ -17,6 +17,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { isFreeRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, resolveQueueOwners, normalizeRepoExclusions, parseBriefAuthors, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, RATE_LIMIT_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, repoRef, repoSlug, refDirName } from './lib.mjs';
 import { MODEL_MISMATCH_MARK, expectedFamilies, modelSwitched } from './served-model.mjs';
+import { routerSwitchParkNote, routerSwitchRequeueAt, parseImpResult, ROUTER_SWITCH_REQUEUED_MARK } from './router-switch-park.mjs';
 import { retryModel, allowedRequestModels } from './model-pin.mjs';
 import { kitSha, machineName, lookupIssueGuard, originUrl, update as updateRun } from './runner.mjs';
 import { DEFAULTS } from './defaults.mjs';
@@ -237,17 +238,30 @@ const comment = (repo, number, body) => !dry && gh(['issue', 'comment', String(n
 const note = (repo, number, body) => {
     try {
         comment(repo, number, body);
+        return true;
     } catch (e) {
         log({ event: 'comment-error', repo, number, error: String(e.message).slice(0, 200) });
+        return false;
     }
 };
 
 // The retry cap was reached. A rate limit clears by itself, so the issue stays queued (the pick loop skips
 // it while infraCooling) with one note per issue. Any other router error goes to imp:failed.
-function giveUpInfra(repo, number, errorText, recent, failedNote) {
+function giveUpInfra(repo, number, errorText, recent, failedNote, { routerSwitch = null } = {}) {
     if (!isRateLimitError(errorText)) {
+        if (routerSwitch?.length) {
+            // Persist the deadline first; never leave an imp:failed issue with no recovery marker.
+            if (!note(repo, number, routerSwitchParkNote({ models: routerSwitch }))) {
+                relabel(repo, number, 'imp:ready', ['imp:working']);
+                log({ event: 'router-park-note-failed', repo, number, action: 'returned to imp:ready' });
+                return false;
+            }
+            relabel(repo, number, 'imp:failed', ['imp:working']);
+            return true;
+        }
         relabel(repo, number, 'imp:failed', ['imp:working']);
-        return note(repo, number, failedNote);
+        note(repo, number, failedNote);
+        return true;
     }
     relabel(repo, number, 'imp:ready', ['imp:working']);
     let noted = true; // an unreadable comment list must not risk a second note
@@ -349,6 +363,59 @@ async function releaseStrandedClaims(ledgerRows) {
         stranded.push(key);
     }
     return stranded;
+}
+
+
+// Router-switch failures are infrastructure, not brief failures. Park them briefly, then
+// automatically return them to the queue even if no human rewrites the brief.
+async function requeueRouterSwitchParks() {
+    const candidates = new Map();
+    for (const label of ['imp:failed', 'imp:working']) {
+        try {
+            for (const issue of searchOwners('issues', ['--state', 'open', '--label', label, '--limit', '100', '--json', 'repository,number,labels'])) {
+                candidates.set(String(issue.repo) + '#' + String(issue.number), issue);
+            }
+        } catch (e) {
+            log({ event: 'router-requeue-scan-error', label, error: e.message });
+        }
+    }
+    const requeued = [];
+    for (const issue of candidates.values()) {
+        const slug = repoSlug(issue.repo);
+        try {
+            const comments = ghJson(['issue', 'view', String(issue.number), '-R', slug, '--json', 'comments']).comments || [];
+            const dueAt = routerSwitchRequeueAt(comments);
+            if (!dueAt) continue;
+            const labels = new Set((issue.labels || []).map((x) => typeof x === 'string' ? x : x.name));
+            if (dueAt > Date.now()) {
+                // A park note was saved but the state-label edit failed; repair it on a later sweep.
+                if (labels.has('imp:working') && !labels.has('imp:failed')) {
+                    relabel(issue.repo, issue.number, 'imp:failed', ['imp:working']);
+                    log({ event: 'router-park-state-repaired', repo: issue.repo, number: issue.number });
+                }
+                continue;
+            }
+            if (dry) {
+                log({ event: 'router-requeue-dry', repo: issue.repo, number: issue.number, dueAt: new Date(dueAt).toISOString() });
+                continue;
+            }
+            // Catch failures per issue so one GitHub edit cannot stop the rest of the sweep.
+            relabel(issue.repo, issue.number, 'imp:ready', ['imp:failed', 'imp:working']);
+            const requeueComment = ROUTER_SWITCH_REQUEUED_MARK + '\nRouter cooldown elapsed; returning this unchanged brief to imp:ready. The previous model-switch failure did not count against the brief.';
+            if (!note(issue.repo, issue.number, requeueComment)) {
+                // Keep the old deadline retryable; do not let a future brief failure reuse it.
+                relabel(issue.repo, issue.number, 'imp:failed', ['imp:ready']);
+                log({ event: 'router-requeue-marker-failed', repo: issue.repo, number: issue.number });
+                continue;
+            }
+            log({ event: 'router-requeued', repo: issue.repo, number: issue.number, dueAt: new Date(dueAt).toISOString() });
+            requeued.push(String(issue.repo) + '#' + String(issue.number));
+        } catch (e) {
+            log({ event: 'router-requeue-issue-error', repo: issue.repo, number: issue.number, error: String(e.message).slice(0, 250) });
+            continue;
+        }
+    }
+    return requeued;
 }
 
 // ── closed issues keep imp:* state labels forever ─────────────────────────
@@ -494,11 +561,26 @@ async function work(issue) {
         } catch (e) {
             log({ event: 'ledger-note-error', repo, number, id, error: String(e.message).slice(0, 200) });
         }
-        if (ledgerRow(id)?.metrics?.end === 'spawn-failed') {
+        const runResultLine = (run.out.match(/^imp-result: (\{.*\})$/m) || [])[1];
+        let runResult = null;
+        try { runResult = runResultLine ? JSON.parse(runResultLine) : null; } catch { /* fall back to ledger */ }
+        if ((runResult?.end || ledgerRow(id)?.metrics?.end) === 'spawn-failed') {
             // No claude binary here: nothing was tried on the issue, so put it back
             // and say nothing on it. `doctor.ps1` reports the missing binary.
             relabel(repo, number, 'imp:ready', ['imp:working']);
             return log({ event: 'infra-fail', repo, number, id, reason: 'claude binary not found (set IMPS_CLAUDE_BIN or install Claude Code)' });
+        }
+        if ((runResult?.end || ledgerRow(id)?.metrics?.end) === 'model-switched') {
+            const switched = runResult?.modelSwitch?.length ? runResult.modelSwitch : (ledgerRow(id)?.metrics?.modelSwitch || ledgerRow(id)?.metrics?.served || []);
+            updateRun(id, { infra: 'model-switch' });
+            const recent = infraRuns(readLedger(), repo, number, Date.now() - INFRA_COOLDOWN_MS);
+            if (recent >= INFRA_RETRY_CAP) {
+                giveUpInfra(repo, number, '', recent, '', { routerSwitch: switched });
+                return log({ event: 'infra-giveup', repo, number, id, runs: recent, reason: `model switch: ${switched.join(' -> ')}` });
+            }
+            relabel(repo, number, 'imp:ready', ['imp:working']);
+            note(repo, number, `Router switched models mid-run (${switched.join(' → ')}); the run was aborted and does not count against this brief.`);
+            return log({ event: 'infra-fail', repo, number, id, reason: `model switch: ${switched.join(' -> ')}` });
         }
         if (isApiInfraError(ledgerRow(id)?.metrics)) {
             // The router's upstream dropped before the imp did anything: put the issue back and don't count an attempt.
@@ -598,7 +680,7 @@ async function work(issue) {
             const recent = infraRuns(readLedger(), repo, number, Date.now() - INFRA_COOLDOWN_MS);
             if (recent >= INFRA_RETRY_CAP) {
                 giveUpInfra(repo, number, String(row.metrics?.finalText || ''), recent,
-                    `Stopped retrying: ${recent} runs in 6 hours were cut short by the router (the last one switched model mid-run: ${switched.join(' → ')}). Re-queue it with imp:ready once the router is steady.`);
+                    `Stopped retrying: ${recent} runs in 6 hours were cut short by the router (the last one switched model mid-run: ${switched.join(' → ')}).`, { routerSwitch: switched });
                 return log({ event: 'infra-giveup', repo, number, id, runs: recent, reason: `model switch: ${switched.join(' -> ')}` });
             }
             log({ event: 'infra-fail', repo, number, id, reason: `model switch: ${switched.join(' -> ')}` });
@@ -696,6 +778,8 @@ if (!overflow) {
 
     const labelCleared = await clearStaleLabels();
     if (labelCleared.length) console.log(`cleared stale imp:* labels on ${labelCleared.length}: ${labelCleared.join(', ')}`);
+    const routerRequeued = await requeueRouterSwitchParks();
+    if (routerRequeued.length) console.log(`requeued router-switch parks: ${routerRequeued.join(', ')}`);
 
     // Sweep the open imp PRs first (owner-approved 2026-10-22): answer review
     // feedback and red CI with a 9router fix round. fix.mjs pushes only to the

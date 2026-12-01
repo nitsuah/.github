@@ -77,6 +77,7 @@ test('the pinned id is what gets reserved and launched, in the run and in commit
 test('background model names are pinned for a concrete id and untouched for a combo', () => {
     const env = { PATH: 'x' };
     assert.equal(pinnedModelEnv(env, 'MAX'), env);
+    assert.equal(pinnedModelEnv(env, A).ANTHROPIC_MODEL, A);
     assert.equal(pinnedModelEnv(env, A).ANTHROPIC_DEFAULT_HAIKU_MODEL, A);
     assert.equal(isComboModel('or-free'), true);
     assert.equal(isComboModel(A), false);
