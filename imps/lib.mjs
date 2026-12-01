@@ -974,21 +974,28 @@ export function isNoopRun(r) {
     return tools <= 2 && Array.isArray(r.gate.reasons) && r.gate.reasons.includes('no commits');
 }
 
-// A free-model stall: the model ran 3-25 turns, served a :free model, made no commits,
-// and left no uncommitted edits (gate.reasons has 'no commits' but not 'edits left uncommitted').
+// A model stall is either a 3-25 turn :free run with no commits, or Nemotron Ultra
+// hitting the existing no-edit watchdog (default 20 tool calls) without committing.
+// In both cases the worktree is clean: uncommitted edits remain a real issue failure.
 export function isModelStall(r) {
     const m = r && r.metrics;
     const g = r && r.gate;
-    if (!m || m.end !== 'success' || !g || g.pass !== false) return false;
+    if (!m || !g || g.pass !== false) return false;
     const served = Array.isArray(m.served) ? m.served : [];
-    const hasFreeModel = served.some((s) => typeof s === 'string' && s.endsWith(':free'));
     const turns = Number.isFinite(m.turns) ? m.turns : NaN;
     const reasons = Array.isArray(g.reasons) ? g.reasons : [];
-    return hasFreeModel && turns >= 3 && turns <= 25
-        && reasons.includes('no commits') && !reasons.includes('edits left uncommitted');
+    const noCommit = reasons.includes('no commits') && !reasons.includes('edits left uncommitted');
+    const freeModelStall = m.end === 'success'
+        && served.some((s) => typeof s === 'string' && s.endsWith(':free'))
+        && turns >= 3 && turns <= 25;
+    const noEditLimit = Number.isFinite(m.noEditTurns) && m.noEditTurns > 0 ? m.noEditTurns : 20;
+    const nemotronNoEditStall = m.end === 'no-edit-timeout'
+        && served.some((s) => typeof s === 'string' && /nemotron-3-ultra-550b-a55b/i.test(s))
+        && turns >= noEditLimit && turns <= noEditLimit + 5;
+    return noCommit && (freeModelStall || nemotronNoEditStall);
 }
 
-// Either a noop run (0-2 tool turns) or a free-model stall (3-25 turns with :free model).
+// Either a noop run (0-2 tool turns) or a recognized model stall.
 export function isFreeRun(r) {
     return isNoopRun(r) || isModelStall(r);
 }

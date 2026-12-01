@@ -1627,7 +1627,15 @@ test('isModelStall: a free-model run with no commits, no uncommitted edits, 3-25
     assert.equal(isModelStall({ ...base, metrics: { ...base.metrics, served: ['paid-model'] } }), false, 'paid model not a stall');
     assert.equal(isModelStall({ ...base, gate: { ...base.gate, reasons: ['no commits', 'edits left uncommitted'] } }), false, 'uncommitted edits disqualifies');
     assert.equal(isModelStall({ ...base, gate: { ...base.gate, pass: true } }), false, 'gate pass disqualifies');
-    assert.equal(isModelStall({ ...base, metrics: { ...base.metrics, end: 'no-edit-timeout' } }), false, 'non-success end disqualifies');
+    assert.equal(isModelStall({ ...base, metrics: { ...base.metrics, end: 'no-edit-timeout' } }), false, 'a non-Nemotron no-edit timeout is not covered by this targeted rule');
+    const nemotron = {
+        metrics: { end: 'no-edit-timeout', served: ['nvidia/nemotron-3-ultra-550b-a55b'], turns: 21, noEditTurns: 20 },
+        gate: { pass: false, reasons: ['no commits', 'tests not run'] },
+    };
+    assert.equal(isModelStall(nemotron), true, 'Nemotron watchdog timeout with no commit is an infra/model stall');
+    assert.equal(isModelStall({ ...nemotron, metrics: { ...nemotron.metrics, turns: 26 } }), false, 'only the watchdog boundary plus five turns is covered');
+    assert.equal(isModelStall({ ...nemotron, metrics: { ...nemotron.metrics, served: ['some-other-model'] } }), false, 'other paid models keep existing failure semantics');
+    assert.equal(isModelStall({ ...nemotron, gate: { ...nemotron.gate, reasons: ['no commits', 'edits left uncommitted'] } }), false, 'uncommitted edits remain a real failure');
     assert.equal(isModelStall({ ...base, gate: undefined }), false, 'missing gate returns false');
     assert.equal(isModelStall({ ...base, metrics: undefined }), false, 'missing metrics returns false');
     assert.equal(isModelStall(undefined), false, 'missing r returns false');
