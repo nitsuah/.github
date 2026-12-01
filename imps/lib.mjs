@@ -2442,6 +2442,9 @@ export function failurePointBlock(row = {}) {
         diffLines: num(g.lines), files: Array.isArray(g.files) ? g.files.length : null,
         testExit: num(g.testExit ?? g.testEnd?.exitCode), lintExit: num(g.lintExit ?? g.lintEnd?.exitCode),
         minutes: m.durationMs ? +(m.durationMs / 60000).toFixed(1) : null,
+        // Router-stall diagnostics (.github#499/#500): time to first model reply, pace, and the watchdog verdict.
+        firstReplySec: m.firstReplyMs != null && Number.isFinite(Number(m.firstReplyMs)) ? Math.round(Number(m.firstReplyMs) / 1000) : null,
+        secPerTurn: num(m.secPerTurn), watchdog: m.watchdog?.kind ? String(m.watchdog.kind).slice(0, 20) : null,
     };
     const json = JSON.stringify(record).replace(/--/g, '-\\u002d');
     const last = record.lastTools.length ? `; last tools: ${record.lastTools.join(' → ')}` : '';
