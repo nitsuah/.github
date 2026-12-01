@@ -118,12 +118,15 @@ export function guardFailures({
     ackEvents = [],
     owners = [],
     changelogPatch = null,
+    author = null,
 } = {}) {
     const failures = [];
     if (error) failures.push(`could not read the PR's files: ${error}`);
     else if (paths.some((p) => !isDocPath(p))) {
-        // Non-docs changes need a valid changelog patch (or no-changelog label)
-        if (labels.includes(NO_CHANGELOG_LABEL)) {
+        // Dependency automation cannot author release notes; keep the exemption narrowly scoped.
+        if (author === 'dependabot[bot]') {
+            // Automated dependency updates are exempt from the CHANGELOG requirement.
+        } else if (labels.includes(NO_CHANGELOG_LABEL)) {
             // Bypass: explicit label
         } else if (!validateChangelogPatch(changelogPatch)) {
             failures.push(`non-docs files changed but CHANGELOG.md (root or docs/) has no net-new list entry. Add a line, or label the PR ${NO_CHANGELOG_LABEL}.`);
@@ -146,6 +149,8 @@ function main(env = process.env) {
     // Read live: the event payload is stale on a re-run.
     const view = run(['api', `repos/${slug}/pulls/${number}`, '--jq', '.labels[].name']);
     if (view.code) throw new Error(`could not read the PR's labels: ${view.err}`);
+    const author = run(['api', `repos/${slug}/pulls/${number}`, '--jq', '.user.login']);
+    if (author.code || !author.out) throw new Error(`could not read the PR's author: ${author.err || 'empty login'}`);
     const pathsData = fetchPrPaths(slug, number, { run });
     const changelogPatch = fetchChangelogPatch(slug, number, { run });
     const failures = guardFailures({
@@ -154,6 +159,7 @@ function main(env = process.env) {
         ackEvents: fetchAckEvents(slug, number, { run }),
         owners: String(env.GUARD_OWNERS || '').split(',').map((s) => s.trim()).filter(Boolean),
         changelogPatch,
+        author: author.out,
     });
     for (const f of failures) console.log(`::error title=Risk guard::${f}`);
     console.log(failures.length ? `risk guard failed (${failures.length})` : 'risk guard passed');
