@@ -537,6 +537,18 @@ async function work(issue) {
             relabel(repo, number, 'imp:ready', ['imp:working']);
             return log({ event: 'infra-fail', repo, number, id, reason: 'claude binary not found (set IMPS_CLAUDE_BIN or install Claude Code)' });
         }
+        if (ledgerRow(id)?.metrics?.end === 'model-switched') {
+            const switched = ledgerRow(id)?.metrics?.modelSwitch || ledgerRow(id)?.metrics?.served || [];
+            updateRun(id, { infra: 'model-switch' });
+            const recent = infraRuns(readLedger(), repo, number, Date.now() - INFRA_COOLDOWN_MS);
+            if (recent >= INFRA_RETRY_CAP) {
+                giveUpInfra(repo, number, '', recent, '', { routerSwitch: switched });
+                return log({ event: 'infra-giveup', repo, number, id, runs: recent, reason: `model switch: ${switched.join(' -> ')}` });
+            }
+            relabel(repo, number, 'imp:ready', ['imp:working']);
+            note(repo, number, `Router switched models mid-run (${switched.join(' → ')}); the run was aborted and does not count against this brief.`);
+            return log({ event: 'infra-fail', repo, number, id, reason: `model switch: ${switched.join(' -> ')}` });
+        }
         if (isApiInfraError(ledgerRow(id)?.metrics)) {
             // The router's upstream dropped before the imp did anything: put the issue back and don't count an attempt.
             const why = String(ledgerRow(id)?.metrics?.finalText || '').slice(0, 120);
