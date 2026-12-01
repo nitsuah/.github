@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// bugbot: reviews every open PR head in the owner's repos (quality gate).
+// bugbot: early backup reviewer when CodeRabbit is stalling a PR (not alongside it).
 //
 //   node bugbot.mjs sweep  [--dry-run] [--max 2]        every open PR in the owner's repos
 //   node bugbot.mjs review <owner/repo#n> [--dry-run] [--force]
@@ -7,13 +7,14 @@
 //          and only for a `comment` whose findings were all accepted as pushbacks (canRerollVerdict).
 //   node bugbot.mjs status <owner/repo#n>               print CodeRabbit state and the review gate
 //
-// Per PR, each sweep (default always=true; bugbot.always=false or IMPS_BUGBOT_ALWAYS=0 is fallback-only):
+// Per PR, each sweep (default: only when CodeRabbit is stalled; `bugbot.always=true` or IMPS_BUGBOT_ALWAYS=1 is opt-in):
 //   1. Skip drafts, forks, skipLabel, skipRepos, other bots, and Dependabot PRs that are lockfile-only
-//      when the file list is cheap to read. Fallback-only also skips heads CodeRabbit is still handling.
-//   2. If this head has no bugbot verdict, one adversarial 9router review (BUGBOT.md, REVIEW.md's JSON).
-//      Findings become inline threads; a `bugbot` status records the verdict. Bugbot never edits code.
-//   3. If CodeRabbit is stalled, bugbot passed this head, threads are resolved and checks are green,
-//      dismiss CodeRabbit's stale CHANGES_REQUESTED. A fresh CodeRabbit review is never dismissed.
+//      when the file list is cheap to read. Rate-limit text stalls at once; a silent new head after
+//      5 min or a pending CodeRabbit check after 10 min also stalls. Stalled PRs are reviewed first.
+//   2. If the head has no bugbot verdict and CodeRabbit is stalled, one adversarial 9router review.
+//   3. If bugbot approved the stalled head (no open threads, checks green), post a GitHub APPROVE
+//      (or keep the `bugbot` success status if self-approval is blocked) and dismiss CodeRabbit's
+//      stale CHANGES_REQUESTED. A fresh CodeRabbit review is never dismissed.
 // Kill switch: IMPS_BUGBOT=0. Events go to ~/.imps/bugbot.jsonl. Contract: imps/STANDARD.md § Bugbot.
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -24,8 +25,8 @@ import { evaluateChecks, prRisk, fetchPrPaths, fetchAckEvents, ownerAcknowledged
 import { DEFAULTS } from './defaults.mjs';
 import { HOME, sh, chat, rows } from './runner.mjs';
 import {
-    BUGBOT_DEFAULTS, STATUS_CONTEXT, codeRabbitStatus, bugbotVerdictFor, buildBugbotReview, shouldDismissCodeRabbit,
-    reviewGate, sweepCandidates, prioritizeCandidates, shouldReviewHead, alwaysEnabled, isDependabot, isLockfileOnly,
+    BUGBOT_DEFAULTS, STATUS_CONTEXT, codeRabbitStatus, bugbotVerdictFor, buildBugbotReview, parseBugbotMarker, shouldDismissCodeRabbit,
+    reviewGate, sweepCandidates, prioritizeCandidates, shouldReviewHead, alwaysEnabled, shouldApproveInPlace, isDependabot, isLockfileOnly,
     reviewsInLastDay, isCodeRabbit, THREAD_MARK, threadsAwaitingBugbot, parseThreadJudgement,
     ACCEPTED_MARK, acceptedButOpen, settledFindings, withoutSettled, requireEvidence, headArrival, canClearVerdict, APPROVE_ASK_MARK, shouldAskCodeRabbitApproval,
     latestPassedVerdict, ownChanges, sameOwnChanges, excerptLines, citedLocations, diffPaths, decodeContents,
@@ -160,13 +161,14 @@ function loadPr(slug, number) {
         checksGreen: !moreChecks && evaluateChecks(gateChecks).green, crLatestState, hasBugbotStatus: checks.some((c) => c.name === STATUS_CONTEXT),
         crApprovedHead: reviews.some((r) => isCodeRabbit(r.author) && r.state === 'APPROVED' && r.commit === head.oid),
         crBlocksHead: reviews.some((r) => isCodeRabbit(r.author) && r.state === 'CHANGES_REQUESTED' && r.commit === head.oid),
+        bugbotApprovedHead: reviews.some((r) => r.state === 'APPROVED' && r.commit === head.oid && parseBugbotMarker(r.body)),
     };
 }
 
 function assess(pr) {
     const crStatus = codeRabbitStatus({ headSha: pr.headSha, headAt: pr.headAt, reviews: pr.reviews, comments: pr.comments, checks: pr.checks, graceMinutes: C.graceMinutes, pendingMaxMinutes: C.pendingMaxMinutes });
     const bugbot = bugbotVerdictFor(pr.reviews, pr.headSha, { trustedAuthors: trustedAuthors() });
-    const gate = reviewGate({ crApprovedHead: pr.crApprovedHead, crBlocksHead: pr.crBlocksHead, crStatus, bugbot, openThreads: pr.openThreads, checksGreen: pr.checksGreen });
+    const gate = reviewGate({ crApprovedHead: pr.crApprovedHead, crBlocksHead: pr.crBlocksHead, bugbotApprovedHead: pr.bugbotApprovedHead, crStatus, bugbot, openThreads: pr.openThreads, checksGreen: pr.checksGreen });
     const dismiss = shouldDismissCodeRabbit({ crLatestState: pr.crLatestState, crStatus, bugbot, openThreads: pr.openThreads, checksGreen: pr.checksGreen });
     return { crStatus, bugbot, gate, dismiss };
 }
@@ -489,6 +491,35 @@ function unjam(pr, a) {
     return done(gh(['pr', 'merge', String(pr.number), '-R', pr.slug, '--squash', '--match-head-commit', pr.headSha]), 'merge');
 }
 
+
+/** Approve a stalled head in place of CodeRabbit, then dismiss a stale CHANGES_REQUESTED. */
+function signOff(pr, a) {
+    const want = shouldApproveInPlace({
+        crStatus: a.crStatus, bugbot: a.bugbot, openThreads: pr.openThreads, checksGreen: pr.checksGreen,
+        alreadyApproved: pr.bugbotApprovedHead,
+    });
+    let approved = !!pr.bugbotApprovedHead;
+    if (want.ok && !approved && !o['dry-run']) {
+        const body = `<!-- bugbot sha=${pr.headSha} verdict=approve scope=full -->\nBugbot approved this head in place of a stalled CodeRabbit.`;
+        const res = gh(['api', `repos/${pr.slug}/pulls/${pr.number}/reviews`, '-X', 'POST', '--input', '-'], {
+            input: JSON.stringify({ commit_id: pr.headSha, event: 'APPROVE', body }),
+        });
+        if (res.code) {
+            // Self-approval is often refused when bugbot posts as the PR author; the success status still stands.
+            log({ event: 'bugbot-approve-blocked', pr: pr.url, sha: pr.headSha, error: res.err.slice(0, 200) });
+            writeStatus(pr, 'success', statusDescription('approve', a.bugbot?.scope === 'partial'), a.bugbot?.url);
+        } else {
+            log({ event: 'bugbot-approve', pr: pr.url, sha: pr.headSha });
+            approved = true;
+            pr.bugbotApprovedHead = true;
+        }
+    }
+    if (a.dismiss.ok && !o['dry-run']) dismissCodeRabbit(pr, a.crStatus.state);
+    else if ((want.ok || a.dismiss.ok) && o['dry-run']) console.log(`would ${want.ok ? 'approve' : ''}${want.ok && a.dismiss.ok ? ' and ' : ''}${a.dismiss.ok ? 'dismiss CodeRabbit' : ''}`);
+    if (want.ok || a.dismiss.ok) return approved ? 'approved' : a.dismiss.ok ? 'dismissed-coderabbit' : 'signed-off';
+    return null;
+}
+
 /** One PR: review the head when shouldReviewHead says so, then lift a stalled CodeRabbit block if the gate passed. */
 /** The PR's own changes at a commit (base...sha, so measured from the merge base), or null. */
 function ownChangesAt(pr, sha) {
@@ -604,6 +635,8 @@ async function handle(slug, number, { force = false, budget = { left: Infinity }
         pr = loadPr(slug, number);
         a = assess(pr);
     }
+    const signed = signOff(pr, a);
+    if (signed && !o['dry-run']) { pr = loadPr(slug, number); a = assess(pr); }
     const unjammed = unjam(pr, a);
     if (unjammed) return { pr: pr.url, action: unjammed, gate: a.gate };
     // CodeRabbit reviewed the head and only its stale block remains: ask it to approve, once per head.
@@ -619,10 +652,7 @@ async function handle(slug, number, { force = false, budget = { left: Infinity }
         }
         return { pr: pr.url, action: 'asked-coderabbit-approve', gate: a.gate };
     }
-    if (a.dismiss.ok) {
-        dismissCodeRabbit(pr, a.crStatus.state);
-        return { pr: pr.url, action: 'dismissed-coderabbit', gate: a.gate };
-    }
+    if (signed) return { pr: pr.url, action: signed, gate: a.gate };
     if (refused) return { pr: pr.url, action: 'force-refused', reason: refused, coderabbit: a.crStatus.state, gate: a.gate };
     return { pr: pr.url, action: a.bugbot ? 'reviewed' : 'wait', coderabbit: a.crStatus.state, gate: a.gate };
 }
@@ -680,7 +710,13 @@ async function main() {
     for (const p of found) {
         try {
             const pr = loadPr(`${owner}/${p.repository.name}`, p.number);
-            if (pr.state === 'OPEN' && !pr.isDraft && !pr.crossRepository) loaded.push(pr);
+            if (pr.state === 'OPEN' && !pr.isDraft && !pr.crossRepository) {
+                pr.stalled = codeRabbitStatus({
+                    headSha: pr.headSha, headAt: pr.headAt, reviews: pr.reviews, comments: pr.comments,
+                    checks: pr.checks, graceMinutes: C.graceMinutes, pendingMaxMinutes: C.pendingMaxMinutes,
+                }).stalled;
+                loaded.push(pr);
+            }
         } catch (e) {
             log({ event: 'bugbot-error', pr: p.url, error: String(e.message).slice(0, 200) });
         }

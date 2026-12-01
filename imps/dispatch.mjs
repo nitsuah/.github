@@ -779,10 +779,10 @@ if (!overflow) {
         }
     }
 
-    // bugbot: reviews every open PR head (default always mode; IMPS_BUGBOT_ALWAYS=0 or
-    // bugbot.always=false is fallback-only). Inline threads + `bugbot` status; never edits code.
-    // Lifts a stalled CodeRabbit block only after its own review passed, threads resolved, checks
-    // green. A fresh CodeRabbit review is never dismissed. Kill switch: IMPS_BUGBOT=0.
+    // bugbot: early backup when CodeRabbit stalls a PR (rate-limit text at once; silent head after
+    // 5 min; pending check after 10). Not alongside a working CodeRabbit. `bugbot.always=true` or
+    // IMPS_BUGBOT_ALWAYS=1 is opt-in. Can APPROVE in place of CodeRabbit and dismiss a stale block.
+    // A fresh CodeRabbit review is never dismissed. Kill switch: IMPS_BUGBOT=0.
     if (process.env.IMPS_BUGBOT !== '0' && !dry) {
         try {
             const bb = await node(['bugbot', 'sweep'], 'bugbot.mjs');
