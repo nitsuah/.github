@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
     codeRabbitStatus, parseBugbotMarker, bugbotVerdictFor, rightSideLines, buildBugbotReview,
-    shouldDismissCodeRabbit, reviewGate, sweepCandidates, reviewsInLastDay, CR_STALL_TEXT,
+    shouldDismissCodeRabbit, shouldApproveInPlace, reviewGate, sweepCandidates, reviewsInLastDay, CR_STALL_TEXT,
     THREAD_MARK, threadsAwaitingBugbot, parseThreadJudgement, bugbotPassed,
     alwaysEnabled, shouldReviewHead, prioritizeCandidates, isDependabot, isLockfileOnly, isImpPr, BUGBOT_DEFAULTS,
     latestPassedVerdict, ownChanges, sameOwnChanges, excerptLines, citedLocations, decodeContents, diffPaths,
@@ -39,21 +39,21 @@ test('codeRabbitStatus: its rate-limit notices after the head mean stalled at on
 });
 
 test('codeRabbitStatus: a rate-limit notice from before the head push does not count', () => {
-    const s = codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(5), now: NOW, comments: [{ author: 'coderabbitai', createdAt: minsAgo(30), body: 'Review rate limited.' }] });
+    const s = codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(3), now: NOW, comments: [{ author: 'coderabbitai', createdAt: minsAgo(30), body: 'Review rate limited.' }] });
     assert.equal(s.state, 'waiting');
     assert.equal(s.stalled, false);
 });
 
 test('codeRabbitStatus: a pending CodeRabbit check gets time, then counts as stalled', () => {
     const checks = [{ name: 'CodeRabbit', state: 'PENDING' }];
-    assert.equal(codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(15), now: NOW, checks }).state, 'working');
-    assert.equal(codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(90), now: NOW, checks }).state, 'silent');
+    assert.equal(codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(8), now: NOW, checks }).state, 'working');
+    assert.equal(codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(15), now: NOW, checks }).state, 'silent');
 });
 
 test('codeRabbitStatus: grace period, then silent; never-present CodeRabbit is absent', () => {
     const touched = [{ author: 'coderabbitai', createdAt: minsAgo(200), body: 'Walkthrough …' }];
-    assert.equal(codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(5), now: NOW, comments: touched }).state, 'waiting');
-    assert.equal(codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(25), now: NOW, comments: touched }).state, 'silent');
+    assert.equal(codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(3), now: NOW, comments: touched }).state, 'waiting');
+    assert.equal(codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(8), now: NOW, comments: touched }).state, 'silent');
     assert.equal(codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(25), now: NOW }).state, 'absent');
 });
 
@@ -100,13 +100,25 @@ test('a partial (truncated) bugbot review never passes the gate or lifts CodeRab
     assert.match(out.body, /scope=partial/);
 });
 
-test('codeRabbitStatus: a running CodeRabbit check wins over a later rate-limit notice', () => {
+test('codeRabbitStatus: rate-limit text stalls immediately, even with a pending check', () => {
     const s = codeRabbitStatus({
-        headSha: HEAD, headAt: minsAgo(15), now: NOW,
+        headSha: HEAD, headAt: minsAgo(1), now: NOW,
         checks: [{ name: 'CodeRabbit', state: 'PENDING' }],
         comments: [{ author: 'coderabbitai', createdAt: minsAgo(1), body: 'Rate Limit Exceeded: exceeded the limit for the number of chat messages' }],
     });
-    assert.equal(s.state, 'working');
+    assert.equal(s.state, 'rate-limited');
+    assert.equal(s.stalled, true);
+});
+
+test('codeRabbitStatus: CHANGES_REQUESTED on an older head stalls after grace, not before', () => {
+    const reviews = [{ author: 'coderabbitai', commit: 'b'.repeat(40), state: 'CHANGES_REQUESTED' }];
+    const early = codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(3), now: NOW, reviews });
+    assert.equal(early.state, 'waiting');
+    assert.equal(early.stalled, false);
+    const late = codeRabbitStatus({ headSha: HEAD, headAt: minsAgo(8), now: NOW, reviews });
+    assert.equal(late.state, 'silent');
+    assert.equal(late.stalled, true);
+    assert.match(late.reason, /older head/);
 });
 
 test('rightSideLines: hunk content starting with +++ is not a file header', () => {
@@ -210,17 +222,17 @@ test('shouldDismissCodeRabbit: only when stalled, bugbot passed the head, no thr
     assert.equal(shouldDismissCodeRabbit({ ...base, crLatestState: 'APPROVED' }).ok, false);
 });
 
-test('reviewGate: CodeRabbit approval, or a bugbot pass of the head', () => {
+test('reviewGate: CodeRabbit approval, or bugbot sign-off while CodeRabbit is stalled', () => {
     assert.equal(reviewGate({ crApprovedHead: true, checksGreen: true }).ok, true);
     assert.equal(reviewGate({ crApprovedHead: true, checksGreen: false }).ok, false);
     assert.equal(reviewGate({ crApprovedHead: true, checksGreen: true, openThreads: 2 }).ok, false);
     assert.equal(reviewGate({ crStatus: { state: 'silent', stalled: true }, bugbot: { verdict: 'comment' }, checksGreen: true }).ok, true);
     assert.equal(reviewGate({ crStatus: { state: 'silent', stalled: true }, bugbot: { verdict: 'request_changes' }, checksGreen: true }).ok, false);
     assert.equal(reviewGate({ crStatus: { state: 'silent', stalled: true }, checksGreen: true }).ok, false);
-    // bugbot pass is enough even while CodeRabbit is still working
-    assert.equal(reviewGate({ crStatus: { state: 'working', stalled: false }, bugbot: { verdict: 'approve' }, checksGreen: true }).ok, true);
-    assert.equal(reviewGate({ crStatus: { state: 'reviewed', stalled: false }, crBlocksHead: true, bugbot: { verdict: 'approve' }, checksGreen: true }).ok, true);
-    assert.equal(reviewGate({ crStatus: { state: 'working', stalled: false }, bugbot: { verdict: 'request_changes' }, checksGreen: true }).ok, false);
+    // a working CodeRabbit is waited for; bugbot does not review alongside it
+    assert.equal(reviewGate({ crStatus: { state: 'working', stalled: false }, bugbot: { verdict: 'approve' }, checksGreen: true }).ok, false);
+    assert.equal(reviewGate({ bugbotApprovedHead: true, crStatus: { state: 'silent', stalled: true }, checksGreen: true }).ok, true);
+    assert.equal(reviewGate({ bugbotApprovedHead: true, checksGreen: false }).ok, false);
 });
 
 test('reviewGate: a CodeRabbit review of the head that requests nothing passes (approvals disabled)', () => {
@@ -248,10 +260,11 @@ test('sweepCandidates drops drafts, bot authors, skipped repos, forks and skip-l
     assert.deepEqual(sweepCandidates(prs).map((p) => p.number), [1, 3]);
 });
 
-test('alwaysEnabled: default on; config or env IMPS_BUGBOT_ALWAYS=0 restores fallback-only', () => {
-    assert.equal(BUGBOT_DEFAULTS.always, true);
-    assert.equal(BUGBOT_DEFAULTS.maxPerSweep, 6);
-    assert.equal(alwaysEnabled({}), true);
+test('alwaysEnabled: default off; config or IMPS_BUGBOT_ALWAYS=1 is the non-default opt-in', () => {
+    assert.equal(BUGBOT_DEFAULTS.always, false);
+    assert.equal(BUGBOT_DEFAULTS.graceMinutes, 5);
+    assert.equal(BUGBOT_DEFAULTS.pendingMaxMinutes, 10);
+    assert.equal(alwaysEnabled({}), false);
     assert.equal(alwaysEnabled({ always: true }), true);
     assert.equal(alwaysEnabled({ always: false }), false);
     assert.equal(alwaysEnabled({ always: true }, { IMPS_BUGBOT_ALWAYS: '0' }), false);
@@ -285,6 +298,25 @@ test('prioritizeCandidates: imp PRs, then green checks, then oldest head', () =>
     assert.deepEqual(prioritizeCandidates(prs).map((p) => p.number), [5, 3, 2, 4, 1]);
     assert.equal(isImpPr([{ name: 'imp:working' }]), true);
     assert.equal(isImpPr([{ name: 'bug' }]), false);
+    const mixed = [
+        { number: 1, labels: [{ name: 'imp' }], checksGreen: true, headAt: t(30), stalled: false },
+        { number: 9, labels: [], checksGreen: false, headAt: t(1), stalled: true },
+    ];
+    assert.deepEqual(prioritizeCandidates(mixed).map((p) => p.number), [9, 1]);
+});
+
+test('shouldApproveInPlace: approve plus dismiss only on a stalled, fully approved head', () => {
+    const base = { crStatus: { state: 'rate-limited', stalled: true }, bugbot: { verdict: 'approve', scope: 'full' }, openThreads: 0, checksGreen: true };
+    assert.equal(shouldApproveInPlace(base).ok, true);
+    assert.equal(shouldApproveInPlace({ ...base, alreadyApproved: true }).ok, false);
+    assert.equal(shouldApproveInPlace({ ...base, crStatus: { state: 'working', stalled: false } }).ok, false);
+    assert.equal(shouldApproveInPlace({ ...base, bugbot: { verdict: 'comment', scope: 'full' } }).ok, false);
+    assert.equal(shouldApproveInPlace({ ...base, bugbot: { verdict: 'approve', scope: 'partial' } }).ok, false);
+    assert.equal(shouldApproveInPlace({ ...base, openThreads: 1 }).ok, false);
+    assert.equal(shouldApproveInPlace({ ...base, checksGreen: false }).ok, false);
+    // reviewGate accepts the sign-off (GitHub APPROVE or a bugbot pass) while CodeRabbit is stalled
+    assert.equal(reviewGate({ ...base, bugbotApprovedHead: true }).ok, true);
+    assert.equal(shouldDismissCodeRabbit({ ...base, crLatestState: 'CHANGES_REQUESTED' }).ok, true);
 });
 
 test('isLockfileOnly: known lockfiles only; empty or mixed lists are not skipped', () => {

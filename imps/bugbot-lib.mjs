@@ -1,12 +1,12 @@
-// bugbot: pure decisions for the PR reviewer (imps/bugbot.mjs).
+// bugbot: pure decisions for the early-backup PR reviewer (imps/bugbot.mjs).
 //
-// Default always=true: review every open head with no bugbot verdict, even if
-// CodeRabbit already reviewed it. `bugbot.always=false` or IMPS_BUGBOT_ALWAYS=0
-// restores fallback-only (review only when CodeRabbit is stalled). It only
-// reviews; it never edits code. Stale CodeRabbit CHANGES_REQUESTED is dismissed
-// only when CodeRabbit is stalled on the head, bugbot passed that head, and no
-// thread is open. A fresh CodeRabbit review is never dismissed.
-// Contract: imps/STANDARD.md § Bugbot.
+// Bugbot steps in when CodeRabbit is stalling a PR, not alongside it. Rate-limit
+// text stalls at once; a new head with no CodeRabbit activity stalls after
+// graceMinutes (5); a pending CodeRabbit check stalls after pendingMaxMinutes
+// (10). `bugbot.always=true` or IMPS_BUGBOT_ALWAYS=1 is a non-default opt-in to
+// review every head. A fresh CodeRabbit review is never dismissed. When bugbot
+// approves a stalled head, it can post a GitHub APPROVE and dismiss a stale
+// CodeRabbit CHANGES_REQUESTED. Contract: imps/STANDARD.md § Bugbot.
 
 import { parseJsonLenient, lastJsonObject } from './lib.mjs';
 
@@ -16,22 +16,23 @@ export const STATUS_CONTEXT = 'bugbot';
 export const THREAD_MARK = '<!-- bugbot-thread -->';
 
 export const BUGBOT_DEFAULTS = {
-    always: true, // review every head without a bugbot verdict, not only CodeRabbit-stalled ones
-    graceMinutes: 10, // how long CodeRabbit gets to review a new head before it counts as silent
-    pendingMaxMinutes: 20, // a CodeRabbit check still pending after this long counts as stalled
+    always: false, // opt-in: review every head, not only when CodeRabbit is stalled
+    graceMinutes: 5, // a new head with no CodeRabbit activity is stalled after this
+    pendingMaxMinutes: 10, // a CodeRabbit check still pending after this long counts as stalled
     maxPerSweep: 6, // bugbot reviews per sweep (each one is a 9router completion)
     perPrPerDay: 6, // bugbot reviews of one PR in 24 h, so a fix/re-review loop cannot spin
     skipLabel: 'bugbot:skip',
     skipRepos: ['security-program', '9router', '9router-fork'],
 };
 
-/** `bugbot.always=false` or `IMPS_BUGBOT_ALWAYS=0` restores fallback-only. */
+/** Default off. `bugbot.always=true` or `IMPS_BUGBOT_ALWAYS=1` reviews every head; `=0` or `always=false` forces off. */
 export function alwaysEnabled(cfg = {}, env = process.env) {
     if (String(env.IMPS_BUGBOT_ALWAYS ?? '') === '0' || cfg.always === false) return false;
-    return cfg.always !== undefined ? Boolean(cfg.always) : BUGBOT_DEFAULTS.always;
+    if (String(env.IMPS_BUGBOT_ALWAYS ?? '') === '1' || cfg.always === true) return true;
+    return BUGBOT_DEFAULTS.always;
 }
 
-/** New review of this head? Always (or --force) reviews any head with no verdict; fallback-only only when CodeRabbit is stalled. Rerolls are decided by canRerollVerdict. */
+/** New review of this head? Only when CodeRabbit is stalled, or when always/--force is on. Rerolls are decided by canRerollVerdict. */
 export function shouldReviewHead({ bugbot = null, crStatus = null, always = BUGBOT_DEFAULTS.always, force = false } = {}) {
     if (bugbot) return false;
     return Boolean(always || force || crStatus?.stalled);
@@ -101,25 +102,27 @@ export function codeRabbitStatus({ headSha, headAt, reviews = [], comments = [],
 
     const headTime = ts(headAt);
     const age = now - headTime;
-    // A CodeRabbit check still running on the head wins over any notice: it is working (CodeRabbit #320 review).
     const crCheck = checks.find((c) => /coderabbit/i.test(c.name || ''));
-    if (crCheck && /^(PENDING|IN_PROGRESS|QUEUED|EXPECTED|pending)$/i.test(crCheck.state || '') && age < pendingMaxMinutes * 60_000)
-        return out('working', 'CodeRabbit check is still running');
-
     const crComments = comments.filter((c) => isCodeRabbit(c.author)).sort((a, b) => ts(a.createdAt) - ts(b.createdAt));
     // A proven clean review of the head outranks a rate-limit block left beside it.
     if (/^success$/i.test(crCheck?.state || '') && crComments.some((c) => crCleanCommit(c.body, headSha)))
         return out('reviewed', 'CodeRabbit reviewed the head with no actionable comments');
+    // Rate-limit text stalls immediately, even with a pending check or a young head.
     if (crComments.some((c) => crSkippedCommit(c.body, headSha))) return out('rate-limited', 'CodeRabbit says it skipped the head (rate limit)');
-
     const afterHead = crComments.filter((c) => ts(c.createdAt) >= headTime);
     const latest = afterHead[afterHead.length - 1];
     if (latest && CR_STALL_TEXT.test(latest.body || '')) return out('rate-limited', 'CodeRabbit says it is rate-limited for this head');
     if (latest && CR_ALREADY_REVIEWED.test(latest.body || '')) return out('reviewed', 'CodeRabbit says it already reviewed the head');
 
+    if (crCheck && /^(PENDING|IN_PROGRESS|QUEUED|EXPECTED|pending)$/i.test(crCheck.state || '') && age < pendingMaxMinutes * 60_000)
+        return out('working', 'CodeRabbit check is still running');
+
     if (age < graceMinutes * 60_000) return out('waiting', `head is ${Math.round(age / 60_000)} min old (grace ${graceMinutes} min)`);
     if (!crReviews.length && !crComments.length && !crCheck) return out('absent', 'CodeRabbit has not touched this PR');
-    return out('silent', `no CodeRabbit review of the head after ${graceMinutes} min`);
+    const staleBlock = crReviews.some((r) => r.state === 'CHANGES_REQUESTED' && r.commit && r.commit !== headSha);
+    return out('silent', staleBlock
+        ? 'CodeRabbit requested changes on an older head and has not re-reviewed'
+        : `no CodeRabbit review of the head after ${graceMinutes} min`);
 }
 
 /**
@@ -371,18 +374,29 @@ export function shouldDismissCodeRabbit({ crLatestState, crStatus, bugbot, openT
     return { ok: true, reason: 'CodeRabbit is stalled; bugbot passed the head with every thread resolved and green checks' };
 }
 
-/** Merge review rule: CodeRabbit or bugbot passed the head; no open thread; checks green. */
-export function reviewGate({ crApprovedHead = false, crBlocksHead = false, crStatus, bugbot, openThreads = 0, checksGreen = false } = {}) {
+/** Merge review rule: CodeRabbit passed the head, or bugbot signed off a stalled head; no open thread; checks green. */
+export function reviewGate({ crApprovedHead = false, crBlocksHead = false, bugbotApprovedHead = false, crStatus, bugbot, openThreads = 0, checksGreen = false } = {}) {
     if (!checksGreen) return { ok: false, reason: 'checks are not green' };
     if (openThreads > 0) return { ok: false, reason: `${openThreads} review thread(s) still open` };
     if (crApprovedHead) return { ok: true, reason: 'CodeRabbit approved the head' };
+    if (bugbotApprovedHead) return { ok: true, reason: 'bugbot approved the head' };
     // Repos with CodeRabbit approvals disabled only ever get COMMENTED reviews (`@coderabbitai approve` is refused,
     // stash#425): a review of the head that requests nothing, with every thread answered, is the clean review.
     if (crStatus?.state === 'reviewed' && !crBlocksHead) return { ok: true, reason: 'CodeRabbit reviewed the head and left nothing open' };
-    if (bugbotPassed(bugbot)) return { ok: true, reason: crStatus?.stalled ? `CodeRabbit ${crStatus.state}; bugbot passed the head` : 'bugbot passed the head' };
-    if (bugbot) return { ok: false, reason: bugbot.scope === 'partial' ? 'bugbot only reviewed part of the diff' : 'bugbot requests changes on the head' };
-    if (crStatus?.stalled) return { ok: false, reason: 'CodeRabbit stalled and bugbot has not reviewed the head' };
-    return { ok: false, reason: `waiting for a review (${crStatus?.state || 'unknown'})` };
+    if (crStatus?.stalled && bugbotPassed(bugbot)) return { ok: true, reason: `CodeRabbit ${crStatus.state}; bugbot passed the head` };
+    if (crStatus?.stalled) return { ok: false, reason: !bugbot ? 'CodeRabbit stalled and bugbot has not reviewed the head' : bugbot.scope === 'partial' ? 'bugbot only reviewed part of the diff' : 'bugbot requests changes on the head' };
+    return { ok: false, reason: `waiting for CodeRabbit (${crStatus?.state || 'unknown'})` };
+}
+
+/** Post a GitHub APPROVE in place of a stalled CodeRabbit? Only a full-scope approve, green checks, no open threads. */
+export function shouldApproveInPlace({ crStatus, bugbot, openThreads = 0, checksGreen = false, alreadyApproved = false } = {}) {
+    if (alreadyApproved) return { ok: false, reason: 'already approved the head' };
+    if (!crStatus?.stalled) return { ok: false, reason: `CodeRabbit is ${crStatus?.state || 'unknown'} on the head` };
+    if (!bugbot || bugbot.verdict !== 'approve' || bugbot.scope === 'partial')
+        return { ok: false, reason: !bugbot ? 'no bugbot review of the head yet' : 'bugbot did not approve the head' };
+    if (openThreads > 0) return { ok: false, reason: `${openThreads} review thread(s) still open` };
+    if (!checksGreen) return { ok: false, reason: 'checks are not green' };
+    return { ok: true, reason: 'CodeRabbit is stalled; bugbot approved the head' };
 }
 
 /**
@@ -463,10 +477,12 @@ export const isImpPr = (labels = []) => (labels || []).some((l) => {
     return n === 'imp' || n.startsWith('imp:');
 });
 
-/** Imp PRs, then green checks, then oldest head (missing headAt sorts last). */
+/** Stalled first (so a CodeRabbit stall is reviewed this sweep), then imp PRs, green checks, oldest head. */
 export function prioritizeCandidates(prs = []) {
     const age = (p) => ts(p.headAt) || Number.POSITIVE_INFINITY;
     return [...prs].sort((a, b) => {
+        const stall = !!b.stalled - !!a.stalled;
+        if (stall) return stall;
         const imp = isImpPr(b.labels) - isImpPr(a.labels);
         if (imp) return imp;
         const green = !!b.checksGreen - !!a.checksGreen;
