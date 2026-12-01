@@ -1,0 +1,19 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { routerSwitchParkNote, routerSwitchRequeueAt, ROUTER_SWITCH_PARK_MARK } from './router-switch-park.mjs';
+
+test('park note records the model pair and a bounded automatic requeue deadline', () => {
+    const at = Date.parse('2026-12-01T12:00:00.000Z');
+    const note = routerSwitchParkNote({ models: ['model-a', 'model-b'], at });
+    assert.ok(note.startsWith(ROUTER_SWITCH_PARK_MARK));
+    assert.match(note, /model-a → model-b/);
+    assert.equal(routerSwitchRequeueAt([{ body: note }]), at + 30 * 60_000);
+});
+
+test('a newer park marker resets the cooldown and malformed markers fail closed', () => {
+    const old = routerSwitchParkNote({ models: ['a', 'b'], at: 1000 });
+    const fresh = routerSwitchParkNote({ models: ['b', 'a'], at: 2000 });
+    assert.equal(routerSwitchRequeueAt([{ body: old }, { body: fresh }]), 2000 + 30 * 60_000);
+    assert.equal(routerSwitchRequeueAt([{ body: ROUTER_SWITCH_PARK_MARK }]), null);
+    assert.equal(routerSwitchRequeueAt([]), null);
+});
