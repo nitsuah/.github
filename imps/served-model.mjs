@@ -128,8 +128,8 @@ export function modelSwitched(served = []) {
 }
 
 /** A mid-run model switch is infrastructure-fatal only after edits have begun. */
-export function shouldAbortModelSwitch({ edited = false } = {}) {
-    return Boolean(edited);
+export function shouldAbortModelSwitch({ edited = false, continuedAfterSwitch = false, transitioned = false } = {}) {
+    return Boolean(edited && (!continuedAfterSwitch || transitioned));
 }
 
 /** Continued switches must reach the normal gate, which can safely runner-commit scoped edits. */
