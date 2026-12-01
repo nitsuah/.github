@@ -21,20 +21,21 @@ test('resolveMachine trims blank and padded environment overrides', () => {
     assert.equal(resolveMachine({ machine: 'configured' }, { IMPS_MACHINE: '  box-01  ' }), 'box-01');
 });
 
-function fakeCli(toolTurns = 0) {
+function fakeCli(toolTurns = 0, editAt = 0) {
     const script = join(tempHome, 'fake-claude-' + Date.now() + '-' + Math.random().toString(36).slice(2) + '.mjs');
     const source = [
         '#!/usr/bin/env node',
         "import { createInterface } from 'node:readline';",
         'const args = process.argv.slice(2);',
         'const toolTurns = ' + toolTurns + ';',
+        'const editAt = ' + editAt + ';',
         "const emit = (event) => process.stdout.write(JSON.stringify(event) + '\\n');",
         "const finish = (result) => {",
         "  const event = { type: 'result', subtype: 'success', result, num_turns: 1, usage: { input_tokens: 1, output_tokens: 1 } };",
         "  process.stdout.write(JSON.stringify(event) + '\\n', () => process.exit(0));",
         '};',
         'if (toolTurns > 0) {',
-        "  for (let i = 0; i < toolTurns; i++) emit({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Read', input: {} }] } });",
+        "  for (let i = 0; i < toolTurns; i++) emit({ type: 'assistant', message: { content: [{ type: 'tool_use', name: i + 1 === editAt ? 'Edit' : 'Read', input: {} }] } });",
         "  finish('TOOL_TURNS_COMPLETE');",
         "} else if (!args.includes('--input-format')) {",
         "  const promptIndex = args.indexOf('-p') + 1;",
@@ -60,11 +61,11 @@ function fakeCli(toolTurns = 0) {
     return script;
 }
 
-async function runWithFake({ guard, prompt, name, maxTurns = 4, toolTurns = 0, env = null }) {
+async function runWithFake({ guard, prompt, name, maxTurns = 4, toolTurns = 0, editAt = 0, env = null }) {
     const previousGuard = process.env.IMPS_REPEAT_FAILURE_GUARD;
     const previousBin = process.env.IMPS_CLAUDE_BIN;
     process.env.IMPS_REPEAT_FAILURE_GUARD = guard ? '1' : '0';
-    process.env.IMPS_CLAUDE_BIN = fakeCli(toolTurns);
+    process.env.IMPS_CLAUDE_BIN = fakeCli(toolTurns, editAt);
     try {
         return await runClaude({
             cwd: tempHome,
@@ -114,7 +115,14 @@ test('maxTurns 0 disables the cap and still records tool turns', { skip: process
     });
     assert.equal(metrics.end, 'success');
     assert.equal(metrics.toolTurns, 6);
+    assert.equal(metrics.firstEditTurn, null, 'no Edit/Write: no first-edit turn');
     assert.equal(metrics.finalText, 'TOOL_TURNS_COMPLETE');
+});
+
+test('firstEditTurn records the tool turn of the first Edit, for tuning noEditTurns', { skip: process.platform === 'win32' }, async () => {
+    const metrics = await runWithFake({ guard: false, prompt: 'FIRST_EDIT', name: 'first-edit', maxTurns: 0, toolTurns: 6, editAt: 4 });
+    assert.equal(metrics.end, 'success');
+    assert.equal(metrics.firstEditTurn, 4);
 });
 
 test('opt-in stream-json delivers initial prompt and the third-repeat nudge to the live child', { skip: process.platform === 'win32' }, async () => {
