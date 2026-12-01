@@ -44,16 +44,16 @@ test('setup.ps1 uses a finite repetition duration (TimeSpan.MaxValue is out of r
 });
 
 test('setup.ps1 persists the repeat guard only behind the explicit switch', () => {
-  assert.match(ps1, /\\[switch\\]\\$EnableRepeatFailureGuard/);
-  assert.match(ps1, /if \\(\\$EnableRepeatFailureGuard\\) \\{\\s*\\[Environment\\]::SetEnvironmentVariable\\('IMPS_REPEAT_FAILURE_GUARD', '1', 'User'\\)\\s*\\}/s);
-  assert.match(ps1, /\\$\\(if \\(\\$EnableRepeatFailureGuard\\) \\{ 'set IMPS_REPEAT_FAILURE_GUARD=1' \\} else \\{ '' \\}\\)/);
-  assert.equal((ps1.match(/SetEnvironmentVariable\\('IMPS_REPEAT_FAILURE_GUARD'/g) || []).length, 1);
+  assert.match(ps1, /\[switch\]\$EnableRepeatFailureGuard/);
+  assert.match(ps1, /if \(\$EnableRepeatFailureGuard\) \{\s*\[Environment\]::SetEnvironmentVariable\('IMPS_REPEAT_FAILURE_GUARD', '1', 'User'\)\s*\}/s);
+  assert.match(ps1, /\$\(if \(\$EnableRepeatFailureGuard\) \{ 'set IMPS_REPEAT_FAILURE_GUARD=1' \} else \{ '' \}\)/);
+  assert.equal((ps1.match(/SetEnvironmentVariable\('IMPS_REPEAT_FAILURE_GUARD'/g) || []).length, 1);
 });
 
 test('setup.sh generated hourly wrapper enables the guard only for exact value 1', () => {
-  const match = sh.match(/cat >"\\$HOURLY" <<EOF\\n([\\s\\S]*?)\\nEOF/);
+  const match = sh.match(/cat >"\$HOURLY" <<EOF\n([\s\S]*?)\nEOF/);
   assert.ok(match, 'hourly wrapper heredoc not found');
-  const command = `cat <<EOF\\n${match[1]}\\nEOF`;
+  const command = 'cat <<EOF\n' + match[1] + '\nEOF';
   const render = (value) => {
     const env = { ...process.env, PATH: process.env.PATH || '/usr/bin', IMPS_HOME_DIR: '/tmp/imps', CODE: '/tmp/code', RUNNER: '/tmp/runner', BRANCH: 'main', WRAPPED_FROM: 'test' };
     if (value === undefined) delete env.IMPS_REPEAT_FAILURE_GUARD;
