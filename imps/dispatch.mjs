@@ -531,14 +531,17 @@ async function work(issue) {
         } catch (e) {
             log({ event: 'ledger-note-error', repo, number, id, error: String(e.message).slice(0, 200) });
         }
-        if (ledgerRow(id)?.metrics?.end === 'spawn-failed') {
+        const runResultLine = (run.out.match(/^imp-result: (\{.*\})$/m) || [])[1];
+        let runResult = null;
+        try { runResult = runResultLine ? JSON.parse(runResultLine) : null; } catch { /* fall back to ledger */ }
+        if ((runResult?.end || ledgerRow(id)?.metrics?.end) === 'spawn-failed') {
             // No claude binary here: nothing was tried on the issue, so put it back
             // and say nothing on it. `doctor.ps1` reports the missing binary.
             relabel(repo, number, 'imp:ready', ['imp:working']);
             return log({ event: 'infra-fail', repo, number, id, reason: 'claude binary not found (set IMPS_CLAUDE_BIN or install Claude Code)' });
         }
-        if (ledgerRow(id)?.metrics?.end === 'model-switched') {
-            const switched = ledgerRow(id)?.metrics?.modelSwitch || ledgerRow(id)?.metrics?.served || [];
+        if ((runResult?.end || ledgerRow(id)?.metrics?.end) === 'model-switched') {
+            const switched = runResult?.modelSwitch?.length ? runResult.modelSwitch : (ledgerRow(id)?.metrics?.modelSwitch || ledgerRow(id)?.metrics?.served || []);
             updateRun(id, { infra: 'model-switch' });
             const recent = infraRuns(readLedger(), repo, number, Date.now() - INFRA_COOLDOWN_MS);
             if (recent >= INFRA_RETRY_CAP) {
