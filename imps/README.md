@@ -151,6 +151,13 @@ node imps/rsi.mjs --dry-run
 
 `rsi.mjs` turns recurring gate failures, fix-loop `needs-human` spikes, and open `bot:journey` / `bot:review` issues into capped `imp:ready` issues with briefs (including kit briefs against `.github`). Kill switch: `IMPS_RSI=0` or `~/.imps/config.json` → `"rsi": false`. Still inside the normal gate / path deny / caps.
 
+## Feeder (opt-in)
+
+`feed.mjs` refills a low queue: first from each repo's TASKS.md, then with test-only briefs for small modules no test covers. Turn it on with `"feed": true` in `~/.imps/config.json`; `groom.mjs` then runs it after each pass. Try it first with `node imps/feed.mjs --dry-run [--repo name]`, which files nothing and prints the brief it would file. The rules are in [STANDARD.md](./STANDARD.md) under Feeder.
+
+- Config: `feedBelow` (6: feed only when fewer issues are `imp:ready`), `feedPerRun` (2), `feedDailyCap` (8), `feedRepos` (default: every public repo with a merged imp brief it can copy commands from).
+- `~/.imps/feed.jsonl` has one line per filed issue and per skip, with the reason. `~/.imps/feed.json` remembers what was filed or refused (a refused task or module is tried again after 7 days).
+
 ## Groomer (opt-in)
 
 `groom.mjs` drafts briefs every 3 hours, up to `groomDailyIssueCap` (25) a day, for open issues with no `imp:*` label that a trusted author filed (the owner, plus `groomTrustedAuthors`); no `bug`/`enhancement` label is needed. It skips untrusted, security/audit/design and epic or multi-phase issues before drafting, so they cannot use up the cap (`groom-select.mjs`). The drafting prompt gets the repo file list (one `git/trees` call, images and build output dropped, capped at 400 paths), the files the issue names (up to 4, from the default branch) and the brief checklist, and it copies the test command and style of the repo's newest trusted brief. Each draft then goes through `groom-promote.mjs`, which is fail-closed:
