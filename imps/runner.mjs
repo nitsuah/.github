@@ -3,7 +3,7 @@
 // Everything that talks to a model goes through runClaude, so both workers
 // get the same guardrails (clean env, 9router only, no shell splitting).
 import { pinnedModelEnv } from './model-pin.mjs';
-import { modelSwitched, shouldAbortModelSwitch } from './served-model.mjs';
+import { modelSwitched, shouldAbortModelSwitch, switchFlapping } from './served-model.mjs';
 import { watchdogLimits, stallVerdict, appendTail, stderrForLedger } from './stall.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, createWriteStream, renameSync, appendFileSync, openSync, closeSync, unlinkSync, statSync } from 'node:fs';
@@ -385,6 +385,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     let switchedModels = null;
     let continuedAfterSwitch = false;
     let lastServedModel = '';
+    const tolerateSwitch = switchFlapping(rows()); // the router is flapping: let the gate judge instead of aborting
     // Router-stall watchdog (.github#499/#500): time to the first assistant event and the gap between
     // model-side events. Stderr is kept (bounded, redacted later) so retries and 429s are visible.
     let firstReplyAt = null;
@@ -429,7 +430,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
                     const detectedSwitch = modelSwitched([...servedModels]);
                     if (detectedSwitch) {
                         switchedModels ||= detectedSwitch;
-                        if (shouldAbortModelSwitch({ edited, continuedAfterSwitch, transitioned })) {
+                        if (!tolerateSwitch && shouldAbortModelSwitch({ edited, continuedAfterSwitch, transitioned })) {
                             continuedAfterSwitch = false;
                             console.log(`  router model switched after edits began: ${switchedModels.join(' → ')}; stopping this run`);
                             child.kill('SIGTERM');
@@ -437,7 +438,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
                             // Continue through a pre-edit route change; a later transition after edits
                             // is still fatal, but stable responses from the new model are not.
                             continuedAfterSwitch = true;
-                            console.log(`  router model switched before first edit: ${switchedModels.join(' → ')}; continuing`);
+                            console.log(`  router model switched${tolerateSwitch ? ' (router flapping, tolerated)' : ' before first edit'}: ${switchedModels.join(' → ')}; continuing`);
                         }
                     }
                     lastServedModel = servedModel;
@@ -530,6 +531,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     }
     if (switchedModels) metrics.modelSwitch = switchedModels;
     if (continuedAfterSwitch) metrics.continuedAfterSwitch = true;
+    if (tolerateSwitch && switchedModels) metrics.switchTolerated = true;
     // The watchdog only fires before any result (event order, not timestamps), so its verdict stands unless another
     // stop reason fired first or the router switched models. A result written while the CLI handles the SIGTERM,
     // success or not, does not hide the stall.
