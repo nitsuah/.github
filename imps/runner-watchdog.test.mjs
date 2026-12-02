@@ -91,6 +91,18 @@ test('a result written while handling the watchdog SIGTERM (even success) keeps 
     assert.deepEqual(m.watchdog, { kind: 'first-reply', sec: 1 });
 });
 
+test('a result that arrived first keeps its end even if the CLI then lingers past the idle limit', { skip }, async () => {
+    const bin = fake('linger', [
+        "process.on('SIGTERM', () => {});",
+        "emit({ type: 'assistant', message: { model: 'm', content: [{ type: 'text', text: 'hi' }] } });",
+        "emit({ type: 'result', subtype: 'success', is_error: false, result: 'done', num_turns: 1 });",
+        "setTimeout(() => process.exit(0), 2500);",
+    ].join('\n'));
+    const m = await run(bin, { firstReplySec: 1, idleSec: 1 });
+    assert.equal(m.end, 'success');
+    assert.equal(m.watchdog, undefined);
+});
+
 test('a model-switch stop keeps model-switched even if the watchdog fires while the child lingers', { skip }, async () => {
     const bin = fake('switchstall', [
         "process.on('SIGTERM', () => {});",
