@@ -421,7 +421,7 @@ export function summarizeRun(events, { startedAt, endedAt } = {}) {
     let last = null;
     for (const e of events) {
         if (e.type === 'assistant') {
-            const model = e.message?.model;
+            const model = e.message?.model || e.model;
             if (model) {
                 if (!s.served.includes(model)) s.served.push(model);
                 if (last && model !== last) s.modelSwitches++;

@@ -1,7 +1,8 @@
 // node --test imps/*.test.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { watchdogLimits, stallVerdict, appendTail, stderrForLedger, transientText, FIRST_REPLY_SEC, IDLE_SEC } from './stall.mjs';
+import { watchdogLimits, stallVerdict, appendTail, stderrForLedger, transientText, FIRST_REPLY_SEC, IDLE_SEC, noModelReason } from './stall.mjs';
+import { summarizeRun } from './lib.mjs';
 
 test('watchdogLimits: defaults, env beats config, 0 disables, junk falls back', () => {
     assert.deepEqual(watchdogLimits({}, {}), { firstReplySec: FIRST_REPLY_SEC, idleSec: IDLE_SEC });
@@ -36,4 +37,20 @@ test('transientText: rate limits, 5xx and resets are transient; permanent reques
         assert.equal(transientText(t), true, t);
     for (const t of ['', 'API Error: 400 prompt is too long, retrying', 'invalid_request_error', 'all good'])
         assert.equal(transientText(t), false, t);
+});
+
+test('noModelReason: null when a model served the run, otherwise why none did', () => {
+    assert.equal(noModelReason({ served: ['<synthetic>', 'vendor/model'], end: 'success' }), null);
+    assert.equal(noModelReason({ end: 'spawn-failed' }), 'claude did not start');
+    assert.match(noModelReason({ served: ['<synthetic>'] }), /only API-error turns/);
+    assert.equal(noModelReason({ end: 'router-stall', watchdog: { kind: 'first-reply', sec: 60 } }), 'watchdog: no first reply in 60s');
+    assert.equal(noModelReason({ end: 'router-stall', watchdog: { kind: 'idle', sec: 90 } }), 'watchdog: no model event in 90s');
+    assert.equal(noModelReason({ end: 'killed-timeout' }), 'no assistant event before killed-timeout');
+    assert.equal(noModelReason({ end: 'success', firstReplyMs: 5 }), 'assistant events carried no model id');
+});
+
+test('a model id only at the top level of an assistant event counts as served', () => {
+    const s = summarizeRun([{ type: 'assistant', model: 'vendor/model', message: { content: [] } }]);
+    assert.deepEqual(s.served, ['vendor/model']);
+    assert.equal(noModelReason(s), null);
 });
