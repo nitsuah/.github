@@ -9,6 +9,7 @@
 // CodeRabbit CHANGES_REQUESTED. Contract: imps/STANDARD.md § Bugbot.
 
 import { parseJsonLenient, lastJsonObject } from './lib.mjs';
+import { stackedOnBranch } from './stack.mjs';
 
 export const BUGBOT_MARK = '<!-- bugbot';
 export const STATUS_CONTEXT = 'bugbot';
@@ -968,6 +969,7 @@ export function planUnjam({
     enabled = true, headSha, crStatus, bugbot, openThreads = 0, checksGreen = false, otherChecksGreen = false,
     risk = 'high', holdReason = null, labels = [], ackedHeads = [], ownerAcked = false,
     trustedAuthor = false, crossRepository = true, humanBlocks = false, historyComplete = false, conflicting = false, ackAddedAfterHead = false,
+    baseRef = '', defaultBranch = '', env = process.env,
 } = {}) {
     const no = (reason) => ({ action: 'none', reason });
     const names = labels.map((l) => (typeof l === 'string' ? l : l?.name));
@@ -985,6 +987,7 @@ export function planUnjam({
     if (!bugbotPassed(bugbot)) return no(bugbot.scope === 'partial' ? 'bugbot only reviewed part of the diff' : 'bugbot requests changes on the head');
     if (openThreads > 0) return no(`${openThreads} review thread(s) still open`);
     if (conflicting) return no('merge conflict');
+    if (stackedOnBranch({ baseRef, defaultBranch, env })) return no(`stacked on ${baseRef}: unjam merges only into ${defaultBranch}`);
     if (risk === 'high' && !ownerAcked) {
         if (holdReason) return no(`high risk (${holdReason}) is left for the owner`);
         if (!otherChecksGreen) return no('checks other than the risk guard are not green');
