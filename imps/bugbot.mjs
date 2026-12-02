@@ -35,6 +35,7 @@ import {
     canRerollVerdict, REFUSED_ANCHORS_HEADING, splitDiff, mergeReviews, shouldSupersedePartial,
     planUnjam, unjamRecord, unjamHeads, checksBesidesRiskGuard, UNJAM_HOLD_REASONS,
 } from './bugbot-lib.mjs';
+import { standoffPlan, standoffRecord, plainText, STANDOFF_MARK, FOLLOWUP_MARK } from './standoff-lib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const LOG = join(HOME, 'bugbot.jsonl');
@@ -167,12 +168,16 @@ function loadPr(slug, number) {
     };
 }
 
+const standoffOn = () => process.env.IMPS_STANDOFF !== '0';
+const standoffDismissed = (url) => events().filter((e) => e.event === 'bugbot-standoff' && e.stage === 'dismissed' && e.pr === url).map((e) => e.sha);
+
 function assess(pr) {
     const crStatus = codeRabbitStatus({ headSha: pr.headSha, headAt: pr.headAt, reviews: pr.reviews, comments: pr.comments, checks: pr.checks, graceMinutes: C.graceMinutes, pendingMaxMinutes: C.pendingMaxMinutes });
     const bugbot = bugbotVerdictFor(pr.reviews, pr.headSha, { trustedAuthors: trustedAuthors() });
     const gate = reviewGate({ crApprovedHead: pr.crApprovedHead, crBlocksHead: pr.crBlocksHead, bugbotApprovedHead: pr.bugbotApprovedHead, crStatus, bugbot, openThreads: pr.openThreads, checksGreen: pr.checksGreen });
-    const dismiss = shouldDismissCodeRabbit({ crLatestState: pr.crLatestState, crStatus, bugbot, openThreads: pr.openThreads, checksGreen: pr.checksGreen });
-    return { crStatus, bugbot, gate, dismiss };
+    const standoff = standoffPlan({ pr, bugbot, enabled: standoffOn(), dismissedHeads: standoffDismissed(pr.url) });
+    const dismiss = shouldDismissCodeRabbit({ crLatestState: pr.crLatestState, crStatus, bugbot, openThreads: pr.openThreads, checksGreen: pr.checksGreen, standoff });
+    return { crStatus, bugbot, gate, dismiss, standoff };
 }
 
 const MAX_DIFF = 60_000; // one prompt's worth of diff
@@ -420,17 +425,18 @@ function stripComments(text = '') {
  * Dismiss only the CodeRabbit reviews the assessment saw: CHANGES_REQUESTED on an older commit. Each one is
  * re-read first, so a review CodeRabbit submits after the snapshot (it came back) is never touched.
  */
-function dismissCodeRabbit(pr, why) {
-    const snapshot = pr.reviews.filter((r) => isCodeRabbit(r.author) && r.state === 'CHANGES_REQUESTED' && r.commit !== pr.headSha && r.id);
+function dismissCodeRabbit(pr, why, { before = null } = {}) {
+    // The standoff path may lift a review of the head too, but only one submitted before its record (a later one is new).
+    const snapshot = pr.reviews.filter((r) => isCodeRabbit(r.author) && r.state === 'CHANGES_REQUESTED' && r.id && (before ? Date.parse(r.submittedAt) < Date.parse(before) : r.commit !== pr.headSha));
     for (const s of snapshot) {
         const r = ghJson(['api', `repos/${pr.slug}/pulls/${pr.number}/reviews/${s.id}`]);
-        if (!r || r.state !== 'CHANGES_REQUESTED' || r.commit_id === pr.headSha) continue;
+        if (!r || r.state !== 'CHANGES_REQUESTED' || (!before && r.commit_id === pr.headSha)) continue;
         if (o['dry-run']) {
             console.log(`would dismiss CodeRabbit review ${r.id}`);
             continue;
         }
         const res = gh(['api', '-X', 'PUT', `repos/${pr.slug}/pulls/${pr.number}/reviews/${r.id}/dismissals`, '-f', 'event=DISMISS',
-            '-f', `message=CodeRabbit could not review the head (${why}). Bugbot reviewed it instead, every thread is resolved and checks are green.`]);
+            '-f', `message=${before ? `Review standoff: ${why}. Bugbot approved the head, checks are green, concerns kept as follow-up issues; see the bugbot-standoff record.` : `CodeRabbit could not review the head (${why}). Bugbot reviewed it instead, every thread is resolved and checks are green.`}`]);
         log({ event: res.code ? 'bugbot-dismiss-error' : 'bugbot-dismiss', pr: pr.url, sha: pr.headSha, review: r.id, error: res.code ? res.err.slice(0, 200) : undefined });
     }
 }
@@ -564,6 +570,40 @@ async function fixOrHandBack(pr, findings) {
     return alreadyHandedBack(pr.comments, pr.headSha) ? null : postHandoff(pr, findings, gate.reason);
 }
 
+/** The review-standoff lane (standoff-lib.mjs): follow-ups, the once-per-head record, then resolve + dismiss. */
+function standoffStep(pr, a) {
+    const p = a.standoff;
+    if (p.stage === 'none' && !/one per head/.test(p.reason)) return null;
+    const note = (stage, extra = {}) => log({ event: 'bugbot-standoff', stage, pr: pr.url, sha: pr.headSha, reason: p.reason, classes: p.threads.map((x) => x.cls), ...extra, dryRun: o['dry-run'] || undefined });
+    note(p.stage);
+    if (o['dry-run'] || !['file-followups', 'record', 'dismiss'].includes(p.stage)) return null;
+    const reply = (t, body) => !gh(['api', 'graphql', '-f', 'query=mutation($t:ID!,$b:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$t,body:$b}){comment{id}}}', '-f', `t=${t.id}`, '-f', `b=${body}`]).code;
+    if (p.stage === 'file-followups') {
+        gh(['label', 'create', 'felguard:followup', '-R', pr.slug, '-c', 'c5def5', '-d', 'A review concern kept as its own issue (felguard/grooming)', '--force']);
+        for (const t of p.followups.slice(0, 3)) {
+            const ask = plainText(t.comments[0]?.body).trim();
+            const cls = p.threads.find((x) => x.t === t)?.cls;
+            const title = `Follow-up from PR #${pr.number}: ${ask.replace(/[*_`#]/g, '').split('\n').map((l) => l.trim()).find(Boolean)?.slice(0, 80) || 'review concern'}`;
+            const made = gh(['issue', 'create', '-R', pr.slug, '--title', title, '--label', 'felguard:followup', '--body',
+                `Kept from a review thread on ${pr.url} (\`${t.path || ''}${t.line ? `:${t.line}` : ''}\`), classed **${cls}**: not something that PR's diff can do, so it gets its own issue instead of being dropped.\n\n> ${ask.slice(0, 1500).replace(/\n/g, '\n> ')}`]);
+            const url = String(made.out || '').trim();
+            const num = url.match(/\/issues\/(\d+)/)?.[1];
+            if (num && reply(t, `${FOLLOWUP_MARK} #${num} -->\nKept as follow-up ${url} (${cls}); it is outside what this PR's diff can change.`)) note('followup-filed', { issue: Number(num), cls });
+        }
+        return 'standoff-followups';
+    }
+    if (p.stage === 'record') {
+        const res = gh(['pr', 'comment', String(pr.number), '-R', pr.slug, '--body', standoffRecord({ headSha: pr.headSha, threads: p.threads, checks: pr.checks.length })]);
+        return res.code ? 'standoff-record-failed' : 'standoff-recorded';
+    }
+    if (!a.dismiss.ok || a.dismiss.path !== 'standoff') return null;
+    const record = pr.comments.filter((c) => String(c.body || '').includes(STANDOFF_MARK) && c.body.includes(pr.headSha)).at(-1);
+    for (const t of p.resolve) if (reply(t, `Resolved by the review standoff (${p.threads.find((x) => x.t === t)?.cls}); see the bugbot-standoff record on this PR.`)) resolveThread(t.id);
+    dismissCodeRabbit(pr, a.dismiss.reason, { before: record?.createdAt || new Date().toISOString() });
+    note('dismissed');
+    return 'standoff-dismissed';
+}
+
 /** Approve a stalled head in place of CodeRabbit, then dismiss a stale CHANGES_REQUESTED. */
 function signOff(pr, a) {
     const want = shouldApproveInPlace({
@@ -692,7 +732,8 @@ async function handle(slug, number, { force = false, budget = { left: Infinity }
             log({ event: 'bugbot-force-refused', pr: pr.url, sha: pr.headSha, reason: refused, dryRun: o['dry-run'] || undefined });
         }
     }
-    if (reroll || shouldReviewHead({ bugbot: a.bugbot, crStatus: a.crStatus, always, force })) {
+    // A standoff candidate gets bugbot's independent review even while CodeRabbit is working.
+    if (reroll || shouldReviewHead({ bugbot: a.bugbot, crStatus: a.crStatus, always, force }) || (a.standoff.stage === 'need-bugbot' && !a.bugbot)) {
         if (reviewsInLastDay(events(), pr.url) >= C.perPrPerDay) {
             log({ event: 'bugbot-skip', pr: pr.url, sha: pr.headSha, reason: `per-PR cap (${C.perPrPerDay}/day)` });
             return { pr: pr.url, action: 'capped' };
@@ -714,6 +755,8 @@ async function handle(slug, number, { force = false, budget = { left: Infinity }
         const acted = await fixOrHandBack(pr, findingsFromThreads(pr.threads));
         if (acted) return { pr: pr.url, action: acted, gate: a.gate };
     }
+    const so = standoffStep(pr, a);
+    if (so) return { pr: pr.url, action: so, gate: a.gate };
     const signed = signOff(pr, a);
     if (signed && !o['dry-run']) { pr = loadPr(slug, number); a = assess(pr); }
     const unjammed = unjam(pr, a);
@@ -753,7 +796,7 @@ async function main() {
         const [slug, n] = parseTarget(target);
         const pr = loadPr(slug, n);
         const a = assess(pr);
-        console.log(JSON.stringify({ pr: pr.url, head: pr.headSha, coderabbit: a.crStatus, bugbot: a.bugbot, openThreads: pr.openThreads, checksGreen: pr.checksGreen, gate: a.gate, dismissCodeRabbit: a.dismiss }, null, 2));
+        console.log(JSON.stringify({ pr: pr.url, head: pr.headSha, coderabbit: a.crStatus, bugbot: a.bugbot, openThreads: pr.openThreads, checksGreen: pr.checksGreen, gate: a.gate, dismissCodeRabbit: a.dismiss, standoff: { stage: a.standoff.stage, reason: a.standoff.reason, classes: a.standoff.threads.map((x) => x.cls) } }, null, 2));
         process.exit(a.gate.ok ? 0 : 3);
     }
     // The one check any merge helper runs: the review gate plus what the PR's risk class demands.
