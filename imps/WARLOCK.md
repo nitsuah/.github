@@ -152,6 +152,50 @@ the `:free` route 19%, and runs that switched model part-way 0 to 13%. Days
 where infra failures passed 30% of attempts (2026-11-28) produced almost no
 PRs. Change a threshold here and in `bottleneck.mjs` together.
 
+## The menagerie: roles, buffs and metrics
+
+Each role is tuned and measured on its own, so quality comes from the scaffolding and doesn't depend on which model runs it.
+A "buff" is a change that turns a model judgment into deterministic code, tightens a contract, or adds a self-check. Each buff ships with a kill switch and a metric.
+The improvement loop works on one role per iteration, in rotation, and logs every change in `loop-log` with before and after numbers.
+
+| Role | Code | Job | Model judgment it still needs | Stage metric (source) |
+| --- | --- | --- | --- | --- |
+| **warlock** | `dispatch.mjs`, `groom-det.mjs` | Groom, pick, pace and spawn. Has no LLM of its own. | None. Grooming is deterministic (#518). | Share of open issues with an `imp:*` label. Median and p90 time from ready to claim (heartbeat). |
+| **imps** | `imp.mjs`, `runner.mjs` | One brief becomes one worktree and one small PR. | Code edits within the brief's `allow:` scope. | PR rate per claim. Failure class per run (`imp-run`). Number of green runs thrown away. |
+| **felguard** | `felguard*.mjs` | Resolves failed or needs-human items by default. Proposes RSI. | Picking a remedy, which is mostly ladders now. | Items resolved without Austin. Repeat failures on the same rung. |
+| **bugbot** | `bugbot*.mjs`, `standoff-lib.mjs` | Backup reviewer when CodeRabbit stalls, auto-fixer and standoff settler. | Findings and the fix text. Edit blocks are applied in code (#526). | `bugbot-autofix` vs `-failed` by `format`. Stale or no-op reviews. Standoff dismissals. |
+
+### Proposed rename: bugbot becomes the **Observer**
+
+The Observer is the warlock's floating eye demon. It watches and judges but doesn't act, which matches a reviewer.
+It's a better fit than the Eye of Kilrogg, which is a scout, and that suits grooming better.
+This doc PR is only the proposal. Until Austin agrees, the code, events (`bugbot-*`), labels and the `bugbot` status context keep their names.
+A rename later would need to be a single PR that keeps reading the old event names.
+
+### Proposed new role: the **Voidwalker** (reviewer-responder)
+
+The measured gap is the fix loop. 46% of imp PRs need more commits after review, and those take a median of 71 minutes to merge, versus 9.5 minutes for the rest (pipeline study, Dec 1).
+Today the warlock's fix-sweep, the Imps' fix runs and bugbot's auto-fix each cover part of that job, and nothing owns it end to end. The Voidwalker is the tank: it takes the review hits and answers each one.
+
+- **Inputs:** an open PR whose checks have run, its unresolved review threads (CodeRabbit, bugbot, human), and failing check logs.
+- **Job:**
+  - Sort each thread as fix, already-fixed, platform-limit or scope, or nit. The sorting reuses `standoff-lib` classes.
+  - Hand fixes to one bounded fix run, as edit blocks within the PR's own files.
+  - Reply to and resolve already-fixed threads.
+  - Turn scope threads into follow-up issues for grooming.
+  - Re-request review once per head.
+- **Outputs:** at most one fix commit per head, thread replies, follow-up issues, and a `voidwalker-*` event for each thread with its class and outcome.
+- **Not its job:** merging (warlock and bugbot rules), dismissing reviews (standoff lane) and widening scope.
+- **Metrics:**
+  - Time from first review comment to all threads resolved.
+  - Fix commits per PR.
+  - Share of threads closed without a human.
+  - Share of fix commits that CodeRabbit or bugbot reject again.
+- **Kill switch:** `IMPS_VOIDWALKER=0`.
+
+A verifier or eval role (scoring each stage against fixtures before a kit change merges) is the next candidate.
+It is kept as a per-stage fixture directory owned by each role, not a separate daemon, until a stage needs one.
+
 ## Changing this contract
 
 `WARLOCK.md` is prose; `warlock.mjs` is the thing that fails. If you add a
