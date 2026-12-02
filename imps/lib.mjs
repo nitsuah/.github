@@ -2125,8 +2125,10 @@ export function floatConcurrency({ base = 3, burst = 2, repos = 0, rows = [], no
     return Math.max(1, Math.min(repos, base + Math.min(allowed, want)));
 }
 
-export function infraRuns(rows = [], repo, issue, sinceMs = 0) {
-    return rows.filter((r) => r.repo === repo && Number(r.issue) === Number(issue) && r.infra && Date.parse(r.startedAt) >= sinceMs).length;
+// A router model switch is not the brief's attempt (.github#538): the circuit breaker backs off for it instead.
+export function infraRuns(rows = [], repo, issue, sinceMs = 0, env = process.env) {
+    const skip = env.IMPS_CIRCUIT_SWITCH !== '0' ? 'model-switch' : null;
+    return rows.filter((r) => r.repo === repo && Number(r.issue) === Number(issue) && r.infra && r.infra !== skip && Date.parse(r.startedAt) >= sinceMs).length;
 }
 
 // 6-hour window for infra cooling (rate limits, router outages).
