@@ -17,6 +17,8 @@ const exported = (f, seen = new Set()) => {
     seen.add(f);
     const text = src(f);
     const names = new Set([...text.matchAll(/^export\s+(?:async\s+)?(?:function\*?|const|let|class)\s+(\w+)/gm)].map((m) => m[1]));
+    // `export const { values: o } = parseArgs(...)`: the destructured names are exports too.
+    for (const m of text.matchAll(/^export\s+(?:const|let)\s+\{([^}]*)\}\s*=/gm)) for (const part of m[1].split(',')) if (part.trim()) names.add(part.split(':').pop().trim());
     for (const m of text.matchAll(/^export\s*\*\s*from\s*'\.\/([\w.-]+\.mjs)'/gm)) for (const n of exported(m[1], seen)) names.add(n);
     for (const m of text.matchAll(/^export\s*\{([^}]*)\}\s*from\s*'\.\/[\w.-]+\.mjs'/gm))
         for (const part of m[1].split(',').map((x) => x.trim()).filter(Boolean)) names.add(part.split(/\s+as\s+/).pop());
@@ -41,8 +43,20 @@ test('re-exports count as exports, and a split module is reachable through lib.m
     assert.ok(exported('lib.mjs').has('COMMIT_RECOVERY_FAILED'));
 });
 
-test('dispatch.mjs declares MACHINE, which the claim heartbeat and stranded-claim sweep use', () => {
-    assert.match(src('dispatch.mjs'), /\bconst MACHINE\b/);
+test('dispatch.mjs has MACHINE, which the claim heartbeat and stranded-claim sweep use (declared in dispatch-ctx.mjs)', () => {
+    assert.match(src('dispatch-ctx.mjs'), /^export const MACHINE\b/m);
+    assert.match(src('dispatch.mjs'), /^import \{[^}]*\bMACHINE\b[^}]*\} from '\.\/dispatch-ctx\.mjs';$/m);
+});
+
+test('dispatch-ctx.mjs holds the moved state, and dispatch.mjs no longer declares it', () => {
+    const ctx = src('dispatch-ctx.mjs');
+    const d = src('dispatch.mjs');
+    for (const name of ['HOME', 'HOME_CONFIG', 'MACHINE', 'PROVENANCE', 'LOG', 'dry', 'perRepo', 'queueOwners', 'excludedRepos', 'lastIssueEvent', 'log', 'gh', 'ghJson']) {
+        assert.match(ctx, new RegExp(`^export (?:const|let) ${name}\\b`, 'm'), name);
+        assert.doesNotMatch(d, new RegExp(`^(?:const|let) ${name}\\b`, 'm'), name);
+    }
+    assert.match(ctx, /^export const \{ values: o \} = parseArgs\(/m);
+    assert.ok(exported('dispatch-ctx.mjs').has('o'));
 });
 
 test('imp.mjs imports isGitDirty, which the ledger row provenance calls', () => {

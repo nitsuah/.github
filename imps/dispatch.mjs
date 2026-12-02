@@ -9,81 +9,22 @@
 // `imp:working`, then `imp:pr` (PR opened), `imp:failed` (gate reasons commented),
 // or an unlabelled non-consuming `commit-recovery-failed` outcome. Defaults: imps/defaults.mjs. Contract: STANDARD.md.
 import { spawn, spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, appendFileSync, existsSync, mkdirSync, rmSync, statSync, openSync, readSync, closeSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, statSync, openSync, readSync, closeSync } from 'node:fs';
 import { readLock, lockOwnedBy, acquireLock, releaseLock, writeLockAtomic } from './locks.mjs';
-import { homedir, hostname, uptime } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
-import { claimOver, isPidAlive, withFirstSeenDead, touchDeadPid, CLAIM_HEARTBEAT_TTL_MS, sweepTickOn, tailSweepDue, sweepDue, isFreeRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, infraKind, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, resolveQueueOwners, normalizeRepoExclusions, parseBriefAuthors, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, RATE_LIMIT_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, salvageEligible, repoRef, repoSlug, refDirName } from './lib.mjs';
+import { hostname, uptime } from 'node:os';
+import { join } from 'node:path';
+import { claimOver, isPidAlive, withFirstSeenDead, touchDeadPid, CLAIM_HEARTBEAT_TTL_MS, sweepTickOn, tailSweepDue, sweepDue, isFreeRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, infraKind, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, RATE_LIMIT_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, salvageEligible, repoRef, repoSlug, refDirName } from './lib.mjs';
 import { MODEL_MISMATCH_MARK, expectedFamilies, modelSwitched, isModelSwitchInfrastructureFailure } from './served-model.mjs';
 import { routerSwitchParkNote, routerSwitchRequeueAt, parseImpResult, ROUTER_SWITCH_REQUEUED_MARK } from './router-switch-park.mjs';
 import { retryModel, allowedRequestModels } from './model-pin.mjs';
 import { routerHealth, nextCircuit, confirmSwitch, circuitKinds, readCircuit, writeCircuit, requeueCap } from './circuit.mjs';
-import { kitSha, machineName, lookupIssueGuard, originUrl, update as updateRun } from './runner.mjs';
+import { lookupIssueGuard, originUrl, update as updateRun } from './runner.mjs';
 import { DEFAULTS } from './defaults.mjs';
-import { hasExplicitOwnerArg, discoverQueueCandidates } from './queue-discovery.mjs';
+import { discoverQueueCandidates } from './queue-discovery.mjs';
 import { rsiDue } from './rsi-lib.mjs';
 
-function loadHomeConfig() {
-    try {
-        const p = join(HOME, 'config.json');
-        return existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : {};
-    } catch { return {}; }
-}
-
-const HERE = dirname(fileURLToPath(import.meta.url));
-const HOME = process.env.IMPS_HOME || join(homedir(), '.imps');
-const HOME_CONFIG = loadHomeConfig();
-const { values: o } = parseArgs({
-    options: {
-        max: { type: 'string', default: String(DEFAULTS.max) },
-        wip: { type: 'string', default: String(DEFAULTS.wip) },
-        'per-repo': { type: 'string', default: String(DEFAULTS.perRepo) },
-        concurrency: { type: 'string' },
-        'daily-cap': { type: 'string', default: String(configNumber(HOME_CONFIG, 'dailyCap', DEFAULTS.dailyCap)) },
-        owner: { type: 'string', default: DEFAULTS.owner },
-        'dry-run': { type: 'boolean', default: false },
-        only: { type: 'string', default: '' }, // controlled runs: --only vhs#102,skyview#213
-        rsi: { type: 'boolean', default: false },
-    },
-});
-const ownerWasExplicit = hasExplicitOwnerArg(process.argv.slice(2));
-const queueOwners = resolveQueueOwners(HOME_CONFIG, ownerWasExplicit ? o.owner : null, DEFAULTS.owner);
-const excludedRepos = new Set(normalizeRepoExclusions(HOME_CONFIG.excludeRepos));
-let briefAuthors;
-try {
-    briefAuthors = parseBriefAuthors(process.env.IMPS_BRIEF_AUTHORS);
-} catch (e) {
-    console.error(e.message);
-    process.exit(2);
-}
-const perRepo = Number(o['per-repo']);
-if (!Number.isInteger(perRepo) || perRepo < 1) {
-    console.error('--per-repo must be a positive integer');
-    process.exit(2);
-}
-const dry = o['dry-run'];
-mkdirSync(join(HOME, 'briefs'), { recursive: true });
-const LOG = join(HOME, 'dispatch.jsonl');
-// Every event carries which machine and which kit commit produced it (#61).
-const MACHINE = machineName();
-const PROVENANCE = { machine: MACHINE, kitSha: kitSha() };
-const lastIssueEvent = new Map();
-const log = (ev) => {
-    if (ev?.repo && ev?.number && ev?.event) lastIssueEvent.set(`${ev.repo}#${ev.number}`, ev.event);
-    const line = { at: new Date().toISOString(), ...PROVENANCE, ...ev };
-    console.log(JSON.stringify(line));
-    if (!dry) appendFileSync(LOG, JSON.stringify(line) + '\n');
-};
-const gh = (args) => {
-    const r = runGhWithReadRetry(args,
-        (command) => spawnSync('gh', command, { encoding: 'utf8', windowsHide: true }),
-        () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000));
-    if (r.status) throw new Error(`gh ${args.slice(0, 3).join(' ')}: ${(r.stderr || '').trim()}`);
-    return r.stdout.trim();
-};
-const ghJson = (args) => JSON.parse(gh(args) || 'null');
+// Process-wide state (args, config, HOME, machine, log, gh) lives in dispatch-ctx.mjs so this script can be split into modules.
+import { HERE, HOME, HOME_CONFIG, o, queueOwners, excludedRepos, briefAuthors, perRepo, dry, LOG, MACHINE, PROVENANCE, lastIssueEvent, log, gh, ghJson } from './dispatch-ctx.mjs';
 
 // ── one cycle at a time ───────────────────────────────────────────────────
 // A crash or a reboot skips the exit handler, and a lock nobody can clear then
