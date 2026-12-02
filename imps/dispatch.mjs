@@ -136,9 +136,8 @@ if (!acquire(LOCK, lockInfo)) {
         staleCheck: (file) => { try { return staleness(file); } catch { return 'unreadable'; } },
     });
     if (ok && acquire(OVERFLOW_LOCK, { ...lockInfo, overflow: true })) overflow = true;
-    // Sweep tick (pipeline study 2026-12-01: PRs that needed fix commits took a median 71 min to merge vs 9.5,
-    // because the fix sweep and bugbot ran only when a main cycle started, and a busy main cycle holds the lock
-    // for most of the hour). A tick that cannot run a cycle still answers review, red CI and CodeRabbit stalls.
+    // Sweep tick: fix sweep + bugbot ran only when a main cycle started, so fix-loop PRs took a median 71 min to
+    // merge vs 9.5 (study 2026-12-01). A tick that cannot run a cycle still answers review, red CI and CR stalls.
     else if (sweepTickOn(HOME_CONFIG, process.env) && !o.only && acquire(SWEEP_LOCK, { ...lockInfo, sweep: true })) sweepOnly = true;
     else {
         log({ event: 'skip', reason: main ? 'previous cycle still running (lock < 3h old)' : 'lock contention' });
@@ -811,30 +810,18 @@ function refreshCircuit() {
 }
 refreshCircuit();
 
-// ── PR sweeps (main cycle and sweep ticks) ────────────────────────────────
-// Answer review feedback and red CI on open imp PRs with a 9router fix round (owner-approved 2026-10-22).
-// fix.mjs pushes only to the imp's own PR branch, stops after its rounds or on a conflict, and labels
-// imp:needs-human. A PR with nothing to act on costs only gh calls. A sweep tick (onlyDue) skips PRs that have
-// not changed since the last sweep looked, unless that look is older than the recheck window (red CI does not
-// bump a PR's updatedAt).
+// ── PR sweeps (main cycle and sweep ticks; see the fix-sweep note in the main cycle) ──
+// A sweep tick (onlyDue) skips PRs unchanged since its last look, until the recheck window (red CI keeps updatedAt).
 const SWEEP_SEEN = join(HOME, 'sweep-seen.json');
 async function fixSweep(openImp, { onlyDue = false } = {}) {
     const ledger = readLedger();
     let seen = {};
     try { seen = JSON.parse(readFileSync(SWEEP_SEEN, 'utf8')) || {}; } catch { /* first sweep */ }
-    const recentEvents = (() => {
-        try {
-            return readFileSync(LOG, 'utf8').trim().split('\n').filter((x) => x.includes('"event":"fix-sweep"')).map((x) => {
-                try {
-                    return JSON.parse(x);
-                } catch {
-                    return null;
-                }
-            });
-        } catch {
-            return [];
-        }
-    })();
+    let recentEvents = [];
+    try {
+        recentEvents = readFileSync(LOG, 'utf8').trim().split('\n').filter((x) => x.includes('"event":"fix-sweep"'))
+            .map((x) => { try { return JSON.parse(x); } catch { return null; } });
+    } catch { /* no log yet */ }
     for (const p of openImp) {
         const row = ledger.find((r) => r.pr === p.url);
         if (!row) continue; // opened from another machine's ledger
@@ -862,10 +849,7 @@ async function fixSweep(openImp, { onlyDue = false } = {}) {
     }
 }
 
-// bugbot: early backup when CodeRabbit stalls a PR (rate-limit text at once; silent head after
-// 5 min; pending check after 10). Not alongside a working CodeRabbit. `bugbot.always=true` or
-// IMPS_BUGBOT_ALWAYS=1 is opt-in. Can APPROVE in place of CodeRabbit and dismiss a stale block.
-// A fresh CodeRabbit review is never dismissed. Kill switch: IMPS_BUGBOT=0.
+// See the bugbot note in the main cycle. Kill switch: IMPS_BUGBOT=0.
 async function bugbotSweep() {
     if (process.env.IMPS_BUGBOT === '0' || dry) return;
     try {
