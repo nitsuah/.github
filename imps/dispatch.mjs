@@ -15,7 +15,7 @@ import { homedir, hostname, uptime } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { claimOver, CLAIM_HEARTBEAT_TTL_MS, isFreeRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, infraKind, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, resolveQueueOwners, normalizeRepoExclusions, parseBriefAuthors, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, RATE_LIMIT_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, repoRef, repoSlug, refDirName } from './lib.mjs';
+import { claimOver, CLAIM_HEARTBEAT_TTL_MS, sweepTickOn, sweepDue, isFreeRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, infraKind, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, resolveQueueOwners, normalizeRepoExclusions, parseBriefAuthors, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, RATE_LIMIT_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, repoRef, repoSlug, refDirName } from './lib.mjs';
 import { MODEL_MISMATCH_MARK, expectedFamilies, modelSwitched, isModelSwitchInfrastructureFailure } from './served-model.mjs';
 import { routerSwitchParkNote, routerSwitchRequeueAt, parseImpResult, ROUTER_SWITCH_REQUEUED_MARK } from './router-switch-park.mjs';
 import { retryModel, allowedRequestModels } from './model-pin.mjs';
@@ -120,11 +120,13 @@ const staleness = (file) => {
 const lockInfo = { pid: process.pid, host: hostname(), startedAt: new Date().toISOString() };
 /** Take `file` if it is free or stale. Returns true when this process now holds it (always, in a dry run). */
 const acquire = (file, info) => dry || acquireLock(file, info, stalenessOf, {
-    onCleared: (why, st) => log({ event: 'lock-cleared', lock: file === LOCK ? 'main' : 'overflow', reason: why, text: st.text.slice(0, 200) }),
+    onCleared: (why, st) => log({ event: 'lock-cleared', lock: file === LOCK ? 'main' : file === SWEEP_LOCK ? 'sweep' : 'overflow', reason: why, text: st.text.slice(0, 200) }),
 });
 // An overflow cycle only picks and runs new issues, in repos the main cycle is not touching. It skips the
 // sweeps, hygiene, RSI and heartbeat: the main cycle owns those, and running them twice at once would race.
 let overflow = false;
+const SWEEP_LOCK = join(HOME, 'dispatch-sweep.lock');
+let sweepOnly = false;
 if (!acquire(LOCK, lockInfo)) {
     const main = lockState(LOCK);
     const overflowAfterMs = Number(loadHomeConfig().overflowAfterMs ?? DEFAULTS.overflowAfterMs);
@@ -136,18 +138,24 @@ if (!acquire(LOCK, lockInfo)) {
         overflowAfterMs,
         staleCheck: (file) => { try { return staleness(file); } catch { return 'unreadable'; } },
     });
-    if (!ok || !acquire(OVERFLOW_LOCK, { ...lockInfo, overflow: true })) {
+    if (ok && acquire(OVERFLOW_LOCK, { ...lockInfo, overflow: true })) overflow = true;
+    // Sweep tick: fix sweep + bugbot ran only when a main cycle started, so fix-loop PRs took a median 71 min to
+    // merge vs 9.5 (study 2026-12-01). A tick that cannot run a cycle still answers review, red CI and CR stalls.
+    else if (sweepTickOn(HOME_CONFIG, process.env) && !o.only && acquire(SWEEP_LOCK, { ...lockInfo, sweep: true })) sweepOnly = true;
+    else {
         log({ event: 'skip', reason: main ? 'previous cycle still running (lock < 3h old)' : 'lock contention' });
         process.exit(0);
     }
-    overflow = true;
 }
-const MY_LOCK = overflow ? OVERFLOW_LOCK : LOCK;
-const myInfo = { ...lockInfo, ...(overflow ? { overflow: true } : {}) };
+const MY_LOCK = sweepOnly ? SWEEP_LOCK : overflow ? OVERFLOW_LOCK : LOCK;
+const myInfo = { ...lockInfo, ...(overflow ? { overflow: true } : {}), ...(sweepOnly ? { sweep: true } : {}) };
 // Release only a lock this process still owns: never one another cycle took over after ours went stale.
 const unlock = () => { if (!dry) releaseLock(MY_LOCK, lockInfo); };
 process.on('exit', unlock);
+// The main cycle holds the sweep lock only around its PR sweeps; never leave it behind on an early exit.
+process.on('exit', () => { if (!dry && MY_LOCK !== SWEEP_LOCK) try { releaseLock(SWEEP_LOCK, lockInfo); } catch { /* not ours */ } });
 if (overflow) log({ event: 'overflow-start', mainBusy: lockBusyRepos(lockState(LOCK)?.text || '') });
+if (sweepOnly) log({ event: 'sweep-tick-start' });
 /**
  * Record which repos this cycle is working in (imps and fix rounds), so the other cycle leaves them alone,
  * and which issues it has picked but not started, so both cycles count them against the daily cap.
@@ -167,8 +175,16 @@ const otherLock = () => {
         return '';
     }
 };
-/** Repos the other cycle (main or overflow) is working in right now. */
-const otherBusy = () => lockBusyRepos(otherLock());
+/** Repos the other cycle (main or overflow) or a sweep tick is working in right now. */
+const liveLockText = (file) => {
+    try {
+        const st = lockState(file);
+        return st && !stalenessOf(st) ? st.text : '';
+    } catch {
+        return '';
+    }
+};
+const otherBusy = () => [...new Set([LOCK, OVERFLOW_LOCK, SWEEP_LOCK].filter((f) => f !== MY_LOCK).flatMap((f) => lockBusyRepos(liveLockText(f))))];
 /**
  * Claim `repo` for this cycle, then check the other cycle has not: mark first, check second, so two cycles
  * racing for one repo can both back off but never both proceed. Returns false (and unclaims) on a clash.
@@ -827,9 +843,10 @@ async function workClaimed(issue, { repo, number, slug, beat }) {
 }
 
 // ── the cycle ─────────────────────────────────────────────────────────────
-const router = await waitForRouter();
+// A sweep tick never waits out a router outage: the next tick, or the main cycle, tries again.
+const router = sweepOnly ? { up: (await routerUp()) !== false, attempts: 1, waitedMs: 0 } : await waitForRouter();
 if (!router.up) {
-    log({ event: 'skip', reason: '9router not up after 10 min', attempts: router.attempts, waitedMs: router.waitedMs, probe: lastRouterHealth });
+    log({ event: 'skip', reason: sweepOnly ? '9router not up (sweep tick)' : '9router not up after 10 min', attempts: router.attempts, waitedMs: router.waitedMs, probe: lastRouterHealth });
     process.exit(0);
 }
 if (router.attempts > 1) log({ event: 'router-up', attempts: router.attempts, waitedMs: router.waitedMs });
@@ -852,6 +869,72 @@ function refreshCircuit() {
 }
 refreshCircuit();
 
+// ── PR sweeps (main cycle and sweep ticks; see the fix-sweep note in the main cycle) ──
+// A sweep tick (onlyDue) skips PRs unchanged since its last look, until the recheck window (red CI keeps updatedAt).
+const SWEEP_SEEN = join(HOME, 'sweep-seen.json');
+async function fixSweep(openImp, { onlyDue = false } = {}) {
+    const ledger = readLedger();
+    let seen = {};
+    try { seen = JSON.parse(readFileSync(SWEEP_SEEN, 'utf8')) || {}; } catch { /* first sweep */ }
+    let recentEvents = [];
+    try {
+        recentEvents = readFileSync(LOG, 'utf8').trim().split('\n').filter((x) => x.includes('"event":"fix-sweep"'))
+            .map((x) => { try { return JSON.parse(x); } catch { return null; } });
+    } catch { /* no log yet */ }
+    for (const p of openImp) {
+        const row = ledger.find((r) => r.pr === p.url);
+        if (!row) continue; // opened from another machine's ledger
+        if (onlyDue && !sweepDue({ updatedAt: p.updatedAt, seen: seen[p.url], now: Date.now() })) continue;
+        // A fix round runs the repo's gate on its imp-nm-<repo> volume: hold the repo so another cycle
+        // does not start an imp there meanwhile, and skip it if one already has.
+        if (!reserveRepo(p.repo)) {
+            log({ event: 'fix-sweep-skip', pr: p.url, reason: 'repo busy in another cycle' });
+            continue;
+        }
+        seen[p.url] = { updatedAt: p.updatedAt || null, at: new Date().toISOString() };
+        const f = await node(['fix', row.id, ...(dry ? ['--dry-run'] : [])], 'fix.mjs');
+        markBusy([]);
+        const last = f.out.trim().split('\n').reverse().find((l) => l.startsWith('{"id"'));
+        const result = last ? JSON.parse(last).event : `exit ${f.code}`;
+        if (!sweepIsRepeat(recentEvents, p.url, result)) log({ event: 'fix-sweep', pr: p.url, id: row.id, result });
+    }
+    if (!dry) {
+        try {
+            const open = new Set(openImp.map((p) => p.url));
+            writeFileSync(SWEEP_SEEN, JSON.stringify(Object.fromEntries(Object.entries(seen).filter(([url]) => open.has(url)))));
+        } catch (e) {
+            log({ event: 'sweep-seen-write-error', error: String(e.message).slice(0, 200) });
+        }
+    }
+}
+
+// See the bugbot note in the main cycle. Kill switch: IMPS_BUGBOT=0.
+async function bugbotSweep() {
+    if (process.env.IMPS_BUGBOT === '0' || dry) return;
+    try {
+        const bb = await node(['bugbot', 'sweep'], 'bugbot.mjs');
+        if (bb.code) log({ event: 'bugbot-error', code: bb.code, out: String(bb.out || '').slice(-300) });
+    } catch (e) {
+        log({ event: 'bugbot-error', error: String(e.message).slice(0, 200) });
+    }
+}
+
+// A sweep tick: release stranded claims, then the fix sweep and bugbot, then exit. Never picks or runs an imp.
+if (sweepOnly) {
+    try {
+        const reclaimed = await releaseStrandedClaims(readLedger());
+        if (reclaimed.length) console.log(`reclaimed ${reclaimed.length}: ${reclaimed.join(', ')}`);
+        const openImp = searchOwners('prs', ['--state', 'open', '--label', 'imp', '--limit', '100', '--json', 'url,labels,body,number,repository,updatedAt'])
+            .filter((p) => !p.labels.some((l) => l.name === 'imp:needs-human'));
+        await fixSweep(openImp, { onlyDue: true });
+        await bugbotSweep();
+    } catch (e) {
+        log({ event: 'sweep-tick-error', error: String(e.message).slice(0, 200) });
+    }
+    log({ event: 'sweep-tick-end' });
+    process.exit(0);
+}
+
 // Housekeeping and the PR sweeps belong to the main cycle only (see the overflow note at the lock).
 if (!overflow) {
     // Release claims left behind by a machine that stopped mid-run, before picking
@@ -869,7 +952,7 @@ if (!overflow) {
     // feedback and red CI with a 9router fix round. fix.mjs pushes only to the
     // imp's own PR branch, stops after 2 rounds or on a conflict, and labels
     // imp:needs-human. A PR with nothing to act on costs only gh calls.
-    const openImpAll = searchOwners('prs', ['--state', 'open', '--label', 'imp', '--limit', '100', '--json', 'url,labels,body,number,repository']);
+    const openImpAll = searchOwners('prs', ['--state', 'open', '--label', 'imp', '--limit', '100', '--json', 'url,labels,body,number,repository,updatedAt']);
 
     // One PR per issue: close open imp PRs whose issue a merged imp PR already fixed.
     try {
@@ -905,35 +988,10 @@ if (!overflow) {
     }
 
     const openImp = openImpAll.filter((p) => !p.closed && !p.labels.some((l) => l.name === 'imp:needs-human'));
-    ledger = readLedger();
-    const recentEvents = (() => {
-        try {
-            return readFileSync(LOG, 'utf8').trim().split('\n').filter((x) => x.includes('"event":"fix-sweep"')).map((x) => {
-                try {
-                    return JSON.parse(x);
-                } catch {
-                    return null;
-                }
-            });
-        } catch {
-            return [];
-        }
-    })();
-    for (const p of openImp) {
-        const row = ledger.find((r) => r.pr === p.url);
-        if (!row) continue; // opened from another machine's ledger
-        // A fix round runs the repo's gate on its imp-nm-<repo> volume: hold the repo so an overflow cycle
-        // does not start an imp there meanwhile, and skip it if overflow already has.
-        if (!reserveRepo(p.repo)) {
-            log({ event: 'fix-sweep-skip', pr: p.url, reason: 'repo busy in the overflow cycle' });
-            continue;
-        }
-        const f = await node(['fix', row.id, ...(dry ? ['--dry-run'] : [])], 'fix.mjs');
-        markBusy([]);
-        const last = f.out.trim().split('\n').reverse().find((l) => l.startsWith('{"id"'));
-        const result = last ? JSON.parse(last).event : `exit ${f.code}`;
-        if (!sweepIsRepeat(recentEvents, p.url, result)) log({ event: 'fix-sweep', pr: p.url, id: row.id, result });
-    }
+    // The fix sweep and bugbot run under the sweep lock, so a sweep tick never runs them alongside this cycle.
+    const sweepHeld = acquire(SWEEP_LOCK, { ...lockInfo, sweep: true });
+    if (sweepHeld) await fixSweep(openImp);
+    else log({ event: 'fix-sweep-skip', reason: 'a sweep tick is running the PR sweeps' });
 
     // demonguard: the deterministic watch over imp PRs that linger. imp.mjs decides about auto-merge once, when it
     // opens a PR, so anything not ready then sat open and ate the open-PR cap. Kill switch: IMPS_DEMONGUARD=0.
@@ -951,13 +1009,9 @@ if (!overflow) {
     // 5 min; pending check after 10). Not alongside a working CodeRabbit. `bugbot.always=true` or
     // IMPS_BUGBOT_ALWAYS=1 is opt-in. Can APPROVE in place of CodeRabbit and dismiss a stale block.
     // A fresh CodeRabbit review is never dismissed. Kill switch: IMPS_BUGBOT=0.
-    if (process.env.IMPS_BUGBOT !== '0' && !dry) {
-        try {
-            const bb = await node(['bugbot', 'sweep'], 'bugbot.mjs');
-            if (bb.code) log({ event: 'bugbot-error', code: bb.code, out: String(bb.out || '').slice(-300) });
-        } catch (e) {
-            log({ event: 'bugbot-error', error: String(e.message).slice(0, 200) });
-        }
+    if (sweepHeld) {
+        await bugbotSweep();
+        if (!dry) releaseLock(SWEEP_LOCK, lockInfo);
     }
     // felguard: triage imp:failed / imp:needs-human across repos and resolve them (requeue, sharper brief, rerun CI,
     // update branch, route to a lane); only true human needs go to one "Felguard: needs Austin" digest. Bounded

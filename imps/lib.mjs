@@ -2516,3 +2516,23 @@ export function failurePointBlock(row = {}) {
     const last = record.lastTools.length ? `; last tools: ${record.lastTools.join(' → ')}` : '';
     return `\n\n**Failure point:** ${fp.phase} — ${fp.why}${last}${topTools ? `\n<sub>tools ${topTools}</sub>` : ''}\n<!-- imp-run ${json} -->`;
 }
+
+// ── sweep ticks ───────────────────────────────────────────────────────────
+/** Whether a label-watch tick that cannot run a cycle runs the PR sweeps instead (default on). */
+export function sweepTickOn(config = {}, env = process.env) {
+    const v = String(env.IMPS_SWEEP_TICK ?? '').trim().toLowerCase();
+    if (v === '0' || v === 'false') return false;
+    return config.sweepTick !== false;
+}
+
+/**
+ * Should a sweep tick run a fix round check on this PR? Yes when the sweep has never looked, when the PR changed
+ * since (a push, review or comment bumps updatedAt), or when the last look is older than `recheckMs` (a red or
+ * finished CI run does not bump updatedAt). Pure.
+ */
+export function sweepDue({ updatedAt = null, seen = null, now = Date.now(), recheckMs = 15 * 60_000 } = {}) {
+    if (!seen || !seen.at) return true;
+    if (updatedAt && updatedAt !== seen.updatedAt) return true;
+    const last = Date.parse(seen.at);
+    return !Number.isFinite(last) || now - last >= recheckMs;
+}
