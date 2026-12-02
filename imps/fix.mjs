@@ -24,11 +24,12 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { salvageGateItem, outcomeFromPr, feedbackItems, shouldAskCodeRabbitApprove, parseFixDecisions, latestDecisiveReviews, shouldResolveFixDecision, parseBriefAuthors, fixRoundProgress, feedbackCutoff } from './lib.mjs';
-import { HOME, rows, update, sh, git, runClaude, loadBrief, IMP_TOOLS, applyRiskLabel, autoCommitScoped } from './runner.mjs';
+import { HOME, rows, update, sh, git, runClaude, loadBrief, IMP_TOOLS, applyRiskLabel, autoCommitScoped, readHomeConfig } from './runner.mjs';
 import { prRisk, dropStaleAck } from './checks.mjs';
 import { lockPush, pushUnlocked } from './push-lock.mjs';
 import { ciLogExcerpt } from './failure-excerpt.mjs';
-import { answeredOnly, feedbackLeft, salvageDecisions, salvageOn } from './fix-salvage.mjs';
+import { expectedFamilies } from './served-model.mjs';
+import { answeredOnly, feedbackLeft, freshGate, salvageDecisions, salvageOn } from './fix-salvage.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const { values: o, positionals: [id] } = parseArgs({
@@ -113,11 +114,15 @@ const metrics = await runClaude({
 });
 let decisions = parseFixDecisions(metrics.finalText, items);
 const headMoved = () => git(r.worktree, 'rev-parse', 'HEAD').out !== before;
-const runnerCommitted = !headMoved() && salvageOn(metrics) && (autoCommitScoped(r.worktree, String(bm.allow || '').split(',').map((s) => s.trim()).filter(Boolean), r.issue), headMoved());
+const canSalvage = salvageOn(metrics, expectedFamilies(readHomeConfig(), process.env));
+const modelCommitted = headMoved();
+if (!modelCommitted && canSalvage) autoCommitScoped(r.worktree, String(bm.allow || '').split(',').map((s) => s.trim()).filter(Boolean), r.issue);
+const runnerCommitted = !modelCommitted && headMoved();
 const committed = headMoved();
 const runGate = () => {
+    const startedAt = Date.now();
     spawnSync(process.execPath, [join(HERE, 'imp.mjs'), 'gate', id, '--slack', o.slack], { stdio: 'inherit', windowsHide: true });
-    return rows().find((x) => x.id === id).gate;
+    return freshGate(rows().find((x) => x.id === id).gate, { head: git(r.worktree, 'rev-parse', 'HEAD').out, startedAt });
 };
 
 const record = {
@@ -130,7 +135,7 @@ const noThreadProgress = progress.hasThreads && progress.addressedThreads === 0;
 const unanswered = progress.unanswered.length > 0;
 const incomplete = noThreadProgress || unanswered;
 // An incomplete round is judged by the gate, not dropped (fix-salvage.mjs).
-let g = incomplete && committed && salvageOn(metrics) ? runGate() : null;
+let g = incomplete && committed && canSalvage ? runGate() : null;
 const salvaged = !!g?.pass;
 if (salvaged) {
     decisions = record.decisions = salvageDecisions(decisions);
