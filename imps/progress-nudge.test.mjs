@@ -28,3 +28,15 @@ test('progressNudge text carries no path or input', () => {
     const n = progressNudge({ toolTurns: 10, edited: false, noEditByTurn: 20, sent: new Set() });
     assert.ok(!/[\\/]\w+\.\w+/.test(n));
 });
+
+test('progressNudge: one time reminder at 70% of the clock, after the turn budget', () => {
+    const min = 60_000;
+    const sent = new Set();
+    const at = (elapsed, o = {}) => progressNudge({ toolTurns: 2, edited: true, maxTurns: 40, elapsedMs: elapsed * min, budgetMs: 15 * min, sent, ...o });
+    assert.equal(at(5), null);
+    assert.match(at(11), /Time check: about 4 min left of 15/);
+    assert.equal(at(12), null);
+    assert.equal(at(11, { budgetMs: 0, sent: new Set() }), null);
+    assert.equal(at(15, { sent: new Set() }), null);
+    assert.match(at(11, { toolTurns: 30, sent: new Set() }), /Budget check/);
+});
