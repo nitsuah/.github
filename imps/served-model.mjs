@@ -138,6 +138,15 @@ export function isModelSwitchInfrastructureFailure(metrics = {}) {
 }
 
 /**
+ * A swap between approved models is fine at any point in a run (owner, 2026-12-02): the gate judges the work and
+ * never trusts the model. Approved means every real model served so far is in an expected family. With no families
+ * configured nothing is approved, and only a flapping router is tolerated. Kill switch: IMPS_SWITCH_TOLERATE=0.
+ */
+export function approvedSwap(served = [], expected = [], env = process.env) {
+    return env.IMPS_SWITCH_TOLERATE !== '0' && auditServed({ served, expected }).verdict === 'match';
+}
+
+/**
  * Router flapping (.github#547): each of this machine's last `n` finished runs in the window switched models. Then
  * aborting on a switch produces nothing at all (12:00Z Dec 2: every run aborted 1.5-5 min in, both directions), so
  * runs keep going through switches and the gate, which never trusts the model, judges the work. Kill switch:

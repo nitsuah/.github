@@ -3,7 +3,7 @@
 // Everything that talks to a model goes through runClaude, so both workers
 // get the same guardrails (clean env, 9router only, no shell splitting).
 import { pinnedModelEnv } from './model-pin.mjs';
-import { modelSwitched, shouldAbortModelSwitch, switchFlapping } from './served-model.mjs';
+import { approvedSwap, expectedFamilies, modelSwitched, shouldAbortModelSwitch, switchFlapping } from './served-model.mjs';
 import { watchdogLimits, stallVerdict, appendTail, stderrForLedger } from './stall.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, createWriteStream, renameSync, appendFileSync, openSync, closeSync, unlinkSync, statSync } from 'node:fs';
@@ -285,6 +285,8 @@ export function cleanEnv(src = process.env, settings) {
 // Never useful to a worker, and each is a way out of the worktree.
 const ALWAYS_DENY = ['PowerShell', 'WebFetch', 'WebSearch', 'Task', 'Skill', 'NotebookEdit', 'Monitor', 'CronCreate', 'ScheduleWakeup', 'SendMessage', 'PushNotification'];
 
+const readHomeConfig = () => { try { return JSON.parse(readFileSync(join(HOME, 'config.json'), 'utf8')) || {}; } catch { return {}; } };
+
 // maxTurns is enforced here: this CLI build accepts --max-turns but ignores it
 // (2026-10-22: a 2-turn cap ran 4 turns). A turn is an assistant message that
 // calls a tool; past the cap the process is stopped and the run ends
@@ -385,7 +387,9 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     let switchedModels = null;
     let continuedAfterSwitch = false;
     let lastServedModel = '';
-    const tolerateSwitch = switchFlapping(rows()); // the router is flapping: let the gate judge instead of aborting
+    const flapping = switchFlapping(rows()); // the router is flapping: let the gate judge instead of aborting
+    const approved = expectedFamilies(readHomeConfig(), process.env);
+    let tolerateSwitch = flapping;
     // Router-stall watchdog (.github#499/#500): time to the first assistant event and the gap between
     // model-side events. Stderr is kept (bounded, redacted later) so retries and 429s are visible.
     let firstReplyAt = null;
@@ -430,6 +434,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
                     const detectedSwitch = modelSwitched([...servedModels]);
                     if (detectedSwitch) {
                         switchedModels ||= detectedSwitch;
+                        tolerateSwitch = flapping || approvedSwap([...servedModels], approved);
                         if (!tolerateSwitch && shouldAbortModelSwitch({ edited, continuedAfterSwitch, transitioned })) {
                             continuedAfterSwitch = false;
                             console.log(`  router model switched after edits began: ${switchedModels.join(' → ')}; stopping this run`);
@@ -438,7 +443,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
                             // Continue through a pre-edit route change; a later transition after edits
                             // is still fatal, but stable responses from the new model are not.
                             continuedAfterSwitch = true;
-                            console.log(`  router model switched${tolerateSwitch ? ' (router flapping, tolerated)' : ' before first edit'}: ${switchedModels.join(' → ')}; continuing`);
+                            console.log(`  router model switched${tolerateSwitch ? ` (${flapping ? 'router flapping' : 'approved models'}, tolerated)` : ' before first edit'}: ${switchedModels.join(' → ')}; continuing`);
                         }
                     }
                     lastServedModel = servedModel;
