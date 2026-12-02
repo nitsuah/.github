@@ -265,6 +265,16 @@ test('a fresh commit-recovery comment blocks reclaim on another machine, even pa
     assert.ok(staleClaim({ labels: ['imp:working'], comments: [claim, ended], machine: 'B', now, alive: () => false }));
 });
 
+test('a pre-publication comment snapshot can release, but a re-fetch that sees the recovery note must hold', () => {
+    const now = 10 * HOUR;
+    const claim = { body: claimBody({ machine: 'A', pid: 1, startedAt: at(now - 3 * HOUR), heartbeatAt: at(now - 3 * HOUR) }), createdAt: at(now - 3 * HOUR) };
+    const published = { body: commitRecoveryBody({ machine: 'A', pid: 99, claimedAt: at(now - 1_000), run: 'imp_1' }), createdAt: at(now - 1_000) };
+    // Reaper decided from comments fetched before the start note existed.
+    assert.ok(staleClaim({ labels: ['imp:working'], comments: [claim], machine: 'B', now, alive: () => false }));
+    // Re-fetch immediately before relabel sees the published note and must not release.
+    assert.equal(staleClaim({ labels: ['imp:working'], comments: [claim, published], machine: 'B', now, alive: () => false }), null);
+});
+
 test('an expired heartbeat with a recent stop stamp is held until the grace ends', () => {
     const now = 10 * HOUR;
     const comments = [{ body: claimBody({ machine: 'B', pid: 4242, startedAt: at(now - 3 * HOUR), heartbeatAt: at(now - 3 * HOUR) }), createdAt: at(now - 3 * HOUR) }];
