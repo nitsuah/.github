@@ -2584,6 +2584,20 @@ export function failurePointBlock(row = {}) {
 
 // ── sweep ticks ───────────────────────────────────────────────────────────
 /** Whether a label-watch tick that cannot run a cycle runs the PR sweeps instead (default on). */
+/**
+ * A second bugbot sweep at the end of the main cycle, after the imps ran. The first sweep runs at the start of each
+ * cycle, so a PR pushed or answered just after it waited about an hour. The tail sweep runs only if the first one is
+ * at least `minGapMin` old, so a short idle cycle doesn't sweep twice in a row. Kill switch: IMPS_BUGBOT_TAIL=0. Pure.
+ */
+export function tailSweepDue({ env = process.env, lastSweepAt = 0, now = Date.now(), minGapMin = 10 } = {}) {
+    const v = String(env.IMPS_BUGBOT_TAIL ?? '').trim().toLowerCase();
+    if (v === '0' || v === 'false' || env.IMPS_BUGBOT === '0') return { ok: false, reason: 'off' };
+    if (!lastSweepAt) return { ok: false, reason: 'no first sweep this cycle' };
+    const gap = (now - lastSweepAt) / 60000;
+    if (gap < minGapMin) return { ok: false, reason: `first sweep ${gap.toFixed(1)} min ago (< ${minGapMin})` };
+    return { ok: true, reason: `first sweep ${Math.round(gap)} min ago` };
+}
+
 export function sweepTickOn(config = {}, env = process.env) {
     const v = String(env.IMPS_SWEEP_TICK ?? '').trim().toLowerCase();
     if (v === '0' || v === 'false') return false;

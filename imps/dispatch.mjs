@@ -15,7 +15,7 @@ import { homedir, hostname, uptime } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { claimOver, isPidAlive, withFirstSeenDead, touchDeadPid, CLAIM_HEARTBEAT_TTL_MS, sweepTickOn, sweepDue, isFreeRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, infraKind, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, resolveQueueOwners, normalizeRepoExclusions, parseBriefAuthors, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, RATE_LIMIT_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, salvageEligible, repoRef, repoSlug, refDirName } from './lib.mjs';
+import { claimOver, isPidAlive, withFirstSeenDead, touchDeadPid, CLAIM_HEARTBEAT_TTL_MS, sweepTickOn, tailSweepDue, sweepDue, isFreeRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, infraKind, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, resolveQueueOwners, normalizeRepoExclusions, parseBriefAuthors, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, RATE_LIMIT_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, salvageEligible, repoRef, repoSlug, refDirName } from './lib.mjs';
 import { MODEL_MISMATCH_MARK, expectedFamilies, modelSwitched, isModelSwitchInfrastructureFailure } from './served-model.mjs';
 import { routerSwitchParkNote, routerSwitchRequeueAt, parseImpResult, ROUTER_SWITCH_REQUEUED_MARK } from './router-switch-park.mjs';
 import { retryModel, allowedRequestModels } from './model-pin.mjs';
@@ -927,8 +927,10 @@ async function fixSweep(openImp, { onlyDue = false } = {}) {
 }
 
 // See the bugbot note in the main cycle. Kill switch: IMPS_BUGBOT=0.
+let lastBugbotSweepAt = 0;
 async function bugbotSweep() {
     if (process.env.IMPS_BUGBOT === '0' || dry) return;
+    lastBugbotSweepAt = Date.now();
     try {
         const bb = await node(['bugbot', 'sweep'], 'bugbot.mjs');
         if (bb.code) log({ event: 'bugbot-error', code: bb.code, out: String(bb.out || '').slice(-300) });
@@ -1334,6 +1336,17 @@ if (picked.length) {
 }
 // An overflow cycle stops here: RSI and the heartbeat belong to the main cycle.
 if (overflow) process.exit(0);
+
+// Tail sweep (tailSweepDue in bugbot-lib.mjs): bugbot once more after the imps, for PRs pushed or answered while
+// they ran, instead of waiting for the next cycle. Same sweep lock; skipped if a sweep tick holds it. IMPS_BUGBOT_TAIL=0.
+{
+    const tail = tailSweepDue({ env: process.env, lastSweepAt: lastBugbotSweepAt });
+    if (tail.ok && !dry && acquire(SWEEP_LOCK, { ...lockInfo, sweep: true })) {
+        log({ event: 'bugbot-tail-sweep', reason: tail.reason });
+        await bugbotSweep();
+        releaseLock(SWEEP_LOCK, lockInfo);
+    } else if (lastBugbotSweepAt) log({ event: 'bugbot-tail-skip', reason: tail.ok ? 'sweep lock held' : tail.reason });
+}
 
 // RSI pass (also runnable via `node rsi.mjs`). Runs with --rsi or IMPS_RSI=1,
 // and once a UTC day when config.json has `"rsi": true`: that setting existed
