@@ -24,7 +24,7 @@ const AUSTIN_ONLY = /\b(?:YOKAI|GHASTLY)\b|\btoken has no access\b|\b(?:rotate|m
 // Imps have no web access (WebFetch/WebSearch are denied), so source-research issues can never pass the gate.
 export const RESEARCH = /^\s*research\b|\bprimary sources?\b|\bverify\b[^.\n]{0,60}\bsources?\b/i;
 const PARENT = /\btracking issue\b|\bparent (?:tracker|issue)\b|\bchild(?:ren)? (?:lifecycle|issues?)\b|<!-- imp-epic -->|<!-- imp-triage -->/i;
-const FELL_OUT = /<!-- imp-commit-recovery-failed -->|<!-- felguard \{[^}]*"remedy":"split"|<!-- imp-run \{/;
+const FELL_OUT = /<!-- imp-commit-recovery-failed -->|<!-- felguard \{[^}]*"remedy":"split"[^}]*\} -->|<!-- imp-run \{[^}]*\} -->/;
 const TEST_ISSUE = /^\s*test\b|\bunit coverage\b|\btest-only\b|\badd (?:a |focused )?tests?\b/i;
 const TEST_FILE = /(?:^|\/)(?:tests?|__tests__|spec)\/|\.(?:test|spec)\.\w+$|(?:^|\/)test_[\w-]+\.py$/i;
 const BARE = /(?<![\w./-])[\w-]+\.(?:tsx?|jsx?|mjs|cjs|py|go|rs|css|html|vue|svelte)\b/g;
@@ -114,6 +114,9 @@ export function decide({ issue, comments = [], briefAuthors = ['nitsuah'], owner
     return v.promote ? { action: 'promote', brief: t.brief, hash: briefHash(t.brief) } : { action: 'hold', reasons: v.reasons, hash: briefHash(t.brief) };
 }
 
+/** A non-negative cap. 0 is a real cap (no promotions / no holds); NaN or a missing value falls back. */
+export const groomCap = (value, fallback) => { if (value == null || String(value).trim() === '') return fallback; const n = Number(value); return Number.isFinite(n) && n >= 0 ? n : fallback; };
+
 /** One grooming pass. gh(args) -> { code, out }. Returns { promoted, requeued, held, skipped, rows }. */
 export function runGroomDet({ gh, config = {}, briefAuthors = ['nitsuah'], max = 3, holdMax = 5, dry = false, log = () => {} }) {
     const parse = (s, d) => { try { return JSON.parse(s || ''); } catch { return d; } }, text = (args) => { const r = gh(args); if (r.code) throw new Error(r.out); return r.out; };
@@ -161,6 +164,6 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     if (process.env.IMPS_GROOM === '0' || config.groom === false) process.exit(0);
     const gh = (args) => { const r = sh('gh', args); return { code: r.code, out: r.out }; };
     const r = runGroomDet({ gh, config, briefAuthors: parseBriefAuthors(process.env.IMPS_BRIEF_AUTHORS), dry: Boolean(o['dry-run']) || process.env.IMPS_GROOM_DRY === '1',
-        max: Number(o.max ?? process.env.IMPS_GROOM_MAX ?? config.groomMax ?? 3) || 3, holdMax: Number(process.env.IMPS_GROOM_HOLD_MAX ?? 5) || 5, log: (row) => console.log(JSON.stringify(row)) });
+        max: groomCap(o.max ?? process.env.IMPS_GROOM_MAX ?? config.groomMax, 3), holdMax: groomCap(process.env.IMPS_GROOM_HOLD_MAX, 5), log: (row) => console.log(JSON.stringify(row)) });
     console.log(`groom: promoted ${r.promoted}, requeued ${r.requeued}, held ${r.held}, skipped ${r.skipped}`);
 }

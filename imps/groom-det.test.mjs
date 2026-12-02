@@ -1,7 +1,7 @@
 // node --test imps/groom-det.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { skipReason, issueFiles, templateBrief, decide, runGroomDet, briefHash, GROOM_MARK } from './groom-det.mjs';
+import { skipReason, issueFiles, templateBrief, decide, runGroomDet, briefHash, GROOM_MARK, groomCap } from './groom-det.mjs';
 import { BRIEF_MARK } from './lib.mjs';
 
 const TEST = 'docker run --rm -v {wt}:/app -v imp-nm-merman:/app/node_modules -w /app node:22 sh -c "npm ci --no-audit --no-fund && npx tsx --test tests/unit/parse-helpers.test.ts"';
@@ -111,4 +111,21 @@ test('runGroomDet caps promotions per cycle and holds with imp:needs-brief', () 
     const r = runGroomDet({ gh });
     assert.equal(r.held, 1);
     assert.ok(calls.some((c) => c[1] === 'edit' && c.includes('imp:needs-brief')));
+});
+
+test('groomCap: 0 is a real cap; missing or invalid values fall back', () => {
+    assert.equal(groomCap(0, 3), 0);
+    assert.equal(groomCap('0', 3), 0);
+    assert.equal(groomCap(undefined, 3), 3);
+    assert.equal(groomCap('', 3), 3);
+    assert.equal(groomCap('nope', 5), 5);
+    assert.equal(groomCap(2, 3), 2);
+});
+
+test('decide: a brief dropped by felguard split or an imp-run is requeued', () => {
+    const i = issue({ repo: 'kryptos', number: 381, labels: ['imp', 'testing'] });
+    const split = { author: { login: 'nitsuah' }, body: '<!-- felguard {"cls":"too-big","remedy":"split","sig":"abc"} -->\nHanded back to the groomer.' };
+    const run = { author: { login: 'nitsuah' }, body: '<!-- imp-run {"v":1,"phase":"explore","end":"killed-timeout"} -->\nThe imp did not pass the gate.' };
+    assert.equal(decide({ issue: i, comments: [posted(goodBrief), split] }).action, 'requeue');
+    assert.equal(decide({ issue: i, comments: [posted(goodBrief), run] }).action, 'requeue');
 });
