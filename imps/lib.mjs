@@ -8,7 +8,7 @@ import { homedir } from 'node:os';
 import { basename, isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:path';
 // Claim leases and the cycle lock move to claims.mjs in pure-move PRs; re-exported so `import … from './lib.mjs'` keeps working.
 export * from './claims.mjs';
-import { CLAIM_HEARTBEAT_TTL_MS, CLAIM_MARK, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_FAILED_MARK, COMMIT_RECOVERY_LEASE_MS, parseClaim } from './claims.mjs';
+import { CLAIM_HEARTBEAT_TTL_MS, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_LEASE_MS, DEAD_CLAIM_GRACE_MS, claimOver, isPidAlive, latestClaim, liveCommitRecoveryClaim, parseClaim } from './claims.mjs';
 
 export function resolveImpsCodeRoot({ env = process.env, home = homedir() } = {}) {
     const explicit = typeof env.IMPS_CODE === 'string' && env.IMPS_CODE !== '' ? env.IMPS_CODE : '';
@@ -1303,84 +1303,6 @@ export function briefFromComments(comments = [], options = {}) {
     const body = c.body.trimStart().slice(BRIEF_MARK.length).replace(/\r\n/g, '\n');
     const fenced = body.match(/```(?:markdown|md)?\n([\s\S]*?)\n```/);
     return (fenced ? fenced[1] : body).trim() + '\n';
-}
-
-export const DEAD_CLAIM_GRACE_MS = 15 * 60_000;
-export function claimOver(parsed, machine = '', alive = isPidAlive, now = Date.now(), deadSince = null) {
-    if (!parsed || parsed.legacy) return null;
-    if (parsed.endedAt) return `claim closed at ${parsed.endedAt}${parsed.outcome ? ` (${parsed.outcome})` : ''} but imp:working was left on`;
-    if (parsed.machine === machine && Number.isInteger(parsed.pid) && parsed.pid > 0 && !alive(parsed.pid)) {
-        const since = Number.isFinite(deadSince) ? deadSince : Date.parse(parsed.heartbeatAt || parsed.startedAt || '');
-        if (!Number.isFinite(since) || now - since < DEAD_CLAIM_GRACE_MS) return null;
-        return `claimed by ${machine}, dispatcher pid ${parsed.pid} is gone — claim stranded`;
-    }
-    return null;
-}
-export const deadPidKey = (machine, pid) => `${machine}:${pid}`;
-export function firstSeenDeadAt(store, machine, pid, now) {
-    const at = Date.parse(store?.[deadPidKey(machine, pid)] || '');
-    return Number.isFinite(at) ? at : now;
-}
-export function withFirstSeenDead(store, machine, pid, now) {
-    const key = deadPidKey(machine, pid);
-    return store && Number.isFinite(Date.parse(store[key] || '')) ? store : { ...(store || {}), [key]: new Date(now).toISOString() };
-}
-export function touchDeadPid(store, claim, machine, alive, now) {
-    if (!claim || claim.legacy || claim.machine !== machine || !Number.isInteger(claim.pid) || claim.pid <= 0) return { store, deadSince: null, changed: false };
-    const key = deadPidKey(machine, claim.pid);
-    if (alive(claim.pid)) {
-        if (!store?.[key]) return { store, deadSince: null, changed: false };
-        const next = { ...store }; delete next[key];
-        return { store: next, deadSince: null, changed: true };
-    }
-    const next = withFirstSeenDead(store, machine, claim.pid, now);
-    return { store: next, deadSince: firstSeenDeadAt(next, machine, claim.pid, now), changed: next !== store };
-}
-export const COMMIT_RECOVERY_MARK = '<!-- imp-commit-recovery -->';
-export function commitRecoveryBody(c = {}) {
-    return [COMMIT_RECOVERY_MARK, `<!-- ${JSON.stringify(c)} -->`, `Commit recovery ${c.endedAt ? 'ended' : 'in progress'} on **${c.machine}**.`].join('\n');
-}
-export function parseCommitRecovery(body = '') {
-    const s = String(body || '');
-    if (!s.trimStart().startsWith(COMMIT_RECOVERY_MARK)) return null;
-    const line = s.split('\n').find((l) => l.trim().startsWith('<!-- {') && l.trim().endsWith(' -->'));
-    try { return line ? JSON.parse(line.trim().slice(5, -4)) : null; } catch { return null; }
-}
-export function liveCommitRecoveryClaim(comments = [], now = Date.now(), lease = COMMIT_RECOVERY_LEASE_MS) {
-    const rec = [...comments].reverse().find((c) => String(c.body || '').trimStart().startsWith(COMMIT_RECOVERY_MARK));
-    const parsed = parseCommitRecovery(rec?.body || '');
-    const at = Date.parse(parsed?.claimedAt || '');
-    return !!(parsed && !parsed.endedAt && Number.isFinite(at) && now - at < lease);
-}
-// The newest claim comment on an issue, or null. Comments come from the API
-// in creation order.
-export function latestClaim(comments = []) {
-    return [...comments].reverse().find((c) => (c.body || '').trimStart().startsWith(CLAIM_MARK)) || null;
-}
-
-// A failed commit-only recovery must not be automatically requeued by the
-// stale-claim sweep. A later claim comment represents an explicit new attempt.
-export function commitRecoveryFailureBlocksReclaim(comments = []) {
-    const failure = [...comments].reverse().find((c) =>
-        String(c.body || '').trimStart().startsWith(COMMIT_RECOVERY_FAILED_MARK));
-    if (!failure) return false;
-    const claim = latestClaim(comments);
-    if (!claim) return true;
-    const parsed = parseClaim(claim.body || '');
-    const claimAt = Date.parse(parsed?.heartbeatAt || parsed?.startedAt || claim.createdAt || claim.created_at || '');
-    const failureAt = Date.parse(failure.createdAt || failure.created_at || '');
-    if (!Number.isFinite(claimAt) || !Number.isFinite(failureAt)) return true;
-    return claimAt <= failureAt;
-}
-
-// Check if a PID is alive (cross-platform).
-export function isPidAlive(pid) {
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch (e) {
-        return e.code === 'EPERM'; // exists, owned by someone else
-    }
 }
 
 // Is the claim on this issue stale? Staleness needs all three: the issue is on
