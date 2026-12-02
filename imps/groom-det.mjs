@@ -30,7 +30,7 @@ const TEST_FILE = /(?:^|\/)(?:tests?|__tests__|spec)\/|\.(?:test|spec)\.\w+$|(?:
 const BARE = /(?<![\w./-])[\w-]+\.(?:tsx?|jsx?|mjs|cjs|py|go|rs|css|html|vue|svelte)\b/g;
 
 const names = (labels = []) => labels.map((l) => (typeof l === 'string' ? l : l?.name)).filter(Boolean);
-export const briefHash = (brief) => createHash('sha1').update(String(brief).trim()).digest('hex').slice(0, 12);
+export const briefHash = (brief) => createHash('sha256').update(String(brief).trim()).digest('hex').slice(0, 12);
 const marks = (comments) => comments.map((c) => String(c.body || '').match(/<!-- imp-groom (\{.*?\}) -->/)).filter(Boolean).map((m) => { try { return JSON.parse(m[1]); } catch { return {}; } });
 
 /** Why an issue is out of grooming's reach, or null. Checks only the issue itself (no API calls). */
@@ -81,7 +81,8 @@ export function templateBrief({ repo, number, title = '', body = '', tree = [], 
         for (const t of exTests.slice(1)) test = test.replace(` ${t}`, '');
     }
     const allow = isTest ? tests : [...src, ...tests];
-    const clip = String(body).replace(/```/g, '~~~').replace(/<!--[\s\S]*?-->/g, '').trim().slice(0, 1200);
+    // Kit marks are dropped (a mark copied into the brief would read as a kit event); any stray `<!--`/`-->` goes too.
+    const clip = String(body).replace(/```/g, '~~~').replace(/<!--[\s\S]*?-->/g, '').replace(/<!--|-->/g, '').trim().slice(0, 1200);
     const brief = ['---', `repo: ${repo}`, `issue: ${number}`, `maxLines: ${isTest ? 120 : 80}`, `allow: ${allow.join(',')}`, `test: ${test}`, ...(ex.lint ? [`lint: ${ex.lint}`] : []), '---',
         '## Goal', String(title).trim(), '', '## From the issue', clip || '(no body)', '', '## Likely files',
         ...files.map((f) => `- \`${f}\``), ...(newTest ? [`- \`${newTest}\` (new file)`] : []), '', '## Acceptance',
