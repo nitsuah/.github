@@ -75,6 +75,30 @@ def test_osv_summary_empty_results_is_clean(tmp_path, monkeypatch, capsys):
     assert "No known vulnerabilities" in capsys.readouterr().out
 
 
+def test_osv_findings_skip_repo_health_kit():
+    data = {
+        "results": [
+            {
+                "source": {"path": "/src/.repo-health-kit/skills/brag/scripts/uv.lock"},
+                "packages": [{
+                    "package": {"name": "test", "version": "1.0.0", "ecosystem": "npm"},
+                    "groups": [{"ids": ["GHSA-x"], "max_severity": "7.5"}]
+                }]
+            },
+            {
+                "source": {"path": "/src/package-lock.json"},
+                "packages": [{
+                    "package": {"name": "test", "version": "1.0.0", "ecosystem": "npm"},
+                    "groups": [{"ids": ["GHSA-x"], "max_severity": "7.5"}]
+                }]
+            }
+        ]
+    }
+    findings = osv.findings(data)
+    assert len(findings) == 1
+    assert findings[0]["source"] == "/src/package-lock.json"
+
+
 def test_osv_summary_invalid_output_is_operational_error(tmp_path, monkeypatch, capsys):
     import sys
 
