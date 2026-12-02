@@ -33,6 +33,8 @@ test('existing git config in the environment and the kill switch are respected',
 
 test("runner.mjs applies it, and the imp's own git gets it too", () => {
     assert.match(readFileSync(new URL('./runner.mjs', import.meta.url), 'utf8'), /^applyGitLf\(\);$/m);
-    const env = cleanEnv(applyGitLf({ PATH: 'x' }), {});
-    assert.deepEqual(GIT_LF_KEYS.map((k) => env[k]), ['1', 'core.autocrlf', 'input']);
+    const keys = (src) => GIT_LF_KEYS.map((k) => cleanEnv(src, {})[k]);
+    assert.deepEqual(keys({ PATH: 'x' }), ['1', 'core.autocrlf', 'input']);
+    assert.deepEqual(keys({ GIT_CONFIG_COUNT: '2', GIT_CONFIG_KEY_0: 'a.b', GIT_CONFIG_VALUE_0: 'c' }), ['1', 'core.autocrlf', 'input'], 'never half of another set');
+    assert.deepEqual(keys({ IMPS_GIT_LF: '0' }), [undefined, undefined, undefined]);
 });

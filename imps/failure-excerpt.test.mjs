@@ -35,6 +35,13 @@ test('the failure shapes of the tools the briefs use are recognised', () => {
         assert.equal(failureExcerpt(line), '', line);
 });
 
+test('errors a passing test logs do not push out a later failure', () => {
+    const noise = Array.from({ length: 200 }, (_, i) => `# Error: expected ${i}`).join('\n');
+    const out = failureExcerpt(`${noise}\nok 1 - logs errors\nnot ok 2 - the real one\n  boom`);
+    assert.match(out, /not ok 2 - the real one\n {2}boom/);
+    assert.ok(out.split('\n').length < 30);
+});
+
 test('a pass is short, unknown output falls back to the tail, and everything is bounded', () => {
     const long = Array.from({ length: 200 }, (_, i) => `line ${i}`).join('\n');
     assert.equal(impOutput(long, 0).split('\n').length, 16);

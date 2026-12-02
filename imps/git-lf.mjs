@@ -4,8 +4,8 @@
 // every child git inherits, not in a config file that a checkout shares. Kill switch: IMPS_GIT_LF=0.
 export const GIT_LF_KEYS = ['GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0'];
 
-/** Adds core.autocrlf=input to `env`. Leaves an environment that already carries git config alone. */
-export function applyGitLf(env = process.env) {
-    if (env.IMPS_GIT_LF !== '0' && !env.GIT_CONFIG_COUNT) Object.assign(env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.autocrlf', GIT_CONFIG_VALUE_0: 'input' });
+/** Adds core.autocrlf=input to `env`, unless `source` turns it off. Leaves an environment that already carries git config alone. */
+export function applyGitLf(env = process.env, source = env) {
+    if (source.IMPS_GIT_LF !== '0' && !env.GIT_CONFIG_COUNT) Object.assign(env, { GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.autocrlf', GIT_CONFIG_VALUE_0: 'input' });
     return env;
 }
