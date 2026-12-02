@@ -62,3 +62,11 @@ test('wiring: imp.mjs runs through the recovery, dispatch scores with it, the he
     assert.match(src('./dispatch.mjs'), /if \(switched && switchScoredInfra\(row\)\)/);
     assert.match(src('./heartbeat.mjs'), /\| served \(last run\) \| \$\{servedLine\(rows\(\)\)\} \|/);
 });
+
+test('a recovered run is scored by its steady second run; the resume note says what happened', () => {
+    const recovered = { metrics: { served: [ULTRA], switchRecovery: { models: [NANO, ULTRA] } }, gate: { pass: false, reasons: ['no commits'] } };
+    assert.equal(switchScoredInfra(recovered, {}), false, 'a steady second run that commits nothing is the brief\'s failure');
+    assert.equal(switchScoredInfra({ ...recovered, metrics: { ...recovered.metrics, served: [ULTRA, NANO] } }, {}), true, 'a second switch is infra');
+    assert.match(resumePrompt('B', { models: [NANO, ULTRA], aborted: false }), /stopped without editing after the model router switched/);
+    assert.match(resumePrompt('B', { models: [NANO, ULTRA] }), /was cut off/);
+});
