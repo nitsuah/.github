@@ -2573,3 +2573,21 @@ export function sweepDue({ updatedAt = null, seen = null, now = Date.now(), rech
     const last = Date.parse(seen.at);
     return !Number.isFinite(last) || now - last >= recheckMs;
 }
+// ── salvage ───────────────────────────────────────────────────────────────
+// Pipeline study 2026-12-01: 99 of 234 gate failures were "tests exit N" on committed, in-scope work (median 45
+// turns of model time each), and all of it was thrown away. Such a run is kept as a draft PR instead; the fix
+// sweep finishes it from the gate output and CI. Only test/lint exits qualify: no-commit, dirty, oversized,
+// out-of-scope, denied, high-risk, trailer and served-model failures never become PRs.
+export const SALVAGE_LABEL = 'imp:salvage';
+export function salvageEligible(gate) {
+    if (!gate || gate.pass || !Array.isArray(gate.reasons) || !gate.reasons.length) return false;
+    if (!Array.isArray(gate.files) || !gate.files.length) return false;
+    return gate.reasons.every((x) => /^(tests|lint) exit \d+$/.test(String(x)));
+}
+
+/** The fix-round item for a salvaged draft whose latest gate still fails; null otherwise. Pure. */
+export function salvageGateItem(row) {
+    if (row?.salvaged !== true || !row.gate || row.gate.pass) return null;
+    const tail = [row.gate.testTail, row.gate.lintTail].filter(Boolean).join('\n\n').slice(-3000);
+    return { kind: 'ci', id: 'ci:imp-gate', author: 'ci', text: `The runner's gate fails on this branch: ${(row.gate.reasons || []).join('; ')}. Make the brief's test and lint commands pass.${tail ? `\n\n${tail}` : ''}` };
+}
