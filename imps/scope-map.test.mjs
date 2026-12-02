@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { outline, scopeMap, scopeMapEnabled } from './scope-map.mjs';
+import { capLines, outline, scopeMap, scopeMapEnabled } from './scope-map.mjs';
 
 test('outline finds functions, classes, exports, python defs, tests and headings with line numbers', () => {
     const js = 'import x from "y";\nexport async function load(a) {}\nfunction helper() {}\nexport const LIMIT = 3;\nclass Box {}\ntest("loads once", () => {});\n';
@@ -51,7 +51,7 @@ test('scopeMap never maps outside the worktree and is empty with no allow', () =
         assert.doesNotMatch(viaLink, /secretThing/);
         rmSync(outside, { recursive: true, force: true });
         const tiny = scopeMap(d, 'src/big.mjs', '', { symbolsPerFile: 30, filesPerDir: 25, lines: 3 }).text;
-        assert.match(tiny, /\(map truncated\)/);
+        assert.match(tiny, /\(map truncated: some symbols omitted\)/);
     } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
@@ -61,4 +61,24 @@ test('kill switch and runner wiring', () => {
     const r = readFileSync(new URL('./runner.mjs', import.meta.url), 'utf8');
     assert.match(r, /if \(scopeMapEnabled\(\)\) map = scopeMap\(wt, fill\(meta\.allow \|\| ''\), body\)\.text/);
     assert.match(r, /\$\{map \? `\$\{map\}\\n\\n` : ''\}/);
+});
+
+test('the line cap drops symbol lines, never an allow entry', () => {
+    const lines = ['- `a.mjs` (9 lines):', '  - f1 (line 1)', '  - f2 (line 2)', '- `b.mjs` (3 lines):', '  - g1 (line 1)', '- `c.mjs`: does not exist yet.'];
+    const out = capLines(lines, 4);
+    assert.deepEqual(out.filter((l) => l.startsWith('- `')), ['- `a.mjs` (9 lines):', '- `b.mjs` (3 lines):', '- `c.mjs`: does not exist yet.']);
+    assert.deepEqual(out.filter((l) => l.startsWith('  - ')), ['  - f1 (line 1)']);
+    assert.match(out.at(-1), /map truncated/);
+    assert.deepEqual(capLines(lines, 10), lines);
+});
+
+test('directory listings stop at filesPerDir and say how many more', () => {
+    const d = mkdtempSync(join(tmpdir(), 'scope-dir-'));
+    try {
+        mkdirSync(join(d, 'many'));
+        for (let i = 0; i < 7; i++) writeFileSync(join(d, 'many', `f${i}.mjs`), '');
+        const t = scopeMap(d, 'many', '', { symbolsPerFile: 30, filesPerDir: 3, lines: 80 }).text;
+        assert.match(t, /`many` \(directory\): `f0\.mjs`, `f1\.mjs`, `f2\.mjs`, and 4 more/);
+        assert.doesNotMatch(t, /f3\.mjs/);
+    } finally { rmSync(d, { recursive: true, force: true }); }
 });

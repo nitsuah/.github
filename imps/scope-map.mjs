@@ -41,6 +41,14 @@ function pick(symbols, named, cap) {
     return { shown: symbols.filter((s) => keep.has(s)), more: symbols.length - keep.size };
 }
 
+/** Keep every entry line (`- ...`) so no allow entry disappears; spend the rest of the cap on symbol lines. */
+export function capLines(lines, cap) {
+    if (lines.length <= cap) return lines;
+    let budget = Math.max(0, cap - lines.filter((l) => l.startsWith('- ')).length);
+    const out = lines.filter((l) => l.startsWith('- ') || budget-- > 0);
+    return [...out, '- (map truncated: some symbols omitted)'];
+}
+
 /** { text, stats } for the prompt; text is '' when there is no allow list. Paths stay inside the worktree. */
 export function scopeMap(wt, allow = '', body = '', limits = MAP_LIMITS) {
     const entries = String(allow).split(',').map((s) => s.trim().replace(/^(\.\/)+/, '')).filter(Boolean);
@@ -70,7 +78,7 @@ export function scopeMap(wt, allow = '', body = '', limits = MAP_LIMITS) {
         for (const s of shown) lines.push(`  - ${named.has(s.name) ? '★ ' : ''}${s.name} (line ${s.line})`);
         if (more > 0) lines.push(`  - and ${more} more`);
     }
-    const capped = lines.length > limits.lines ? [...lines.slice(0, limits.lines), '- (map truncated)'] : lines;
+    const capped = capLines(lines, limits.lines);
     const head = [
         '## Files in scope (from the runner)',
         'These are the files `allow:` lets you change, with line numbers. ★ marks a symbol this brief names: start there.',
