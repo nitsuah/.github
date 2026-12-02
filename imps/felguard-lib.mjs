@@ -89,13 +89,16 @@ export function classify(ev = {}) {
     const killed = ['killed-timeout', 'no-result', 'router-stall'].includes(r.end) || /^exit-/.test(r.end || '');
     if (noEdit && killed && (r.toolTurns ?? 0) <= 1) return { cls: 'infra', why: `${r.end} at turn ${r.toolTurns ?? 0}: the router never answered` };
     if (r.phase === 'commit' && r.testExit === 0 && (r.lintExit === 0 || r.lintExit == null)) return { cls: 'gate-artifact', why: 'committed and green but the tree was dirty (test artifacts, fixed in #504)' };
-    if (noEdit && r.errorKinds?.['missing-path']) return { cls: 'missing-path', why: 'the brief points at a path that does not exist' };
-    if (noEdit) return { cls: 'slow-explore', why: `${r.toolTurns ?? 0} tool turns without an edit (${r.end})` };
     if (r.phase === 'size') {
         // The gate's size ratchet (size-ratchet.mjs): the file itself is too big, so the split is of the file, not the brief.
-        const file = recent.match(/split first: (\S+)/)?.[1];
+        // Read the path from the comment that carries the selected run record, not an older failure's.
+        const runBody = String([...comments].reverse().find((b) => /<!-- imp-run \{/.test(String(b))) ?? recent);
+        const last = (t) => [...String(t).matchAll(/split first: (\S+)/g)].at(-1)?.[1];
+        const file = last(runBody) || last(recent);
         return file ? { cls: 'too-big', why: `${file} is over the size limit: split that file by responsibility first (pure moves + re-exports), then re-run this brief`, paths: [file] } : { cls: 'too-big', why: 'diff over maxLines' };
     }
+    if (noEdit && r.errorKinds?.['missing-path']) return { cls: 'missing-path', why: 'the brief points at a path that does not exist' };
+    if (noEdit) return { cls: 'slow-explore', why: `${r.toolTurns ?? 0} tool turns without an edit (${r.end})` };
     if (r.phase === 'test' || r.phase === 'lint') return { cls: 'test-fail', why: `${r.phase} failed after edits` };
     return { cls: 'unknown', why: `phase ${r.phase || '?'}` };
 }

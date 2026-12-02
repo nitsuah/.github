@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 export const SIZE_DEFAULTS = { threshold: 800, growth: 20 };
 export const SPLIT_MARK = 'split first:';
 // Source code only: tests, docs, data, styles-as-data, lockfiles, generated and vendored files don't count.
-const SOURCE = /\.(m?[jt]sx?|cjs|py|go|rs|rb|java|kt|cs|php|sh|ps1|vue|svelte)$/i;
+const SOURCE = /\.(m?[jt]sx?|cjs|py|go|rs|rb|java|kt|cs|php|sh|ps1|vue|svelte|c|cc|cpp|h|hpp)$/i;
 const EXEMPT = /(^|\/)(tests?|__tests__|__pycache__|node_modules|dist|build|vendor|fixtures?)\/|\.(test|spec)\.[^/]+$|(^|\/)test_[^/]+\.py$|\.min\.|\.d\.ts$|(^|\/)skills\/[^/]+\/scripts\/office\//i;
 
 export const isSizedSource = (path = '') => SOURCE.test(path) && !EXEMPT.test(String(path).replaceAll('\\', '/'));
@@ -62,6 +62,8 @@ export function staleBaseline(sizes = {}, baseline = {}, { threshold = SIZE_DEFA
 
 export function repoSizes(root) {
     const ls = spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    // Fail closed: a scan that could not list files must not pass as "nothing over the limit".
+    if (ls.error || ls.status !== 0) throw new Error(`git ls-files failed in ${root}: ${ls.error?.message || String(ls.stderr || '').trim() || `exit ${ls.status}`}`);
     const sizes = {};
     for (const p of String(ls.stdout || '').split('\0').filter(isSizedSource)) {
         try { sizes[p] = countLines(readFileSync(join(root, p), 'utf8')); } catch { /* deleted in the worktree */ }

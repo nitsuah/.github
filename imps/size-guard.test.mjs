@@ -79,5 +79,19 @@ test('switches and tuning', () => {
     assert.deepEqual(ratchetLimits({}), { threshold: 800, growth: 20 });
     assert.deepEqual(ratchetLimits({ IMPS_SIZE_THRESHOLD: '1000', IMPS_SIZE_GROWTH: 'x' }), { threshold: 1000, growth: 20 });
     const imp = readFileSync(join(ROOT, 'imps', 'imp.mjs'), 'utf8');
-    assert.match(imp, /if \(ratchetOn\(\)\) \{\s*const split = ratchetReasons\(changedSizes\(r\.worktree, r\.baseSha, impHead, g\.files \|\| \[\]\), ratchetLimits\(\)\);/);
+    assert.match(imp, /if \(ratchetOn\(\)\) \{\s*const named = git\(r\.worktree, 'diff', '--name-only', '-z', '--no-renames', `\$\{r\.baseSha\}\.\.\$\{impHead\}`\)\.out\.split\('\\0'\)\.filter\(Boolean\);[^\n]*\n\s*const split = ratchetReasons\(changedSizes\(r\.worktree, r\.baseSha, impHead, named\.length \? named : g\.files \|\| \[\]\), ratchetLimits\(\)\);/);
+});
+
+test('felguard: a size failure wins over the no-edit fallback and names the file from the latest run', () => {
+    const run = (file, extra = '') => `The gate failed: split first: ${file} would grow 790 -> 805 lines, past the 800-line limit\n<!-- imp-run {"v":1,"phase":"size","end":"success"${extra}} -->`;
+    // firstEditTurn null: the imp committed through Bash. Still too-big, not slow-explore.
+    const c = classify({ kind: 'issue', repo: 'vhs', title: 'fix: x', labels: ['imp:failed'], comments: [run('src/a.js'), run('src/b.js', ',"firstEditTurn":null')] });
+    assert.equal(c.cls, 'too-big');
+    assert.deepEqual(c.paths, ['src/b.js']);
+});
+
+test('C and C++ sources are sized; a repo scan that cannot list files fails instead of passing', () => {
+    for (const p of ['src/parser.cpp', 'a.c', 'b.cc', 'inc/x.h', 'inc/y.hpp']) assert.equal(isSizedSource(p), true, p);
+    const notRepo = mkdtempSync(join(tmpdir(), 'size-norepo-'));
+    try { assert.throws(() => repoSizes(join(notRepo, 'missing')), /git ls-files failed/); } finally { rmSync(notRepo, { recursive: true, force: true }); }
 });
