@@ -30,7 +30,7 @@ export function lintAllowed(meta, allow, pkg = {}) {
     const any = '--no-error-on-unmatched-pattern';
     if (!meta.lint) {
         const install = String(meta.test || '').match(/^(.*\bsh -c ")((?:[^"&]+&& )*?(?:npm ci|npm install|pnpm install)[^"&]*)&& /);
-        const config = script.match(/--config [\w./-]+/)?.[0];
+        const config = script.match(/--config[= ][\w./-]+/)?.[0];
         return install ? `${install[1]}${install[2]}&& npx eslint ${any} ${[config, ...files].filter(Boolean).join(' ')}"` : meta.lint;
     }
     const words = meta.lint.split(/[\s"]+/);

@@ -74,6 +74,7 @@ test('a repo-wide eslint covers the new test file too (fire#798)', () => {
         sh('npm ci --no-audit --no-fund && npx eslint --no-error-on-unmatched-pattern tests/unit/fees.test.mjs --config config/eslint.config.mjs app/lib/fees.mjs'));
     assert.equal(lintAllowed({ test: test_ }, allow, fire),
         sh('npm ci --no-audit --no-fund && npx eslint --no-error-on-unmatched-pattern --config config/eslint.config.mjs app/lib/fees.mjs tests/unit/fees.test.mjs'));
+    assert.match(lintAllowed({ test: test_ }, allow, { scripts: { lint: 'eslint . --config=c/e.mjs' } }), / --config=c\/e\.mjs app\//);
     assert.equal(lintAllowed({ lint, test: test_ }, allow, { scripts: { lint: 'eslint src/server.js' } }), lint, 'CI lints less than everything');
     const tree = sh('npm ci && npx eslint .');
     assert.equal(lintAllowed({ lint: tree, test: test_ }, allow, fire), tree);
