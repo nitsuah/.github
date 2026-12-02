@@ -285,7 +285,7 @@ export function cleanEnv(src = process.env, settings) {
 // Never useful to a worker, and each is a way out of the worktree.
 const ALWAYS_DENY = ['PowerShell', 'WebFetch', 'WebSearch', 'Task', 'Skill', 'NotebookEdit', 'Monitor', 'CronCreate', 'ScheduleWakeup', 'SendMessage', 'PushNotification'];
 
-const readHomeConfig = () => { try { return JSON.parse(readFileSync(join(HOME, 'config.json'), 'utf8')) || {}; } catch { return {}; } };
+const readHomeConfig = () => { try { return JSON.parse(readFileSync(join(homedir(), 'config.json'), 'utf8')) || {}; } catch { return {}; } };
 
 // maxTurns is enforced here: this CLI build accepts --max-turns but ignores it
 // (2026-10-22: a 2-turn cap ran 4 turns). A turn is an assistant message that
