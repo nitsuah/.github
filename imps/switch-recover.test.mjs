@@ -70,3 +70,10 @@ test('a recovered run is scored by its steady second run; the resume note says w
     assert.match(resumePrompt('B', { models: [NANO, ULTRA], aborted: false }), /stopped without editing after the model router switched/);
     assert.match(resumePrompt('B', { models: [NANO, ULTRA] }), /was cut off/);
 });
+
+test('a throwing diffStat does not stop the recovery run', async () => {
+    const f = fake(aborted, { end: 'success', served: [ULTRA] });
+    const m = await runWithSwitchRecovery(f.run, { ...quiet, prompt: 'B', diffStat: () => { throw new Error('not a git repo'); } });
+    assert.equal(m.end, 'success');
+    assert.match(f.calls[1].prompt, /made no edits/);
+});

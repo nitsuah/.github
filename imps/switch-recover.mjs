@@ -5,6 +5,9 @@
 // (kryptos#382 was scored gate-fail). Kill switch: IMPS_SWITCH_RECOVER=0 (both).
 import { modelSwitched, isModelSwitchInfrastructureFailure } from './served-model.mjs';
 
+// A failing `git diff --stat` must not cost the recovery run: the prompt just says nothing about leftovers.
+const safeStat = (fn) => { try { return fn() || ''; } catch { return ''; } };
+
 export const switchRecoverOn = (env = process.env) => env.IMPS_SWITCH_RECOVER !== '0';
 
 /** A run the router cut short: aborted on a switch, or it switched before any edit and then stopped without one. */
@@ -31,7 +34,7 @@ export async function runWithSwitchRecovery(runOnce, { prompt, diffStat = () => 
     if (!switchRecoverOn(env) || !switchRecoverable(first)) return first;
     const models = first.modelSwitch || first.served || [];
     log(`  router switched models (${models.join(' -> ')}); one more run on the served model, resuming from the worktree`);
-    const second = await runOnce(resumePrompt(prompt, { models, diffStat: diffStat(), aborted: first.end === 'model-switched' }), 1);
+    const second = await runOnce(resumePrompt(prompt, { models, diffStat: safeStat(diffStat), aborted: first.end === 'model-switched' }), 1);
     const note = { end: first.end, models, toolTurns: first.toolTurns ?? null, durationMs: first.durationMs ?? null };
     return { ...second, durationMs: (first.durationMs || 0) + (second.durationMs || 0), switchRecovery: note };
 }
