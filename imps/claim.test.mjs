@@ -217,3 +217,22 @@ test('claimExpired defaults now and uses the shared TTL', () => {
     assert.equal(claimExpired({ heartbeatAt: at(Date.now() - CLAIM_HEARTBEAT_TTL_MS - 60_000) }), true);
     assert.equal(claimExpired({ heartbeatAt: at(Date.now() - 60_000) }), false);
 });
+
+test('a hard-killed local run (row without endedAt, dead pid) no longer exempts its claim', () => {
+    const now = 10 * HOUR;
+    const comments = [{ body: claimBody({ machine: 'B', pid: 4242, startedAt: at(now - 10 * 60_000), heartbeatAt: at(now - 10 * 60_000) }), createdAt: at(now - 10 * 60_000) }];
+    const row = { pid: 777 };
+    // run and dispatcher both gone: stranded now
+    assert.match(staleClaim({ labels: ['imp:working'], comments, ledgerHasRow: true, ledgerRow: row, machine: 'B', now, alive: () => false }), /dispatcher pid 4242 is gone/);
+    // run alive: still exempt
+    assert.equal(staleClaim({ labels: ['imp:working'], comments, ledgerHasRow: true, ledgerRow: row, machine: 'B', now, alive: (p) => p === 777 }), null);
+    // run dead but its dispatcher alive: the dispatcher still owns the issue
+    assert.equal(staleClaim({ labels: ['imp:working'], comments, ledgerHasRow: true, ledgerRow: row, machine: 'B', now, alive: (p) => p === 4242 }), null);
+});
+
+test('a commit recovery in progress keeps a dead-dispatcher claim until the TTL', () => {
+    const now = 10 * HOUR;
+    const comments = [{ body: claimBody({ machine: 'B', pid: 4242, startedAt: at(now - 10 * 60_000), heartbeatAt: at(now - 10 * 60_000) }), createdAt: at(now - 10 * 60_000) }];
+    const row = { endedAt: at(now - 5 * 60_000), commitRecovery: { inProgress: true } };
+    assert.equal(staleClaim({ labels: ['imp:working'], comments, ledgerHasRow: true, ledgerRow: row, machine: 'B', now, alive: () => false }), null);
+});
