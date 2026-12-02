@@ -1,0 +1,75 @@
+// dispatch.mjs's process-wide state: parsed args, ~/.imps config and paths, the machine and kit provenance,
+// the event log and the gh wrapper. Moved out of dispatch.mjs unchanged (only `export` added), so the
+// dispatcher's sections can move into modules that import this instead of closing over script globals.
+// Evaluated once, on import, exactly as before: only dispatch.mjs (and modules split from it) import it.
+// Tests must read it as source, not import it: parseArgs reads process.argv and may exit(2).
+import { spawnSync } from 'node:child_process';
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { DEFAULTS } from './defaults.mjs';
+import { configNumber, normalizeRepoExclusions, parseBriefAuthors, resolveQueueOwners, runGhWithReadRetry } from './lib.mjs';
+import { hasExplicitOwnerArg } from './queue-discovery.mjs';
+import { kitSha, machineName } from './runner.mjs';
+
+function loadHomeConfig() {
+    try {
+        const p = join(HOME, 'config.json');
+        return existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : {};
+    } catch { return {}; }
+}
+
+export const HERE = dirname(fileURLToPath(import.meta.url));
+export const HOME = process.env.IMPS_HOME || join(homedir(), '.imps');
+export const HOME_CONFIG = loadHomeConfig();
+export const { values: o } = parseArgs({
+    options: {
+        max: { type: 'string', default: String(DEFAULTS.max) },
+        wip: { type: 'string', default: String(DEFAULTS.wip) },
+        'per-repo': { type: 'string', default: String(DEFAULTS.perRepo) },
+        concurrency: { type: 'string' },
+        'daily-cap': { type: 'string', default: String(configNumber(HOME_CONFIG, 'dailyCap', DEFAULTS.dailyCap)) },
+        owner: { type: 'string', default: DEFAULTS.owner },
+        'dry-run': { type: 'boolean', default: false },
+        only: { type: 'string', default: '' }, // controlled runs: --only vhs#102,skyview#213
+        rsi: { type: 'boolean', default: false },
+    },
+});
+export const ownerWasExplicit = hasExplicitOwnerArg(process.argv.slice(2));
+export const queueOwners = resolveQueueOwners(HOME_CONFIG, ownerWasExplicit ? o.owner : null, DEFAULTS.owner);
+export const excludedRepos = new Set(normalizeRepoExclusions(HOME_CONFIG.excludeRepos));
+export let briefAuthors;
+try {
+    briefAuthors = parseBriefAuthors(process.env.IMPS_BRIEF_AUTHORS);
+} catch (e) {
+    console.error(e.message);
+    process.exit(2);
+}
+export const perRepo = Number(o['per-repo']);
+if (!Number.isInteger(perRepo) || perRepo < 1) {
+    console.error('--per-repo must be a positive integer');
+    process.exit(2);
+}
+export const dry = o['dry-run'];
+mkdirSync(join(HOME, 'briefs'), { recursive: true });
+export const LOG = join(HOME, 'dispatch.jsonl');
+// Every event carries which machine and which kit commit produced it (#61).
+export const MACHINE = machineName();
+export const PROVENANCE = { machine: MACHINE, kitSha: kitSha() };
+export const lastIssueEvent = new Map();
+export const log = (ev) => {
+    if (ev?.repo && ev?.number && ev?.event) lastIssueEvent.set(`${ev.repo}#${ev.number}`, ev.event);
+    const line = { at: new Date().toISOString(), ...PROVENANCE, ...ev };
+    console.log(JSON.stringify(line));
+    if (!dry) appendFileSync(LOG, JSON.stringify(line) + '\n');
+};
+export const gh = (args) => {
+    const r = runGhWithReadRetry(args,
+        (command) => spawnSync('gh', command, { encoding: 'utf8', windowsHide: true }),
+        () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000));
+    if (r.status) throw new Error(`gh ${args.slice(0, 3).join(' ')}: ${(r.stderr || '').trim()}`);
+    return r.stdout.trim();
+};
+export const ghJson = (args) => JSON.parse(gh(args) || 'null');
