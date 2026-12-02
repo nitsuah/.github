@@ -26,11 +26,11 @@ export const LADDERS = {
 
 // Only these reach Austin. Each has a pattern over the item's text and a one-line ask.
 const HUMAN = [
-    ['machine', /\b(?:on|from|to)\s+(?:YOKAI|GHASTLY)\b|\b(?:YOKAI|GHASTLY)[- ]side\b|only Austin can do on/i, 'needs hands on the machine'],
-    ['billing', /\b(?:billing|invoice|paid (?:plan|tier)|upgrade (?:the )?plan|credit card|purchase|subscription)\b/i, 'a paid or billing action'],
-    ['destructive', /\b(?:cancel|delete|retire|decommission|tear down)\s+(?:the\s+)?(?:\w+\s+)?(?:site|account|repo(?:sitory)?|database|project|domain)\b/i, 'a destructive account action'],
-    ['credential', /\b(?:set|add|rotate|create|provide|mint|grant)\s+(?:an?\s+|the\s+)?(?:[\w-]+\s+){0,2}(?:secret|token|api[- ]?key|credential|password|workflow scope)\b|\b(?:Cloudflare|Netlify|Vercel|Stripe|eBay|Google|GitHub)\s+dashboard\b|dashboard\s*→|\bsign(?:ed)? in\b|imp gate rejects every diff under `?\.github\/?`?/i, 'a credential, account login or workflow-scope token'],
-    ['outreach', /\b(?:FOIA|outreach|email (?:to|the)|contact (?:the|a) )/i, 'a message sent in your name'],
+    ['machine', /\b(?:on|from|to)\s+(?:YOKAI|GHASTLY)\b|\b(?:YOKAI|GHASTLY)[- ]side\b|only Austin can do on/i, 'hands on the machine', 'run the steps in the issue on that machine, then close it'],
+    ['billing', /\b(?:billing|invoice|paid (?:plan|tier)|upgrade (?:the )?plan|credit card|purchase|subscription)\b/i, 'a paid or billing action', 'make the paid or billing call the issue lists, or say no'],
+    ['destructive', /\b(?:cancel|delete|retire|decommission|tear down)\s+(?:the\s+)?(?:\w+\s+)?(?:site|account|repo(?:sitory)?|database|project|domain)\b/i, 'a destructive account action', 'do or confirm the account action yourself'],
+    ['credential', /\b(?:set|add|rotate|create|provide|mint|grant)\s+(?:an?\s+|the\s+)?(?:[\w-]+\s+){0,2}(?:secret|token|api[- ]?key|credential|password|workflow scope)\b|\b(?:Cloudflare|Netlify|Vercel|Stripe|eBay|Google|GitHub)\s+dashboard\b|dashboard\s*→|\bsign(?:ed)? in\b|imp gate rejects every diff under `?\.github\/?`?/i, 'a credential, account login or workflow-scope token', 'do the login or token step (or grant the scope), then remove imp:needs-human'],
+    ['outreach', /\b(?:FOIA|outreach|email (?:to|the)|contact (?:the|a) )/i, 'a message sent in your name', 'send it yourself or say no'],
 ];
 
 /** The newest `<!-- imp-run {...} -->` record in a list of comment bodies, or null. */
@@ -51,16 +51,21 @@ export function classify(ev = {}) {
     const comments = ev.comments || [];
     const recent = comments.slice(-3).join('\n');
     const text = `${ev.title || ''}\n${ev.body || ''}\n${recent}`;
-    const has = (re) => comments.some((c) => re.test(String(c)));
+    // Kit marks count only when they are newer than the latest run record: an old router-switch park must not
+    // explain a later, different failure.
+    let lastRun = -1;
+    comments.forEach((c, i) => { if (/<!-- imp-run \{/.test(String(c))) lastRun = i; });
+    const has = (re) => comments.some((c, i) => i > lastRun && re.test(String(c)));
+    const hasAny = (re) => comments.some((c) => re.test(String(c)));
     if (ev.kind === 'pr') {
         if (ev.mergeState === 'DIRTY') return { cls: 'pr-conflict', why: 'merge conflicts' };
         if (ev.checks?.failed) return { cls: 'pr-ci', why: `${ev.checks.failed} failing check(s)` };
         return { cls: 'pr-review', why: 'review or bugbot handoff left open' };
     }
     if (labels.has('imp:needs-human') || !labels.has('imp:failed')) {
-        for (const [k, re, ask] of HUMAN) if (re.test(text)) return { cls: 'human', why: k, ask };
+        for (const [k, re, ask, exact] of HUMAN) if (re.test(text)) return { cls: 'human', why: k, ask, exact };
     }
-    if (has(/<!-- imp-visual -->/) || labels.has('ux-review')) return { cls: 'visual', why: 'visual work (screenshots/promo) an agent session with a browser can do' };
+    if (hasAny(/<!-- imp-visual -->/) || labels.has('ux-review')) return { cls: 'visual', why: 'visual work (screenshots/promo) an agent session with a browser can do' };
     if (/live acceptance|verify (?:it )?live|no repo-side implementation remains/i.test(recent)) return { cls: 'verify', why: 'only live verification remains' };
     if (ev.repo === ev.kitRepo && /^imps?\b/i.test(ev.title || '')) return { cls: 'kit', why: 'a kit change' };
     if (/\block ?file|dependabot|npm audit|maintainer-only|\bbump\b.*\bto\b \d/i.test(text)) return { cls: 'lockfile', why: 'dependency/lockfile change: deterministic lane' };

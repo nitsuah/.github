@@ -19,11 +19,19 @@ test('Dec 1 failures: 0-1 turn kills are infra, green-but-dirty is a gate artifa
     assert.equal(classify(failed({ phase: 'explore', end: 'no-edit-timeout', toolTurns: 20, firstEditTurn: null })).cls, 'slow-explore');
     assert.equal(classify(failed({ phase: 'test', end: 'success', toolTurns: 9, firstEditTurn: 3, testExit: 1 })).cls, 'test-fail');
     assert.equal(classify(failed({ phase: 'size', toolTurns: 9, firstEditTurn: 3 })).cls, 'too-big');
+    // An old router-switch park doesn't explain a newer, different failure; a park after the last run does.
+    const park = '<!-- imp-router-switch-parked -->\nparked';
+    const green = run({ phase: 'commit', end: 'killed-timeout', toolTurns: 8, firstEditTurn: 2, testExit: 0, lintExit: 0 });
+    assert.equal(classify(failed({}, { comments: [park, green] })).cls, 'gate-artifact');
+    assert.equal(classify(failed({}, { comments: [green, park] })).cls, 'infra');
 });
 
 test('needs-human items: only machine, billing, destructive, credential and outreach reach Austin', () => {
     const nh = (title, body, comments = []) => ({ kind: 'issue', repo: 'r', title, body, labels: ['imp:needs-human'], comments, kitRepo: '.github' });
-    assert.deepEqual(classify(nh('imps: YOKAI-side follow-ups', 'These steps only Austin can do on YOKAI.')).why, 'machine');
+    const yokai = classify(nh('imps: YOKAI-side follow-ups', 'These steps only Austin can do on YOKAI.'));
+    assert.equal(yokai.why, 'machine');
+    assert.equal(yokai.ask, 'hands on the machine');
+    assert.match(yokai.exact, /on that machine/);
     assert.equal(classify(nh('triage', 'Netlify retirement (owner cancels the site first)... cancel the Netlify site')).why, 'destructive');
     assert.equal(classify(nh('Owner decisions', 'Cloudflare dashboard → Workers & Pages')).why, 'credential');
     assert.equal(classify(nh('ci: adopt the risk guard', 'Not an imp task: the imp gate rejects every diff under `.github/`')).why, 'credential');
@@ -91,6 +99,6 @@ test('focusBrief keeps front matter, adds one Start here section, and is idempot
 
 test('digestBody lists each human item with its ask, or says nothing is needed', () => {
     assert.match(digestBody([], { resolved: 3 }), /resolved 3 item\(s\)[\s\S]*Nothing needs you/);
-    const d = digestBody([{ ref: '.github#489', title: 'YOKAI follow-ups', ask: 'needs hands on the machine', exact: 'set IMPS_REPEAT_FAILURE_GUARD=1' }]);
-    assert.match(d, /- \[ \] \*\*\.github#489\*\*: YOKAI follow-ups\. Needs needs hands on the machine\. Ask: set IMPS_REPEAT_FAILURE_GUARD=1\./);
+    const d = digestBody([{ ref: '.github#489', title: 'YOKAI follow-ups', ask: 'hands on the machine', exact: 'set IMPS_REPEAT_FAILURE_GUARD=1' }]);
+    assert.match(d, /- \[ \] \*\*\.github#489\*\*: YOKAI follow-ups\. Needs hands on the machine\. Ask: set IMPS_REPEAT_FAILURE_GUARD=1\./);
 });
