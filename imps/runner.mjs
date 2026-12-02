@@ -3,6 +3,7 @@
 // Everything that talks to a model goes through runClaude, so both workers
 // get the same guardrails (clean env, 9router only, no shell splitting).
 import { pinnedModelEnv } from './model-pin.mjs';
+import { applyRepoChecks } from './repo-checks.mjs';
 import { approvedSwap, expectedFamilies, modelSwitched, shouldAbortModelSwitch, switchFlapping } from './served-model.mjs';
 import { watchdogLimits, stallVerdict, appendTail, stderrForLedger, noModelReason } from './stall.mjs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -651,7 +652,7 @@ export function loadBrief(path, wt) {
     try { if (scopeMapEnabled()) map = scopeMap(wt, fill(meta.allow || ''), body).text || ''; } catch { map = ''; }
     const prompt = fill(`${preamble}\n\n## Gate limits for this run\n${limits}\n\n${map ? `${map}\n\n` : ''}${memory ? `${memory}\n\n` : ''}---\n\n${body}`);
     const hash = createHash('sha1').update(prompt.replaceAll(wt.replaceAll('\\', '/'), '{wt}')).digest('hex');
-    return { meta: Object.fromEntries(Object.entries(meta).map(([k, v]) => [k, fill(v)])), prompt, hash };
+    return { meta: applyRepoChecks(Object.fromEntries(Object.entries(meta).map(([k, v]) => [k, fill(v)])), wt), prompt, hash };
 }
 
 
