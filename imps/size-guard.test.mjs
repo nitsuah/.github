@@ -47,7 +47,7 @@ test('baseline ratchet: growth fails, unlisted big files fail, shrink is flagged
     const p = guardProblems(sizes, { 'a.mjs': 900, 'b.mjs': 1100, 'c.mjs': 950 });
     assert.equal(p.length, 2);
     assert.match(p[0], /b\.mjs: 1200 lines, up from its baseline of 1100/);
-    assert.match(p[1], /d\.mjs: 850 lines .* not in imps\/size-baseline\.json/);
+    assert.match(p[1], /d\.mjs: 850 lines .* not in the size baseline \(imps\/size-baseline\.json, or \.size-baseline\.json in other repos\)/);
     assert.deepEqual(staleBaseline(sizes, { 'a.mjs': 950, 'b.mjs': 1200, 'c.mjs': 950, 'gone.mjs': 900 }), ['a.mjs', 'c.mjs', 'gone.mjs']);
 });
 
@@ -91,7 +91,7 @@ test('felguard: a size failure wins over the no-edit fallback and names the file
 });
 
 test('C and C++ sources are sized; a repo scan that cannot list files fails instead of passing', () => {
-    for (const p of ['src/parser.cpp', 'a.c', 'b.cc', 'inc/x.h', 'inc/y.hpp']) assert.equal(isSizedSource(p), true, p);
+    for (const p of ['src/parser.cpp', 'lib/x.cts', 'a.c', 'b.cc', 'inc/x.h', 'inc/y.hpp']) assert.equal(isSizedSource(p), true, p);
     const notRepo = mkdtempSync(join(tmpdir(), 'size-norepo-'));
     try { assert.throws(() => repoSizes(join(notRepo, 'missing')), /git ls-files failed/); } finally { rmSync(notRepo, { recursive: true, force: true }); }
 });

@@ -92,7 +92,7 @@ export function classify(ev = {}) {
     if (r.phase === 'size') {
         // The gate's size ratchet (size-ratchet.mjs): the file itself is too big, so the split is of the file, not the brief.
         // Read the path from the comment that carries the selected run record, not an older failure's.
-        const runBody = String([...comments].reverse().find((b) => /<!-- imp-run \{/.test(String(b))) ?? recent);
+        const runBody = [...comments].reverse().find((b) => /<!-- imp-run \{/.test(String(b))) || '';
         const last = (t) => [...String(t).matchAll(/split first: (\S+)/g)].at(-1)?.[1];
         const file = last(runBody) || last(recent);
         return file ? { cls: 'too-big', why: `${file} is over the size limit: split that file by responsibility first (pure moves + re-exports), then re-run this brief`, paths: [file] } : { cls: 'too-big', why: 'diff over maxLines' };

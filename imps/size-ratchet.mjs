@@ -14,7 +14,7 @@ import { fileURLToPath } from 'node:url';
 export const SIZE_DEFAULTS = { threshold: 800, growth: 20 };
 export const SPLIT_MARK = 'split first:';
 // Source code only: tests, docs, data, styles-as-data, lockfiles, generated and vendored files don't count.
-const SOURCE = /\.(m?[jt]sx?|cjs|py|go|rs|rb|java|kt|cs|php|sh|ps1|vue|svelte|c|cc|cpp|h|hpp)$/i;
+const SOURCE = /\.(m?[jt]sx?|cts|cjs|py|go|rs|rb|java|kt|cs|php|sh|ps1|vue|svelte|c|cc|cpp|h|hpp)$/i;
 const EXEMPT = /(^|\/)(tests?|__tests__|__pycache__|node_modules|dist|build|vendor|fixtures?)\/|\.(test|spec)\.[^/]+$|(^|\/)test_[^/]+\.py$|\.min\.|\.d\.ts$|(^|\/)skills\/[^/]+\/scripts\/office\//i;
 
 export const isSizedSource = (path = '') => SOURCE.test(path) && !EXEMPT.test(String(path).replaceAll('\\', '/'));
@@ -49,7 +49,7 @@ export function guardProblems(sizes = {}, baseline = {}, { threshold = SIZE_DEFA
     for (const [path, lines] of Object.entries(sizes)) {
         if (!isSizedSource(path) || lines <= threshold) continue;
         const cap = baseline[path];
-        if (cap == null) out.push(`${path}: ${lines} lines is over the ${threshold}-line limit and not in imps/size-baseline.json. Split it.`);
+        if (cap == null) out.push(`${path}: ${lines} lines is over the ${threshold}-line limit and not in the size baseline (imps/size-baseline.json, or .size-baseline.json in other repos). Split it.`);
         else if (lines > cap) out.push(`${path}: ${lines} lines, up from its baseline of ${cap}. Files over ${threshold} lines may only shrink. Split it, or move code out.`);
     }
     return out;
