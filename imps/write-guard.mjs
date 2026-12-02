@@ -44,7 +44,12 @@ const git = (dir, ...args) => {
     const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true });
     return r.status === 0 ? String(r.stdout).trim() : null;
 };
-const isTracked = (file) => git(dirname(file), 'ls-files', '--error-unmatch', '--', basename(file)) !== null;
+const isTracked = (file) => {
+    const root = git(dirname(file), 'rev-parse', '--show-toplevel');
+    if (!root) return false;
+    const rel = file.startsWith(root + '/') ? file.slice(root.length + 1) : file;
+    return git(root, 'ls-files', '--error-unmatch', '--', rel) !== null;
+};
 
 /** Files this branch changed, committed or not: where moved code can be. */
 export function changedFiles(file) {
