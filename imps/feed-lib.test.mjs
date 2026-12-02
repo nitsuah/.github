@@ -88,3 +88,11 @@ test('the prompts carry the inputs they are built from', () => {
     assert.match(criticPrompt({ item: { title: 'x', text: 'x' }, brief: 'BRIEF', contents, testOnly: true }), /a case calls something that is not exported[\s\S]*VERDICT: ok[\s\S]*# Work order\nBRIEF/);
     assert.match(criticPrompt({ item: { title: 'x', text: 'x' }, brief: 'BRIEF', contents }), /the change is already in the files/);
 });
+
+test('the repo pause runs from when the failures became known, not when the issues were filed (CodeRabbit on #551)', () => {
+    const now = Date.parse('2026-12-06T08:00:00Z');
+    const old = (outcomeAt) => ({ repo: 'fire', outcome: 'failed', at: '2026-12-02T00:00:00Z', outcomeAt });
+    assert.equal(repoPaused([old('2026-12-06T07:00:00Z'), old('2026-12-06T07:00:00Z')], 'fire', now), true);
+    assert.equal(repoPaused([old(undefined), old(undefined)], 'fire', now), false, 'without outcomeAt the filing time is used');
+    assert.equal(repoPaused([old('2026-12-06T07:00:00Z'), { repo: 'fire', outcome: 'rolled-back', at: '2026-12-06T07:00:00Z' }], 'fire', now), false, 'a rolled-back filing is not a failure');
+});

@@ -63,7 +63,7 @@ export function feedHold({ ready, filedToday, rows = [], now = Date.now(), limit
 export function repoPaused(fed = [], repo, now = Date.now(), days = FEED_DEFAULTS.pauseDays) {
     const last = fed.filter((f) => f.repo === repo && f.outcome).slice(-3);
     const failed = last.filter((f) => f.outcome === 'failed');
-    return failed.length >= 2 && now - Date.parse(failed.at(-1).at) < days * 86400_000;
+    return failed.length >= 2 && now - Date.parse(failed.at(-1).outcomeAt || failed.at(-1).at) < days * 86400_000;
 }
 
 /** A fed issue's outcome from its state and labels; '' while undecided. */

@@ -54,3 +54,14 @@ test('a test-only brief allows one new test file and refuses code edits', () => 
     assert.equal(parseBrief(text).meta.allow, 'tests/unit/b.test.mjs');
     assert.match(text, /`app\/b\.js` must not change/);
 });
+
+test('feed.mjs: one run at a time, cap rechecked per repo, rolled-back filings can be fed again (CodeRabbit on #551)', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('./feed.mjs', import.meta.url), 'utf8');
+    assert.match(src, /if \(!dry && !acquireLock\(LOCK, me, lockStale\)\) \{/);
+    assert.ok(src.indexOf('acquireLock(LOCK') < src.indexOf('readJson(STATE'), 'the lock is taken before feed.json is read');
+    assert.match(src, /for \(const repo of repos\) \{\n    if \(filed >= limits\.perRun\) break;\n    if \(state\.fed\.filter\(\(f\) => f\.at\.startsWith\(today\)\)\.length >= limits\.dailyCap\)/);
+    assert.equal((src.match(/&& !f\.rolledBack\)/g) || []).length, 2, 'both dedupe checks skip rolled-back filings');
+    assert.match(src, /rolledBack: true, outcome: 'rolled-back'/);
+    assert.match(src, /\.sort\(byChecked\)\.slice\(0, 20\)/);
+});
