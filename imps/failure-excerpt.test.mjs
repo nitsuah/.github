@@ -17,6 +17,7 @@ test('a failure early in a long run is shown, not only the passes after it (ats-
 
 test('the failure shapes of the tools the briefs use are recognised', () => {
     for (const line of [
+        "# Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'vitest' imported from /app/tests/job-text.test.mjs",
         'E   TypeError: f() missing 1 required positional argument',
         'FAILED tests/test_x.py::test_y - TypeError: nope',
         ' FAIL  tests/a.test.ts > suite > case',

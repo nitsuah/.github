@@ -5,7 +5,7 @@ import { lastLines, redactSecrets, tailOutput } from './lib.mjs';
 
 const ANSI = /\u001b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b[\\])?)/g;
 // Node TAP, vitest/jest, pytest, tsc, eslint, ruff, Python and JS errors, GitHub Actions.
-const FAIL_LINE = /^\s*not ok \d+|^\s*(?:✖|✗|×|●|❯) \S|^\s*FAIL\b|^FAILED |^_{3,} .+ _{3,}$|^E {2,}\S|^\s*(?:\w+\.)*\w*(?:Error|Exception)\b(?: \[\w+\])?:|\berror TS\d+|^\s*\d+:\d+\s+error\b|^\S+:\d+:\d+: \w+\d+:? |^[A-Z]{1,4}\d{3} |##\[error\]/;
+const FAIL_LINE = /^\s*not ok \d+|^\s*(?:✖|✗|×|●|❯) \S|^\s*FAIL\b|^FAILED |^_{3,} .+ _{3,}$|^E {2,}\S|^(?:# )?\s*(?:\w+\.)*\w*(?:Error|Exception)\b(?: \[\w+\])?:|\berror TS\d+|^\s*\d+:\d+\s+error\b|^\S+:\d+:\d+: \w+\d+:? |^[A-Z]{1,4}\d{3} |##\[error\]/;
 const BEFORE = 1;
 const AFTER = 14;
 
