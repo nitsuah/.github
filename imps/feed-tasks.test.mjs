@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { moduleProblem, parsePick, parseTasks, pickProblem, recipeFrom, taskKey, taskSkipReason, untestedModules, bestRecipe } from './feed-tasks.mjs';
+import { moduleProblem, parseDraft, parsePick, parseTasks, pickProblem, recipeFrom, taskKey, taskSkipReason, untestedModules, bestRecipe } from './feed-tasks.mjs';
 
 const run = (cmd) => `docker run --rm -v "{wt}:/app" -v imp-nm-fire:/app/node_modules -w /app node:22 sh -c "npm ci && ${cmd}"`;
 const merged = ['---', 'repo: fire', 'issue: 7', 'maxLines: 80', 'allow: app/a.js,tests/unit/a.test.mjs', `test: ${run('npx vitest run tests/unit/a.test.mjs')}`, `lint: ${run('npx eslint app/a.js tests/unit/a.test.mjs')}`, '---', 'Edit app/a.js'].join('\n');
@@ -63,4 +63,22 @@ test('moduleProblem wants a small module that runs without a browser', () => {
     assert.match(moduleProblem(`const a = 1;${pad}`), /exports nothing/);
     assert.match(moduleProblem(`export const f = () => document.title;${pad}`), /browser/);
     assert.match(moduleProblem(`export const f = (password) => password;${pad}`), /sensitive/);
+});
+
+test('parseDraft reads the title, reason, every FIND/REPLACE edit and the test list', () => {
+    const d = parseDraft(answer);
+    assert.equal(d.title, 'fix(math): half returns 0 for text input');
+    assert.match(d.why, /returns NaN for text/);
+    assert.deepEqual(d.edits, [{ file: 'app/b.js', find: '    return n / 2;', replace: '    return Number.isFinite(n) ? n / 2 : 0;' }]);
+    assert.deepEqual(d.tests, ['- half(4) gives 2', "- half('x') gives 0"]);
+    assert.equal(contents['app/b.js'].split(d.edits[0].find).length - 1, 1, 'the FIND matches the picked source once');
+    // CRLF, a fenced block, a second edit and `*` bullets all parse.
+    const two = `${answer.replace('TESTS:', 'FILE: `app/a.js`\n```js\n<<<<<<< FIND\nx\n=======\ny\n>>>>>>> REPLACE\nTESTS:').replace('- half(4)', '* half(4)')}`.replace(/\n/g, '\r\n');
+    const t = parseDraft(two);
+    assert.deepEqual(t.edits.map((e) => [e.file, e.find, e.replace]), [['app/b.js', '    return n / 2;', '    return Number.isFinite(n) ? n / 2 : 0;'], ['app/a.js', 'x', 'y']]);
+    assert.equal(t.tests[0], '- half(4) gives 2');
+    // Missing sections and broken markers give empty parts, not a throw.
+    assert.deepEqual(parseDraft('TITLE: x'), { title: 'x', why: '', edits: [], tests: [] });
+    assert.deepEqual(parseDraft(answer.replace('=======', '==')).edits, []);
+    assert.deepEqual(parseDraft().edits, []);
 });
