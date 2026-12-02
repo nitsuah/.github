@@ -92,10 +92,10 @@ export async function fetchRepoContext(gh, owner, repo) {
 /** The newest trusted brief posted in `repo`, as a style and test-command example (or null). */
 export function recentBrief(ghJson, owner, repo, { exclude } = {}) {
     try {
-        const hits = ghJson([
-            'search', 'issues', '--owner', owner, '--limit', '5', '--sort', 'updated', '--json', 'number',
-            '--', `repo:${owner}/${repo} "imp-brief" in:comments`,
-        ]) || [];
+        // `--owner` plus a `repo:` qualifier after `--` searched the whole owner and returned other repos' issues
+        // (every lookup then failed and the example was always null). Closed issues first: their commands passed.
+        const hits = ghJson(['search', 'issues', 'imp-brief', '--repo', `${owner}/${repo}`, '--match', 'comments', '--limit', '8', '--sort', 'updated', '--json', 'number,state']) || [];
+        hits.sort((a, b) => (a.state === 'closed' ? 0 : 1) - (b.state === 'closed' ? 0 : 1));
         for (const h of hits) {
             if (h.number === exclude) continue;
             const comments = ghJson(['issue', 'view', String(h.number), '-R', `${owner}/${repo}`, '--json', 'comments'])?.comments || [];
