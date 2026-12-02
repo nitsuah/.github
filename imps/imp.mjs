@@ -25,7 +25,7 @@ import { createHash } from 'node:crypto';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { isNpmEnotempty, parseBrief, validateBriefMaxLines, summarizeRun, effectiveMaxLines, effectiveMaxTestLines, strayUntracked, outOfScopeTracked, dirtyBreakdown, gate, humanOnlyPaths, report, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryBody, repoSlug, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, outcomeFromPr, tailOutput, deriveFormat, uniqueImpBranchName, extractFailureDiagnostic, resolveRouter, briefRepoName, brokenCommandSignature, inScopeChanged, riskClass, maxRisk, targetCheckout, refDirName, salvageEligible, SALVAGE_LABEL } from './lib.mjs';
+import { isNpmEnotempty, parseBrief, validateBriefMaxLines, summarizeRun, effectiveMaxLines, effectiveMaxTestLines, strayUntracked, outOfScopeTracked, checkRewrites, dirtyBreakdown, gate, humanOnlyPaths, report, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryBody, repoSlug, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, outcomeFromPr, tailOutput, deriveFormat, uniqueImpBranchName, extractFailureDiagnostic, resolveRouter, briefRepoName, brokenCommandSignature, inScopeChanged, riskClass, maxRisk, targetCheckout, refDirName, salvageEligible, SALVAGE_LABEL } from './lib.mjs';
 import { mergedByAgentCommitBody } from './merge-attribution.mjs';
 import { expectedFamilies, mismatchLine, auditServed, auditLine, MODEL_MISMATCH_MARK } from './served-model.mjs';
 import { isComboModel, allowedRequestModels, orderRequestModels, probeCandidates, quotaPool, comboCandidates } from './model-pin.mjs';
@@ -588,6 +588,14 @@ async function runGate(id) {
         if (artifacts.length) {
             console.log(`removed ${artifacts.length} untracked test/lint artifact(s) outside allow: ${artifacts.slice(0, 5).join(', ')}`);
             update(id, (current) => ({ testArtifactsRemoved: [...(current.testArtifactsRemoved || []), ...artifacts].slice(0, 20) }));
+        }
+        // Tracked files the checks rewrote outside allow: are artifacts too; restore them so a green run is judged on
+        // its commits. Kill switch: IMPS_GATE_RESTORE_TRACKED=0.
+        const rewritten = process.env.IMPS_GATE_RESTORE_TRACKED === '0' ? [] : checkRewrites(dirtyBeforeChecks, porcelainStatus(r.worktree), String(meta.allow || '').split(',').map((x) => x.trim()).filter(Boolean));
+        for (const p of rewritten) git(r.worktree, 'checkout', 'HEAD', '--', p);
+        if (rewritten.length) {
+            console.log(`restored ${rewritten.length} tracked file(s) the checks rewrote outside allow: ${rewritten.slice(0, 5).join(', ')}`);
+            update(id, { testRewritesRestored: rewritten.slice(0, 20) });
         }
     }
     const dirtyAfterChecks = git(r.worktree, 'status', '--porcelain').out;

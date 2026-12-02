@@ -109,7 +109,7 @@ const ghJson = (args) => {
 };
 
 const PR_QUERY = `query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$n){
-  url number title body state isDraft reviewDecision baseRefName headRefName isCrossRepository mergeable author{login} labels(first:20){nodes{name}}
+  url number title body state isDraft reviewDecision baseRefName baseRepository{defaultBranchRef{name}} headRefName isCrossRepository mergeable author{login} labels(first:20){nodes{name}}
   closingIssuesReferences(first:3){nodes{number title body}}
   commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{
     __typename ... on CheckRun{name status conclusion databaseId checkSuite{workflowRun{databaseId event workflow{id}}}}
@@ -169,7 +169,7 @@ function loadPr(slug, number) {
     for (const r of [...reviews].sort((a, b) => Date.parse(a.submittedAt) - Date.parse(b.submittedAt)))
         if (isCodeRabbit(r.author) && ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)) crLatestState = r.state;
     return {
-        slug, number, url: d.url, title: d.title, body: d.body || '', state: d.state, baseRef: d.baseRefName, headRef: d.headRefName, isDraft: d.isDraft, labels: d.labels.nodes,
+        slug, number, url: d.url, title: d.title, body: d.body || '', state: d.state, baseRef: d.baseRefName, defaultBranch: d.baseRepository?.defaultBranchRef?.name || '', headRef: d.headRefName, isDraft: d.isDraft, labels: d.labels.nodes,
         issues: d.closingIssuesReferences.nodes, headSha: head.oid, headAt: headArrival({ committedAt: head.committedDate, firstSeenAt: firstSeen(d.url, head.oid) }), checks, reviews, comments, threads, openThreads,
         commentsComplete,
         author: d.author?.login || '', crossRepository: d.isCrossRepository !== false, conflicting: d.mergeable === 'CONFLICTING',
@@ -490,6 +490,7 @@ function unjam(pr, a) {
         otherChecksGreen: pr.otherChecksGreen, ...riskFacts(pr), labels: pr.labels, ackedHeads,
         trustedAuthor: [owner, ...trustedAuthors()].some((x) => x.toLowerCase() === pr.author.toLowerCase()),
         crossRepository: pr.crossRepository, humanBlocks: pr.humanBlocks, conflicting: pr.conflicting,
+        baseRef: pr.baseRef, defaultBranch: pr.defaultBranch,
         ackAddedAfterHead: ackedHeads.length && ackedHeads.at(-1) !== pr.headSha ? ackAddedAfter(pr) : false,
         historyComplete: pr.reviewHistoryComplete && pr.commentsComplete,
     });

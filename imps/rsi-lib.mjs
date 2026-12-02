@@ -258,9 +258,10 @@ export function proposeRsiIssues({
             '',
             'What the ledger says:',
             ...st.notes.map((n) => `- ${n}`),
+            ...gateReasonLines(st.reasons),
             '',
             '### The fix',
-            `Create or update \`imps/memory/${st.repo}.md\`: 3 to 6 bullet lines, each naming one trap specific to this repo (a file layout, a test quirk, a command that fails, a convention imps keep breaking) and the rule that avoids it. Use the notes above and the sample issues' gate reasons; do not restate the general PREAMBLE rules.`,
+            `Create or update \`imps/memory/${st.repo}.md\`: 3 to 6 bullet lines, each naming one trap specific to this repo (a file layout, a test quirk, a command that fails, a convention imps keep breaking) and the rule that avoids it. Use only the notes and gate reasons above (you cannot open the sample issues); do not restate the general PREAMBLE rules.`,
             '',
             '### Done when',
             `- \`imps/memory/${st.repo}.md\` exists with 3 to 6 repo-specific lessons.`,
@@ -350,4 +351,10 @@ export function proposeRsiIssues({
     }
 
     return out.slice(0, dailyCap);
+}
+
+/** The ledger's gate reasons for a repo, inlined into its RSI brief (the imp cannot open the sample issues). */
+export function gateReasonLines(reasons = {}, max = 6) {
+    const top = Object.entries(reasons || {}).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]).slice(0, max);
+    return top.length ? ['', 'Gate reasons in those runs (count):', ...top.map(([r, n]) => `- ${String(r).slice(0, 120)} (${n})`)] : [];
 }

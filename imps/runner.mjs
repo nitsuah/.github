@@ -12,6 +12,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { memorySection } from './memory.mjs';
+import { scopeMap, scopeMapEnabled } from './scope-map.mjs';
 import { summarizeRun, effectiveMaxLines, effectiveMaxTestLines, parseBrief, briefRepoName, closesIssue, resolveRouter, errorKind, repeatFailureGuard, REPEAT_GUARD_KINDS, progressNudge, nmVolumes, inScopeChanged, isDeniedPath, writeStreamJsonMessage, isPidAlive, foldChatStream } from './lib.mjs';
 import { DEFAULTS } from './defaults.mjs';
 
@@ -636,7 +637,10 @@ export function loadBrief(path, wt) {
     try {
         memory = memorySection({ rows: rows(), repo: briefRepoName(meta.repo), kitDir: HERE, wt });
     } catch { memory = ''; }
-    const prompt = fill(`${preamble}\n\n## Gate limits for this run\n${limits}\n\n${memory ? `${memory}\n\n` : ''}---\n\n${body}`);
+    // Scope map (scope-map.mjs): each allow: file's size and symbol outline, brief-named symbols starred. Never fatal.
+    let map = '';
+    try { if (scopeMapEnabled()) map = scopeMap(wt, fill(meta.allow || ''), body).text || ''; } catch { map = ''; }
+    const prompt = fill(`${preamble}\n\n## Gate limits for this run\n${limits}\n\n${map ? `${map}\n\n` : ''}${memory ? `${memory}\n\n` : ''}---\n\n${body}`);
     const hash = createHash('sha1').update(prompt.replaceAll(wt.replaceAll('\\', '/'), '{wt}')).digest('hex');
     return { meta: Object.fromEntries(Object.entries(meta).map(([k, v]) => [k, fill(v)])), prompt, hash };
 }

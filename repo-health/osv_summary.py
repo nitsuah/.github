@@ -38,6 +38,8 @@ def findings(data):
         source = res.get("source", {}) or {}
         source_path = source.get("path") or source.get("name") or "unknown"
         source_type = source.get("type") or "unknown"
+        if ".repo-health-kit" in source_path.replace("\\", "/").split("/"):
+            continue
         for pkg in res.get("packages", []):
             info = pkg.get("package", {})
             vulns = {v["id"]: v for v in pkg.get("vulnerabilities", [])}

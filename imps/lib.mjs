@@ -256,7 +256,23 @@ export function briefProblem(brief) {
     if (String(meta.allow || '').trim() && !allowFiles.length && !NAMED_FILE.test(body)) {
         return 'Brief names no exact file: `allow:` lists only directories (or tracking docs) and the body names no file path. Name the file and the function or line to change (STANDARD "A brief": "## The fix"); a directory-only brief makes the imp search until the no-edit watchdog stops it.';
     }
+    const ask = process.env.IMPS_BRIEF_GHREAD !== '0' && briefAsksGitHubRead(body);
+    if (ask) return `Brief asks the imp to read GitHub items it cannot open ("${ask}"). Imps have no GitHub or web access; paste the evidence (reasons, records, comments) into the brief instead.`;
     return null;
+}
+
+// Readiness hold: briefs that send the imp to issues, PRs, comments or imp-run records. Imps have no gh or web, so
+// these runs explore until the no-edit watchdog stops them (.github#511/#512/#517, Dec 2). Matched 20 of 517 past
+// briefs, all RSI "sample issues' gate reasons" briefs; no false positives. Kill switch: IMPS_BRIEF_GHREAD=0.
+const GH_READ = new RegExp([
+    String.raw`<!--\s*imp-run\s*-->`,
+    String.raw`\bsample (?:issues|items|runs)'?s?'? (?:gate reasons|records|comments|logs|threads)`,
+    String.raw`\b(?:read(?!-)|open|fetch|check|look at|review|inspect|consult)\b[^.\n]{0,60}\b(?:issues?|pull requests?|PRs?|comments?|records?|threads?|gate reasons|run logs?|transcripts?)\b\s+(?:on|of|in|from|for)\s+(?:each (?:sample|issue|item|PR|run)|every (?:sample|issue|item)|the samples?\b|the sample (?:issues|items|runs)|[\w.-]*#\d+|https?://github\.com)`,
+].join('|'), 'i');
+/** The phrase that sends the imp to GitHub, or null. */
+export function briefAsksGitHubRead(body = '') {
+    const m = String(body).match(GH_READ);
+    return m ? m[0].slice(0, 80) : null;
 }
 
 /**
@@ -394,7 +410,7 @@ export function summarizeRun(events, { startedAt, endedAt } = {}) {
         init: null, firstEditTurn: null, unmetered: true,
         // Where the run was when it stopped (#failure-point): the last few tool names (never inputs),
         // how many times it ran the brief's tests, and the last tool-error kind.
-        lastTools: [], testRuns: 0, lastErrorKind: null,
+        lastTools: [], testRuns: 0, testRepeats: 0, lastErrorKind: null,
     };
     let toolTurn = 0;
     const stamps = [];
@@ -422,6 +438,8 @@ export function summarizeRun(events, { startedAt, endedAt } = {}) {
             }
         } else if (e.type === 'user') {
             for (const c of e.message?.content || []) {
+                // runtest-memo replays: test runs the imp asked for with no file changed (a per-stage waste metric).
+                if (c.type === 'tool_result' && /runtest: no file changed since the last run/.test(typeof c.content === 'string' ? c.content : JSON.stringify(c.content || ''))) s.testRepeats++;
                 if (c.type !== 'tool_result' || !c.is_error) continue;
                 s.toolErrors++;
                 const k = errorKind(typeof c.content === 'string' ? c.content : JSON.stringify(c.content));
@@ -798,6 +816,15 @@ export function outOfScopeTracked(porcelain = '', allow = []) {
             return paths.map(decodeGitQuotedPath);
         })
         .filter((p) => p && !allow.some((a) => p.startsWith(a)));
+}
+
+/**
+ * Tracked files outside `allow:` that the test/lint commands rewrote (a playwright or npm step touching a tracked
+ * file, a formatter reaching past scope). Only when the tree was clean before the checks ran, so every path is the
+ * checks' doing and never the imp's own edit. games#452 failed twice with tests and lint green on 1 such file.
+ */
+export function checkRewrites(dirtyBeforeChecks = '', porcelainAfter = '', allow = []) {
+    return String(dirtyBeforeChecks).trim() ? [] : outOfScopeTracked(porcelainAfter, allow);
 }
 
 export function strayUntracked(porcelain = '', allow = []) {
@@ -2540,7 +2567,7 @@ export function failurePointBlock(row = {}) {
         v: 1, phase: fp.phase, end: String(m.end || '').slice(0, 40) || null,
         turns: num(m.turns), toolTurns: num(m.toolTurns), firstEditTurn: num(m.firstEditTurn), noEditTurns: num(m.noEditTurns),
         toolErrors: num(m.toolErrors), errorKinds: m.errorKinds || {}, lastErrorKind: m.lastErrorKind || null,
-        lastTools: Array.isArray(m.lastTools) ? m.lastTools.slice(-6) : [], testRuns: num(m.testRuns),
+        lastTools: Array.isArray(m.lastTools) ? m.lastTools.slice(-6) : [], testRuns: num(m.testRuns), testRepeats: num(m.testRepeats),
         diffLines: num(g.lines), files: Array.isArray(g.files) ? g.files.length : null,
         testExit: num(g.testExit ?? g.testEnd?.exitCode), lintExit: num(g.lintExit ?? g.lintEnd?.exitCode),
         minutes: m.durationMs ? +(m.durationMs / 60000).toFixed(1) : null,
@@ -2556,6 +2583,20 @@ export function failurePointBlock(row = {}) {
 
 // ── sweep ticks ───────────────────────────────────────────────────────────
 /** Whether a label-watch tick that cannot run a cycle runs the PR sweeps instead (default on). */
+/**
+ * A second bugbot sweep at the end of the main cycle, after the imps ran. The first sweep runs at the start of each
+ * cycle, so a PR pushed or answered just after it waited about an hour. The tail sweep runs only if the first one is
+ * at least `minGapMin` old, so a short idle cycle doesn't sweep twice in a row. Kill switch: IMPS_BUGBOT_TAIL=0. Pure.
+ */
+export function tailSweepDue({ env = process.env, lastSweepAt = 0, now = Date.now(), minGapMin = 10 } = {}) {
+    const v = String(env.IMPS_BUGBOT_TAIL ?? '').trim().toLowerCase();
+    if (v === '0' || v === 'false' || env.IMPS_BUGBOT === '0') return { ok: false, reason: 'off' };
+    if (!lastSweepAt) return { ok: false, reason: 'no first sweep this cycle' };
+    const gap = (now - lastSweepAt) / 60000;
+    if (gap < minGapMin) return { ok: false, reason: `first sweep ${gap.toFixed(1)} min ago (< ${minGapMin})` };
+    return { ok: true, reason: `first sweep ${Math.round(gap)} min ago` };
+}
+
 export function sweepTickOn(config = {}, env = process.env) {
     const v = String(env.IMPS_SWEEP_TICK ?? '').trim().toLowerCase();
     if (v === '0' || v === 'false') return false;

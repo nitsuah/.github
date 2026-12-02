@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { planUnjam, unjamHeads, unjamRecord, checksBesidesRiskGuard, UNJAM_MARK } from './bugbot-lib.mjs';
+import { stackedOnBranch } from './stack.mjs';
 import { riskMergeGate } from './checks.mjs';
 
 const SHA = 'a'.repeat(40);
@@ -65,4 +66,15 @@ test('merge gate: bugbot stands in only while CodeRabbit is stalled', () => {
     assert.equal(riskMergeGate({ ...base, crStalled: true }).ok, true);
     assert.equal(riskMergeGate({ ...base, crStalled: true, ownerAcked: false }).ok, false);
     assert.equal(riskMergeGate({ ...base, crStalled: true, bugbot: { ...stuck.bugbot, verdict: 'request_changes' } }).ok, false);
+});
+
+test('unjam never merges a stacked PR into its parent branch', () => {
+    const ready = { ...stuck, risk: 'medium', checksGreen: true };
+    assert.equal(planUnjam({ ...ready, baseRef: 'main', defaultBranch: 'main' }).action, 'merge');
+    const stacked = planUnjam({ ...ready, baseRef: 'imps/split-claims-1', defaultBranch: 'main' });
+    assert.equal(stacked.action, 'none');
+    assert.match(stacked.reason, /stacked on imps\/split-claims-1: unjam merges only into main/);
+    assert.equal(planUnjam({ ...ready, baseRef: 'imps/x', defaultBranch: '' }).action, 'merge', 'unknown default branch fails open');
+    assert.equal(planUnjam({ ...ready, baseRef: 'imps/x', defaultBranch: 'main', env: { IMPS_UNJAM_STACK_GUARD: '0' } }).action, 'merge');
+    assert.equal(stackedOnBranch({ baseRef: 'imps/x', defaultBranch: 'main', env: {} }), true);
 });
