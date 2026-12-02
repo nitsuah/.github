@@ -8,9 +8,10 @@ import { openSync, closeSync, fstatSync, readSync, rmSync, mkdtempSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolve } from 'node:path';
-import { rows, loadBrief, gateShell, waitForFreeVolumes } from './runner.mjs';
+import { rows, git, loadBrief, gateShell, waitForFreeVolumes } from './runner.mjs';
 import { exitHint, isNpmEnotempty } from './lib.mjs';
 import { impOutput } from './failure-excerpt.mjs';
+import { movedCheck } from './moved-check.mjs';
 import { memoEnabled, fingerprint, memoPath, readMemo, decide, replayText, writeMemo, replayable } from './runtest-memo.mjs';
 
 // The last 256 KiB of a file (enough for 60 lines of any normal log), without reading the whole thing.
@@ -90,6 +91,12 @@ for (const [name, cmd] of [['test', meta.test], ['lint', meta.lint]]) {
     if (hint) say(`── ${name} hint: ${hint}`);
     if (!replayable(status, { spawnError: !!spawnError })) infra = true;
     if (status !== 0) code = status ?? 1;
+}
+// The gate's own check for copied code, so the imp hears about it while it can still fix it.
+const copied = code === 0 && meta.test ? movedCheck({ wt: run.worktree, baseSha: run.baseSha, allow: String(meta.allow || '').split(','), git }) : '';
+if (copied) {
+    say(`── ${copied}`);
+    code = 1;
 }
 if (code === 0 && (meta.test || meta.lint)) say('── all checks pass. Commit if you have not, then give your final answer. Do not run this again.');
 if (!meta.test && !meta.lint) console.log('runtest: this brief has no test or lint command');
