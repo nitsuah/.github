@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { resolve } from 'node:path';
 import { rows, loadBrief, gateShell, waitForFreeVolumes } from './runner.mjs';
 import { lastLines, exitHint, isNpmEnotempty } from './lib.mjs';
+import { memoEnabled, fingerprint, memoPath, readMemo, decide, replayText, writeMemo, replayable } from './runtest-memo.mjs';
 
 // The last 256 KiB of a file (enough for 60 lines of any normal log), without reading the whole thing.
 function readTail(path, bytes = 256 * 1024) {
@@ -34,10 +35,24 @@ if (!run) {
     process.exit(2);
 }
 const { meta } = loadBrief(run.brief, run.worktree);
+// Nothing changed since the last run: hand back that result instead of running the tests again (runtest-memo.mjs).
+const memoOn = memoEnabled() && (meta.test || meta.lint);
+const fp = memoOn ? fingerprint(run.worktree, [meta.test || '', meta.lint || '']) : null;
+const mpath = fp ? memoPath(run.worktree) : null;
+const memo = mpath ? readMemo(mpath) : null;
+const seen = decide(memo, fp);
+if (seen.replay) {
+    console.log(replayText(seen));
+    writeMemo(mpath, { ...memo, repeats: seen.repeats });
+    process.exit(seen.code);
+}
+const printed = [];
+const say = (line) => { console.log(line); printed.push(line); };
 let code = 0;
+let infra = false;
 for (const [name, cmd] of [['test', meta.test], ['lint', meta.lint]]) {
     if (!cmd) continue;
-    console.log(`── ${name}: ${cmd}`);
+    say(`── ${name}: ${cmd}`);
     // Only the tail is printed: a full vitest/eslint log per re-run is what filled the imps' context and turn budget.
     // Output goes to a file in a private temp directory, not a pipe: no buffer limit can turn a passing command into a failure,
     // the file is created exclusively and owner-only, and only the end is read back.
@@ -68,11 +83,16 @@ for (const [name, cmd] of [['test', meta.test], ['lint', meta.lint]]) {
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }
-    console.log(lastLines(tail));
-    console.log(`── ${name} exit ${status}`);
+    say(lastLines(tail));
+    say(`── ${name} exit ${status}`);
     const hint = status !== 0 ? exitHint(status, spawnError) : null;
-    if (hint) console.log(`── ${name} hint: ${hint}`);
+    if (hint) say(`── ${name} hint: ${hint}`);
+    if (!replayable(status, { spawnError: !!spawnError })) infra = true;
     if (status !== 0) code = status ?? 1;
 }
 if (!meta.test && !meta.lint) console.log('runtest: this brief has no test or lint command');
+// Store this result only if the tree is still what was tested (a test that rewrites files is never replayed).
+if (mpath && !infra && fingerprint(run.worktree, [meta.test || '', meta.lint || '']) === fp) {
+    writeMemo(mpath, { fp, code, output: printed.join('\n').slice(-12_000), runs: (memo?.runs || 0) + 1, repeats: memo?.fp === fp ? memo.repeats || 0 : 0 });
+}
 process.exit(code);

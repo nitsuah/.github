@@ -394,7 +394,7 @@ export function summarizeRun(events, { startedAt, endedAt } = {}) {
         init: null, firstEditTurn: null, unmetered: true,
         // Where the run was when it stopped (#failure-point): the last few tool names (never inputs),
         // how many times it ran the brief's tests, and the last tool-error kind.
-        lastTools: [], testRuns: 0, lastErrorKind: null,
+        lastTools: [], testRuns: 0, testRepeats: 0, lastErrorKind: null,
     };
     let toolTurn = 0;
     const stamps = [];
@@ -422,6 +422,8 @@ export function summarizeRun(events, { startedAt, endedAt } = {}) {
             }
         } else if (e.type === 'user') {
             for (const c of e.message?.content || []) {
+                // runtest-memo replays: test runs the imp asked for with no file changed (a per-stage waste metric).
+                if (c.type === 'tool_result' && /runtest: no file changed since the last run/.test(typeof c.content === 'string' ? c.content : JSON.stringify(c.content || ''))) s.testRepeats++;
                 if (c.type !== 'tool_result' || !c.is_error) continue;
                 s.toolErrors++;
                 const k = errorKind(typeof c.content === 'string' ? c.content : JSON.stringify(c.content));
@@ -2540,7 +2542,7 @@ export function failurePointBlock(row = {}) {
         v: 1, phase: fp.phase, end: String(m.end || '').slice(0, 40) || null,
         turns: num(m.turns), toolTurns: num(m.toolTurns), firstEditTurn: num(m.firstEditTurn), noEditTurns: num(m.noEditTurns),
         toolErrors: num(m.toolErrors), errorKinds: m.errorKinds || {}, lastErrorKind: m.lastErrorKind || null,
-        lastTools: Array.isArray(m.lastTools) ? m.lastTools.slice(-6) : [], testRuns: num(m.testRuns),
+        lastTools: Array.isArray(m.lastTools) ? m.lastTools.slice(-6) : [], testRuns: num(m.testRuns), testRepeats: num(m.testRepeats),
         diffLines: num(g.lines), files: Array.isArray(g.files) ? g.files.length : null,
         testExit: num(g.testExit ?? g.testEnd?.exitCode), lintExit: num(g.lintExit ?? g.lintEnd?.exitCode),
         minutes: m.durationMs ? +(m.durationMs / 60000).toFixed(1) : null,
