@@ -29,6 +29,9 @@ test('escaped quotes and tabs decode; plain and malformed paths are unchanged', 
 });
 
 test('kill switch IMPS_GATE_DECODE_PATHS=0 keeps the raw numstat path', () => {
+    const before = process.env.IMPS_GATE_DECODE_PATHS;
     process.env.IMPS_GATE_DECODE_PATHS = '0';
-    try { assert.deepEqual(run('1\t0\t"src/caf\\303\\251.js"', ['src/']).files, ['"src/caf\\303\\251.js"']); } finally { delete process.env.IMPS_GATE_DECODE_PATHS; }
+    try { assert.deepEqual(run('1\t0\t"src/caf\\303\\251.js"', ['src/']).files, ['"src/caf\\303\\251.js"']); } finally {
+        if (before === undefined) delete process.env.IMPS_GATE_DECODE_PATHS; else process.env.IMPS_GATE_DECODE_PATHS = before;
+    }
 });
