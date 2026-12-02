@@ -15,7 +15,7 @@ import { homedir, hostname, uptime } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { salvageEligible, claimOver, CLAIM_HEARTBEAT_TTL_MS, sweepTickOn, sweepDue, isFreeRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, infraKind, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, resolveQueueOwners, normalizeRepoExclusions, parseBriefAuthors, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, RATE_LIMIT_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, repoRef, repoSlug, refDirName } from './lib.mjs';
+import { salvageEligible, claimOver, isPidAlive, withFirstSeenDead, touchDeadPid, CLAIM_HEARTBEAT_TTL_MS, sweepTickOn, sweepDue, isFreeRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, infraKind, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, resolveQueueOwners, normalizeRepoExclusions, parseBriefAuthors, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, RATE_LIMIT_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, repoRef, repoSlug, refDirName } from './lib.mjs';
 import { MODEL_MISMATCH_MARK, expectedFamilies, modelSwitched, isModelSwitchInfrastructureFailure } from './served-model.mjs';
 import { routerSwitchParkNote, routerSwitchRequeueAt, parseImpResult, ROUTER_SWITCH_REQUEUED_MARK } from './router-switch-park.mjs';
 import { retryModel, allowedRequestModels } from './model-pin.mjs';
@@ -69,7 +69,6 @@ const LOG = join(HOME, 'dispatch.jsonl');
 // Every event carries which machine and which kit commit produced it (#61).
 const MACHINE = machineName();
 const PROVENANCE = { machine: MACHINE, kitSha: kitSha() };
-// The last event logged for each issue: work() closes its claim with it, so every claim ends with an outcome.
 const lastIssueEvent = new Map();
 const log = (ev) => {
     if (ev?.repo && ev?.number && ev?.event) lastIssueEvent.set(`${ev.repo}#${ev.number}`, ev.event);
@@ -330,9 +329,21 @@ function startClaimBeat(repo, number, id) {
 // its issue on imp:working and no other machine can release it (runs.jsonl is
 // per machine). Reclaim rather than escalate: the work is idempotent and the
 // brief is still valid. See lib.mjs staleClaim and WARLOCK.md.
+const DEAD_PID_FILE = join(HOME, 'dead-dispatchers.json');
+const readDeadPids = () => { try { return JSON.parse(readFileSync(DEAD_PID_FILE, 'utf8')); } catch { return {}; } };
+const writeDeadPids = (store) => { try { mkdirSync(HOME, { recursive: true }); writeFileSync(DEAD_PID_FILE, JSON.stringify(store)); } catch { /* best-effort */ } };
+const markThisDispatcherDead = () => writeDeadPids(withFirstSeenDead(readDeadPids(), MACHINE, process.pid, Date.now()));
+function killWorkerTree(w) {
+    try {
+        if (process.platform === 'win32' && w.pid) spawnSync('taskkill', ['/F', '/T', '/PID', String(w.pid)], { windowsHide: true, timeout: 8000, stdio: 'ignore' });
+        else if (w.pid) { try { process.kill(-w.pid, 'SIGKILL'); } catch { w.kill('SIGKILL'); } }
+    } catch { try { w.kill('SIGKILL'); } catch { /* already gone */ } }
+}
+
 async function releaseStrandedClaims(ledgerRows) {
     const stranded = [];
     const liveHere = new Set(ledgerRows.filter((r) => !r.endedAt).map((r) => `${r.repo}#${r.issue}`));
+    let deadPids = readDeadPids();
     let issues = [];
     try {
         issues = searchOwners('issues', ['--state', 'open', '--label', 'imp:working', '--limit', '100', '--json', 'repository,number,labels']);
@@ -356,11 +367,13 @@ async function releaseStrandedClaims(ledgerRows) {
             log({ event: 'commit-recovery-reclaim-held', repo, number });
             continue;
         }
-        const why = staleClaim({ labels, comments, ledgerHasRow: !!row, ledgerRow: row || null, machine: MACHINE });
+        const claim = parseClaim((latestClaim(comments) || {}).body || '');
+        const tracked = touchDeadPid(deadPids, claim, MACHINE, isPidAlive, Date.now());
+        if (tracked.changed) { deadPids = tracked.store; writeDeadPids(deadPids); }
+        const why = staleClaim({ labels, comments, ledgerHasRow: !!row, ledgerRow: row || null, machine: MACHINE, deadSince: tracked.deadSince });
         if (!why) continue;
         // A heartbeat that stopped is a dead run even before the claim is old:
         // release it so a long-but-live run is never stolen (#69).
-        const claim = parseClaim((latestClaim(comments) || {}).body || '');
         const expired = !claimOver(claim, MACHINE) && claimExpired(claim, Date.now());
         log({ event: expired ? 'claim-released' : 'reclaim', repo, number, why, machine: claim?.machine });
         if (dry) continue;
@@ -477,11 +490,10 @@ async function clearStaleLabels() {
 
 // ── an imp, end to end ────────────────────────────────────────────────────
 const IMP = join(HERE, 'imp.mjs');
-// Live workers, so a signal can stop them before their claims are released (a released issue must not have a
-// worker still running for it).
+// Live workers, so a signal can stop them before a later tick releases their claims.
 const liveWorkers = new Set();
 const node = (args, script) => new Promise((done) => {
-    const p = spawn(process.execPath, script ? [join(HERE, script), ...args.slice(1)] : [IMP, ...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const p = spawn(process.execPath, script ? [join(HERE, script), ...args.slice(1)] : [IMP, ...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' });
     liveWorkers.add(p);
     let out = '';
     p.stdout.on('data', (d) => (out += d));
@@ -527,8 +539,7 @@ async function work(issue) {
         }
         return;
     }
-    // pid: a hard-killed dispatcher leaves no finally behind; its own machine then sees the dead pid (lib claimOver).
-    // MACHINE, not hostname(): staleClaim compares claims with MACHINE (IMPS_MACHINE / config.machine may override).
+    // MACHINE (not hostname) and pid: a hard-killed dispatcher is then visible to claimOver on this machine.
     const claim = { machine: MACHINE, pid: process.pid, startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString(), pr: null };
     let cid = null;
     if (!dry) {
@@ -549,11 +560,11 @@ async function work(issue) {
     const hb = setInterval(beat, CLAIM_BEAT_MS);
     hb.unref?.();
     const key = `${repo}#${number}`;
-    // Close the claim comment with the run's outcome: a finished claim is never mistaken for a live one, and a
-    // label left behind is released on the next tick instead of after the TTL. Never throws.
+    // Close the claim with the run's outcome so a leftover imp:working label is released on the next tick.
     const closeClaim = (outcome) => {
         if (!cid || claim.endedAt) return;
         const ended = String(outcome || lastIssueEvent.get(key) || 'ended').slice(0, 60);
+        lastIssueEvent.delete(key);
         // A commit recovery still in progress keeps its claim open: another gate owns the worktree.
         if (ended === 'commit-recovery-in-progress') return;
         claim.endedAt = new Date().toISOString();
@@ -589,9 +600,7 @@ async function work(issue) {
     }
 }
 
-// A signal (Ctrl-C, Stop-ScheduledTask) stops the live workers on the way out. Claims are not released here:
-// the next tick's reaper releases them once this pid is gone and the grace has passed (lib claimOver), so
-// nothing a killed worker started can still be running when the issue is claimed again.
+// Signals kill the worker tree and stamp this pid dead; the reaper releases the claim after the grace (lib claimOver).
 let stoppingOnSignal = false;
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
     try {
@@ -599,13 +608,13 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
             if (stoppingOnSignal) return;
             stoppingOnSignal = true;
             log({ event: 'dispatch-interrupted', signal: sig, workers: liveWorkers.size });
-            for (const w of liveWorkers) { try { w.kill('SIGKILL'); } catch { /* already gone */ } }
+            markThisDispatcherDead();
+            for (const w of liveWorkers) killWorkerTree(w);
             process.exit(130);
         });
     } catch { /* signal not supported on this platform */ }
 }
 
-// The claimed part of work(): every return here ends the claim through work()'s finally.
 async function workClaimed(issue, { repo, number, slug, beat }) {
     {
         const cfg = loadHomeConfig();
