@@ -81,7 +81,7 @@ export function templateBrief({ repo, number, title = '', body = '', tree = [], 
         for (const t of exTests.slice(1)) test = test.replace(` ${t}`, '');
     }
     const allow = isTest ? tests : [...src, ...tests];
-    const clip = String(body).replace(/```/g, '~~~').replace(/<!--[\s\S]*?--!?>/g, '').replace(/[<>]/g, '').trim().slice(0, 1200);
+    const clip = String(body).replace(/```/g, '~~~').split('\n').filter((l) => !l.trim().startsWith('<!--')).join('\n').replace(/[<>]/g, '').trim().slice(0, 1200);
     const brief = ['---', `repo: ${repo}`, `issue: ${number}`, `maxLines: ${isTest ? 120 : 80}`, `allow: ${allow.join(',')}`, `test: ${test}`, ...(ex.lint ? [`lint: ${ex.lint}`] : []), '---',
         '## Goal', String(title).trim(), '', '## From the issue', clip || '(no body)', '', '## Likely files',
         ...files.map((f) => `- \`${f}\``), ...(newTest ? [`- \`${newTest}\` (new file)`] : []), '', '## Acceptance',
