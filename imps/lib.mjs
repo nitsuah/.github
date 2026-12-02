@@ -1386,7 +1386,6 @@ export function liveCommitRecoveryClaim(comments = [], now = Date.now(), lease =
     const at = Date.parse(parsed?.claimedAt || '');
     return !!(parsed && !parsed.endedAt && Number.isFinite(at) && now - at < lease);
 }
-
 // The newest claim comment on an issue, or null. Comments come from the API
 // in creation order.
 export function latestClaim(comments = []) {

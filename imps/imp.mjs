@@ -308,7 +308,6 @@ function noteCommitRecovery(r, fields) {
     if (posted.code !== 0) console.error('commit-recovery note failed:', String(posted.err || posted.out || '').slice(0, 200));
     return posted.code === 0;
 }
-
 async function runGate(id) {
     const r = rows().find((x) => x.id === id);
     const { meta } = loadBrief(r.brief, r.worktree);

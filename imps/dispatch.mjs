@@ -376,6 +376,8 @@ async function releaseStrandedClaims(ledgerRows) {
         const expired = !claimOver(claim, MACHINE) && claimExpired(claim, Date.now());
         log({ event: expired ? 'claim-released' : 'reclaim', repo, number, why, machine: claim?.machine });
         if (dry) continue;
+        try { comments = ghJson(['issue', 'view', String(number), '-R', repoSlug(repo), '--json', 'comments']).comments || []; } catch { continue; }
+        if (commitRecoveryFailureBlocksReclaim(comments) || !staleClaim({ labels, comments, ledgerHasRow: !!row, ledgerRow: row || null, machine: MACHINE, deadSince: tracked.deadSince })) continue;
         try {
             comment(repo, number, expired
                 ? `<!-- imp-reclaim -->\nReleased: ${claim.machine || 'a machine'}'s claim had no heartbeat since ${claim.heartbeatAt || '?'} (TTL ${CLAIM_HEARTBEAT_TTL_MS / 60_000} min). Back to \`imp:ready\`.`
@@ -593,7 +595,6 @@ async function work(issue) {
         closeClaim();
     }
 }
-
 let stoppingOnSignal = false;
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
     try {
@@ -607,7 +608,6 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
         });
     } catch { /* signal not supported on this platform */ }
 }
-
 async function workClaimed(issue, { repo, number, slug, beat }) {
     {
         const cfg = loadHomeConfig();
@@ -1043,7 +1043,8 @@ if (!overflow) {
         const c = comments.map((x) => parseClaim(x.body)).filter(Boolean).pop();
         const tracked = touchDeadPid(readDeadPids(), c, MACHINE, isPidAlive, Date.now());
         if (tracked.changed) writeDeadPids(tracked.store);
-        const why = commitRecoveryFailureBlocksReclaim(comments) ? null : staleClaim({ labels: ['imp:working'], comments, machine: MACHINE, deadSince: tracked.deadSince });
+        let why;
+        try { const fresh = ghJson(['issue', 'view', String(w.number), '-R', slug, '--json', 'comments']).comments || []; why = commitRecoveryFailureBlocksReclaim(fresh) ? null : staleClaim({ labels: ['imp:working'], comments: fresh, machine: MACHINE, deadSince: tracked.deadSince }); } catch { continue; }
         if (!why) continue;
         relabel(w.repo, w.number, 'imp:ready', ['imp:working']);
         comment(w.repo, w.number, `Released: ${why}. Back to imp:ready.`);
