@@ -337,15 +337,21 @@ function spawnFailed(t0) {
 }
 // env: optional environment for the child. Default is cleanEnv() (9router, no tokens). Callers that pass their own env
 // own its contents (it must still carry no GitHub tokens).
+// Windows caps a command line at 32,767 characters, and quoting makes a prompt longer. A fix round's prompt is 24-26 KB before
+// its feedback items, so some never started (`spawn-failed`, ats-fill#334). `claude -p` reads a missing prompt from stdin.
+export const PROMPT_ARG_MAX = 16_000;
+export const promptNeedsStdin = (prompt) => String(prompt).length > PROMPT_ARG_MAX;
+
 export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes, budget, maxTurns = 40, noEditByTurn = 0, transcript, permissionMode = 'acceptEdits', env = null, watchdog = null }) {
     const guardEnabled = process.env.IMPS_REPEAT_FAILURE_GUARD === '1';
     const args = ['-p', '--model', model, '--permission-mode', permissionMode, '--strict-mcp-config',
         '--setting-sources', 'project', '--allowedTools', tools.join(' '),
         '--disallowedTools', [...ALWAYS_DENY, ...deny].join(' '), '--max-budget-usd', String(budget),
         '--output-format', 'stream-json', '--verbose'];
+    const viaStdin = !guardEnabled && promptNeedsStdin(prompt);
     if (!guardEnabled) {
         // Preserve the original CLI argument order: -p, prompt, then options.
-        args.splice(1, 0, prompt);
+        if (!viaStdin) args.splice(1, 0, prompt);
     } else {
         // Streaming mode: prompt via stdin with --input-format stream-json
         args.push('--input-format', 'stream-json');
@@ -363,7 +369,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     }
     const out = createWriteStream(transcript);
     const events = [];
-    const stdio = guardEnabled ? ['pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'];
+    const stdio = guardEnabled || viaStdin ? ['pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'];
     let child;
     try {
         child = spawn(bin, args, { cwd, env: pinnedModelEnv(env || cleanEnv(), model), stdio, windowsHide: true });
@@ -408,6 +414,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
         try { child.stdin.end(); } catch { /* ignore */ }
     };
     child.stdin?.on('error', () => { stdinState.disabled = true; });
+    if (viaStdin) child.stdin.end(prompt);
 
     child.stdout.on('data', (d) => {
         buf += d;

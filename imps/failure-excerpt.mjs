@@ -1,0 +1,51 @@
+// What an imp (and the next attempt) gets to see of a failing command. The last 60 lines of a test run are usually the tests
+// that passed after the one that failed: in ats-fill#336 the failure was test 4 of 22, the imp never saw it, and it ran
+// the tests 41 times. Pure text functions; callers redact before anything is stored or posted.
+import { lastLines, redactSecrets, tailOutput } from './lib.mjs';
+
+const ANSI = /\u001b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b[\\])?)/g;
+// Node TAP, vitest/jest, pytest, tsc, eslint, ruff, Python and JS errors, GitHub Actions.
+const FAIL_LINE = /^\s*not ok \d+|^\s*(?:✖|✗|×|●|❯) \S|^\s*FAIL\b|^FAILED |^_{3,} .+ _{3,}$|^E {2,}\S|^\s*(?:\w+\.)*\w*(?:Error|Exception)\b(?: \[\w+\])?:|\berror TS\d+|^\s*\d+:\d+\s+error\b|^\S+:\d+:\d+: \w+\d+ |^[A-Z]{1,4}\d{3} |##\[error\]/;
+const BEFORE = 1;
+const AFTER = 14;
+
+/** The failing parts of an output with a little context, or '' when none are recognised. Keeps the first ones. */
+export function failureExcerpt(text = '', maxLines = 70, maxChars = 6000) {
+    const lines = String(text).replace(ANSI, '').replace(/\r/g, '').split('\n');
+    const keep = new Set();
+    for (let i = 0; i < lines.length && keep.size < maxLines; i++) {
+        if (!FAIL_LINE.test(lines[i])) continue;
+        for (let j = Math.max(0, i - BEFORE); j <= Math.min(lines.length - 1, i + AFTER) && keep.size < maxLines; j++) {
+            // The next passing test ends this failure's block.
+            if (j > i && /^\s*(?:ok \d+|✓|√|PASS\b|PASSED\b)/.test(lines[j])) break;
+            keep.add(j);
+        }
+    }
+    const out = [];
+    let prev = null;
+    for (const i of [...keep].sort((a, b) => a - b)) {
+        if (prev !== null && i !== prev + 1) out.push('...');
+        out.push(lines[i]);
+        prev = i;
+    }
+    return out.join('\n').slice(0, maxChars).trim();
+}
+
+/** What runtest prints: a short tail when the command passed, the failures and then the summary when it did not. */
+export function impOutput(text, status) {
+    if (status === 0) return lastLines(text, 15);
+    const excerpt = failureExcerpt(text);
+    return excerpt ? `Failures:\n${excerpt}\n\nEnd of the output:\n${lastLines(text, 20)}` : lastLines(text);
+}
+
+/** The bounded, redacted text kept in the ledger and handed to the next attempt: the failures, or else the tail. */
+export function failureTail(text, max) {
+    const excerpt = redactSecrets(failureExcerpt(text)).slice(0, max).trim();
+    return excerpt || tailOutput(text, max);
+}
+
+/** A failed Actions job log, without gh's "job<TAB>step<TAB>timestamp" prefix: the failures, or else the last lines. */
+export function ciLogExcerpt(log, max = 3000) {
+    const plain = String(log).split('\n').map((l) => l.replace(/^[^\t\n]*\t[^\t\n]*\t\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, '')).join('\n');
+    return failureTail(plain, max);
+}

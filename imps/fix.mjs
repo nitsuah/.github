@@ -12,6 +12,8 @@
 //    every thread is resolved, comment `@coderabbitai approve` once.
 // 3. Otherwise the imp decides fix / pushback / skip per item (FIX.md), in the
 //    PR's own worktree, then the same gate runs with --slack extra lines.
+//    A round that ends without all its decisions (turn cap, timeout) is judged by the gate too: the runner commits the
+//    in-scope changes, and a pass is pushed with the unanswered threads left open (fix-salvage.mjs).
 // 4. Gate passes: push, reply on every thread, resolve the fixed and skipped
 //    ones (pushback stays open for the reviewer). Gate fails: the worktree is
 //    reset and the PR is labelled imp:needs-human.
@@ -22,9 +24,11 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { salvageGateItem, outcomeFromPr, feedbackItems, shouldAskCodeRabbitApprove, parseFixDecisions, latestDecisiveReviews, shouldResolveFixDecision, parseBriefAuthors, fixRoundProgress, feedbackCutoff } from './lib.mjs';
-import { HOME, rows, update, sh, git, runClaude, loadBrief, IMP_TOOLS, applyRiskLabel } from './runner.mjs';
+import { HOME, rows, update, sh, git, runClaude, loadBrief, IMP_TOOLS, applyRiskLabel, autoCommitScoped } from './runner.mjs';
 import { prRisk, dropStaleAck } from './checks.mjs';
 import { lockPush, pushUnlocked } from './push-lock.mjs';
+import { ciLogExcerpt } from './failure-excerpt.mjs';
+import { answeredOnly, feedbackLeft, salvageDecisions, salvageOn } from './fix-salvage.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const { values: o, positionals: [id] } = parseArgs({
@@ -59,7 +63,8 @@ const comments = ghJson(['api', `repos/${slug}/issues/${number}/comments`, '--pa
 const checks = ghJson(['pr', 'checks', String(number), '-R', slug, '--json', 'name,state,link']) || [];
 for (const c of checks.filter((x) => /FAILURE|ERROR/i.test(x.state) && /actions\/runs\/\d+/.test(x.link || ''))) {
     const run = c.link.match(/actions\/runs\/(\d+)/)[1];
-    c.log = sh('gh', ['run', 'view', run, '-R', slug, '--log-failed']).out.split('\n').slice(-60).join('\n').slice(-3000);
+    c.log = sh('gh', ['run', 'view', run, '-R', slug, '--log-failed']).out;
+    c.log = ciLogExcerpt(c.log);
 }
 const since = r.fixes?.length ? r.fixes[r.fixes.length - 1].at : r.gate?.at || null;
 const items = feedbackItems({ threads, comments, checks, impReview: r.review, since, allowedAuthors: parseBriefAuthors(process.env.IMPS_BRIEF_AUTHORS) });
@@ -106,26 +111,44 @@ const metrics = await runClaude({
     cwd: r.worktree, prompt, model: r.model || 'MAX', tools, minutes: o.minutes, budget: 10, maxTurns: 25,
     transcript: join(HOME, 'runs', `${id}.fix${round}.jsonl`),
 });
-const decisions = parseFixDecisions(metrics.finalText, items);
-const committed = git(r.worktree, 'rev-parse', 'HEAD').out !== before;
+let decisions = parseFixDecisions(metrics.finalText, items);
+const headMoved = () => git(r.worktree, 'rev-parse', 'HEAD').out !== before;
+const runnerCommitted = !headMoved() && salvageOn(metrics) && (autoCommitScoped(r.worktree, String(bm.allow || '').split(',').map((s) => s.trim()).filter(Boolean), r.issue), headMoved());
+const committed = headMoved();
+const runGate = () => {
+    spawnSync(process.execPath, [join(HERE, 'imp.mjs'), 'gate', id, '--slack', o.slack], { stdio: 'inherit', windowsHide: true });
+    return rows().find((x) => x.id === id).gate;
+};
 
 const record = {
     at: new Date().toISOString(), round, items: items.map(({ id: iid, kind, author }) => ({ id: iid, kind, author })), decisions,
-    committed, gate: null,
+    committed, runnerCommitted, gate: null,
     metrics: { end: metrics.end, turns: metrics.turns, toolErrors: metrics.toolErrors, served: metrics.served, tokens: metrics.tokens, minutes: Number(((metrics.durationMs || 0) / 60000).toFixed(1)) },
 };
 const progress = fixRoundProgress(items, decisions);
 const noThreadProgress = progress.hasThreads && progress.addressedThreads === 0;
 const unanswered = progress.unanswered.length > 0;
-if (noThreadProgress || unanswered) {
+const incomplete = noThreadProgress || unanswered;
+// An incomplete round is judged by the gate, not dropped (fix-salvage.mjs).
+let g = incomplete && committed && salvageOn(metrics) ? runGate() : null;
+const salvaged = !!g?.pass;
+if (salvaged) {
+    decisions = record.decisions = salvageDecisions(decisions);
+    record.salvaged = true;
+}
+if (incomplete && !salvaged) {
     let rollbackFailure = null;
     if (committed) {
         const rollback = git(r.worktree, 'reset', '-q', '--hard', before);
         if (rollback.code) rollbackFailure = (rollback.err || 'git reset failed').trim();
     }
-    const reason = noThreadProgress
+    // The stored gate describes the code in the branch, so it goes back with the rollback.
+    if (g) update(id, { gate: r.gate || null });
+    record.gate = g ? { pass: false, reasons: g.reasons || [] } : null;
+    const reason = (noThreadProgress
         ? 'Fix round addressed zero review threads; CI-only fixes do not count as thread progress'
-        : `Fix round left feedback decisions unanswered: ${progress.unanswered.join(', ')}`;
+        : `Fix round left feedback decisions unanswered: ${progress.unanswered.join(', ')}`)
+        + (g ? `. The runner checked its changes, but the gate failed: ${(g.reasons || []).join('; ') || 'no reason recorded'}` : '');
     record.at = feedbackCutoff({ previousSince: since, failed: true, completedAt: record.at });
     if (!dry) {
         sh('gh', ['label', 'create', 'imp:failed', '-R', slug, '-c', 'b60205', '-d', 'The imp did not pass the gate; needs a new brief or a human', '--force']);
@@ -142,8 +165,7 @@ if (noThreadProgress || unanswered) {
 let gatePass = true;
 let reasons = [];
 if (committed) {
-    spawnSync(process.execPath, [join(HERE, 'imp.mjs'), 'gate', id, '--slack', o.slack], { stdio: 'inherit', windowsHide: true });
-    const g = rows().find((x) => x.id === id).gate;
+    g ||= runGate();
     gatePass = !!g?.pass;
     reasons = g?.reasons || [];
 }
@@ -184,7 +206,7 @@ if (committed) {
 }
 const sha = git(r.worktree, 'rev-parse', '--short', 'HEAD').out;
 const label = { fix: `Fixed in ${sha}`, pushback: 'Pushing back', skip: 'Not in this PR' };
-for (const d of decisions) {
+for (const d of answeredOnly(decisions)) {
     const body = `<!-- imp-fix -->\n**${label[d.action] ?? 'Skipped'}:** ${d.reply}\n\n<sub>Fix round ${round} by an imp through 9router (run \`${id}\`).</sub>`;
     const it = items.find((x) => x.id === d.id);
     if (d.kind === 'thread') {
@@ -195,8 +217,11 @@ for (const d of decisions) {
         sh('gh', ['pr', 'comment', String(number), '-R', slug, '-b', body.replace('**', `**${d.id}: `)]);
     }
 }
+// Feedback nobody answered must still be new to the next round.
+if (feedbackLeft(decisions)) record.at = feedbackCutoff({ previousSince: since, failed: true, completedAt: record.at });
+if (committed) sh('gh', ['pr', 'edit', String(number), '-R', slug, '--remove-label', 'imp:failed']);
 update(id, (row) => ({
     fixes: [...(row.fixes || []), { ...record, pushed: committed }],
-    ...(items.some((i) => i.kind === 'review') ? { review: { ...row.review, handled: true } } : {}),
+    ...(items.some((i) => i.kind === 'review') && !decisions.some((d) => d.kind === 'review' && !d.answered) ? { review: { ...row.review, handled: true } } : {}),
 }));
 say('done', { round, committed, decisions: decisions.map((d) => `${d.id}:${d.action}`) });
