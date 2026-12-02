@@ -1,7 +1,7 @@
 // node --test imps/*.test.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { classify, lastImpRun, remedyStats, chooseRemedy, isPoor, signature, recurring, judgeOutcome, focusBrief, digestBody, LADDERS } from './felguard-lib.mjs';
+import { classify, lastImpRun, remedyStats, chooseRemedy, isPoor, signature, recurring, judgeOutcome, focusBrief, widenAllow, digestBody, LADDERS } from './felguard-lib.mjs';
 
 const run = (r) => `The imp didn't pass the gate.\n<!-- imp-run ${JSON.stringify({ v: 1, ...r })} -->\nNeeds a new brief or a human.`;
 const failed = (r, extra = {}) => ({ kind: 'issue', repo: 'osrs', number: 1, title: 'test(x): y', labels: ['imp', 'imp:failed'], comments: [run(r)], kitRepo: '.github', ...extra });
@@ -101,4 +101,30 @@ test('digestBody lists each human item with its ask, or says nothing is needed',
     assert.match(digestBody([], { resolved: 3 }), /resolved 3 item\(s\)[\s\S]*Nothing needs you/);
     const d = digestBody([{ ref: '.github#489', title: 'YOKAI follow-ups', ask: 'hands on the machine', exact: 'set IMPS_REPEAT_FAILURE_GUARD=1' }]);
     assert.match(d, /- \[ \] \*\*\.github#489\*\*: YOKAI follow-ups\. Needs hands on the machine\. Ask: set IMPS_REPEAT_FAILURE_GUARD=1\./);
+});
+
+test('Dec 2 lanes: scope failures widen allow, router switches are infra, research leaves the imp queue', () => {
+    const scope = classify(failed({ phase: 'scope', end: 'success', toolTurns: 12, firstEditTurn: 3 }, { comments: [`- outside scope src/app/utils/parseMermaid.ts\n${run({ phase: 'scope', end: 'success', toolTurns: 12, firstEditTurn: 3 })}`] }));
+    assert.equal(scope.cls, 'scope');
+    assert.deepEqual(scope.paths, ['src/app/utils/parseMermaid.ts']);
+    assert.equal(chooseRemedy('scope', []), 'widen-allow');
+    assert.equal(chooseRemedy('scope', ['widen-allow']), 'rebrief-focus');
+    assert.equal(classify(failed({ phase: 'router', end: 'killed-timeout', toolTurns: 7, firstEditTurn: null })).cls, 'infra');
+    const research = classify(failed({ phase: 'explore', end: 'no-edit-timeout', toolTurns: 20, firstEditTurn: null }, { title: 'research: verify Sanborn K4 statements against primary sources' }));
+    assert.equal(research.cls, 'research');
+    assert.equal(chooseRemedy('research', []), 'route-verify');
+});
+
+test('widenAllow adds a missing in-repo path once and refuses denied, many or already-allowed paths', () => {
+    const brief = '---\nrepo: merman\nissue: 54\nmaxLines: 30\nallow: tests/unit/parse-helpers.test.ts\ntest: docker run x\n---\n## Goal\nx\n';
+    const next = widenAllow(brief, ['src/app/utils/parseMermaid.ts']);
+    assert.match(next, /^allow: tests\/unit\/parse-helpers\.test\.ts,src\/app\/utils\/parseMermaid\.ts$/m);
+    assert.match(next, /## Scope \(felguard\)\nThe last run needed `src\/app\/utils\/parseMermaid\.ts`/);
+    assert.match(next, /^test: docker run x$/m);
+    assert.equal(widenAllow(next, ['src/app/utils/parseMermaid.ts']), null, 'already allowed');
+    assert.equal(widenAllow(brief, ['.github/workflows/ci.yml']), null, 'denied path');
+    assert.equal(widenAllow(brief, ['package-lock.json']), null, 'lockfile');
+    assert.equal(widenAllow(brief, ['a.ts', 'b.ts', 'c.ts']), null, 'too many');
+    assert.equal(widenAllow(brief, []), null);
+    assert.equal(widenAllow('no front matter', ['a.ts']), null);
 });

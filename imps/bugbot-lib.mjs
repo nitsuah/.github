@@ -376,8 +376,15 @@ export function staleWriteReason(view, sha) {
  * stalled on the head, bugbot passed this exact head, every thread is resolved
  * and checks are green. A working CodeRabbit is never overridden.
  */
-export function shouldDismissCodeRabbit({ crLatestState, crStatus, bugbot, openThreads = 0, checksGreen = false } = {}) {
+export function shouldDismissCodeRabbit({ crLatestState, crStatus, bugbot, openThreads = 0, checksGreen = false, standoff = null } = {}) {
     if (crLatestState !== 'CHANGES_REQUESTED') return { ok: false, reason: 'CodeRabbit is not blocking' };
+    // 'standoff' path (standoff-lib.mjs): CodeRabbit is working, but a cycle after bugbot's record none of its open
+    // threads asks for a change this diff can make. Those threads are resolved (with follow-ups) just before dismissal.
+    if (!crStatus?.stalled && standoff?.stage === 'dismiss') {
+        if (!bugbot || bugbot.verdict !== 'approve' || bugbot.scope === 'partial') return { ok: false, reason: 'standoff needs a full bugbot approve of the head' };
+        if (!checksGreen) return { ok: false, reason: 'checks are not green' };
+        return { ok: true, path: 'standoff', reason: `standoff: ${standoff.reason}` };
+    }
     if (!crStatus?.stalled) return { ok: false, reason: `CodeRabbit is ${crStatus?.state || 'unknown'} on the head; defer to it` };
     if (!bugbot) return { ok: false, reason: 'no bugbot review of the head yet' };
     if (!bugbotPassed(bugbot)) return { ok: false, reason: bugbot.scope === 'partial' ? 'bugbot only reviewed part of the diff' : 'bugbot requests changes on the head' };
