@@ -20,11 +20,20 @@ export function parseTasks(md = '') {
     for (const line of String(md).split(/\r?\n/)) {
         const m = line.match(/^(\s*)- \[( |x|X)\]\s+(.*)$/);
         if (m) {
-            if (cur && m[1].length > cur.indent) { if (m[2] === ' ') cur.lines.push(line.trim()); continue; }
+            if (cur && m[1].length > cur.indent) {
+                // A done subtask's own details are not open work (its "manual verification done" must not skip the parent).
+                if (cur.skip != null && m[1].length > cur.skip) continue;
+                cur.skip = m[2] === ' ' ? null : m[1].length;
+                if (m[2] === ' ') cur.lines.push(line.trim());
+                continue;
+            }
             cur = { indent: m[1].length, lines: [m[3].trim()], open: m[2] === ' ' };
             if (cur.open) out.push(cur);
-        } else if (cur && /^\s+\S/.test(line)) cur.lines.push(line.trim());
-        else if (/^\S/.test(line)) cur = null;
+        } else if (cur && /^\s+\S/.test(line)) {
+            if (cur.skip != null && line.search(/\S/) > cur.skip) continue;
+            cur.skip = null;
+            cur.lines.push(line.trim());
+        } else if (/^\S/.test(line)) cur = null;
     }
     return out.map((i) => ({ title: i.lines[0].replace(/\*\*/g, ''), text: i.lines.join('\n'), key: taskKey(i.lines[0]) }));
 }
@@ -131,7 +140,10 @@ export function moduleProblem(text = '') {
 export function parseDraft(text = '') {
     const src = String(text).replace(/\r\n/g, '\n');
     const edits = [];
-    const re = /^\W*FILE\W*:\**[ \t]*`?([^\s`*]+)`?\**[ \t]*\n(?:(?:```|~~~)\w*\n)?<{5,} FIND\n([\s\S]*?)\n={5,}\n([\s\S]*?)\n?>{5,} REPLACE/gm;
+    // One block per match: neither part may run across another block's FIND/REPLACE marker or FILE header,
+    // so a malformed block is dropped without swallowing the valid one after it.
+    const part = '((?:(?!^<{5,} FIND|^>{5,} REPLACE|^\\W*FILE\\W*:)[\\s\\S])*?)';
+    const re = new RegExp(`^\\W*FILE\\W*:\\**[ \\t]*\`?([^\\s\`*]+)\`?\\**[ \\t]*\\n(?:(?:\`\`\`|~~~)\\w*\\n)?<{5,} FIND\\n${part}\\n={5,}\\n${part}\\n?>{5,} REPLACE`, 'gm');
     for (const m of src.matchAll(re)) edits.push({ file: m[1], find: m[2], replace: m[3] });
     const tail = src.split(/^\W*TESTS\W*:\**[ \t]*$/m)[1] || '';
     const tests = tail.split('\n').map((l) => l.trim()).filter((l) => /^[-*] \S/.test(l)).map((l) => `- ${l.slice(2)}`);

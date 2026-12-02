@@ -82,3 +82,15 @@ test('parseDraft reads the title, reason, every FIND/REPLACE edit and the test l
     assert.deepEqual(parseDraft(answer.replace('=======', '==')).edits, []);
     assert.deepEqual(parseDraft().edits, []);
 });
+
+test('a done subtask hides its own details, not the open sibling after it (CodeRabbit on #541)', () => {
+    const [item] = parseTasks('- [ ] Fix parser\n  - [x] Previous check\n    - manual verification completed\n  - [ ] Add regression\n    - for the empty input\n');
+    assert.equal(item.text, 'Fix parser\n- [ ] Add regression\n- for the empty input');
+    assert.equal(taskSkipReason(item), null);
+});
+
+test('a malformed edit block is dropped without swallowing the valid one after it (CodeRabbit on #541)', () => {
+    const bad = ['FILE: app/a.js', '<<<<<<< FIND', 'x', '==', 'y', '>>>>>>> REPLACE'];
+    const good = ['FILE: app/b.js', '<<<<<<< FIND', '    return n / 2;', '=======', '    return 0;', '>>>>>>> REPLACE'];
+    assert.deepEqual(parseDraft(['TITLE: t', ...bad, ...good, 'TESTS:', '- a'].join('\n')).edits, [{ file: 'app/b.js', find: '    return n / 2;', replace: '    return 0;' }]);
+});
