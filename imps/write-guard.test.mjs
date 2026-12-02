@@ -53,11 +53,16 @@ test('run as a hook: refuses a loss, allows the same write once the code is in a
         assert.equal(hook(input).stdout, '', 'untracked');
         git('add', '-A');
         git('commit', '-qm', 'base');
+        assert.equal(hook(input).stdout, '', 'the base of the branch is unknown');
+        git('update-ref', 'refs/remotes/origin/HEAD', 'HEAD');
         const out = JSON.parse(hook(input).stdout).hookSpecificOutput;
         assert.equal(out.permissionDecision, 'deny');
         assert.match(out.permissionDecisionReason, /drop 150 lines/);
         writeFileSync(join(dir, 'b.js'), code(150, 300));
         assert.equal(hook(input).stdout, '', 'moved to an untracked file');
+        git('add', '-A');
+        git('commit', '-qm', 'move');
+        assert.equal(hook(input).stdout, '', 'moved and committed');
         const junk = hook('not json');
         assert.deepEqual([junk.status, junk.stdout], [0, '']);
     } finally { rmSync(dir, { recursive: true, force: true }); }

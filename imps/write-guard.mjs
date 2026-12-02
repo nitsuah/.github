@@ -32,7 +32,9 @@ export function writeVerdict(input = {}, { read = (f) => readFileSync(f, 'utf8')
     const after = String(input.tool_input.content ?? '');
     const tooMany = (lost) => lost.length > Math.max(LOST_MIN_LINES, codeLines(before).length * LOST_MAX_SHARE);
     if (!tooMany(lostLines(before, after))) return '';
-    const others = changed(file).filter((f) => f !== file).flatMap((f) => { try { return [read(f)]; } catch { return []; } });
+    const branch = changed(file);
+    if (!branch) return ''; // cannot tell what was moved, so don't guess
+    const others = branch.filter((f) => f !== file).flatMap((f) => { try { return [read(f)]; } catch { return []; } });
     const lost = lostLines(before, after, others);
     if (!tooMany(lost)) return '';
     return `This Write would replace all ${lines} lines of ${basename(file)} and drop ${lost.length} lines of code that are not in the new version or in any other file you changed, for example:\n`
@@ -44,18 +46,15 @@ const git = (dir, ...args) => {
     const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true });
     return r.status === 0 ? String(r.stdout).trim() : null;
 };
-const isTracked = (file) => {
-    const root = git(dirname(file), 'rev-parse', '--show-toplevel');
-    if (!root) return false;
-    const rel = file.startsWith(root + '/') ? file.slice(root.length + 1) : file;
-    return git(root, 'ls-files', '--error-unmatch', '--', rel) !== null;
-};
+// A pathspec is relative to the -C folder, so this is exactly that file.
+const isTracked = (file) => git(dirname(file), 'ls-files', '--error-unmatch', '--', basename(file)) !== null;
 
-/** Files this branch changed, committed or not: where moved code can be. */
+/** Files this branch changed, committed or not: where moved code can be. Null when the branch's base is unknown. */
 export function changedFiles(file) {
     const root = git(dirname(file), 'rev-parse', '--show-toplevel');
-    if (!root) return [];
-    const base = git(root, 'merge-base', 'HEAD', 'origin/HEAD') || git(root, 'merge-base', 'HEAD', '@{upstream}') || 'HEAD';
+    if (!root) return null;
+    const base = git(root, 'merge-base', 'HEAD', 'origin/HEAD') || git(root, 'merge-base', 'HEAD', '@{upstream}');
+    if (!base) return null;
     const names = [git(root, 'diff', '--name-only', base), git(root, 'ls-files', '--others', '--exclude-standard')];
     return [...new Set(names.flatMap((s) => (s || '').split(/\r?\n/)).filter(Boolean))].slice(0, 60).map((f) => resolve(root, f));
 }
