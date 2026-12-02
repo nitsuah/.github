@@ -527,7 +527,7 @@ export function repeatFailureGuard(kind, state = { counts: new Map(), nudged: ne
  * - budget: at 75% of maxTurns, a remaining-turns reminder ("More with Less", arXiv 2510.16786).
  * Text names no path, input or output. Kill switch: IMPS_PROGRESS_NUDGE=0.
  */
-export function progressNudge({ toolTurns, edited, noEditByTurn = 0, maxTurns = 0, sent = new Set() } = {}) {
+export function progressNudge({ toolTurns, edited, noEditByTurn = 0, maxTurns = 0, elapsedMs = 0, budgetMs = 0, sent = new Set() } = {}) {
     if (noEditByTurn > 0 && !edited && !sent.has('edit')) {
         const at = Math.max(4, Math.ceil(noEditByTurn / 2));
         if (toolTurns >= at && toolTurns < noEditByTurn) {
@@ -539,6 +539,10 @@ export function progressNudge({ toolTurns, edited, noEditByTurn = 0, maxTurns = 
     if (maxTurns > 0 && !sent.has('budget') && toolTurns >= Math.ceil(maxTurns * 0.75) && toolTurns < maxTurns) {
         sent.add('budget');
         return `Budget check: ${maxTurns - toolTurns} tool turns left of ${maxTurns}. Finish the smallest change that makes the brief's test pass, run the runtest command, and commit. Do not start new exploration.`;
+    }
+    if (budgetMs > 0 && !sent.has('time') && elapsedMs >= budgetMs * 0.7 && elapsedMs < budgetMs) {
+        sent.add('time');
+        return `Time check: about ${Math.max(1, Math.round((budgetMs - elapsedMs) / 60000))} min left of ${Math.round(budgetMs / 60000)}. Stop exploring, run the runtest command on what you have, and commit now.`;
     }
     return null;
 }
