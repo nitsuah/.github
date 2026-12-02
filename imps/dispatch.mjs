@@ -17,8 +17,8 @@ import { claimOver, isPidAlive, withFirstSeenDead, touchDeadPid, CLAIM_HEARTBEAT
 import { MODEL_MISMATCH_MARK, expectedFamilies, modelSwitched, isModelSwitchInfrastructureFailure } from './served-model.mjs';
 import { routerSwitchParkNote, routerSwitchRequeueAt, parseImpResult, ROUTER_SWITCH_REQUEUED_MARK } from './router-switch-park.mjs';
 import { retryModel, allowedRequestModels } from './model-pin.mjs';
-import { routerHealth, nextCircuit, readCircuit, writeCircuit, requeueCap } from './circuit.mjs';
-import { kitSha, lookupIssueGuard, originUrl, update as updateRun } from './runner.mjs';
+import { routerHealth, nextCircuit, confirmSwitch, circuitKinds, readCircuit, writeCircuit, requeueCap } from './circuit.mjs';
+import { lookupIssueGuard, originUrl, update as updateRun } from './runner.mjs';
 import { DEFAULTS } from './defaults.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
 import { rsiDue } from './rsi-lib.mjs';
@@ -817,7 +817,7 @@ let circuit = { open: false };
 function refreshCircuit() {
     if (!circuitOn) return circuit;
     const prev = readCircuit(HOME);
-    const next = nextCircuit({ rows: readLedger(), prev, machine: MACHINE });
+    const next = confirmSwitch(nextCircuit({ rows: readLedger(), prev, machine: MACHINE, kinds: circuitKinds() }), lastRouterHealth);
     if (next.open && !prev.open) log({ event: 'circuit-open', until: next.openUntil, level: next.level, reason: next.reason });
     if (!next.open && prev.open) log({ event: 'circuit-close', consecutive: next.consecutive });
     if (JSON.stringify(next) !== JSON.stringify(prev) && !dry) {

@@ -18,6 +18,7 @@
 // State lives outside any repo: $IMPS_HOME (default ~/.imps): runs.jsonl
 // (the ledger), runs/<id>.jsonl (transcripts). Kit code lives in the detached
 // imps-runner checkout (see setup.ps1 / STANDARD.md § Install).
+import { ratchetOn, ratchetLimits, ratchetReasons, changedSizes } from './size-ratchet.mjs';
 import { spawnSync } from 'node:child_process';
 import { buildImpPrLabels } from './pr-labels.mjs';
 import { readFileSync, appendFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
@@ -614,6 +615,12 @@ async function runGate(id) {
         humanOnlyPaths: humanOnly,
         briefRisk: meta.risk,
     });
+    // Size ratchet (size-ratchet.mjs): a "split first" fail felguard turns into a split brief. Kill switch: IMPS_SIZE_RATCHET=0.
+    if (ratchetOn()) {
+        const named = git(r.worktree, 'diff', '--name-only', '-z', '--no-renames', `${r.baseSha}..${impHead}`).out.split('\0').filter(Boolean); // -z: unquoted non-ASCII paths
+        const split = ratchetReasons(changedSizes(r.worktree, r.baseSha, impHead, named.length ? named : g.files || []), ratchetLimits());
+        if (split.length) { g.reasons.push(...split); g.pass = false; }
+    }
     // The run and any commit-recovery round both count: a recovery served by an unexpected model fails too.
     for (const sc of [r.servedCheck, (commitRecovery || r.commitRecovery)?.servedCheck])
         if (sc && sc.ok === false) g.reasons.push(auditLine(sc)), (g.pass = false);
