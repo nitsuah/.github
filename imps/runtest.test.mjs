@@ -42,9 +42,18 @@ test('runtest prints short output unchanged and exits 0', () => {
     assert.match(r.out, /── test exit 0/);
 });
 
-test('runtest prints only the last 60 lines of long output', () => {
+test('runtest prints a short tail and says to finish when the command passes', () => {
     const r = runtest('node "{wt}/gen.js" 200 0');
     assert.equal(r.status, 0);
+    assert.match(r.out, /\.\.\. 185 earlier lines omitted/);
+    assert.match(r.out, /line200/);
+    assert.match(r.out, /all checks pass\. Commit if you have not/);
+});
+
+test('runtest prints the last 60 lines of a failure it does not recognise', () => {
+    const r = runtest('node "{wt}/gen.js" 200 1');
+    assert.equal(r.status, 1);
+    assert.doesNotMatch(r.out, /all checks pass/);
     assert.match(r.out, /\.\.\. 140 earlier lines omitted/);
     assert.match(r.out, /line200/);
     assert.match(r.out, /line141\b/);

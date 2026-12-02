@@ -9,7 +9,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resolve } from 'node:path';
 import { rows, loadBrief, gateShell, waitForFreeVolumes } from './runner.mjs';
-import { lastLines, exitHint, isNpmEnotempty } from './lib.mjs';
+import { exitHint, isNpmEnotempty } from './lib.mjs';
+import { impOutput } from './failure-excerpt.mjs';
 import { memoEnabled, fingerprint, memoPath, readMemo, decide, replayText, writeMemo, replayable } from './runtest-memo.mjs';
 
 // The last 256 KiB of a file (enough for 60 lines of any normal log), without reading the whole thing.
@@ -83,13 +84,14 @@ for (const [name, cmd] of [['test', meta.test], ['lint', meta.lint]]) {
     } finally {
         rmSync(dir, { recursive: true, force: true });
     }
-    say(lastLines(tail));
+    say(impOutput(tail, status));
     say(`── ${name} exit ${status}`);
     const hint = status !== 0 ? exitHint(status, spawnError) : null;
     if (hint) say(`── ${name} hint: ${hint}`);
     if (!replayable(status, { spawnError: !!spawnError })) infra = true;
     if (status !== 0) code = status ?? 1;
 }
+if (code === 0 && (meta.test || meta.lint)) say('── all checks pass. Commit if you have not, then give your final answer. Do not run this again.');
 if (!meta.test && !meta.lint) console.log('runtest: this brief has no test or lint command');
 // Store this result only if the tree is still what was tested (a test that rewrites files is never replayed).
 if (mpath && !infra && fingerprint(run.worktree, [meta.test || '', meta.lint || '']) === fp) {

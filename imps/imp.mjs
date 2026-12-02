@@ -26,6 +26,7 @@ import { createHash } from 'node:crypto';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { gateTail } from './failure-excerpt.mjs';
 import { isNpmEnotempty, parseBrief, validateBriefMaxLines, summarizeRun, effectiveMaxLines, effectiveMaxTestLines, strayUntracked, outOfScopeTracked, checkRewrites, dirtyBreakdown, gate, humanOnlyPaths, report, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryBody, repoSlug, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, outcomeFromPr, tailOutput, deriveFormat, uniqueImpBranchName, extractFailureDiagnostic, resolveRouter, briefRepoName, brokenCommandSignature, inScopeChanged, riskClass, maxRisk, targetCheckout, refDirName, salvageEligible, SALVAGE_LABEL } from './lib.mjs';
 import { mergedByAgentCommitBody } from './merge-attribution.mjs';
 import { expectedFamilies, mismatchLine, auditServed, auditLine, MODEL_MISMATCH_MARK } from './served-model.mjs';
@@ -328,9 +329,8 @@ async function runGate(id) {
         }
         process.stdout.write(p.stdout || '');
         process.stderr.write(p.stderr || '');
-        // Each stream keeps its own bounded tail so a noisy stderr cannot push the failure out of stdout.
         if (key) {
-            tails[key] = [tailOutput(p.stdout, 1200), tailOutput(p.stderr, 800)].filter(Boolean).join('\n');
+            tails[key] = gateTail(p);
             // A null status is either a signal (timeout, OOM kill) or a spawn error; say which.
             if (p.status !== 0 || p.signal || p.error) {
                 ends[key] = {
