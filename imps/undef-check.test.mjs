@@ -45,3 +45,16 @@ test('a call inside a parameter default is still checked (bugbot on #554)', () =
     assert.equal(withoutDefaults('a, { b = f(1, 2), c: d } = {}, ...rest'), 'a, { b, c: d }, ...rest');
     assert.deepEqual(undefinedCalls('const g = (cb = () => null, n = 2) => cb(n);'), []);
 });
+
+test('nested, spread and constructor-argument calls are checked; member calls are not', () => {
+    assert.deepEqual(undefinedCalls('if (a1()) {} console.log(b1()); String(c1(1)); new Map(d1()); const x = { ...e1() }; x.f1(); x?.g1(); x\n  .h1();'), ['a1', 'b1', 'c1', 'd1', 'e1']);
+});
+
+test('multiple declarators, nested destructuring and destructuring defaults are declarations', () => {
+    const src = 'let a, b;\nconst { c: { d }, e = missing(), ...f } = JSON.parse(1);\nconst [g = 1, h] = [], i = 2;\nfor (const [j, k] of []) j(k);\na(); b(); d(); e(); f(); g(); h(); i();';
+    assert.deepEqual(undefinedCalls(src), ['missing']);
+});
+
+test('runtime globals need no list', () => {
+    assert.deepEqual(undefinedCalls('new Uint32Array(1); new Blob([]); new WeakRef({}); clearImmediate(1); new AggregateError([]);'), []);
+});

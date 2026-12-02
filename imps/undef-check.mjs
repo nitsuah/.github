@@ -7,11 +7,8 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-const GLOBALS = new Set(('Object Array String Number Boolean JSON Math Date RegExp Error TypeError RangeError SyntaxError Promise Map Set '
-    + 'WeakMap WeakSet Symbol BigInt parseInt parseFloat isNaN isFinite encodeURIComponent decodeURIComponent encodeURI decodeURI '
-    + 'setTimeout clearTimeout setInterval clearInterval setImmediate queueMicrotask structuredClone fetch AbortSignal AbortController '
-    + 'URL URLSearchParams Buffer TextEncoder TextDecoder console process globalThis Intl Reflect Proxy Uint8Array ArrayBuffer '
-    + 'Headers Response Request atob btoa import super Function eval Int32Array SharedArrayBuffer Atomics Uint16Array Float64Array DataView').split(' '));
+// The running Node's own globals, plus the two call forms that are syntax.
+const GLOBALS = new Set([...Object.getOwnPropertyNames(globalThis), 'import', 'super']);
 const KEYWORDS = new Set('if for while switch catch function return typeof await yield void delete in of do else new case throw async instanceof'.split(' '));
 
 /** The source with comments, string and regex bodies blanked; template `${...}` code is kept. */
@@ -71,13 +68,29 @@ export function withoutDefaults(text) {
     return out;
 }
 
+/** The binding side of a `const|let|var` statement starting at `i`, without initialisers: `a = f(), { b = 1 } = x;` -> `a , { b }`. */
+export function declarators(code, i) {
+    let depth = 0;
+    let j = i;
+    for (; j < code.length; j++) {
+        const ch = code[j];
+        if ('([{'.includes(ch)) depth++;
+        else if (')]}'.includes(ch) && --depth < 0) break;
+        else if (depth === 0 && (ch === ';' || /^\s(?:of|in)\s/.test(code.slice(j, j + 4)))) break;
+        // No semicolon: a line break ends the statement unless it clearly continues.
+        else if (depth === 0 && ch === '\n' && !/[,=+\-*/&|?:<>.([{]\s*$/.test(code.slice(i, j)) && !/^\s*[,=+\-*/&|?:<>.)\]}]/.test(code.slice(j + 1, j + 80))) break;
+    }
+    return withoutDefaults(code.slice(i, j));
+}
+
 /** Names a module declares anywhere: imports, functions, classes, variables (with destructuring), params, methods. */
 export function declaredNames(code) {
     const names = new Set();
     const add = (text) => IDS(text).forEach((x) => names.add(x));
     for (const m of code.matchAll(/\bimport\s+([^'"]*?)\s+from\b/g)) add(m[1].replace(/\b\w+\s+as\b/g, ''));
     for (const m of code.matchAll(/\b(?:function\*?|class)\s+([\w$]+)/g)) names.add(m[1]);
-    for (const m of code.matchAll(/\b(?:const|let|var)\s+([\w$]+|\{[^=]*?\}|\[[^=]*?\])\s*(?:=|of\b|in\b|;|,)/g)) add(m[1].replace(/[\w$]+\s*:/g, ''));
+    // Variables: every declarator in the statement (`let a, b;`), destructuring patterns with nesting and defaults.
+    for (const m of code.matchAll(/\b(?:const|let|var)\s+/g)) add(declarators(code, m.index + m[0].length).replace(/[\w$]+\s*:/g, ''));
     // Parameter lists, with nested parens in defaults: `function f(a, { log = () => {} } = {})`, `(a, b) =>`, and
     // methods `name(...) {` (object, class). A default's own references count as declared too: harmless.
     for (let i = code.indexOf('('); i >= 0; i = code.indexOf('(', i + 1)) {
@@ -102,8 +115,9 @@ export function undefinedCalls(src) {
     const code = codeOnly(src);
     const known = declaredNames(code);
     const out = new Set();
-    for (const m of code.matchAll(/(^|[^.\w$])([A-Za-z_$][\w$]*)\s*\(/g)) {
-        const name = m[2];
+    // Lookbehind, so the `(` of an outer call is not consumed: log(missing()). A single dot is a member call, `...` is a spread.
+    for (const m of code.matchAll(/(?<![\w$#])(?<!(?:^|[^.])\.\s*)([A-Za-z_$][\w$]*)\s*\(/g)) {
+        const name = m[1];
         if (!KEYWORDS.has(name) && !GLOBALS.has(name) && !known.has(name)) out.add(name);
     }
     return [...out].sort();
