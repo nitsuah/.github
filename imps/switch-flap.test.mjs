@@ -24,8 +24,10 @@ test('a steady run, too few runs, old runs or the kill switch mean no flapping',
 
 test('wiring: the runner skips the switch abort while the router flaps and records it', () => {
     const src = readFileSync(new URL('./runner.mjs', import.meta.url), 'utf8');
+    // The approved list comes from the imps home (HOME, ~/.imps), not the user's home: the wrong path silently approves nothing.
+    assert.match(src, /const readHomeConfig = .*join\(HOME, 'config\.json'\)/);
     assert.match(src, /const flapping = switchFlapping\(rows\(\)\);/);
-    assert.match(src, /tolerateSwitch = flapping \|\| approvedSwap\(\[\.\.\.servedModels\], approved\);\n\s+if \(!tolerateSwitch && shouldAbortModelSwitch\(/);
+    assert.match(src, /tolerateSwitch = flapping \|\| approvedSwap\(\[\.\.\.servedModels\], approved\);\s+if \(!tolerateSwitch && shouldAbortModelSwitch\(/);
     assert.match(src, /if \(tolerateSwitch && switchedModels\) metrics\.switchTolerated = true;/);
 });
 
