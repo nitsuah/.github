@@ -875,6 +875,18 @@ if (!overflow) {
             log({ event: 'bugbot-error', error: String(e.message).slice(0, 200) });
         }
     }
+    // felguard: triage imp:failed / imp:needs-human across repos and resolve them (requeue, sharper brief, rerun CI,
+    // update branch, route to a lane); only true human needs go to one "Felguard: needs Austin" digest. Bounded
+    // per cycle (IMPS_FELGUARD_MAX, default 6), idempotent, logs to felguard.jsonl. Kill switch: IMPS_FELGUARD=0.
+    if (process.env.IMPS_FELGUARD !== '0' && !dry) {
+        try {
+            const fg = await node(['felguard'], 'felguard.mjs');
+            if (fg.code) log({ event: 'felguard-error', code: fg.code, out: String(fg.out || '').slice(-300) });
+            else log({ event: 'felguard', summary: (String(fg.out).match(/^felguard: .*$/m) || [''])[0] });
+        } catch (e) {
+            log({ event: 'felguard-error', error: String(e.message).slice(0, 200) });
+        }
+    }
 
     // Release stale imp:working claims whose heartbeat is older than 90 min (#69).
     for (const w of searchOwners('issues', ['--state', 'open', '--label', 'imp:working', '--limit', '100', '--json', 'repository,number'])) {
