@@ -1,28 +1,58 @@
 #!/usr/bin/env node
-// PreToolUse hook for the worker's Write tool. On .github#560 an imp rewrote a 1,332-line file from memory in one Write and lost
-// about 200 lines; the gate refused the diff, but the run was gone. Replacing a large file that git already tracks is refused
-// with a message the imp sees at once, so it uses Edit. New files, small files and untracked files are not affected.
+// PreToolUse hook for the worker's Write tool. On .github#560 an imp rewrote a 1,332-line file from memory in one Write and
+// dropped 413 lines of its code; kryptos#382 wiped a 1,132-line file three times. The gate refused them, but the runs were gone.
+// A rewrite is judged by what it loses, not by its size: code that is kept, or that now lives in another file the imp changed,
+// is a refactor and goes through. Of 22 rewrites of large files in the transcripts, 10 lost nothing (3 of them merged) and the
+// other 12 lost 12% or more. A refusal shows the imp what would disappear and points it to Edit.
 // Anything unexpected lets the call through: the gate is still behind it. Kill switch: IMPS_WRITE_GUARD=0.
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { codeLines } from './moved-check.mjs';
 
-export const WRITE_MAX_LINES = 200;
+export const LARGE_FILE_LINES = 200;
+export const LOST_MAX_SHARE = 0.1;
+export const LOST_MIN_LINES = 10;
 
-/** The reason to refuse a Write, or '' to allow it. */
-export function writeVerdict(input = {}, { read = (f) => readFileSync(f, 'utf8'), tracked = isTracked } = {}) {
-    if (input.tool_name !== 'Write' || !input.tool_input?.file_path) return '';
-    const file = resolve(input.cwd || '.', input.tool_input.file_path);
-    let lines;
-    try { lines = read(file).split('\n').length; } catch { return ''; } // a new file
-    if (lines < WRITE_MAX_LINES || !tracked(file)) return '';
-    return `${basename(file)} already exists and has ${lines} lines, so Write would replace all of it. Use Edit for just the lines you need to change. `
-        + 'To move code out, Write the new file, then Edit this one to delete what moved.';
+/** Code lines of `before` that are in neither `after` nor any of the `elsewhere` texts. */
+export function lostLines(before, after, elsewhere = []) {
+    const kept = new Set([after, ...elsewhere].flatMap((t) => codeLines(t)));
+    return codeLines(before).filter((l) => !kept.has(l));
 }
 
-function isTracked(file) {
-    return spawnSync('git', ['-C', dirname(file), 'ls-files', '--error-unmatch', '--', basename(file)], { windowsHide: true }).status === 0;
+/** The reason to refuse a Write, or '' to allow it. */
+export function writeVerdict(input = {}, { read = (f) => readFileSync(f, 'utf8'), tracked = isTracked, changed = changedFiles } = {}) {
+    if (input.tool_name !== 'Write' || !input.tool_input?.file_path) return '';
+    const file = resolve(input.cwd || '.', input.tool_input.file_path);
+    let before;
+    try { before = read(file); } catch { return ''; } // a new file
+    const lines = before.split('\n').length;
+    if (lines < LARGE_FILE_LINES || !tracked(file)) return '';
+    const after = String(input.tool_input.content ?? '');
+    const tooMany = (lost) => lost.length > Math.max(LOST_MIN_LINES, codeLines(before).length * LOST_MAX_SHARE);
+    if (!tooMany(lostLines(before, after))) return '';
+    const others = changed(file).filter((f) => f !== file).flatMap((f) => { try { return [read(f)]; } catch { return []; } });
+    const lost = lostLines(before, after, others);
+    if (!tooMany(lost)) return '';
+    return `This Write would replace all ${lines} lines of ${basename(file)} and drop ${lost.length} lines of code that are not in the new version or in any other file you changed, for example:\n`
+        + `${lost.slice(0, 4).map((l) => `  ${l.slice(0, 110)}`).join('\n')}\n`
+        + 'Use Edit to change only the lines you need. If you are moving code out, Write the new file first, then Edit this one to delete what moved.';
+}
+
+const git = (dir, ...args) => {
+    const r = spawnSync('git', ['-C', dir, ...args], { encoding: 'utf8', windowsHide: true });
+    return r.status === 0 ? String(r.stdout).trim() : null;
+};
+const isTracked = (file) => git(dirname(file), 'ls-files', '--error-unmatch', '--', basename(file)) !== null;
+
+/** Files this branch changed, committed or not: where moved code can be. */
+export function changedFiles(file) {
+    const root = git(dirname(file), 'rev-parse', '--show-toplevel');
+    if (!root) return [];
+    const base = git(root, 'merge-base', 'HEAD', 'origin/HEAD') || git(root, 'merge-base', 'HEAD', '@{upstream}') || 'HEAD';
+    const names = [git(root, 'diff', '--name-only', base), git(root, 'ls-files', '--others', '--exclude-standard')];
+    return [...new Set(names.flatMap((s) => (s || '').split(/\r?\n/)).filter(Boolean))].slice(0, 60).map((f) => resolve(root, f));
 }
 
 /** Settings for `claude -p --settings`, or null when the guard is off. The flag applies on top of --setting-sources. */
