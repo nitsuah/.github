@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { ciLogExcerpt, failureExcerpt, failureTail, impOutput } from './failure-excerpt.mjs';
+import { ciLogExcerpt, failureExcerpt, failureTail, gateTail, impOutput } from './failure-excerpt.mjs';
 
 const ok = (n) => `# Subtest: passes ${n}\nok ${n} - passes ${n}\n  ---\n  duration_ms: 1\n  type: 'test'\n  ...`;
 const TAP = [ok(1), '# Subtest: rounds to 5000\nnot ok 2 - rounds to 5000\n  ---\n  error: |-\n    Expected values to be strictly equal:\n    \n    45000 !== 50000\n  ...',
@@ -43,6 +43,12 @@ test('a pass is short, unknown output falls back to the tail, and everything is 
     assert.ok(failureTail(many, 500).length <= 500);
     assert.match(failureTail('plain words', 500), /plain words/);
     assert.doesNotMatch(failureTail('not ok 1 - x\n API_KEY=abcdef123456', 500), /abcdef123456/);
+});
+
+test('gateTail keeps the failure from each stream, and a plain tail on a pass', () => {
+    assert.equal(gateTail({ status: 1, stdout: TAP, stderr: 'npm notice' }).split('\n').at(-1), 'npm notice');
+    assert.match(gateTail({ status: 1, stdout: TAP, stderr: 'npm notice' }), /45000 !== 50000/);
+    assert.match(gateTail({ status: 0, stdout: TAP, stderr: null }), /# fail 1$/);
 });
 
 test('a CI log loses its job/step/time prefix and its clean-up tail', () => {

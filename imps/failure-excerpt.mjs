@@ -44,6 +44,12 @@ export function failureTail(text, max) {
     return excerpt || tailOutput(text, max);
 }
 
+/** A gate step's stored output. Each stream keeps its own bound so a noisy stderr cannot push the failure out of stdout. */
+export function gateTail({ status, stdout, stderr }) {
+    const cut = status === 0 ? tailOutput : failureTail;
+    return [cut(stdout || '', 1200), cut(stderr || '', 800)].filter(Boolean).join('\n');
+}
+
 /** A failed Actions job log, without gh's "job<TAB>step<TAB>timestamp" prefix: the failures, or else the last lines. */
 export function ciLogExcerpt(log, max = 3000) {
     const plain = String(log).split('\n').map((l) => l.replace(/^[^\t\n]*\t[^\t\n]*\t\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, '')).join('\n');
