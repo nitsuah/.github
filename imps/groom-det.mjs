@@ -1,10 +1,7 @@
 #!/usr/bin/env node
-// Deterministic grooming, a fixed step of every warlock cycle (2026-12-02: 44 of 63 open issues had no imp label, so
-// nothing saw them). No model. Per open issue without imp:* in a non-fork repo: skip parked/safety/vuln/ux/security/
-// bookkeeping/Austin-only/research issues; re-queue a passing brief the kit dropped (commit recovery failed, felguard
-// split) once per brief; template a brief for a clear brief-less issue (test/lint from the repo's latest brief) that must
-// pass promotionVerdict; otherwise imp:needs-brief with the reasons.   node groom-det.mjs [--dry-run] [--max 3]
-// Bounded (IMPS_GROOM_MAX, IMPS_GROOM_HOLD_MAX), idempotent. Kill switch IMPS_GROOM=0 / config.groom=false; IMPS_GROOM_DRY=1.
+// Deterministic grooming each warlock cycle (2026-12-02: 44 of 63 issues had no imp label). No model. Skip parked/
+// safety/vuln/ux/security/bookkeeping/Austin-only/research; requeue a dropped passing brief once; template a brief-less
+// issue or label imp:needs-brief. node groom-det.mjs [--dry-run] [--max 3]. Kill switch IMPS_GROOM=0 / config.groom=false.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -21,7 +18,6 @@ export const GROOM_MARK = '<!-- imp-groom';
 const SKIP_LABEL = /^(?:parked|safety-critical|ux-review|security|needs-review|blocked|wontfix|duplicate|epic|tracking|vuln:.*|bot:.*|felguard:(?:lane-.*|needs-austin|lockfile))$/i;
 const BOOKKEEPING = /^\s*(?:imps heartbeat|felguard: needs austin|repo-health|triage:|decision:)|\bheartbeat\b|roll-?up/i;
 const AUSTIN_ONLY = /\b(?:YOKAI|GHASTLY)\b|\btoken has no access\b|\b(?:rotate|mint|set) (?:the |a |an )?(?:\w+ )?(?:token|secret|api key)\b|\bkey custody\b|\bprivate key\b|\bbilling\b|\bdashboard\b/i;
-// Imps have no web access (WebFetch/WebSearch are denied), so source-research issues can never pass the gate.
 export const RESEARCH = /^\s*research\b|\bprimary sources?\b|\bverify\b[^.\n]{0,60}\bsources?\b/i;
 const PARENT = /\btracking issue\b|\bparent (?:tracker|issue)\b|\bchild(?:ren)? (?:lifecycle|issues?)\b|<!-- imp-epic -->|<!-- imp-triage -->/i;
 const FELL_OUT = /<!-- imp-commit-recovery-failed -->|<!-- felguard \{[^}]*"remedy":"split"[^}]*\} -->|<!-- imp-run \{[^}]*\} -->/;
@@ -114,7 +110,6 @@ export function decide({ issue, comments = [], briefAuthors = ['nitsuah'], owner
     return v.promote ? { action: 'promote', brief: t.brief, hash: briefHash(t.brief) } : { action: 'hold', reasons: v.reasons, hash: briefHash(t.brief) };
 }
 
-/** A non-negative cap. 0 is a real cap (no promotions / no holds); NaN or a missing value falls back. */
 export const groomCap = (value, fallback) => { if (value == null || String(value).trim() === '') return fallback; const n = Number(value); return Number.isFinite(n) && n >= 0 ? n : fallback; };
 
 /** One grooming pass. gh(args) -> { code, out }. Returns { promoted, requeued, held, skipped, rows }. */
