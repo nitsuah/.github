@@ -552,7 +552,6 @@ async function work(issue) {
     // Close the claim comment with the run's outcome: a finished claim is never mistaken for a live one, and a
     // label left behind is released on the next tick instead of after the TTL. Never throws.
     const closeClaim = (outcome) => {
-        inflightClaims.delete(key);
         if (!cid || claim.endedAt) return;
         const ended = String(outcome || lastIssueEvent.get(key) || 'ended').slice(0, 60);
         // A commit recovery still in progress keeps its claim open: another gate owns the worktree.
@@ -574,7 +573,6 @@ async function work(issue) {
         closeClaim('claim-relabel-failed');
         throw e;
     }
-    inflightClaims.set(key, { repo, number, close: closeClaim });
     try {
         return await workClaimed(issue, { repo, number, slug, beat });
     } catch (e) {
@@ -583,7 +581,7 @@ async function work(issue) {
         log({ event: 'run-crash', repo, number, error });
         if (!dry) {
             try { relabel(repo, number, 'imp:ready', ['imp:working']); } catch (e2) { log({ event: 'run-crash-relabel-error', repo, number, error: String(e2.message).slice(0, 200) }); }
-            note(repo, number, `<!-- imp-run-crashed -->\nThe dispatcher hit an error while running this issue (\`${error}\`). It is back on \`imp:ready\`; a gate verdict this run already recorded still counts as an attempt.`);
+            note(repo, number, `<!-- imp-run-crashed -->\nThe dispatcher hit an error while running this issue (\`${error}\`). It is back on \`imp:ready\`; a failed gate this run already recorded may count as an attempt.`);
         }
     } finally {
         clearInterval(hb);
@@ -591,24 +589,17 @@ async function work(issue) {
     }
 }
 
-// Claims this process holds, so a signal (Ctrl-C, Stop-ScheduledTask, a service stop) closes them on the way out.
-const inflightClaims = new Map();
-let closingOnSignal = false;
+// A signal (Ctrl-C, Stop-ScheduledTask) stops the live workers on the way out. Claims are not released here:
+// the next tick's reaper releases them once this pid is gone and the grace has passed (lib claimOver), so
+// nothing a killed worker started can still be running when the issue is claimed again.
+let stoppingOnSignal = false;
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
     try {
         process.on(sig, () => {
-            if (closingOnSignal) return;
-            closingOnSignal = true;
-            // Stop the workers first: an issue released while its worker still runs could be claimed twice. The PR is
-            // opened by this dispatcher, so a worker's own leftover child (the model CLI) can never publish anything.
+            if (stoppingOnSignal) return;
+            stoppingOnSignal = true;
+            log({ event: 'dispatch-interrupted', signal: sig, workers: liveWorkers.size });
             for (const w of liveWorkers) { try { w.kill('SIGKILL'); } catch { /* already gone */ } }
-            for (const c of [...inflightClaims.values()]) {
-                log({ event: 'claim-interrupted', repo: c.repo, number: c.number, signal: sig });
-                if (!dry) {
-                    try { relabel(c.repo, c.number, 'imp:ready', ['imp:working']); } catch { /* the pid check releases it */ }
-                }
-                c.close(`interrupted (${sig})`);
-            }
             process.exit(130);
         });
     } catch { /* signal not supported on this platform */ }

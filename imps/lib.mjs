@@ -1333,6 +1333,8 @@ export function parseClaim(body = '') {
 }
 
 export const CLAIM_HEARTBEAT_TTL_MS = 90 * 60_000;
+// Mirrors runner.mjs COMMIT_RECOVERY_CLAIM_TTL_MS (lib must not import the runner).
+export const COMMIT_RECOVERY_LEASE_MS = 10 * 60_000;
 
 export function claimExpired(claim, now = Date.now(), ttlMs = CLAIM_HEARTBEAT_TTL_MS) {
     return !!claim && now - Date.parse(claim.heartbeatAt) > ttlMs;
@@ -1344,9 +1346,14 @@ export function claimExpired(claim, now = Date.now(), ttlMs = CLAIM_HEARTBEAT_TT
  * once. 42 claims in the 2026-11-25..12-01 window never got an outcome and held imp:working a median 181 min
  * (90 min TTL plus the hourly reaper). Returns a reason string, or null when only the TTL can decide.
  */
-export function claimOver(parsed, machine = '', alive = isPidAlive) {
+// A dead dispatcher's claim waits this long after its last heartbeat, so a grandchild of a killed worker (a
+// `gh pr create`, a test container) has finished before the issue can be claimed again.
+export const DEAD_CLAIM_GRACE_MS = 15 * 60_000;
+export function claimOver(parsed, machine = '', alive = isPidAlive, now = Date.now()) {
     if (!parsed || parsed.legacy) return null;
     if (parsed.endedAt) return `claim closed at ${parsed.endedAt}${parsed.outcome ? ` (${parsed.outcome})` : ''} but imp:working was left on`;
+    const beat = Date.parse(parsed.heartbeatAt || parsed.startedAt || '');
+    if (!(now - beat >= DEAD_CLAIM_GRACE_MS)) return null;
     if (parsed.machine === machine && Number.isInteger(parsed.pid) && parsed.pid > 0 && !alive(parsed.pid)) {
         return `claimed by ${machine}, dispatcher pid ${parsed.pid} is gone — claim stranded`;
     }
@@ -1473,6 +1480,10 @@ export function staleClaim({ labels = [], comments = [], ledgerHasRow = false, l
     const rowEnded = ledgerRow && ledgerRow.endedAt;
     const rowPid = Number.isInteger(ledgerRow?.pid) && ledgerRow.pid > 0 ? ledgerRow.pid : null;
     if (ledgerHasRow && !rowEnded && (!rowPid || alive(rowPid))) return null;
+    // A live, fresh commit-recovery holder owns the row (runner claimCommitRecovery): never reclaim under it.
+    const cr = ledgerRow?.commitRecovery;
+    const crFresh = now - Date.parse(cr?.claimedAt || '') < COMMIT_RECOVERY_LEASE_MS;
+    if (cr?.inProgress && crFresh && (cr.pid ? alive(Number(cr.pid)) : true)) return null;
     const claim = latestClaim(comments);
     if (!claim) return 'imp:working with no claim comment — pre-lease claim, or the label was set by hand';
     const parsed = parseClaim(claim.body);
@@ -1480,9 +1491,8 @@ export function staleClaim({ labels = [], comments = [], ledgerHasRow = false, l
     if (parsed?.pr) return null;
     // This machine's dispatcher that wrote the claim is still running: it owns the issue, whatever the row says.
     if (parsed && !parsed.legacy && parsed.machine === machine && Number.isInteger(parsed.pid) && parsed.pid > 0 && alive(parsed.pid)) return null;
-    // Closed or dead-dispatcher claims are stranded now, not after the TTL, unless a commit recovery for the
-    // row is still in progress (its owner may outlive the dispatcher; the TTL decides as before).
-    const over = ledgerRow?.commitRecovery?.inProgress ? null : claimOver(parsed, machine, alive);
+    // Closed or dead-dispatcher claims are stranded now (after a short grace), not after the TTL.
+    const over = claimOver(parsed, machine, alive, now);
     if (over) return over;
     const at = Date.parse((parsed && (parsed.heartbeatAt || parsed.startedAt)) || claim.createdAt || '');
     if (!Number.isFinite(at)) return `unparseable claim time on ${claim.createdAt || 'comment'}`;
