@@ -25,7 +25,7 @@ function prPath(file, allowed) {
 }
 
 /** Parse every edit block in a model reply. Fences are optional; a block without a FILE line reuses the last one.
- *  Any unterminated block rejects the whole reply (a partial batch could commit half a rename). */
+ *  Any unterminated block, or a first block with no FILE line, rejects the whole reply (a partial batch could commit half a rename). */
 export function extractEdits(text = '') {
     const lines = String(text).replace(/\r\n/g, '\n').split('\n');
     const edits = [];
@@ -41,7 +41,8 @@ export function extractEdits(text = '') {
         j++;
         while (j < lines.length && !/^>{5,}\s*REPLACE\s*$/.test(lines[j].trim())) replace.push(lines[j++]);
         if (j >= lines.length) return [];
-        if (file) edits.push({ file, search: search.join('\n'), replace: replace.join('\n') });
+        if (!file) return []; // a block with no FILE before it: reject the reply rather than apply the rest
+        edits.push({ file, search: search.join('\n'), replace: replace.join('\n') });
         i = j;
     }
     return edits;
@@ -52,12 +53,12 @@ function locate(content, search) {
     while (search && at !== -1) { exact.push(at); at = content.indexOf(search, at + 1); }
     if (exact.length) return { hits: exact.length, start: exact[0], end: exact[0] + search.length };
     // One tolerated drift: trailing whitespace on each line (models strip it). Still needs a unique match.
-    const rstrip = (s) => s.split('\n').map((l) => l.replace(/[ \t]+$/, '')).join('\n');
+    const rstrip = (s) => s.split('\n').map((l) => l.replace(/[ \t\r]+$/, '')).join('\n');
     const want = rstrip(search).split('\n');
     const have = content.split('\n');
     const found = [];
     for (let k = 0; k + want.length <= have.length; k++) {
-        if (want.every((w, n) => have[k + n].replace(/[ \t]+$/, '') === w)) found.push(k);
+        if (want.every((w, n) => have[k + n].replace(/[ \t\r]+$/, '') === w)) found.push(k);
     }
     if (found.length !== 1) return { hits: found.length };
     const offsets = [0]; for (const l of have) offsets.push(offsets[offsets.length - 1] + l.length + 1);
@@ -80,9 +81,11 @@ export function applyEdits(edits = [], read, { allowed = null } = {}) {
         if (!e.search.trim()) return no(`edit ${n + 1} has an empty SEARCH`);
         const cur = e.file in files ? files[e.file] : read(e.file);
         if (cur == null) return no(`edit ${n + 1}: ${e.file} not found`);
-        const hit = locate(cur, e.search);
+        const crlf = cur.includes('\r\n');
+        const hit = locate(cur, crlf ? e.search.replace(/\r?\n/g, '\r\n') : e.search);
+        const replace = crlf ? e.replace.replace(/\r?\n/g, '\r\n') : e.replace;
         if (hit.hits !== 1) return no(`edit ${n + 1}: SEARCH matched ${hit.hits} times in ${e.file}`);
-        files[e.file] = cur.slice(0, hit.start) + e.replace + cur.slice(hit.end);
+        files[e.file] = cur.slice(0, hit.start) + replace + cur.slice(hit.end);
     }
     if (Object.entries(files).every(([f, t]) => t === read(f))) return no('edits change nothing');
     return { ok: true, files, reason: 'applied' };

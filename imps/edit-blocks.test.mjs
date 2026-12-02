@@ -65,6 +65,14 @@ test('a/ b/ prefixes are stripped only when the written path is not in the PR', 
     assert.deepEqual(Object.keys(applyEdits(e, r1, { allowed: new Set(['config.json']) }).files), ['config.json']);
 });
 
+test('CRLF files match LF blocks and keep CRLF; a block with no FILE rejects the reply', () => {
+    const crlf = { 'src/a.js': 'const x = get();\r\nif (x) {\r\n  run(x);\r\n}\r\n' };
+    const r = applyEdits(extractEdits(reply), (f) => crlf[f] ?? null);
+    assert.equal(r.ok, true);
+    assert.equal(r.files['src/a.js'], 'const x = get();\r\nif (x != null) {\r\n  run(x);\r\n}\r\n');
+    assert.deepEqual(extractEdits('<<<<<<< SEARCH\na\n=======\nb\n>>>>>>> REPLACE\n' + reply), []);
+});
+
 test('later edits see earlier edits to the same file', () => {
     const r = applyEdits([{ file: 'src/a.js', search: 'get()', replace: 'load()' }, { file: 'src/a.js', search: 'load();', replace: 'load(1);' }], read);
     assert.equal(r.files['src/a.js'].split('\n')[0], 'const x = load(1);');
