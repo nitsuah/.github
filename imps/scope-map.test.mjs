@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { outline, scopeMap, scopeMapEnabled } from './scope-map.mjs';
@@ -43,6 +43,13 @@ test('scopeMap never maps outside the worktree and is empty with no allow', () =
     try {
         assert.match(scopeMap(d, '../etc/passwd, /etc/hosts', '').text, /outside the repo, not mapped[\s\S]*outside the repo, not mapped/);
         assert.equal(scopeMap(d, '', 'x').text, '');
+        const outside = mkdtempSync(join(tmpdir(), 'secret-'));
+        writeFileSync(join(outside, 's.mjs'), 'export function secretThing() {}\n');
+        symlinkSync(join(outside, 's.mjs'), join(d, 'link.mjs'));
+        const viaLink = scopeMap(d, 'link.mjs', 'secretThing').text;
+        assert.match(viaLink, /`link\.mjs`: outside the repo, not mapped/);
+        assert.doesNotMatch(viaLink, /secretThing/);
+        rmSync(outside, { recursive: true, force: true });
         const tiny = scopeMap(d, 'src/big.mjs', '', { symbolsPerFile: 30, filesPerDir: 25, lines: 3 }).text;
         assert.match(tiny, /\(map truncated\)/);
     } finally { rmSync(d, { recursive: true, force: true }); }

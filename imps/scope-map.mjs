@@ -5,8 +5,8 @@
 // top to bottom or guessing paths (16 missing-path errors). A map turns "find the entry point" from
 // model judgment into a lookup: Read with offset at the starred line.
 // Kill switch: IMPS_SCOPE_MAP=0.
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import { join, sep } from 'node:path';
 
 export const scopeMapEnabled = (env = process.env) => env.IMPS_SCOPE_MAP !== '0' && env.IMPS_SCOPE_MAP !== 'false';
 export const MAP_LIMITS = { symbolsPerFile: 30, filesPerDir: 25, lines: 80 };
@@ -30,6 +30,7 @@ export function outline(text = '') {
     return out;
 }
 
+// 3+ characters on purpose: 1-2 letter words (id, ok, x) would star noise in almost every file.
 const words = (body) => new Set(String(body).match(/[A-Za-z_$][\w$]{2,}/g) || []);
 
 /** Pick the symbols to show: every one the brief names, then the rest in order, up to the cap. */
@@ -51,6 +52,11 @@ export function scopeMap(wt, allow = '', body = '', limits = MAP_LIMITS) {
         if (e.split(/[\\/]/).includes('..') || /^([A-Za-z]:)?[\\/]/.test(e)) { lines.push(`- \`${e}\`: outside the repo, not mapped`); continue; }
         const p = join(wt, e);
         if (!existsSync(p)) { missing++; lines.push(`- \`${e}\`: does not exist yet. Create it only if the brief says to.`); continue; }
+        // A symlink named like a scope entry must not map a file outside the worktree.
+        let real = '';
+        try { real = realpathSync(p); } catch { real = ''; }
+        const root = realpathSync(wt);
+        if (!real || (real !== root && !real.startsWith(root + sep))) { lines.push(`- \`${e}\`: outside the repo, not mapped`); continue; }
         if (statSync(p).isDirectory()) {
             const files = readdirSync(p, { withFileTypes: true }).filter((d) => d.isFile()).map((d) => d.name).sort();
             lines.push(`- \`${e}\` (directory): ${files.slice(0, limits.filesPerDir).map((f) => `\`${f}\``).join(', ')}${files.length > limits.filesPerDir ? `, and ${files.length - limits.filesPerDir} more` : ''}`);
