@@ -123,6 +123,16 @@ export function loopHealth(events, lock, now) {
     return { state: age < 1.25 * HOUR ? 'ok' : age < 3 * HOUR ? 'stale' : 'down', lastCycle, skip };
 }
 
+// Enough for the 24 h counts on a noisy day: on 2026-12-02 a day was 203 KB and the old 128 KB tail covered 8 hours of it.
+export const DISPATCH_TAIL = 1024 * KB;
+
+/** True when an open imp PR waits on a person. A fix round that pushed afterwards answers both an old review and an old park. */
+export function prNeedsYou(row, sweep = null) {
+    const pushedAt = Date.parse([...(row.fixes || [])].reverse().find((f) => f.pushed && f.pushedAt)?.pushedAt || '') || 0;
+    const parked = /needs-human/.test(sweep?.result || '') && !(Date.parse(sweep.at) < pushedAt);
+    return (row.review?.verdict === 'request_changes' && !row.review.handled) || parked || row.outcome === 'needs-human';
+}
+
 export function collect(home, now = Date.now()) {
     const d = { now, lock: null, cycle: null, quota: [], running: [], events: [], prs: [] };
     const lock = readJson(join(home, 'dispatch.lock'));
@@ -130,14 +140,14 @@ export function collect(home, now = Date.now()) {
         const startedAt = Date.parse(lock.startedAt);
         if (Number.isFinite(startedAt)) d.lock = { startedAt, pid: lock.pid };
     }
-    const events = tailJson(join(home, 'dispatch.jsonl'), 128 * KB);
+    const events = tailJson(join(home, 'dispatch.jsonl'), DISPATCH_TAIL);
     for (let i = events.length - 1; i >= 0 && !d.cycle; i--) if (events[i].event === 'cycle') d.cycle = events[i];
     d.day = dayStats(events, now);
     d.health = loopHealth(events, d.lock, now);
     d.events = events.filter((e) => SHOWN.has(e.event)).slice(-12).reverse();
     // The newest fix-sweep result per PR: "needs-human" means the PR is waiting on you.
     const sweep = new Map();
-    for (const e of events) if (e.event === 'fix-sweep' && e.pr) sweep.set(prNumber(e.pr) + '@' + clean(e.pr, 200), String(e.result || ''));
+    for (const e of events) if (e.event === 'fix-sweep' && e.pr) sweep.set(prNumber(e.pr) + '@' + clean(e.pr, 200), { at: e.at, result: String(e.result || '') });
     const quota = readJson(join(home, 'model_quota.json')) || {};
     d.quota = Object.entries(quota).filter(([, v]) => v && v.used > 0).map(([m, v]) => [clean(m, 14), Number(v.used)]);
     const seen = new Set();
@@ -145,8 +155,7 @@ export function collect(home, now = Date.now()) {
         if (!r.id || seen.has(r.id)) continue;
         seen.add(r.id);
         if (r.pr && !CLOSED.has(r.outcome)) {
-            const swept = sweep.get(prNumber(r.pr) + '@' + clean(r.pr, 200)) || '';
-            const needsYou = r.review?.verdict === 'request_changes' || /needs-human/.test(swept) || r.outcome === 'needs-human';
+            const needsYou = prNeedsYou(r, sweep.get(prNumber(r.pr) + '@' + clean(r.pr, 200)));
             d.prs.push({ repo: r.repo, issue: r.issue, pr: prNumber(r.pr), needsYou, review: r.review?.verdict || null });
         }
         const t0 = Date.parse(r.startedAt);
@@ -244,7 +253,7 @@ export function compact(d, { color = true, lanes = 3 } = {}) {
     for (const r of d.running.slice(0, lanes)) {
         const errs = r.toolErrors > 0 ? c.red(`e${r.toolErrors}`) : c.dim(`e${r.toolErrors ?? 0}`);
         const stalled = r.lastActive && d.now - r.lastActive > STALL_MS ? ` ${c.yellow(`stalled ${dur(d.now - r.lastActive)}`)}` : '';
-        rows.push(`  ${c.cyan('■')} ${c.bold(pad(`${clean(r.repo, 16)}#${clean(r.issue, 6)}`, 20))} ${pad(dur(d.now - r.t0), 7)} t${pad(String(r.turns ?? 0), 3)} ${errs} ${c.dim(r.tool)}${stalled}`);
+        rows.push(`  ${c.cyan('■')} ${c.bold(pad(`${clean(r.repo, 16)}#${clean(r.issue, 6)}`, 20))} ${pad(dur(d.now - r.t0), 7)} t${pad(String(r.turns ?? '-'), 3)} ${errs} ${c.dim(r.tool)}${stalled}`);
     }
     if (d.running.length > lanes) rows.push(c.dim(`  +${d.running.length - lanes} more running`));
     const need = (d.prs || []).filter((p) => p.needsYou).slice(0, 3);
@@ -284,7 +293,7 @@ export function render(d, { color = true, full = false } = {}) {
     const lanes = d.running.slice(0, full ? 8 : 3);
     for (const r of lanes) {
         const errs = r.toolErrors > 0 ? c.red(`e${r.toolErrors}`) : c.dim(`e${r.toolErrors ?? 0}`);
-        rows.push(`  ${c.bold(pad(`${clean(r.repo, 16)}#${clean(r.issue, 6)}`, 22))} ${pad(dur(d.now - r.t0), 7)} t${pad(String(r.turns ?? 0), 3)} ${errs} ${c.dim(r.tool)}${r.lastActive && d.now - r.lastActive > STALL_MS ? ` ${c.yellow(`stalled ${dur(d.now - r.lastActive)}`)}` : ''}`);
+        rows.push(`  ${c.bold(pad(`${clean(r.repo, 16)}#${clean(r.issue, 6)}`, 22))} ${pad(dur(d.now - r.t0), 7)} t${pad(String(r.turns ?? '-'), 3)} ${errs} ${c.dim(r.tool)}${r.lastActive && d.now - r.lastActive > STALL_MS ? ` ${c.yellow(`stalled ${dur(d.now - r.lastActive)}`)}` : ''}`);
     }
     if (d.running.length > lanes.length) rows.push(c.dim(`  +${d.running.length - lanes.length} more`));
     const evs = d.events.slice(0, full ? 12 : 3);

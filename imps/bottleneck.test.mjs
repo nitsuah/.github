@@ -71,3 +71,9 @@ test('router counts infra-giveup, counts a run with a ledger row once, and ignor
     const unsized = Array.from({ length: 6 }, (_, i) => ({ event: 'cycle', at: at(i) }));
     assert.deepEqual(findBottlenecks({ events: unsized, now: NOW }), []);
 });
+
+test('model: swaps between approved models that the runner tolerated are not a bottleneck', () => {
+    const models = ['nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning'];
+    const runs = [1, 2, 3, 4].map((n) => run(n, { servedCheck: { models }, metrics: { switchTolerated: true } }));
+    assert.ok(!findBottlenecks({ events: cycles(8, 2), runs, now: NOW }).some((b) => b.stage === 'model'));
+});

@@ -70,9 +70,9 @@ export function findBottlenecks({ events = [], runs = [], bugbot = null, vuln = 
         }
     }
 
-    // model: a run that changed served model part-way (models.length > 1) or got <synthetic>.
+    // model: a run that changed served model part-way or got <synthetic>. A swap the runner tolerated (approved models, .github#555) is not a problem.
     const checked = rs.filter((r) => Array.isArray(r.servedCheck?.models) && r.servedCheck.models.length);
-    const mixed = checked.filter((r) => r.servedCheck.models.length > 1 || r.servedCheck.models.includes('<synthetic>'));
+    const mixed = checked.filter((r) => (r.servedCheck.models.length > 1 && !r.metrics?.switchTolerated) || r.servedCheck.models.includes('<synthetic>'));
     if (checked.length >= 4 && mixed.length / checked.length >= 0.25) {
         add('model', 2, `${mixed.length}/${checked.length} runs switched model mid-run`, 'treat a mid-run model switch as infra and retry, not gate');
     }

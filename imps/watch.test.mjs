@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { collect, render } from './watch.mjs';
+import { collect, render, prNeedsYou } from './watch.mjs';
 
 const WATCH = join(dirname(fileURLToPath(import.meta.url)), 'watch.mjs');
 const NOW = Date.parse('2026-10-28T22:10:00Z');
@@ -182,4 +182,16 @@ test('README statusLine snippet: no raw CR/LF in the command, and it runs agains
     const r = spawnSync(bash, ['-c', command], { encoding: 'utf8', timeout: 10000, env: { ...process.env, IMPS_HOME: h } });
     assert.match(r.stdout, /warlock.*idle/, r.stderr);
     rmSync(h, { recursive: true });
+});
+
+test('prNeedsYou: a fix round that pushed later answers an old park, and a handled review no longer asks for you', () => {
+    const parked = { at: '2026-12-02T20:00:00Z', result: 'needs-human' };
+    const pushed = (pushedAt) => ({ fixes: [{ pushed: false }, { pushed: true, pushedAt }, { pushed: false }] });
+    assert.equal(prNeedsYou({}, parked), true);
+    assert.equal(prNeedsYou(pushed('2026-12-02T21:00:00Z'), parked), false);
+    assert.equal(prNeedsYou(pushed('2026-12-02T19:00:00Z'), parked), true, 'parked again after the push');
+    assert.equal(prNeedsYou({}, { at: parked.at, result: 'clean' }), false);
+    assert.equal(prNeedsYou({ review: { verdict: 'request_changes' } }), true);
+    assert.equal(prNeedsYou({ review: { verdict: 'request_changes', handled: true } }), false);
+    assert.equal(prNeedsYou({ outcome: 'needs-human' }), true);
 });
