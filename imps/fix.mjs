@@ -178,7 +178,8 @@ if (committed) {
     // The salvaged draft now passes the gate: hand it to review (CodeRabbit, bugbot, demonguard) like any imp PR.
     if (r.salvaged === true && pr.isDraft && !sh('gh', ['pr', 'ready', String(number), '-R', slug]).code) {
         update(id, { salvaged: 'ready' });
-        sh('gh', ['pr', 'comment', String(number), '-R', slug, '-b', `<!-- imp-fix -->\nFix round ${round} passed the gate on this salvaged draft; marked ready for review.`]);
+        const notified = sh('gh', ['pr', 'comment', String(number), '-R', slug, '-b', `<!-- imp-fix -->\nFix round ${round} passed the gate on this salvaged draft; marked ready for review.`]);
+        if (notified.code) say('salvage-ready-comment-error', { error: String(notified.err || notified.out || 'gh pr comment failed').slice(0, 200) });
     }
 }
 const sha = git(r.worktree, 'rev-parse', '--short', 'HEAD').out;
