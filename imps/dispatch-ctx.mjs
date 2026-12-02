@@ -14,7 +14,7 @@ import { configNumber, normalizeRepoExclusions, parseBriefAuthors, resolveQueueO
 import { hasExplicitOwnerArg } from './queue-discovery.mjs';
 import { kitSha, machineName } from './runner.mjs';
 
-function loadHomeConfig() {
+export function loadHomeConfig() {
     try {
         const p = join(HOME, 'config.json');
         return existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : {};

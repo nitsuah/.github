@@ -23,3 +23,17 @@ test('dispatch-ctx starts the same way dispatch did: args, HOME, briefs dir, mac
         assert.match(bad.stderr, /--per-repo must be a positive integer/);
     } finally { rmSync(home, { recursive: true, force: true }); }
 });
+
+test('every dispatch-ctx name that dispatch.mjs uses is exported and imported (the 12:13Z loadHomeConfig crash)', async () => {
+    const { readFileSync } = await import('node:fs');
+    const read = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
+    const ctx = read('./dispatch-ctx.mjs');
+    const d = read('./dispatch.mjs');
+    const decl = (src) => new Set([...src.matchAll(/^(?:export\s+)?(?:async\s+)?(?:function\*?|const|let|class)\s+(\w+)/gm)].map((m) => m[1]));
+    const imported = new Set(d.match(/^import \{([^}]*)\} from '\.\/dispatch-ctx\.mjs';$/m)[1].split(',').map((s) => s.trim()));
+    const local = decl(d);
+    const body = d.replace(/^import .*$/gm, '');
+    const missing = [...decl(ctx)].filter((n) => !imported.has(n) && !local.has(n) && new RegExp(`\\b${n}\\b`).test(body));
+    assert.deepEqual(missing, [], `used in dispatch.mjs but not imported from dispatch-ctx.mjs: ${missing.join(', ')}`);
+    for (const n of imported) assert.match(ctx, new RegExp(`^export (?:const|let|function) (?:\\{[^}]*\\b${n}\\b[^}]*\\}|${n}\\b)`, 'm'), n);
+});

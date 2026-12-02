@@ -25,7 +25,7 @@ import { discoverQueueCandidates } from './queue-discovery.mjs';
 import { rsiDue } from './rsi-lib.mjs';
 
 // Process-wide state (args, config, HOME, machine, log, gh) lives in dispatch-ctx.mjs so this script can be split into modules.
-import { HERE, HOME, HOME_CONFIG, o, queueOwners, excludedRepos, briefAuthors, perRepo, dry, LOG, MACHINE, PROVENANCE, lastIssueEvent, log, gh, ghJson } from './dispatch-ctx.mjs';
+import { HERE, HOME, HOME_CONFIG, loadHomeConfig, o, queueOwners, excludedRepos, briefAuthors, perRepo, dry, LOG, MACHINE, PROVENANCE, lastIssueEvent, log, gh, ghJson } from './dispatch-ctx.mjs';
 
 // ── one cycle at a time ───────────────────────────────────────────────────
 // A crash or a reboot skips the exit handler, and a lock nobody can clear then
