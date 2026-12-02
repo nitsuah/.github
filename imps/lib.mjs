@@ -809,6 +809,25 @@ export function strayUntracked(porcelain = '', allow = []) {
         .filter((p) => p && !allow.some((a) => p.startsWith(a)));
 }
 
+/**
+ * What makes a worktree dirty, by kind (paths, for the local ledger only): in-scope edits, tracked files outside
+ * `allow:`, untracked files outside `allow:`. With no allow list everything is in scope. (.github#500)
+ */
+export function dirtyBreakdown(porcelain = '', allow = []) {
+    const lines = String(porcelain).split('\n').filter((l) => l.length > 3 && !l.startsWith('!! '));
+    const out = { inScope: [], trackedOutside: [], untrackedOutside: [] };
+    for (const l of lines) {
+        const untracked = l.startsWith('?? ');
+        const raw = l.slice(3).trim();
+        const p = decodeGitQuotedPath(raw.includes(' -> ') ? raw.split(' -> ').pop() : raw);
+        if (!p) continue;
+        const inside = !allow.length || allow.some((a) => p.startsWith(a));
+        if ([...out.inScope, ...out.trackedOutside, ...out.untrackedOutside].includes(p)) continue;
+        (inside ? out.inScope : untracked ? out.untrackedOutside : out.trackedOutside).push(p);
+    }
+    return out;
+}
+
 function decodeGitQuotedPath(raw) {
     if (!raw.startsWith('"') || !raw.endsWith('"')) return raw;
     const input = raw.slice(1, -1);
@@ -2471,6 +2490,7 @@ export function failurePointBlock(row = {}) {
         minutes: m.durationMs ? +(m.durationMs / 60000).toFixed(1) : null,
         // Router-stall diagnostics (.github#499/#500): time to first model reply, pace, and the watchdog verdict.
         firstReplySec: m.firstReplyMs != null && Number.isFinite(Number(m.firstReplyMs)) ? Math.round(Number(m.firstReplyMs) / 1000) : null,
+        dirty: g.dirtyKinds ? { inScope: num(g.dirtyKinds.inScope), trackedOutside: num(g.dirtyKinds.trackedOutside), untrackedOutside: num(g.dirtyKinds.untrackedOutside) } : null,
         secPerTurn: num(m.secPerTurn), watchdog: m.watchdog?.kind ? String(m.watchdog.kind).slice(0, 20) : null,
     };
     const json = JSON.stringify(record).replace(/--/g, '-\\u002d');
