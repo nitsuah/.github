@@ -1339,7 +1339,6 @@ export function claimExpired(claim, now = Date.now(), ttlMs = CLAIM_HEARTBEAT_TT
     return !!claim && now - Date.parse(claim.heartbeatAt) > ttlMs;
 }
 
-// A closed claim, or a dead local dispatcher pid after the grace (stop stamp / first seen; heartbeat is fallback).
 export const DEAD_CLAIM_GRACE_MS = 15 * 60_000;
 export function claimOver(parsed, machine = '', alive = isPidAlive, now = Date.now(), deadSince = null) {
     if (!parsed || parsed.legacy) return null;
@@ -1515,7 +1514,7 @@ export function staleClaim({ labels = [], comments = [], ledgerHasRow = false, l
     const parsed = parseClaim(claim.body);
     // If the claim has an associated PR, don't reclaim — the work has been delivered.
     if (parsed?.pr) return null;
-    if (parsed && !parsed.legacy && parsed.machine === machine && Number.isInteger(parsed.pid) && parsed.pid > 0 && alive(parsed.pid)) return null;
+    if (parsed && !parsed.legacy && !parsed.endedAt && parsed.machine === machine && Number.isInteger(parsed.pid) && parsed.pid > 0 && alive(parsed.pid)) return null;
     const over = claimOver(parsed, machine, alive, now, deadSince);
     if (over) return over;
     if (Number.isFinite(deadSince) && now - deadSince < DEAD_CLAIM_GRACE_MS) return null;

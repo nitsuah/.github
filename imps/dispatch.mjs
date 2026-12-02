@@ -339,7 +339,6 @@ function killWorkerTree(w) {
         else if (w.pid) { try { process.kill(-w.pid, 'SIGKILL'); } catch { w.kill('SIGKILL'); } }
     } catch { try { w.kill('SIGKILL'); } catch { /* already gone */ } }
 }
-
 async function releaseStrandedClaims(ledgerRows) {
     const stranded = [];
     const liveHere = new Set(ledgerRows.filter((r) => !r.endedAt).map((r) => `${r.repo}#${r.issue}`));
@@ -1044,10 +1043,11 @@ if (!overflow) {
         const c = comments.map((x) => parseClaim(x.body)).filter(Boolean).pop();
         const tracked = touchDeadPid(readDeadPids(), c, MACHINE, isPidAlive, Date.now());
         if (tracked.changed) writeDeadPids(tracked.store);
-        if (!staleClaim({ labels: ['imp:working'], comments, machine: MACHINE, deadSince: tracked.deadSince })) continue;
+        const why = commitRecoveryFailureBlocksReclaim(comments) ? null : staleClaim({ labels: ['imp:working'], comments, machine: MACHINE, deadSince: tracked.deadSince });
+        if (!why) continue;
         relabel(w.repo, w.number, 'imp:ready', ['imp:working']);
-        comment(w.repo, w.number, `Released: ${c.machine}'s claim had no heartbeat since ${c.heartbeatAt} (TTL ${CLAIM_HEARTBEAT_TTL_MS / 60_000} min). Back to imp:ready.`);
-        log({ event: 'claim-released', repo: w.repo, number: w.number, machine: c.machine });
+        comment(w.repo, w.number, `Released: ${why}. Back to imp:ready.`);
+        log({ event: 'claim-released', repo: w.repo, number: w.number, machine: c?.machine, why });
     }
 }
 

@@ -271,3 +271,9 @@ test('an expired heartbeat with a recent stop stamp is held until the grace ends
     assert.equal(staleClaim({ labels: ['imp:working'], comments, machine: 'B', now, alive: () => false, deadSince: now }), null);
     assert.match(staleClaim({ labels: ['imp:working'], comments, machine: 'B', now, alive: () => false, deadSince: now - DEAD_CLAIM_GRACE_MS }), /dispatcher pid 4242 is gone/);
 });
+
+test('a closed claim is released even if this machine\'s dispatcher pid is still alive', () => {
+    const now = 10 * HOUR;
+    const comments = [{ body: claimBody({ machine: 'B', pid: 4242, startedAt: at(now - 20 * 60_000), heartbeatAt: at(now - 5 * 60_000), endedAt: at(now - 60_000), outcome: 'infra-fail' }), createdAt: at(now - 20 * 60_000) }];
+    assert.match(staleClaim({ labels: ['imp:working'], comments, machine: 'B', now, alive: () => true }), /claim closed at /);
+});

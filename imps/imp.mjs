@@ -305,8 +305,8 @@ const ENOTEMPTY_WAIT_MS = Number(process.env.IMPS_ENOTEMPTY_WAIT_MS) >= 0 ? Numb
 function noteCommitRecovery(r, fields) {
     if (!r?.issue || !r?.repo) return false;
     const posted = sh('gh', ['issue', 'comment', String(r.issue), '-R', repoSlug(r.repo), '-b', commitRecoveryBody({ machine: machineName(), pid: process.pid, run: r.id, ...fields })]);
-    if (posted.code) console.error('commit-recovery note failed:', String(posted.err || posted.out || '').slice(0, 200));
-    return !posted.code;
+    if (posted.code !== 0) console.error('commit-recovery note failed:', String(posted.err || posted.out || '').slice(0, 200));
+    return posted.code === 0;
 }
 
 async function runGate(id) {
