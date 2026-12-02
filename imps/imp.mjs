@@ -25,7 +25,7 @@ import { createHash } from 'node:crypto';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { isNpmEnotempty, parseBrief, validateBriefMaxLines, summarizeRun, effectiveMaxLines, effectiveMaxTestLines, strayUntracked, outOfScopeTracked, checkRewrites, dirtyBreakdown, gate, humanOnlyPaths, report, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, outcomeFromPr, tailOutput, deriveFormat, uniqueImpBranchName, extractFailureDiagnostic, resolveRouter, briefRepoName, brokenCommandSignature, inScopeChanged, riskClass, maxRisk, targetCheckout, refDirName } from './lib.mjs';
+import { isNpmEnotempty, parseBrief, validateBriefMaxLines, summarizeRun, effectiveMaxLines, effectiveMaxTestLines, strayUntracked, outOfScopeTracked, checkRewrites, dirtyBreakdown, gate, humanOnlyPaths, report, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryBody, repoSlug, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, outcomeFromPr, tailOutput, deriveFormat, uniqueImpBranchName, extractFailureDiagnostic, resolveRouter, briefRepoName, brokenCommandSignature, inScopeChanged, riskClass, maxRisk, targetCheckout, refDirName, salvageEligible, SALVAGE_LABEL } from './lib.mjs';
 import { mergedByAgentCommitBody } from './merge-attribution.mjs';
 import { expectedFamilies, mismatchLine, auditServed, auditLine, MODEL_MISMATCH_MARK } from './served-model.mjs';
 import { isComboModel, allowedRequestModels, orderRequestModels, probeCandidates, quotaPool, comboCandidates } from './model-pin.mjs';
@@ -302,6 +302,12 @@ function scriptRun(id, wt, bm) {
 
 const ENOTEMPTY_WAIT_MS = Number(process.env.IMPS_ENOTEMPTY_WAIT_MS) >= 0 ? Number(process.env.IMPS_ENOTEMPTY_WAIT_MS) : 45_000;
 
+function noteCommitRecovery(r, fields) {
+    if (!r?.issue || !r?.repo) return false;
+    const posted = sh('gh', ['issue', 'comment', String(r.issue), '-R', repoSlug(r.repo), '-b', commitRecoveryBody({ machine: machineName(), pid: process.pid, run: r.id, ...fields })]);
+    if (posted.code !== 0) console.error('commit-recovery note failed:', String(posted.err || posted.out || '').slice(0, 200));
+    return posted.code === 0;
+}
 async function runGate(id) {
     const r = rows().find((x) => x.id === id);
     const { meta } = loadBrief(r.brief, r.worktree);
@@ -429,6 +435,10 @@ async function runGate(id) {
         }
         commitRecovery = claim.row.commitRecovery;
         const claimedAt = claim.claimedAt;
+        if (!noteCommitRecovery(r, { claimedAt })) {
+            update(id, (cur) => cur.commitRecovery?.claimedAt === claimedAt ? { commitRecovery: { attempted: false, inProgress: false, publishFailed: true } } : {});
+            return 'commit-recovery-publish-failed';
+        }
         const beforeHead = git(r.worktree, 'rev-parse', 'HEAD').out;
         const recoveryModel = reserveQuota(quotaPool(r.model, MODEL_POOL), o.modelStrategy || 'fallback');
         const recoveryTranscript = join(HOME, 'runs', id + '-commit-recovery.jsonl');
@@ -510,6 +520,7 @@ async function runGate(id) {
             if (finalized.commitRecovery?.claimedAt !== claimedAt) return COMMIT_RECOVERY_IN_PROGRESS;
             writeTelemetry({ home: HOME, runId: id, repo: r.repo, event: 'commit-recovery', outcome: COMMIT_RECOVERY_FAILED, failureSignatures: ['commit-recovery-failed'] });
             console.log('commit recovery failed: ' + (recovery.reason || 'new commit and clean status were not verified'));
+            noteCommitRecovery(r, { claimedAt, endedAt: new Date().toISOString(), outcome: COMMIT_RECOVERY_FAILED });
             return COMMIT_RECOVERY_FAILED;
         }
         const finalized = update(id, (current) => current.commitRecovery?.claimedAt === claimedAt
@@ -520,6 +531,7 @@ async function runGate(id) {
         commitRecovery = recovery;
         impHead = afterHead;
         writeTelemetry({ home: HOME, runId: id, repo: r.repo, event: 'commit-recovery', outcome: 'commit-recovery-pass', failureSignatures: [] });
+        noteCommitRecovery(r, { claimedAt, endedAt: new Date().toISOString(), outcome: 'commit-recovery-pass' });
     }
     // A verified recovery commit is formatted as a separate runner commit; the
     // normal gate then tests the final, clean tree.
@@ -687,9 +699,10 @@ function waitForChecks(url, tries = DEFAULTS.checkTries) {
     return { green: false, reason: 'timed out' };
 }
 
-function openPr(id) {
+function openPr(id, { salvage = false } = {}) {
     const r = rows().find((x) => x.id === id);
-    if (!r.gate?.pass) throw new Error('gate has not passed; run `gate` first');
+    // salvage: keep a failed run's committed work as a draft PR the fix sweep finishes from its gate output and CI.
+    if (salvage ? !salvageEligible(r.gate) : !r.gate?.pass) throw new Error(salvage ? 'not salvageable (see salvageEligible)' : 'gate has not passed; run `gate` first');
     if (!r.gate.manual && r.gate.head !== git(r.worktree, 'rev-parse', 'HEAD').out)
         throw new Error('worktree changed since the gate ran; run `gate` again');
     const m = r.metrics;
@@ -708,6 +721,7 @@ function openPr(id) {
     const title = git(r.worktree, 'log', '-1', '--format=%s', '--invert-grep', '--fixed-strings', '--grep=(imp runner)', `${r.baseSha}..HEAD`).out;
     const body = [
         `Fixes #${r.issue}`, '',
+        ...(salvage ? [`> **Salvaged draft.** The gate failed (${r.gate.reasons.join('; ')}); the committed work is kept so fix rounds can finish it. Not reviewed or merged while a draft.`, ''] : []),
         '> **Imp PR.** Written by a headless worker through 9router, then gated by the runner (tests in Docker, diff size, scope, trailer). ' +
         'A `risk:low` PR (tests and docs only) is squash-merged when the imp reviewer approves, every check (required *and* optional) is green, ' +
         'and the repo has earned auto-merge trust. Other risk classes are never auto-merged. Nothing merges on red or pending CI.', '',
@@ -727,10 +741,12 @@ function openPr(id) {
     if (risk === 'high') {
         sh('gh', ['label', 'create', NEEDS_HUMAN_LABEL, '-R', repoSlug, '-c', 'd93f0b', '-d', 'An imp could not finish this; a human or the hypervisor should look', '--force']);
     }
-    const pr = sh('gh', ['pr', 'create', '-R', repoSlug, ...labels.flatMap((l) => ['--label', l]), '--head', r.branch, '--base', r.base, '--title', title, '--body', body]);
+    if (salvage) sh('gh', ['label', 'create', SALVAGE_LABEL, '-R', repoSlug, '-c', 'fbca04', '-d', 'Draft kept from a failed imp run; fix rounds finish it', '--force']);
+    const pr = sh('gh', ['pr', 'create', '-R', repoSlug, ...[...labels, ...(salvage ? [SALVAGE_LABEL] : [])].flatMap((l) => ['--label', l]), ...(salvage ? ['--draft'] : []), '--head', r.branch, '--base', r.base, '--title', title, '--body', body]);
     if (pr.code) throw new Error(pr.err);
-    update(id, { risk, pr: pr.out, outcome: 'open', authorModel: (m.served || [])[0] || r.model });
+    update(id, { risk, pr: pr.out, outcome: 'open', authorModel: (m.served || [])[0] || r.model, ...(salvage ? { salvaged: true } : {}) });
     console.log(pr.out);
+    if (salvage) return; // no review, no merge: a draft is finished by the fix sweep first
     // Auto-review, then merge only on approve + all checks green + earned trust.
     // Merge immediately (no `gh pr merge --auto`): GitHub auto-merge only waits
     // for *required* checks, which let stash#305 merge while Products CI was red.
@@ -824,6 +840,7 @@ switch (cmd) {
     case 'run': await run(); break;
     case 'gate': { const result = await runGate(pos[0]); if (result === COMMIT_RECOVERY_FAILED) process.exitCode = 75; else if (result === COMMIT_RECOVERY_IN_PROGRESS) process.exitCode = 76; break; }
     case 'pr': openPr(pos[0]); break;
+    case 'salvage': openPr(pos[0], { salvage: true }); break;
     case 'outcome': outcome(pos[0]); break;
     case 'note': update(pos[0], (r) => ({ notes: [...(r.notes || []), { at: new Date().toISOString(), text: pos[1] }] })); break;
     case 'verdict': { // a gate decided by hand (backfilled runs): verdict <id> pass|fail "<reason>"

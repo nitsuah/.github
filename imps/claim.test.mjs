@@ -4,7 +4,7 @@
 // liveness signal a label can carry (#67), and its age is the TTL (#69).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { claimBody, latestClaim, staleClaim, parseClaim, claimExpired, CLAIM_MARK, CLAIM_HEARTBEAT_TTL_MS } from './lib.mjs';
+import { claimBody, latestClaim, staleClaim, parseClaim, claimExpired, claimOver, foreignLiveClaim, commitRecoveryBody, liveCommitRecoveryClaim, withFirstSeenDead, firstSeenDeadAt, CLAIM_MARK, CLAIM_HEARTBEAT_TTL_MS, DEAD_CLAIM_GRACE_MS } from './lib.mjs';
 
 const HOUR = 3600_000;
 const at = (ms) => new Date(ms).toISOString();
@@ -180,4 +180,113 @@ test('a claim with a PR is not reclaimed', () => {
         createdAt: at(now - 48 * HOUR),
     }];
     assert.equal(staleClaim({ labels: ['imp:working'], comments: claimWithPr, machine: 'B', now }), null);
+});
+
+// Claim close-out (2026-12-01 pipeline study: 42 claims never got an outcome and held imp:working a median 181 min).
+test('a closed claim (endedAt) left on imp:working is stranded at once, not after the TTL', () => {
+    const now = 10 * HOUR;
+    const comments = [{ body: claimBody({ machine: 'A', startedAt: at(now - 20 * 60_000), heartbeatAt: at(now - 5 * 60_000), endedAt: at(now - 60_000), outcome: 'infra-fail' }), createdAt: at(now - 20 * 60_000) }];
+    assert.match(staleClaim({ labels: ['imp:working'], comments, machine: 'B', now }), /claim closed at .*\(infra-fail\)/);
+    assert.match(comments[0].body, /ended .*\(infra-fail\)\.$/m);
+});
+
+test("this machine's claim whose dispatcher pid is gone is stranded at once; a live pid keeps it", () => {
+    const now = 10 * HOUR;
+    const comments = [{ body: claimBody({ machine: 'B', pid: 4242, startedAt: at(now - 20 * 60_000), heartbeatAt: at(now - 20 * 60_000) }), createdAt: at(now - 20 * 60_000) }];
+    assert.match(staleClaim({ labels: ['imp:working'], comments, machine: 'B', now, alive: () => false }), /dispatcher pid 4242 is gone/);
+    // Inside the grace a dead dispatcher's claim is kept, so a killed worker's grandchildren can finish.
+    const fresh = [{ body: claimBody({ machine: 'B', pid: 4242, startedAt: at(now - 5 * 60_000), heartbeatAt: at(now - 5 * 60_000) }), createdAt: at(now - 5 * 60_000) }];
+    assert.equal(staleClaim({ labels: ['imp:working'], comments: fresh, machine: 'B', now, alive: () => false }), null);
+    assert.equal(staleClaim({ labels: ['imp:working'], comments, machine: 'B', now, alive: () => true }), null);
+    // Another machine's pid means nothing here: only the TTL decides.
+    assert.equal(staleClaim({ labels: ['imp:working'], comments, machine: 'C', now, alive: () => false }), null);
+});
+
+test('claimOver ignores legacy and pid-less claims', () => {
+    assert.equal(claimOver(null, 'B'), null);
+    assert.equal(claimOver({ machine: 'B', legacy: true, endedAt: at(1) }, 'B'), null);
+    assert.equal(claimOver({ machine: 'B' }, 'B', () => false), null);
+});
+
+test('a closed claim from another machine is not a live foreign claim', () => {
+    const now = 10 * HOUR;
+    const open = [{ body: claimBody({ machine: 'A', startedAt: at(now - 60_000), heartbeatAt: at(now - 60_000) }), createdAt: at(now - 60_000) }];
+    const closed = [{ body: claimBody({ machine: 'A', startedAt: at(now - 60_000), heartbeatAt: at(now - 60_000), endedAt: at(now), outcome: 'gate-fail' }), createdAt: at(now - 60_000) }];
+    assert.equal(foreignLiveClaim(open, 'B', now), true);
+    assert.equal(foreignLiveClaim(closed, 'B', now), false);
+});
+
+test('claimExpired defaults now and uses the shared TTL', () => {
+    assert.equal(claimExpired({ heartbeatAt: at(Date.now() - CLAIM_HEARTBEAT_TTL_MS - 60_000) }), true);
+    assert.equal(claimExpired({ heartbeatAt: at(Date.now() - 60_000) }), false);
+});
+
+test('a hard-killed local run (row without endedAt, dead pid) no longer exempts its claim', () => {
+    const now = 10 * HOUR;
+    const comments = [{ body: claimBody({ machine: 'B', pid: 4242, startedAt: at(now - 20 * 60_000), heartbeatAt: at(now - 20 * 60_000) }), createdAt: at(now - 20 * 60_000) }];
+    const row = { pid: 777 };
+    // run and dispatcher both gone: stranded now
+    assert.match(staleClaim({ labels: ['imp:working'], comments, ledgerHasRow: true, ledgerRow: row, machine: 'B', now, alive: () => false }), /dispatcher pid 4242 is gone/);
+    // run alive: still exempt
+    assert.equal(staleClaim({ labels: ['imp:working'], comments, ledgerHasRow: true, ledgerRow: row, machine: 'B', now, alive: (p) => p === 777 }), null);
+    // run dead but its dispatcher alive: the dispatcher still owns the issue
+    assert.equal(staleClaim({ labels: ['imp:working'], comments, ledgerHasRow: true, ledgerRow: row, machine: 'B', now, alive: (p) => p === 4242 }), null);
+});
+
+test('a live, fresh commit-recovery holder keeps the claim, even past the TTL; a dead or stale one does not', () => {
+    const now = 10 * HOUR;
+    const comments = [{ body: claimBody({ machine: 'B', pid: 4242, startedAt: at(now - 3 * HOUR), heartbeatAt: at(now - 3 * HOUR) }), createdAt: at(now - 3 * HOUR) }];
+    const row = (claimedAt, pid = 999) => ({ endedAt: at(now - 2 * HOUR), commitRecovery: { inProgress: true, claimedAt: at(claimedAt), pid } });
+    assert.equal(staleClaim({ labels: ['imp:working'], comments, ledgerHasRow: true, ledgerRow: row(now - 60_000), machine: 'B', now, alive: (p) => p === 999 }), null);
+    assert.ok(staleClaim({ labels: ['imp:working'], comments, ledgerHasRow: true, ledgerRow: row(now - 60_000), machine: 'B', now, alive: () => false }));
+    assert.ok(staleClaim({ labels: ['imp:working'], comments, ledgerHasRow: true, ledgerRow: row(now - 30 * 60_000), machine: 'B', now, alive: (p) => p === 999 }));
+});
+
+test('a stale heartbeat does not release a dead pid until deadSince has passed the grace', () => {
+    const now = 10 * HOUR;
+    const comments = [{ body: claimBody({ machine: 'B', pid: 4242, startedAt: at(now - 20 * 60_000), heartbeatAt: at(now - 20 * 60_000) }), createdAt: at(now - 20 * 60_000) }];
+    // First sighting now: hold, even though the heartbeat is already past the grace.
+    assert.equal(staleClaim({ labels: ['imp:working'], comments, machine: 'B', now, alive: () => false, deadSince: now }), null);
+    assert.match(staleClaim({ labels: ['imp:working'], comments, machine: 'B', now, alive: () => false, deadSince: now - DEAD_CLAIM_GRACE_MS }), /dispatcher pid 4242 is gone/);
+    const store = withFirstSeenDead({}, 'B', 4242, now);
+    assert.equal(firstSeenDeadAt(store, 'B', 4242, now + 60_000), now);
+    assert.equal(withFirstSeenDead(store, 'B', 4242, now + 60_000), store);
+});
+
+test('a fresh commit-recovery comment blocks reclaim on another machine, even past the claim TTL', () => {
+    const now = 10 * HOUR;
+    const claim = { body: claimBody({ machine: 'A', pid: 1, startedAt: at(now - 3 * HOUR), heartbeatAt: at(now - 3 * HOUR) }), createdAt: at(now - 3 * HOUR) };
+    const live = { body: commitRecoveryBody({ machine: 'A', pid: 99, claimedAt: at(now - 60_000), run: 'imp_1' }), createdAt: at(now - 60_000) };
+    // Machine B has no local ledger row and the claim heartbeat is expired: still held.
+    assert.equal(staleClaim({ labels: ['imp:working'], comments: [claim, live], machine: 'B', now, alive: () => false }), null);
+    const stale = { body: commitRecoveryBody({ machine: 'A', pid: 99, claimedAt: at(now - 30 * 60_000), run: 'imp_1' }), createdAt: at(now - 30 * 60_000) };
+    assert.ok(staleClaim({ labels: ['imp:working'], comments: [claim, stale], machine: 'B', now, alive: () => false }));
+    const ended = { body: commitRecoveryBody({ machine: 'A', pid: 99, claimedAt: at(now - 60_000), run: 'imp_1', endedAt: at(now - 30_000), outcome: 'commit-recovery-pass' }), createdAt: at(now - 30_000) };
+    assert.ok(staleClaim({ labels: ['imp:working'], comments: [claim, ended], machine: 'B', now, alive: () => false }));
+});
+
+test('a pre-publication comment snapshot can release, but a post-relabel re-fetch that sees the recovery note must roll back', () => {
+    const now = 10 * HOUR;
+    const claim = { body: claimBody({ machine: 'A', pid: 1, startedAt: at(now - 3 * HOUR), heartbeatAt: at(now - 3 * HOUR) }), createdAt: at(now - 3 * HOUR) };
+    const published = { body: commitRecoveryBody({ machine: 'A', pid: 99, claimedAt: at(now - 1_000), run: 'imp_1' }), createdAt: at(now - 1_000) };
+    // Reaper decided from comments fetched before the start note existed, then relabeled.
+    assert.ok(staleClaim({ labels: ['imp:working'], comments: [claim], machine: 'B', now, alive: () => false }));
+    assert.equal(liveCommitRecoveryClaim([claim], now), false);
+    // Re-fetch after relabel sees the published note: reclaim must be aborted (label rolled back).
+    // Queue admission uses the same check so another dispatcher cannot pick during that window.
+    assert.equal(staleClaim({ labels: ['imp:working'], comments: [claim, published], machine: 'B', now, alive: () => false }), null);
+    assert.equal(liveCommitRecoveryClaim([claim, published], now), true);
+});
+
+test('an expired heartbeat with a recent stop stamp is held until the grace ends', () => {
+    const now = 10 * HOUR;
+    const comments = [{ body: claimBody({ machine: 'B', pid: 4242, startedAt: at(now - 3 * HOUR), heartbeatAt: at(now - 3 * HOUR) }), createdAt: at(now - 3 * HOUR) }];
+    assert.equal(staleClaim({ labels: ['imp:working'], comments, machine: 'B', now, alive: () => false, deadSince: now }), null);
+    assert.match(staleClaim({ labels: ['imp:working'], comments, machine: 'B', now, alive: () => false, deadSince: now - DEAD_CLAIM_GRACE_MS }), /dispatcher pid 4242 is gone/);
+});
+
+test('a closed claim is released even if this machine\'s dispatcher pid is still alive', () => {
+    const now = 10 * HOUR;
+    const comments = [{ body: claimBody({ machine: 'B', pid: 4242, startedAt: at(now - 20 * 60_000), heartbeatAt: at(now - 5 * 60_000), endedAt: at(now - 60_000), outcome: 'infra-fail' }), createdAt: at(now - 20 * 60_000) }];
+    assert.match(staleClaim({ labels: ['imp:working'], comments, machine: 'B', now, alive: () => true }), /claim closed at /);
 });
