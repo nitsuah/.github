@@ -3,7 +3,8 @@
 // Pure (no network, no disk). Tested in feed-lib.test.mjs; the loop is feed.mjs (.github#535).
 
 export const FEED_DEFAULTS = { below: 6, perRun: 2, dailyCap: 8, retryDays: 7, maxFileLines: 1000, maxEditLines: 60, pauseDays: 3 };
-const lines = (s) => (s ? s.split('\n').length : 0);
+// Lines of text, a trailing newline not counting as one more: '' is 0, 'a' and 'a\n' are 1, '\n' is 1.
+const lines = (s) => (s ? s.split('\n').length - (s.endsWith('\n') ? 1 : 0) : 0);
 
 /** Every reason the draft is not exact enough to file. `contents` is { path: text } for the picked sources. */
 export function draftProblems(draft, contents, limits = FEED_DEFAULTS, testOnly = false) {
@@ -53,6 +54,7 @@ export function feedHold({ ready, filedToday, rows = [], now = Date.now(), limit
     if (filedToday >= limits.dailyCap) return `daily cap reached (${limits.dailyCap})`;
     const recent = rows.filter((r) => now - Date.parse(r.startedAt || 0) < 3600_000);
     const infra = recent.filter((r) => r.infra).length;
+    // At least 4 runs in the hour: with fewer, one or two infra failures are noise (a single router blip), not a verdict.
     if (recent.length >= 4 && infra / recent.length >= 0.5) return `router unhealthy (${infra} of ${recent.length} runs hit infra failures in the last hour)`;
     return null;
 }

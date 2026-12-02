@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { draftProblems, feedHold, fedOutcome, parseVerdict, repoPaused } from './feed-lib.mjs';
+import { FEED_DEFAULTS, draftProblems, feedHold, fedOutcome, parseVerdict, repoPaused } from './feed-lib.mjs';
 
 test('feedHold stops on a full queue, the cap, an open circuit or a failing router', () => {
     const now = Date.parse('2026-12-02T08:00:00Z');
@@ -53,4 +53,13 @@ test('draftProblems: a test-only brief has no edits and a test: title', () => {
     assert.deepEqual(draftProblems(t, {}, undefined, true), []);
     assert.deepEqual(draftProblems({ ...t, title: 'fix(math): half covers text and zero input' }, {}, undefined, true), ['a test-only brief must have a test: title']);
     assert.ok(draftProblems({ ...t, edits: [{ file: 'a.js', find: 'a', replace: 'b' }] }, { 'a.js': 'a' }, undefined, true).includes('a test-only brief must not edit code'));
+});
+
+test('draftProblems counts edit lines without the trailing newline', () => {
+    const contents = { 'a.js': 'x\n' };
+    const d = (replace) => ({ title: 'fix(a): make x into y and z for the reader', why: 'x is wrong for every caller of a.js, they need y and z.', edits: [{ file: 'a.js', find: 'x', replace }], tests: ['- one', '- two'] });
+    const over = (r) => draftProblems(d(r), contents, { ...FEED_DEFAULTS, maxEditLines: 2 }).some((p) => /over 2 lines/.test(p));
+    assert.equal(over('y\nz\n'), false);
+    assert.equal(over('y\nz'), false);
+    assert.equal(over('y\nz\nw'), true);
 });
