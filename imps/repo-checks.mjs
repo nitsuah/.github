@@ -27,7 +27,7 @@ export function withRepoChecks(meta, { pkg = {}, tsconfig = false } = {}) {
     }
     // Only a repo whose check covers every file: elsewhere this would reformat files CI never looks at.
     const check = String(pkg.scripts?.['format:check'] || '');
-    const files = allow.filter((f) => /^[\w@-][\w./@-]*\.(?:[jt]sx?|json|css|md)$/.test(f));
+    const files = allow.filter((f) => /^[\w@.][\w./@-]*\.(?:[jt]sx?|json|css|md)$/.test(f));
     if (!meta.format && files.length && /^prettier --check "\*\*\//.test(check)) {
         const flags = (check.match(/--(?:config|ignore-path) [\w./-]+/g) || []).join(' ');
         const write = `; npx --no-install prettier --write --no-error-on-unmatched-pattern ${files.join(' ')}${flags ? ` ${flags}` : ''}`;
