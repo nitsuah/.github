@@ -25,6 +25,9 @@ test('a TypeScript brief without a type check gets one in lint', () => {
 });
 
 test('no type check when the brief has one, the repo is not TypeScript, or no .ts file is in scope', () => {
+    const named = { ...meta, lint: sh('npm ci && npx eslint src/typecheck.ts') };
+    assert.match(withRepoChecks(named, { pkg, tsconfig: true }).lint, /tsc --noEmit"$/, 'a file name is not a type check');
+    for (const allow of ['src/', 'src']) assert.match(withRepoChecks({ ...meta, allow }, { pkg, tsconfig: true }).lint, /tsc --noEmit"$/, 'a folder can hold .ts files');
     for (const c of ['npx tsc --noEmit', 'npm run typecheck', 'pnpm run type-check']) {
         const m = { ...meta, test: sh(`npm ci && ${c}`) };
         assert.equal(withRepoChecks(m, { pkg, tsconfig: true }).lint, m.lint);
@@ -37,6 +40,7 @@ test('no type check when the brief has one, the repo is not TypeScript, or no .t
 test('Prettier runs on the in-scope files after eslint --fix, with the repo config', () => {
     assert.equal(withRepoChecks(meta, { pkg, tsconfig: true }).format,
         sh('pnpm install --frozen-lockfile && pnpm exec eslint --fix src/a.tsx; npx --no-install prettier --write --no-error-on-unmatched-pattern src/a.tsx src/__tests__/a.test.ts --config config/.prettierrc --ignore-path config/.prettierignore'));
+    assert.equal(withRepoChecks({ ...meta, allow: `${meta.allow}, README.md` }, { pkg }).format, withRepoChecks(meta, { pkg }).format, 'the check does not cover .md');
     assert.equal(withRepoChecks({ ...meta, format: 'mine' }, { pkg }).format, 'mine');
     assert.equal(withRepoChecks(meta, { pkg: { scripts: { 'format:check': 'prettier --check "src/*.ts"' } } }).format, undefined);
 });

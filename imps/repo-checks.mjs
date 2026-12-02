@@ -17,18 +17,23 @@ export function withRepoChecks(meta, { pkg = {}, tsconfig = false } = {}) {
     const out = { ...meta };
     const allow = String(meta.allow || '').split(',').map((s) => s.trim()).filter(Boolean);
     const deps = { ...pkg.dependencies, ...pkg.devDependencies };
-    const checked = /\btsc\b|\btype-?check\b/.test(`${meta.test || ''} ${meta.lint || ''}`);
-    if (tsconfig && deps.typescript && !checked && allow.some((f) => /\.tsx?$/.test(f))) {
+    // A whole word of the command, so `eslint src/typecheck.ts` is not mistaken for a type check.
+    const checked = /(?:^|[\s"';&|])(?:tsc|type-?check)(?=$|[\s"';&|])/.test(`${meta.test || ''} ${meta.lint || ''}`);
+    // `allow:` entries are path prefixes: a folder can hold .ts files, a file with another extension cannot.
+    const mayHoldTs = (f) => /\.tsx?$/.test(f) || !/\.\w+$/.test(f);
+    if (tsconfig && deps.typescript && !checked && allow.some(mayHoldTs)) {
         const tsc = ' && npx --no-install tsc --noEmit';
         const lint = appendInside(meta.lint, tsc);
         const test = lint ? null : appendInside(meta.test, tsc);
         if (lint) out.lint = lint;
         else if (test) out.test = test;
     }
-    // Only a repo whose check covers every file: elsewhere this would reformat files CI never looks at.
+    // Only a repo-wide check, and only the extensions it names: anything else would reformat files CI never looks at.
     const check = String(pkg.scripts?.['format:check'] || '');
-    const files = allow.filter((f) => /^[\w@.][\w./@-]*\.(?:[jt]sx?|json|css|md)$/.test(f));
-    if (!meta.format && files.length && /^prettier --check "\*\*\//.test(check)) {
+    const glob = check.match(/^prettier --check "\*\*\/\*\.(?:\{([\w,]+)\}|(\w+))"/);
+    const exts = glob ? (glob[1] || glob[2]).split(',') : [];
+    const files = allow.filter((f) => /^[\w@.][\w./@-]*$/.test(f) && exts.includes(f.split('.').pop()));
+    if (!meta.format && files.length) {
         const flags = (check.match(/--(?:config|ignore-path) [\w./-]+/g) || []).join(' ');
         const write = `; npx --no-install prettier --write --no-error-on-unmatched-pattern ${files.join(' ')}${flags ? ` ${flags}` : ''}`;
         const format = appendInside(deriveFormat(meta.lint), write);
