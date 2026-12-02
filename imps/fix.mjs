@@ -29,7 +29,7 @@ import { prRisk, dropStaleAck } from './checks.mjs';
 import { lockPush, pushUnlocked } from './push-lock.mjs';
 import { ciLogExcerpt } from './failure-excerpt.mjs';
 import { expectedFamilies } from './served-model.mjs';
-import { answeredOnly, feedbackLeft, freshGate, salvageDecisions, salvageOn } from './fix-salvage.mjs';
+import { answeredOnly, feedbackLeft, freshGate, salvageDecisions, salvageOn, withoutEmptyFixes } from './fix-salvage.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const { values: o, positionals: [id] } = parseArgs({
@@ -119,6 +119,7 @@ const modelCommitted = headMoved();
 if (!modelCommitted && canSalvage) autoCommitScoped(r.worktree, String(bm.allow || '').split(',').map((s) => s.trim()).filter(Boolean), r.issue);
 const runnerCommitted = !modelCommitted && headMoved();
 const committed = headMoved();
+decisions = withoutEmptyFixes(decisions, committed);
 const runGate = () => {
     const startedAt = Date.now();
     spawnSync(process.execPath, [join(HERE, 'imp.mjs'), 'gate', id, '--slack', o.slack], { stdio: 'inherit', windowsHide: true });

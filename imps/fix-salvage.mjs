@@ -22,6 +22,10 @@ export function salvageDecisions(decisions = []) {
         : { ...d, action: 'fix', answered: true, reply: 'The runner committed the round\'s changes and the gate passes on them.' }));
 }
 
+/** A `fix` with nothing committed is not a fix (ats-fill#334 claimed four and the round counted as done): the item stays open. */
+export const withoutEmptyFixes = (decisions, committed) => (committed ? decisions
+    : decisions.map((d) => (d.action === 'fix' ? { ...d, action: null, answered: false, reply: 'Claimed a fix, but the round committed nothing.' } : d)));
+
 /** Only answered items get a reply: ours would otherwise be the last word on a thread nobody has looked at. */
 export const answeredOnly = (decisions = []) => decisions.filter((d) => d.answered);
 

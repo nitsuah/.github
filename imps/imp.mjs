@@ -26,7 +26,7 @@ import { createHash } from 'node:crypto';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { gateTail } from './failure-excerpt.mjs';
+import { gateTail } from './failure-excerpt.mjs'; import { movedCheck } from './moved-check.mjs';
 import { isNpmEnotempty, parseBrief, validateBriefMaxLines, summarizeRun, effectiveMaxLines, effectiveMaxTestLines, strayUntracked, outOfScopeTracked, checkRewrites, dirtyBreakdown, gate, humanOnlyPaths, report, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryBody, repoSlug, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, outcomeFromPr, tailOutput, deriveFormat, uniqueImpBranchName, extractFailureDiagnostic, resolveRouter, briefRepoName, brokenCommandSignature, inScopeChanged, riskClass, maxRisk, targetCheckout, refDirName, salvageEligible, SALVAGE_LABEL } from './lib.mjs';
 import { mergedByAgentCommitBody } from './merge-attribution.mjs';
 import { expectedFamilies, mismatchLine, auditServed, auditLine, MODEL_MISMATCH_MARK } from './served-model.mjs';
@@ -568,7 +568,7 @@ async function runGate(id) {
     let lintExit = null;
     if (meta.test && commits.length) {
         console.log(`tests: ${meta.test}`);
-        testExit = shell(meta.test, 'test');
+        testExit = shell(meta.test, 'test') || ((tails.test = movedCheck({ wt: r.worktree, baseSha: r.baseSha, allow: String(meta.allow || '').split(','), git })) ? 1 : 0);
     }
     if (meta.lint && commits.length) {
         console.log(`lint: ${meta.lint}`);

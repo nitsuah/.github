@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { answeredOnly, feedbackLeft, freshGate, salvageDecisions, salvageOn } from './fix-salvage.mjs';
+import { answeredOnly, feedbackLeft, freshGate, salvageDecisions, salvageOn, withoutEmptyFixes } from './fix-salvage.mjs';
 import { promptNeedsStdin, PROMPT_ARG_MAX } from './runner.mjs';
 
 const d = (id, kind, action = null) => ({ id, kind, action, reply: '', answered: action !== null });
@@ -12,6 +12,12 @@ test('a passing gate answers CI items; threads and comments stay open', () => {
     assert.deepEqual(answeredOnly(out).map((x) => x.id), ['ci:test', 'T2']);
     assert.equal(feedbackLeft(out), true);
     assert.equal(feedbackLeft([d('T2', 'thread', 'fix')]), false);
+});
+
+test('a claimed fix with no commit leaves the item open', () => {
+    const claims = [d('ci:test', 'ci', 'fix'), d('T1', 'thread', 'fix'), d('T2', 'thread', 'pushback')];
+    assert.deepEqual(withoutEmptyFixes(claims, false).map((x) => x.answered), [false, false, true]);
+    assert.equal(withoutEmptyFixes(claims, true), claims);
 });
 
 test('a run that never started has nothing to salvage, and the kill switch works', () => {
