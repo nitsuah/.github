@@ -1,5 +1,6 @@
 // Claim leases (who holds an issue, until when) and the cycle lock, moved out of lib.mjs unchanged in small
 // pure-move PRs. lib.mjs re-exports everything here, so existing imports keep working. Pure helpers, no I/O.
+import { DEFAULTS } from './defaults.mjs';
 
 export const COMMIT_RECOVERY_FAILED = 'commit-recovery-failed';
 export const COMMIT_RECOVERY_IN_PROGRESS = 'commit-recovery-in-progress';
@@ -224,4 +225,91 @@ export function foreignLiveClaim(comments, machine, now = Date.now()) {
 
     // Bare claim is foreign and live if fresh
     return now - at < CLAIM_HEARTBEAT_TTL_MS;
+}
+
+export function staleClaim({ labels = [], comments = [], ledgerHasRow = false, ledgerRow = null, machine = '', ttl = CLAIM_HEARTBEAT_TTL_MS, now = Date.now(), alive = isPidAlive, deadSince = null } = {}) {
+    if (!labels.includes('imp:working')) return null;
+    const rowEnded = ledgerRow && ledgerRow.endedAt;
+    const rowPid = Number.isInteger(ledgerRow?.pid) && ledgerRow.pid > 0 ? ledgerRow.pid : null;
+    if (ledgerHasRow && !rowEnded && (!rowPid || alive(rowPid))) return null;
+    const cr = ledgerRow?.commitRecovery;
+    const crFresh = now - Date.parse(cr?.claimedAt || '') < COMMIT_RECOVERY_LEASE_MS;
+    if (cr?.inProgress && crFresh && (cr.pid ? alive(Number(cr.pid)) : true)) return null;
+    if (liveCommitRecoveryClaim(comments, now)) return null;
+    const claim = latestClaim(comments);
+    if (!claim) return 'imp:working with no claim comment — pre-lease claim, or the label was set by hand';
+    const parsed = parseClaim(claim.body);
+    // If the claim has an associated PR, don't reclaim — the work has been delivered.
+    if (parsed?.pr) return null;
+    if (parsed && !parsed.legacy && !parsed.endedAt && parsed.machine === machine && Number.isInteger(parsed.pid) && parsed.pid > 0 && alive(parsed.pid)) return null;
+    const over = claimOver(parsed, machine, alive, now, deadSince);
+    if (over) return over;
+    if (Number.isFinite(deadSince) && now - deadSince < DEAD_CLAIM_GRACE_MS) return null;
+    const at = Date.parse((parsed && (parsed.heartbeatAt || parsed.startedAt)) || claim.createdAt || '');
+    if (!Number.isFinite(at)) return `unparseable claim time on ${claim.createdAt || 'comment'}`;
+    if (now - at < ttl) return null;
+    const who = (parsed && parsed.machine) || 'unknown';
+    // If the claim is from this machine but the local run has ended (or never started a row),
+    // the claim is stranded and recoverable — the lock only guards a live run.
+    if (who === machine && rowEnded) return `claimed by ${machine}, run ended — claim stranded`;
+    if (who === machine && !ledgerHasRow) return `claimed by ${machine}, no local row — machine likely crashed before row creation`;
+    // If the claim is from this machine and a row exists, check if the local run is still alive.
+    // A run is alive if it has no endedAt AND the process is still running (PID exists).
+    if (who === machine && ledgerHasRow && !rowEnded) {
+        const pid = ledgerRow?.pid;
+        if (pid && alive(pid)) return null; // our run is still alive, claim is valid
+        return `claimed by ${machine}, run ${pid || 'unknown pid'} not alive — claim stranded`;
+    }
+    return `claimed by ${who}, no heartbeat for ${Math.round((now - at) / 60_000)}min, and no run here`;
+}
+
+// ── the cycle lock ────────────────────────────────────────────────────────
+// A hard kill or a reboot skips the exit handler, so the lock file survives and
+// every tick skips for three hours. Staleness is therefore decided from what the
+// lock says, not only from its age (#68).
+export function lockBody({ pid = process.pid, host = '', startedAt = new Date().toISOString() } = {}) {
+    return JSON.stringify({ pid, host, startedAt });
+}
+
+export function lockIsStale({ text = '', mtimeMs = 0, now = Date.now(), bootTimeMs = 0, host = '', alive = () => false, maxAgeMs = DEFAULTS.lockMaxAgeMs } = {}) {
+    let lock = null;
+    try {
+        lock = JSON.parse(text);
+    } catch { /* legacy plain-PID lock, or a truncated write */ }
+    if (!lock || typeof lock !== 'object') {
+        // Legacy: a bare PID (e.g., '1234'). Only the mtime is trustworthy; no host, no startedAt.
+        lock = { pid: Number(text.trim()) || 0 };
+    }
+    const started = Date.parse(lock.startedAt || '') || mtimeMs;
+    // Only this host can answer for its own PID; another machine's lock is judged by age.
+    if (lock.host && host && lock.host === host && Number.isFinite(lock.pid) && !alive(lock.pid)) return 'pid-dead';
+    if (bootTimeMs && Number.isFinite(started) && started < bootTimeMs) return 'before-boot';
+    if (now - started >= maxAgeMs) return 'expired';
+    return null;
+}
+
+/** Repos a dispatch lock says its cycle is running imps in (`busy`), [] when unknown. */
+export function lockBusyRepos(text = '') {
+    try {
+        const lock = JSON.parse(text);
+        return Array.isArray(lock?.busy) ? lock.busy.map(String) : [];
+    } catch {
+        return [];
+    }
+}
+
+/**
+ * Whether a tick that found the main dispatch lock held (and live) may start
+ * a pick-only overflow cycle. Yes once the main cycle has held the lock for
+ * `overflowAfterMs` and no live overflow cycle is running. A slow run used to
+ * block every tick behind it (2026-11-19: 2.5 h of "previous cycle still
+ * running"). `overflow` is the overflow lock's { text, mtimeMs } or null.
+ */
+export function mayOverflow({ mainText = '', mainMtimeMs = 0, overflow = null, now = Date.now(), overflowAfterMs = DEFAULTS.overflowAfterMs, staleCheck = () => null } = {}) {
+    if (!(overflowAfterMs > 0)) return false;
+    let started = mainMtimeMs;
+    try { started = Date.parse(JSON.parse(mainText).startedAt || '') || mainMtimeMs; } catch { /* legacy lock */ }
+    if (!(now - started >= overflowAfterMs)) return false;
+    if (overflow && !staleCheck(overflow)) return false;
+    return true;
 }
