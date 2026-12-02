@@ -65,3 +65,10 @@ test('feed.mjs: one run at a time, cap rechecked per repo, rolled-back filings c
     assert.match(src, /rolledBack: true, outcome: 'rolled-back'/);
     assert.match(src, /\.sort\(byChecked\)\.slice\(0, 20\)/);
 });
+
+test('feed.mjs frees its lock on SIGINT/SIGTERM and closes filings a dead run left half done (bugbot on #551)', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('./feed.mjs', import.meta.url), 'utf8');
+    assert.match(src, /for \(const sig of \['SIGINT', 'SIGTERM'\]\) process\.on\(sig, \(\) => process\.exit\(130\)\);/);
+    assert.ok(src.indexOf('state.fed.filter((x) => x.filing)') < src.indexOf('const byChecked'), 'half-done filings are closed before outcomes are read');
+});

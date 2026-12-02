@@ -53,12 +53,18 @@ const me = { pid: process.pid, startedAt: new Date().toISOString() };
 const lockStale = (st) => { try { return isPidAlive(JSON.parse(st.text).pid) ? (Date.now() - st.mtimeMs > 3 * 3600_000 ? 'over 3 h old' : null) : 'owner gone'; } catch { return 'unreadable'; } };
 if (!dry && !acquireLock(LOCK, me, lockStale)) { console.log('feed: another feeder run holds feed.lock'); process.exit(0); }
 process.on('exit', () => { if (!dry) releaseLock(LOCK, me); });
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(130)); // so 'exit' runs and frees the lock
 
 const STATE = join(HOME, 'feed.json');
 const state = { fed: [], rejected: {}, ...readJson(STATE, {}) };
 const save = () => { if (!dry) writeFileSync(STATE, `${JSON.stringify(state, null, 2)}\n`); };
 const today = new Date().toISOString().slice(0, 10);
 
+// A run that died mid-filing left an issue with no brief: close it and free the task (it still counts for the day).
+for (const f of state.fed.filter((x) => x.filing)) {
+    try { gh(['issue', 'close', String(f.issue), '-R', `${owner}/${f.repo}`, '--reason', 'not planned', '--comment', 'The feeder stopped before this got its brief, so it is closed.']); } catch { /* closed by hand already */ }
+    Object.assign(f, { rolledBack: true, outcome: 'rolled-back', filing: undefined });
+}
 // Learn how earlier fed issues ended, so a repo whose briefs keep failing is paused. Least recently checked first,
 // so every undecided record is read in turn; outcomeAt (not the filing time) starts the pause.
 const byChecked = (a, b) => ((a.checkedAt || '') < (b.checkedAt || '') ? -1 : 1);
