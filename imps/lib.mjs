@@ -1295,7 +1295,7 @@ export function claimBody(c = {}) {
     const lines = [
         CLAIM_MARK,
         `<!-- ${JSON.stringify(c)} -->`,
-        `Imp claim: **${c.machine}**, started ${c.startedAt}, last heartbeat ${c.heartbeatAt}${c.pr ? `, PR ${c.pr}` : ''}.`
+        `Imp claim: **${c.machine}**, started ${c.startedAt}, last heartbeat ${c.heartbeatAt}${c.pr ? `, PR ${c.pr}` : ''}${c.endedAt ? `; ended ${c.endedAt}${c.outcome ? ` (${c.outcome})` : ''}` : ''}.`
     ];
     return lines.join('\n');
 }
@@ -1333,11 +1333,59 @@ export function parseClaim(body = '') {
 }
 
 export const CLAIM_HEARTBEAT_TTL_MS = 90 * 60_000;
+export const COMMIT_RECOVERY_LEASE_MS = 10 * 60_000;
 
-export function claimExpired(claim, now, ttlMs = 90 * 60_000) {
+export function claimExpired(claim, now = Date.now(), ttlMs = CLAIM_HEARTBEAT_TTL_MS) {
     return !!claim && now - Date.parse(claim.heartbeatAt) > ttlMs;
 }
 
+export const DEAD_CLAIM_GRACE_MS = 15 * 60_000;
+export function claimOver(parsed, machine = '', alive = isPidAlive, now = Date.now(), deadSince = null) {
+    if (!parsed || parsed.legacy) return null;
+    if (parsed.endedAt) return `claim closed at ${parsed.endedAt}${parsed.outcome ? ` (${parsed.outcome})` : ''} but imp:working was left on`;
+    if (parsed.machine === machine && Number.isInteger(parsed.pid) && parsed.pid > 0 && !alive(parsed.pid)) {
+        const since = Number.isFinite(deadSince) ? deadSince : Date.parse(parsed.heartbeatAt || parsed.startedAt || '');
+        if (!Number.isFinite(since) || now - since < DEAD_CLAIM_GRACE_MS) return null;
+        return `claimed by ${machine}, dispatcher pid ${parsed.pid} is gone — claim stranded`;
+    }
+    return null;
+}
+export const deadPidKey = (machine, pid) => `${machine}:${pid}`;
+export function firstSeenDeadAt(store, machine, pid, now) {
+    const at = Date.parse(store?.[deadPidKey(machine, pid)] || '');
+    return Number.isFinite(at) ? at : now;
+}
+export function withFirstSeenDead(store, machine, pid, now) {
+    const key = deadPidKey(machine, pid);
+    return store && Number.isFinite(Date.parse(store[key] || '')) ? store : { ...(store || {}), [key]: new Date(now).toISOString() };
+}
+export function touchDeadPid(store, claim, machine, alive, now) {
+    if (!claim || claim.legacy || claim.machine !== machine || !Number.isInteger(claim.pid) || claim.pid <= 0) return { store, deadSince: null, changed: false };
+    const key = deadPidKey(machine, claim.pid);
+    if (alive(claim.pid)) {
+        if (!store?.[key]) return { store, deadSince: null, changed: false };
+        const next = { ...store }; delete next[key];
+        return { store: next, deadSince: null, changed: true };
+    }
+    const next = withFirstSeenDead(store, machine, claim.pid, now);
+    return { store: next, deadSince: firstSeenDeadAt(next, machine, claim.pid, now), changed: next !== store };
+}
+export const COMMIT_RECOVERY_MARK = '<!-- imp-commit-recovery -->';
+export function commitRecoveryBody(c = {}) {
+    return [COMMIT_RECOVERY_MARK, `<!-- ${JSON.stringify(c)} -->`, `Commit recovery ${c.endedAt ? 'ended' : 'in progress'} on **${c.machine}**.`].join('\n');
+}
+export function parseCommitRecovery(body = '') {
+    const s = String(body || '');
+    if (!s.trimStart().startsWith(COMMIT_RECOVERY_MARK)) return null;
+    const line = s.split('\n').find((l) => l.trim().startsWith('<!-- {') && l.trim().endsWith(' -->'));
+    try { return line ? JSON.parse(line.trim().slice(5, -4)) : null; } catch { return null; }
+}
+export function liveCommitRecoveryClaim(comments = [], now = Date.now(), lease = COMMIT_RECOVERY_LEASE_MS) {
+    const rec = [...comments].reverse().find((c) => String(c.body || '').trimStart().startsWith(COMMIT_RECOVERY_MARK));
+    const parsed = parseCommitRecovery(rec?.body || '');
+    const at = Date.parse(parsed?.claimedAt || '');
+    return !!(parsed && !parsed.endedAt && Number.isFinite(at) && now - at < lease);
+}
 // The newest claim comment on an issue, or null. Comments come from the API
 // in creation order.
 export function latestClaim(comments = []) {
@@ -1430,6 +1478,7 @@ export function foreignLiveClaim(comments, machine, now = Date.now()) {
             if (parsed.machine === machine) {
                 return false; // Our own claim
             }
+            if (parsed.endedAt) return false; // closed: the run is over
             // Foreign JSON claim - check if fresh
             const heartbeatAt = Date.parse(parsed.heartbeatAt || '');
             if (Number.isFinite(heartbeatAt) && now - heartbeatAt < CLAIM_HEARTBEAT_TTL_MS) {
@@ -1450,17 +1499,24 @@ export function foreignLiveClaim(comments, machine, now = Date.now()) {
     return now - at < CLAIM_HEARTBEAT_TTL_MS;
 }
 
-export function staleClaim({ labels = [], comments = [], ledgerHasRow = false, ledgerRow = null, machine = '', ttl = CLAIM_HEARTBEAT_TTL_MS, now = Date.now() } = {}) {
+export function staleClaim({ labels = [], comments = [], ledgerHasRow = false, ledgerRow = null, machine = '', ttl = CLAIM_HEARTBEAT_TTL_MS, now = Date.now(), alive = isPidAlive, deadSince = null } = {}) {
     if (!labels.includes('imp:working')) return null;
-    // A ledger row only exempts the claim if the run is still alive (no endedAt).
-    // If the row exists but endedAt is set, the run finished and the claim is stranded.
     const rowEnded = ledgerRow && ledgerRow.endedAt;
-    if (ledgerHasRow && !rowEnded) return null;
+    const rowPid = Number.isInteger(ledgerRow?.pid) && ledgerRow.pid > 0 ? ledgerRow.pid : null;
+    if (ledgerHasRow && !rowEnded && (!rowPid || alive(rowPid))) return null;
+    const cr = ledgerRow?.commitRecovery;
+    const crFresh = now - Date.parse(cr?.claimedAt || '') < COMMIT_RECOVERY_LEASE_MS;
+    if (cr?.inProgress && crFresh && (cr.pid ? alive(Number(cr.pid)) : true)) return null;
+    if (liveCommitRecoveryClaim(comments, now)) return null;
     const claim = latestClaim(comments);
     if (!claim) return 'imp:working with no claim comment — pre-lease claim, or the label was set by hand';
     const parsed = parseClaim(claim.body);
     // If the claim has an associated PR, don't reclaim — the work has been delivered.
     if (parsed?.pr) return null;
+    if (parsed && !parsed.legacy && !parsed.endedAt && parsed.machine === machine && Number.isInteger(parsed.pid) && parsed.pid > 0 && alive(parsed.pid)) return null;
+    const over = claimOver(parsed, machine, alive, now, deadSince);
+    if (over) return over;
+    if (Number.isFinite(deadSince) && now - deadSince < DEAD_CLAIM_GRACE_MS) return null;
     const at = Date.parse((parsed && (parsed.heartbeatAt || parsed.startedAt)) || claim.createdAt || '');
     if (!Number.isFinite(at)) return `unparseable claim time on ${claim.createdAt || 'comment'}`;
     if (now - at < ttl) return null;
@@ -1473,7 +1529,7 @@ export function staleClaim({ labels = [], comments = [], ledgerHasRow = false, l
     // A run is alive if it has no endedAt AND the process is still running (PID exists).
     if (who === machine && ledgerHasRow && !rowEnded) {
         const pid = ledgerRow?.pid;
-        if (pid && isPidAlive(pid)) return null; // our run is still alive, claim is valid
+        if (pid && alive(pid)) return null; // our run is still alive, claim is valid
         return `claimed by ${machine}, run ${pid || 'unknown pid'} not alive — claim stranded`;
     }
     return `claimed by ${who}, no heartbeat for ${Math.round((now - at) / 60_000)}min, and no run here`;

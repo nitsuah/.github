@@ -15,7 +15,7 @@ import { homedir, hostname, uptime } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { sweepTickOn, sweepDue, isFreeRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, infraKind, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, resolveQueueOwners, normalizeRepoExclusions, parseBriefAuthors, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, RATE_LIMIT_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, repoRef, repoSlug, refDirName } from './lib.mjs';
+import { claimOver, isPidAlive, withFirstSeenDead, touchDeadPid, CLAIM_HEARTBEAT_TTL_MS, sweepTickOn, sweepDue, isFreeRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, infraKind, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, resolveQueueOwners, normalizeRepoExclusions, parseBriefAuthors, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, RATE_LIMIT_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, repoRef, repoSlug, refDirName } from './lib.mjs';
 import { MODEL_MISMATCH_MARK, expectedFamilies, modelSwitched, isModelSwitchInfrastructureFailure } from './served-model.mjs';
 import { routerSwitchParkNote, routerSwitchRequeueAt, parseImpResult, ROUTER_SWITCH_REQUEUED_MARK } from './router-switch-park.mjs';
 import { retryModel, allowedRequestModels } from './model-pin.mjs';
@@ -69,7 +69,9 @@ const LOG = join(HOME, 'dispatch.jsonl');
 // Every event carries which machine and which kit commit produced it (#61).
 const MACHINE = machineName();
 const PROVENANCE = { machine: MACHINE, kitSha: kitSha() };
+const lastIssueEvent = new Map();
 const log = (ev) => {
+    if (ev?.repo && ev?.number && ev?.event) lastIssueEvent.set(`${ev.repo}#${ev.number}`, ev.event);
     const line = { at: new Date().toISOString(), ...PROVENANCE, ...ev };
     console.log(JSON.stringify(line));
     if (!dry) appendFileSync(LOG, JSON.stringify(line) + '\n');
@@ -327,9 +329,20 @@ function startClaimBeat(repo, number, id) {
 // its issue on imp:working and no other machine can release it (runs.jsonl is
 // per machine). Reclaim rather than escalate: the work is idempotent and the
 // brief is still valid. See lib.mjs staleClaim and WARLOCK.md.
+const DEAD_PID_FILE = join(HOME, 'dead-dispatchers.json');
+const readDeadPids = () => { try { return JSON.parse(readFileSync(DEAD_PID_FILE, 'utf8')); } catch { return {}; } };
+const writeDeadPids = (store) => { try { mkdirSync(HOME, { recursive: true }); writeFileSync(DEAD_PID_FILE, JSON.stringify(store)); } catch { /* best-effort */ } };
+const markThisDispatcherDead = () => writeDeadPids(withFirstSeenDead(readDeadPids(), MACHINE, process.pid, Date.now()));
+function killWorkerTree(w) {
+    try {
+        if (process.platform === 'win32' && w.pid) spawnSync('taskkill', ['/F', '/T', '/PID', String(w.pid)], { windowsHide: true, timeout: 8000, stdio: 'ignore' });
+        else if (w.pid) { try { process.kill(-w.pid, 'SIGKILL'); } catch { w.kill('SIGKILL'); } }
+    } catch { try { w.kill('SIGKILL'); } catch { /* already gone */ } }
+}
 async function releaseStrandedClaims(ledgerRows) {
     const stranded = [];
     const liveHere = new Set(ledgerRows.filter((r) => !r.endedAt).map((r) => `${r.repo}#${r.issue}`));
+    let deadPids = readDeadPids();
     let issues = [];
     try {
         issues = searchOwners('issues', ['--state', 'open', '--label', 'imp:working', '--limit', '100', '--json', 'repository,number,labels']);
@@ -353,17 +366,19 @@ async function releaseStrandedClaims(ledgerRows) {
             log({ event: 'commit-recovery-reclaim-held', repo, number });
             continue;
         }
-        const why = staleClaim({ labels, comments, ledgerHasRow: !!row, ledgerRow: row || null, machine: MACHINE });
+        const claim = parseClaim((latestClaim(comments) || {}).body || '');
+        const tracked = touchDeadPid(deadPids, claim, MACHINE, isPidAlive, Date.now());
+        if (tracked.changed) { deadPids = tracked.store; writeDeadPids(deadPids); }
+        const why = staleClaim({ labels, comments, ledgerHasRow: !!row, ledgerRow: row || null, machine: MACHINE, deadSince: tracked.deadSince });
         if (!why) continue;
         // A heartbeat that stopped is a dead run even before the claim is old:
         // release it so a long-but-live run is never stolen (#69).
-        const claim = parseClaim((latestClaim(comments) || {}).body || '');
-        const expired = claimExpired(claim);
+        const expired = !claimOver(claim, MACHINE) && claimExpired(claim, Date.now());
         log({ event: expired ? 'claim-released' : 'reclaim', repo, number, why, machine: claim?.machine });
         if (dry) continue;
         try {
             comment(repo, number, expired
-                ? `<!-- imp-reclaim -->\nReleased: ${claim.machine || 'a machine'}'s claim had no heartbeat since ${claim.heartbeatAt || '?'} (TTL 90 min). Back to \`imp:ready\`.`
+                ? `<!-- imp-reclaim -->\nReleased: ${claim.machine || 'a machine'}'s claim had no heartbeat since ${claim.heartbeatAt || '?'} (TTL ${CLAIM_HEARTBEAT_TTL_MS / 60_000} min). Back to \`imp:ready\`.`
                 : `<!-- imp-reclaim -->\nReclaiming: ${why}. Putting this back on \`imp:ready\` so any machine can take it.`);
         } catch (e) {
             log({ event: 'label-cleanup-error', repo, number, error: e.message });
@@ -373,6 +388,8 @@ async function releaseStrandedClaims(ledgerRows) {
         } catch (e) {
             log({ event: 'label-cleanup-error', repo, number, error: e.message });
         }
+        try { comments = ghJson(['issue', 'view', String(number), '-R', repoSlug(repo), '--json', 'comments']).comments || []; } catch { try { relabel(repo, number, 'imp:working', ['imp:ready']); } catch { /* keep ready */ } continue; }
+        if (commitRecoveryFailureBlocksReclaim(comments) || !staleClaim({ labels, comments, ledgerHasRow: !!row, ledgerRow: row || null, machine: MACHINE, deadSince: tracked.deadSince })) { try { relabel(repo, number, 'imp:working', ['imp:ready']); } catch (e) { log({ event: 'label-cleanup-error', repo, number, error: e.message }); } continue; }
         stranded.push(key);
     }
     return stranded;
@@ -474,12 +491,14 @@ async function clearStaleLabels() {
 
 // ── an imp, end to end ────────────────────────────────────────────────────
 const IMP = join(HERE, 'imp.mjs');
+const liveWorkers = new Set();
 const node = (args, script) => new Promise((done) => {
-    const p = spawn(process.execPath, script ? [join(HERE, script), ...args.slice(1)] : [IMP, ...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    const p = spawn(process.execPath, script ? [join(HERE, script), ...args.slice(1)] : [IMP, ...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' });
+    liveWorkers.add(p);
     let out = '';
     p.stdout.on('data', (d) => (out += d));
     p.stderr.on('data', (d) => (out += d));
-    p.on('close', (code) => done({ code, out }));
+    p.on('close', (code) => { liveWorkers.delete(p); done({ code, out }); });
 });
 // The ledger is read fresh each time it is needed: a fix round appended rows
 // while this cycle was running. A missing file is an empty ledger, not a crash.
@@ -520,7 +539,7 @@ async function work(issue) {
         }
         return;
     }
-    const claim = { machine: hostname(), startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString(), pr: null };
+    const claim = { machine: MACHINE, pid: process.pid, startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString(), pr: null };
     let cid = null;
     if (!dry) {
         try {
@@ -539,15 +558,58 @@ async function work(issue) {
     };
     const hb = setInterval(beat, CLAIM_BEAT_MS);
     hb.unref?.();
+    const key = `${repo}#${number}`;
+    const closeClaim = (outcome) => {
+        if (!cid || claim.endedAt) return;
+        const ended = String(outcome || lastIssueEvent.get(key) || 'ended').slice(0, 60);
+        lastIssueEvent.delete(key);
+        if (ended === 'commit-recovery-in-progress') return;
+        claim.endedAt = new Date().toISOString();
+        claim.outcome = ended;
+        try {
+            gh(['api', '-X', 'PATCH', `repos/${slug}/issues/comments/${cid}`, '-f', `body=${claimBody(claim)}`]);
+        } catch (e) {
+            log({ event: 'claim-close-error', repo, number, error: String(e.message).slice(0, 200) });
+        }
+    };
     // Post the claim comment BEFORE relabeling to imp:working, so another dispatcher
     // sees the claim and does not reclaim it while this run is starting.
     try {
         relabel(repo, number, 'imp:working', ['imp:ready']);
     } catch (e) {
         clearInterval(hb);
+        closeClaim('claim-relabel-failed');
         throw e;
     }
     try {
+        return await workClaimed(issue, { repo, number, slug, beat });
+    } catch (e) {
+        const error = String(e?.message || e).replace(/\s+/g, ' ').slice(0, 200);
+        log({ event: 'run-crash', repo, number, error });
+        if (!dry) {
+            try { relabel(repo, number, 'imp:ready', ['imp:working']); } catch (e2) { log({ event: 'run-crash-relabel-error', repo, number, error: String(e2.message).slice(0, 200) }); }
+            note(repo, number, `<!-- imp-run-crashed -->\nThe dispatcher hit an error while running this issue (\`${error}\`). It is back on \`imp:ready\`; a failed gate this run already recorded may count as an attempt.`);
+        }
+    } finally {
+        clearInterval(hb);
+        closeClaim();
+    }
+}
+let stoppingOnSignal = false;
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
+    try {
+        process.on(sig, () => {
+            if (stoppingOnSignal) return;
+            stoppingOnSignal = true;
+            log({ event: 'dispatch-interrupted', signal: sig, workers: liveWorkers.size });
+            markThisDispatcherDead();
+            for (const w of liveWorkers) killWorkerTree(w);
+            process.exit(130);
+        });
+    } catch { /* signal not supported on this platform */ }
+}
+async function workClaimed(issue, { repo, number, slug, beat }) {
+    {
         const cfg = loadHomeConfig();
         const modelStrategy = normalizeModelStrategy(cfg);
         const run = await node(['run', '--brief', issue.briefPath, '--model', 'MAX', '--modelStrategy', modelStrategy]);
@@ -667,6 +729,10 @@ async function work(issue) {
             }
             return log({ event: 'commit-recovery-failed', repo, number, id, reason });
         }
+        if (row?.commitRecovery?.publishFailed) {
+            relabel(repo, number, 'imp:ready', ['imp:working']);
+            return log({ event: 'commit-recovery-publish-failed', repo, number, id });
+        }
         if (row?.commitRecovery?.inProgress || gateRun.code === 76) {
             return log({ event: 'commit-recovery-in-progress', repo, number, id });
         }
@@ -778,8 +844,6 @@ async function work(issue) {
         relabel(repo, number, 'imp:failed', ['imp:working']);
         note(repo, number, "The imp didn't pass the gate (run " + id + ": " + stats + ").\n\n" + (row.gate?.reasons || ['no gate result']).map((x) => "- " + x).join('\n') + diagSummary + (process.env.IMPS_COMMENT_OUTPUT === '1' ? outputSection('Test', 1, row.gate?.testTail) + outputSection('Lint', 1, row.gate?.lintTail) : '') + failurePointBlock(row) + "\n\nNeeds a new brief or a human.");
         log({ event: 'gate-fail', repo, number, id, reasons: row.gate?.reasons });
-    } finally {
-        clearInterval(hb);
     }
 }
 
@@ -977,10 +1041,14 @@ if (!overflow) {
         const slug = repoSlug(w.repo);
         const comments = ghJson(['issue', 'view', String(w.number), '-R', slug, '--json', 'comments']).comments;
         const c = comments.map((x) => parseClaim(x.body)).filter(Boolean).pop();
-        if (!claimExpired(c, Date.now())) continue;
+        const tracked = touchDeadPid(readDeadPids(), c, MACHINE, isPidAlive, Date.now());
+        if (tracked.changed) writeDeadPids(tracked.store);
+        const why = commitRecoveryFailureBlocksReclaim(comments) ? null : staleClaim({ labels: ['imp:working'], comments, machine: MACHINE, deadSince: tracked.deadSince });
+        if (!why) continue;
         relabel(w.repo, w.number, 'imp:ready', ['imp:working']);
-        comment(w.repo, w.number, `Released: ${c.machine}'s claim had no heartbeat since ${c.heartbeatAt} (TTL 90 min). Back to imp:ready.`);
-        log({ event: 'claim-released', repo: w.repo, number: w.number, machine: c.machine });
+        try { const fresh = ghJson(['issue', 'view', String(w.number), '-R', slug, '--json', 'comments']).comments || []; if (commitRecoveryFailureBlocksReclaim(fresh) || !staleClaim({ labels: ['imp:working'], comments: fresh, machine: MACHINE, deadSince: tracked.deadSince })) { relabel(w.repo, w.number, 'imp:working', ['imp:ready']); continue; } } catch { relabel(w.repo, w.number, 'imp:working', ['imp:ready']); continue; }
+        comment(w.repo, w.number, `Released: ${why}. Back to imp:ready.`);
+        log({ event: 'claim-released', repo: w.repo, number: w.number, machine: c?.machine, why });
     }
 }
 
@@ -1167,7 +1235,7 @@ ${fails} imp attempts on this issue failed or were killed without a PR, so the d
         continue;
     }
     // Skip if another machine has a live claim on this issue
-    if (foreignLiveClaim(comments, MACHINE, Date.now())) {
+    if (foreignLiveClaim(comments, MACHINE, Date.now()) || liveCommitRecoveryClaim(comments)) {
         log({ event: 'skip-foreign-claim', repo: i.repo, number: i.number });
         continue;
     }
