@@ -15,7 +15,7 @@ import { homedir, hostname, uptime } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { isFreeRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, resolveQueueOwners, normalizeRepoExclusions, parseBriefAuthors, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, RATE_LIMIT_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, repoRef, repoSlug, refDirName } from './lib.mjs';
+import { isFreeRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, infraKind, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, resolveQueueOwners, normalizeRepoExclusions, parseBriefAuthors, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, RATE_LIMIT_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, repoRef, repoSlug, refDirName } from './lib.mjs';
 import { MODEL_MISMATCH_MARK, expectedFamilies, modelSwitched, isModelSwitchInfrastructureFailure } from './served-model.mjs';
 import { routerSwitchParkNote, routerSwitchRequeueAt, parseImpResult, ROUTER_SWITCH_REQUEUED_MARK } from './router-switch-park.mjs';
 import { retryModel, allowedRequestModels } from './model-pin.mjs';
@@ -582,17 +582,20 @@ async function work(issue) {
             note(repo, number, `Router switched models mid-run (${switched.join(' → ')}); the run was aborted and does not count against this brief.`);
             return log({ event: 'infra-fail', repo, number, id, reason: `model switch: ${switched.join(' -> ')}` });
         }
-        if (isApiInfraError(ledgerRow(id)?.metrics)) {
-            // The router's upstream dropped before the imp did anything: put the issue back and don't count an attempt.
-            const why = String(ledgerRow(id)?.metrics?.finalText || '').slice(0, 120);
-            updateRun(id, { infra: 'api-error' });
+        const infraWhy = infraKind(ledgerRow(id)?.metrics);
+        if (infraWhy) {
+            // The router or its upstream failed before the imp did anything (API error, a watchdog stall, a silent
+            // 15-minute timeout with no served model): put the issue back and don't count an attempt.
+            const im = ledgerRow(id)?.metrics || {};
+            const why = String(im.finalText || im.end || '').slice(0, 120);
+            updateRun(id, { infra: infraWhy });
             const recent = infraRuns(readLedger(), repo, number, Date.now() - INFRA_COOLDOWN_MS);
             if (recent >= INFRA_RETRY_CAP) {
-                giveUpInfra(repo, number, String(ledgerRow(id)?.metrics?.finalText || ''), recent,
-                    `Stopped retrying: ${recent} runs in 6 hours ended on a router error before the imp did anything (\`${why}\`). Re-queue it with imp:ready once the router is healthy.`);
-                return log({ event: 'infra-giveup', repo, number, id, runs: recent, reason: `api error: ${why}` });
+                giveUpInfra(repo, number, String(im.finalText || im.stderrTail || ''), recent,
+                    `Stopped retrying: ${recent} runs in 6 hours ended on a router failure (${infraWhy}) before the imp did anything (\`${why}\`). Re-queue it with imp:ready once the router is healthy.`);
+                return log({ event: 'infra-giveup', repo, number, id, runs: recent, reason: `${infraWhy}: ${why}` });
             }
-            log({ event: 'infra-fail', repo, number, id, reason: `api error: ${why}` });
+            log({ event: 'infra-fail', repo, number, id, reason: `${infraWhy}: ${why}` });
             relabel(repo, number, 'imp:ready', ['imp:working']);
             return;
         }

@@ -2032,12 +2032,39 @@ export function outputSection(label, exit, tail, max = 900) {
 // A run that ended before the imp did anything because the router or its upstream provider failed
 // (stash#346: one turn, "API Error: upstream connection lost", then "no commits, tests not run").
 // That is infrastructure, not a verdict on the issue, so it must not use up an attempt.
+// Transport-level failure text from the CLI's stderr or final text: router/upstream rate limits, 5xx,
+// connection resets, timeouts. Permanent request errors (400-404, prompt too long) are not infra.
+const TRANSIENT = /\b(?:429|5\d\d)\b|overloaded|rate.?limit|too many requests|upstream|ECONN(?:RESET|REFUSED|ABORTED)|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed|connection (?:error|lost|reset|refused)|time.?d? ?out|unavailable|retrying in/i;
+const PERMANENT = /\b40[0-4]\b|prompt is too long|invalid.?request|context.?(?:length|window)|too many tokens/i;
+export function transientText(text) {
+    const t = String(text || '');
+    return TRANSIENT.test(t) && !PERMANENT.test(t);
+}
+
 export function isApiInfraError(metrics) {
-    if (!metrics || !metrics.isError || metrics.toolTurns > 0) return false;
+    return Boolean(infraKind(metrics));
+}
+
+// Why a run counts as infrastructure, or null. Widened after the 2026-12-01 outage, where runs that the router
+// never answered were killed at 15 min with empty finalText and posted as brief failures (.github#499/#500):
+// - 'api-error': the CLI ended on a transient "API Error:" (upstream, 429/5xx, timeout) before any tool use
+// - 'router-stall': the watchdog stopped a run before its first edit (no reply / no event)
+// - 'silent-timeout': killed or exited with no tool use and no served model (the router never answered)
+// - 'transport': at most one tool turn, no edit, and the CLI's stderr shows 429/5xx/connection errors
+export function infraKind(metrics) {
+    if (!metrics) return null;
+    const noEdit = metrics.firstEditTurn == null;
+    if (metrics.end === 'router-stall') return noEdit ? 'router-stall' : null;
     const text = String(metrics.finalText || '');
-    // Permanent request errors win over any transient-sounding text ("... try again with a shorter prompt").
-    if (/\b40[0-4]\b|prompt is too long|invalid.?request|context.?(?:length|window)|too many tokens/i.test(text)) return false;
-    return /^API Error:/i.test(text) && /upstream|connection|overloaded|\b(?:429|5\d\d)\b|time.?d? ?out|rate.?limit|unavailable|ECONN|hang up|try again/i.test(text);
+    const killed = metrics.end === 'killed-timeout' || metrics.end === 'no-result' || /^exit-\d+$/.test(String(metrics.end || ''));
+    if (metrics.isError && !(metrics.toolTurns > 0)) {
+        // Permanent request errors win over any transient-sounding text ("... try again with a shorter prompt").
+        if (/\b40[0-4]\b|prompt is too long|invalid.?request|context.?(?:length|window)|too many tokens/i.test(text)) return null;
+        if (/^API Error:/i.test(text) && /upstream|connection|overloaded|\b(?:429|5\d\d)\b|time.?d? ?out|rate.?limit|unavailable|ECONN|hang up|try again/i.test(text)) return 'api-error';
+        if (killed && !(metrics.served || []).length) return 'silent-timeout';
+    }
+    if (killed && noEdit && !(metrics.toolTurns > 1) && transientText(metrics.stderrTail)) return 'transport';
+    return null;
 }
 
 // How many infra-flagged runs this issue had since `sinceMs`: caps the free retries so a router that keeps

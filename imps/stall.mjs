@@ -53,11 +53,5 @@ export function stderrForLedger(tail, max = 2000) {
     return plain.length > max ? plain.slice(plain.length - max) : plain;
 }
 
-// Transport-level failure text from the CLI's stderr or final text: router/upstream rate limits, 5xx,
-// connection resets, timeouts. Permanent request errors (400-404, prompt too long) are not infra.
-const TRANSIENT = /\b(?:429|5\d\d)\b|overloaded|rate.?limit|too many requests|upstream|ECONN(?:RESET|REFUSED|ABORTED)|ETIMEDOUT|EAI_AGAIN|socket hang up|fetch failed|connection (?:error|lost|reset|refused)|time.?d? ?out|unavailable|retrying in/i;
-const PERMANENT = /\b40[0-4]\b|prompt is too long|invalid.?request|context.?(?:length|window)|too many tokens/i;
-export function transientText(text) {
-    const t = String(text || '');
-    return TRANSIENT.test(t) && !PERMANENT.test(t);
-}
+// transientText lives in lib.mjs (isApiInfraError uses it); re-exported here for the watchdog's callers.
+export { transientText } from './lib.mjs';
