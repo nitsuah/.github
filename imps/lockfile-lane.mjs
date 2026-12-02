@@ -64,10 +64,12 @@ export function fixRepo({ slug, alerts, sh, workdir, dry = false, issue = null, 
         // An override that crosses a major version can break callers; it needs the owner's go-ahead (lockfileAllowMajor).
         if (!allowMajor && stillVulnerable(read(), a).some((v) => num(v)[0] < num(a.patched)[0])) { failed.push({ ...a, why: 'major' }); continue; }
         const pkgPath = join(dir, 'package.json');
-        writeFileSync(pkgPath, withOverride(readFileSync(pkgPath, 'utf8'), a));
+        const pkgBefore = readFileSync(pkgPath, 'utf8');
+        const lockBefore = readFileSync(lockPath, 'utf8');
+        writeFileSync(pkgPath, withOverride(pkgBefore, a));
         sh('npm', ['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund'], { cwd: dir });
         if (!stillVulnerable(read(), a).length) fixed.push({ ...a, how: 'override' });
-        else failed.push(a);
+        else { writeFileSync(pkgPath, pkgBefore); writeFileSync(lockPath, lockBefore); failed.push(a); } // a failed override leaves no stray edit in the PR
     }
     const real = fixed.filter((a) => a.how !== 'already');
     if (!real.length || dry) return { fixed, failed, pr: null };

@@ -82,3 +82,14 @@ test('a major-crossing override is refused unless allowed; nothing fixed means n
         assert.equal(w.calls.some((c) => c[0] === 'git' && c.includes('push')), false);
     } finally { rmSync(join(wd, '..'), { recursive: true, force: true }); }
 });
+
+test('an override that does not clear the alert is reverted: no stray package.json edit', () => {
+    const w = world({ afterUpdate: ['11.0.6'], afterInstall: ['11.0.6'] });
+    const wd = tmp();
+    try {
+        const r = fixRepo({ slug: 'o/r', alerts: [alert], sh: w.sh, workdir: wd, dry: true });
+        assert.equal(r.fixed.length, 0);
+        assert.equal(r.failed.length, 1);
+        assert.equal(readFileSync(join(wd, 'backend', 'package.json'), 'utf8'), '{"name":"b"}');
+    } finally { rmSync(join(wd, '..'), { recursive: true, force: true }); }
+});
