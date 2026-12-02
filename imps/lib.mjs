@@ -1295,7 +1295,7 @@ export function claimBody(c = {}) {
     const lines = [
         CLAIM_MARK,
         `<!-- ${JSON.stringify(c)} -->`,
-        `Imp claim: **${c.machine}**, started ${c.startedAt}, last heartbeat ${c.heartbeatAt}${c.pr ? `, PR ${c.pr}` : ''}.`
+        `Imp claim: **${c.machine}**, started ${c.startedAt}, last heartbeat ${c.heartbeatAt}${c.pr ? `, PR ${c.pr}` : ''}${c.endedAt ? `; ended ${c.endedAt}${c.outcome ? ` (${c.outcome})` : ''}` : ''}.`
     ];
     return lines.join('\n');
 }
@@ -1334,8 +1334,23 @@ export function parseClaim(body = '') {
 
 export const CLAIM_HEARTBEAT_TTL_MS = 90 * 60_000;
 
-export function claimExpired(claim, now, ttlMs = 90 * 60_000) {
+export function claimExpired(claim, now = Date.now(), ttlMs = CLAIM_HEARTBEAT_TTL_MS) {
     return !!claim && now - Date.parse(claim.heartbeatAt) > ttlMs;
+}
+
+/**
+ * A claim that is over before its TTL says so: the dispatcher closes its claim comment (endedAt + outcome) when
+ * work() returns or throws, and records its own pid so a hard-killed dispatcher on this machine is detectable at
+ * once. 42 claims in the 2026-11-25..12-01 window never got an outcome and held imp:working a median 181 min
+ * (90 min TTL plus the hourly reaper). Returns a reason string, or null when only the TTL can decide.
+ */
+export function claimOver(parsed, machine = '', alive = isPidAlive) {
+    if (!parsed || parsed.legacy) return null;
+    if (parsed.endedAt) return `claim closed at ${parsed.endedAt}${parsed.outcome ? ` (${parsed.outcome})` : ''} but imp:working was left on`;
+    if (parsed.machine === machine && Number.isInteger(parsed.pid) && parsed.pid > 0 && !alive(parsed.pid)) {
+        return `claimed by ${machine}, dispatcher pid ${parsed.pid} is gone — claim stranded`;
+    }
+    return null;
 }
 
 // The newest claim comment on an issue, or null. Comments come from the API
@@ -1430,6 +1445,7 @@ export function foreignLiveClaim(comments, machine, now = Date.now()) {
             if (parsed.machine === machine) {
                 return false; // Our own claim
             }
+            if (parsed.endedAt) return false; // closed: the run is over
             // Foreign JSON claim - check if fresh
             const heartbeatAt = Date.parse(parsed.heartbeatAt || '');
             if (Number.isFinite(heartbeatAt) && now - heartbeatAt < CLAIM_HEARTBEAT_TTL_MS) {
@@ -1450,7 +1466,7 @@ export function foreignLiveClaim(comments, machine, now = Date.now()) {
     return now - at < CLAIM_HEARTBEAT_TTL_MS;
 }
 
-export function staleClaim({ labels = [], comments = [], ledgerHasRow = false, ledgerRow = null, machine = '', ttl = CLAIM_HEARTBEAT_TTL_MS, now = Date.now() } = {}) {
+export function staleClaim({ labels = [], comments = [], ledgerHasRow = false, ledgerRow = null, machine = '', ttl = CLAIM_HEARTBEAT_TTL_MS, now = Date.now(), alive = isPidAlive } = {}) {
     if (!labels.includes('imp:working')) return null;
     // A ledger row only exempts the claim if the run is still alive (no endedAt).
     // If the row exists but endedAt is set, the run finished and the claim is stranded.
@@ -1461,6 +1477,9 @@ export function staleClaim({ labels = [], comments = [], ledgerHasRow = false, l
     const parsed = parseClaim(claim.body);
     // If the claim has an associated PR, don't reclaim — the work has been delivered.
     if (parsed?.pr) return null;
+    // Closed or dead-dispatcher claims are stranded now, not after the TTL.
+    const over = claimOver(parsed, machine, alive);
+    if (over) return over;
     const at = Date.parse((parsed && (parsed.heartbeatAt || parsed.startedAt)) || claim.createdAt || '');
     if (!Number.isFinite(at)) return `unparseable claim time on ${claim.createdAt || 'comment'}`;
     if (now - at < ttl) return null;

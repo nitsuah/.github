@@ -4,7 +4,7 @@
 // liveness signal a label can carry (#67), and its age is the TTL (#69).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { claimBody, latestClaim, staleClaim, parseClaim, claimExpired, CLAIM_MARK, CLAIM_HEARTBEAT_TTL_MS } from './lib.mjs';
+import { claimBody, latestClaim, staleClaim, parseClaim, claimExpired, claimOver, foreignLiveClaim, CLAIM_MARK, CLAIM_HEARTBEAT_TTL_MS } from './lib.mjs';
 
 const HOUR = 3600_000;
 const at = (ms) => new Date(ms).toISOString();
@@ -180,4 +180,40 @@ test('a claim with a PR is not reclaimed', () => {
         createdAt: at(now - 48 * HOUR),
     }];
     assert.equal(staleClaim({ labels: ['imp:working'], comments: claimWithPr, machine: 'B', now }), null);
+});
+
+// Claim close-out (2026-12-01 pipeline study: 42 claims never got an outcome and held imp:working a median 181 min).
+test('a closed claim (endedAt) left on imp:working is stranded at once, not after the TTL', () => {
+    const now = 10 * HOUR;
+    const comments = [{ body: claimBody({ machine: 'A', startedAt: at(now - 20 * 60_000), heartbeatAt: at(now - 5 * 60_000), endedAt: at(now - 60_000), outcome: 'infra-fail' }), createdAt: at(now - 20 * 60_000) }];
+    assert.match(staleClaim({ labels: ['imp:working'], comments, machine: 'B', now }), /claim closed at .*\(infra-fail\)/);
+    assert.match(comments[0].body, /ended .*\(infra-fail\)\.$/m);
+});
+
+test("this machine's claim whose dispatcher pid is gone is stranded at once; a live pid keeps it", () => {
+    const now = 10 * HOUR;
+    const comments = [{ body: claimBody({ machine: 'B', pid: 4242, startedAt: at(now - 10 * 60_000), heartbeatAt: at(now - 10 * 60_000) }), createdAt: at(now - 10 * 60_000) }];
+    assert.match(staleClaim({ labels: ['imp:working'], comments, machine: 'B', now, alive: () => false }), /dispatcher pid 4242 is gone/);
+    assert.equal(staleClaim({ labels: ['imp:working'], comments, machine: 'B', now, alive: () => true }), null);
+    // Another machine's pid means nothing here: only the TTL decides.
+    assert.equal(staleClaim({ labels: ['imp:working'], comments, machine: 'C', now, alive: () => false }), null);
+});
+
+test('claimOver ignores legacy and pid-less claims', () => {
+    assert.equal(claimOver(null, 'B'), null);
+    assert.equal(claimOver({ machine: 'B', legacy: true, endedAt: at(1) }, 'B'), null);
+    assert.equal(claimOver({ machine: 'B' }, 'B', () => false), null);
+});
+
+test('a closed claim from another machine is not a live foreign claim', () => {
+    const now = 10 * HOUR;
+    const open = [{ body: claimBody({ machine: 'A', startedAt: at(now - 60_000), heartbeatAt: at(now - 60_000) }), createdAt: at(now - 60_000) }];
+    const closed = [{ body: claimBody({ machine: 'A', startedAt: at(now - 60_000), heartbeatAt: at(now - 60_000), endedAt: at(now), outcome: 'gate-fail' }), createdAt: at(now - 60_000) }];
+    assert.equal(foreignLiveClaim(open, 'B', now), true);
+    assert.equal(foreignLiveClaim(closed, 'B', now), false);
+});
+
+test('claimExpired defaults now and uses the shared TTL', () => {
+    assert.equal(claimExpired({ heartbeatAt: at(Date.now() - CLAIM_HEARTBEAT_TTL_MS - 60_000) }), true);
+    assert.equal(claimExpired({ heartbeatAt: at(Date.now() - 60_000) }), false);
 });

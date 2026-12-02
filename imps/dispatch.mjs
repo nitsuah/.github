@@ -15,7 +15,7 @@ import { homedir, hostname, uptime } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { isFreeRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, infraKind, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, resolveQueueOwners, normalizeRepoExclusions, parseBriefAuthors, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, RATE_LIMIT_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, repoRef, repoSlug, refDirName } from './lib.mjs';
+import { claimOver, CLAIM_HEARTBEAT_TTL_MS, isFreeRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, infraKind, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, resolveQueueOwners, normalizeRepoExclusions, parseBriefAuthors, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, RATE_LIMIT_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, repoRef, repoSlug, refDirName } from './lib.mjs';
 import { MODEL_MISMATCH_MARK, expectedFamilies, modelSwitched, isModelSwitchInfrastructureFailure } from './served-model.mjs';
 import { routerSwitchParkNote, routerSwitchRequeueAt, parseImpResult, ROUTER_SWITCH_REQUEUED_MARK } from './router-switch-park.mjs';
 import { retryModel, allowedRequestModels } from './model-pin.mjs';
@@ -69,7 +69,10 @@ const LOG = join(HOME, 'dispatch.jsonl');
 // Every event carries which machine and which kit commit produced it (#61).
 const MACHINE = machineName();
 const PROVENANCE = { machine: MACHINE, kitSha: kitSha() };
+// The last event logged for each issue: work() closes its claim with it, so every claim ends with an outcome.
+const lastIssueEvent = new Map();
 const log = (ev) => {
+    if (ev?.repo && ev?.number && ev?.event) lastIssueEvent.set(`${ev.repo}#${ev.number}`, ev.event);
     const line = { at: new Date().toISOString(), ...PROVENANCE, ...ev };
     console.log(JSON.stringify(line));
     if (!dry) appendFileSync(LOG, JSON.stringify(line) + '\n');
@@ -342,12 +345,12 @@ async function releaseStrandedClaims(ledgerRows) {
         // A heartbeat that stopped is a dead run even before the claim is old:
         // release it so a long-but-live run is never stolen (#69).
         const claim = parseClaim((latestClaim(comments) || {}).body || '');
-        const expired = claimExpired(claim);
+        const expired = !claimOver(claim, MACHINE) && claimExpired(claim, Date.now());
         log({ event: expired ? 'claim-released' : 'reclaim', repo, number, why, machine: claim?.machine });
         if (dry) continue;
         try {
             comment(repo, number, expired
-                ? `<!-- imp-reclaim -->\nReleased: ${claim.machine || 'a machine'}'s claim had no heartbeat since ${claim.heartbeatAt || '?'} (TTL 90 min). Back to \`imp:ready\`.`
+                ? `<!-- imp-reclaim -->\nReleased: ${claim.machine || 'a machine'}'s claim had no heartbeat since ${claim.heartbeatAt || '?'} (TTL ${CLAIM_HEARTBEAT_TTL_MS / 60_000} min). Back to \`imp:ready\`.`
                 : `<!-- imp-reclaim -->\nReclaiming: ${why}. Putting this back on \`imp:ready\` so any machine can take it.`);
         } catch (e) {
             log({ event: 'label-cleanup-error', repo, number, error: e.message });
@@ -504,7 +507,8 @@ async function work(issue) {
         }
         return;
     }
-    const claim = { machine: hostname(), startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString(), pr: null };
+    // pid: a hard-killed dispatcher leaves no finally behind; its own machine then sees the dead pid (lib claimOver).
+    const claim = { machine: hostname(), pid: process.pid, startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString(), pr: null };
     let cid = null;
     if (!dry) {
         try {
@@ -523,15 +527,72 @@ async function work(issue) {
     };
     const hb = setInterval(beat, CLAIM_BEAT_MS);
     hb.unref?.();
+    const key = `${repo}#${number}`;
+    // Close the claim comment with the run's outcome: a finished claim is never mistaken for a live one, and a
+    // label left behind is released on the next tick instead of after the TTL. Never throws.
+    const closeClaim = (outcome) => {
+        inflightClaims.delete(key);
+        if (!cid || claim.endedAt) return;
+        const ended = String(outcome || lastIssueEvent.get(key) || 'ended').slice(0, 60);
+        // A commit recovery still in progress keeps its claim open: another gate owns the worktree.
+        if (ended === 'commit-recovery-in-progress') return;
+        claim.endedAt = new Date().toISOString();
+        claim.outcome = ended;
+        try {
+            gh(['api', '-X', 'PATCH', `repos/${slug}/issues/comments/${cid}`, '-f', `body=${claimBody(claim)}`]);
+        } catch (e) {
+            log({ event: 'claim-close-error', repo, number, error: String(e.message).slice(0, 200) });
+        }
+    };
     // Post the claim comment BEFORE relabeling to imp:working, so another dispatcher
     // sees the claim and does not reclaim it while this run is starting.
     try {
         relabel(repo, number, 'imp:working', ['imp:ready']);
     } catch (e) {
         clearInterval(hb);
+        closeClaim('claim-relabel-failed');
         throw e;
     }
+    inflightClaims.set(key, { repo, number, close: closeClaim });
     try {
+        return await workClaimed(issue, { repo, number, slug, beat });
+    } catch (e) {
+        // A throw anywhere in the run used to leave imp:working on until the TTL sweep: put it back now, say why.
+        const error = String(e?.message || e).replace(/\s+/g, ' ').slice(0, 200);
+        log({ event: 'run-crash', repo, number, error });
+        if (!dry) {
+            try { relabel(repo, number, 'imp:ready', ['imp:working']); } catch (e2) { log({ event: 'run-crash-relabel-error', repo, number, error: String(e2.message).slice(0, 200) }); }
+            note(repo, number, `<!-- imp-run-crashed -->\nThe dispatcher hit an error while running this issue (\`${error}\`). Nothing was counted against the brief; it is back on \`imp:ready\`.`);
+        }
+    } finally {
+        clearInterval(hb);
+        closeClaim();
+    }
+}
+
+// Claims this process holds, so a signal (Ctrl-C, Stop-ScheduledTask, a service stop) closes them on the way out.
+const inflightClaims = new Map();
+let closingOnSignal = false;
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
+    try {
+        process.on(sig, () => {
+            if (closingOnSignal) return;
+            closingOnSignal = true;
+            for (const c of [...inflightClaims.values()]) {
+                log({ event: 'claim-interrupted', repo: c.repo, number: c.number, signal: sig });
+                if (!dry) {
+                    try { relabel(c.repo, c.number, 'imp:ready', ['imp:working']); } catch { /* the pid check releases it */ }
+                }
+                c.close(`interrupted (${sig})`);
+            }
+            process.exit(130);
+        });
+    } catch { /* signal not supported on this platform */ }
+}
+
+// The claimed part of work(): every return here ends the claim through work()'s finally.
+async function workClaimed(issue, { repo, number, slug, beat }) {
+    {
         const cfg = loadHomeConfig();
         const modelStrategy = normalizeModelStrategy(cfg);
         const run = await node(['run', '--brief', issue.briefPath, '--model', 'MAX', '--modelStrategy', modelStrategy]);
@@ -762,8 +823,6 @@ async function work(issue) {
         relabel(repo, number, 'imp:failed', ['imp:working']);
         note(repo, number, "The imp didn't pass the gate (run " + id + ": " + stats + ").\n\n" + (row.gate?.reasons || ['no gate result']).map((x) => "- " + x).join('\n') + diagSummary + (process.env.IMPS_COMMENT_OUTPUT === '1' ? outputSection('Test', 1, row.gate?.testTail) + outputSection('Lint', 1, row.gate?.lintTail) : '') + failurePointBlock(row) + "\n\nNeeds a new brief or a human.");
         log({ event: 'gate-fail', repo, number, id, reasons: row.gate?.reasons });
-    } finally {
-        clearInterval(hb);
     }
 }
 
@@ -925,7 +984,7 @@ if (!overflow) {
         const c = comments.map((x) => parseClaim(x.body)).filter(Boolean).pop();
         if (!claimExpired(c, Date.now())) continue;
         relabel(w.repo, w.number, 'imp:ready', ['imp:working']);
-        comment(w.repo, w.number, `Released: ${c.machine}'s claim had no heartbeat since ${c.heartbeatAt} (TTL 90 min). Back to imp:ready.`);
+        comment(w.repo, w.number, `Released: ${c.machine}'s claim had no heartbeat since ${c.heartbeatAt} (TTL ${CLAIM_HEARTBEAT_TTL_MS / 60_000} min). Back to imp:ready.`);
         log({ event: 'claim-released', repo: w.repo, number: w.number, machine: c.machine });
     }
 }

@@ -76,6 +76,7 @@ Machines are independent. Each has its own warlock, its own runner, its own
   as unknown and skips. Fix rounds therefore happen on the machine that
   opened the PR.
 - **A claim beats.** While an imp runs, the warlock edits its own claim comment every 10 min with a fresh `heartbeatAt` and the PR URL once one opens, so a live run and a dead one look different from the issue alone. A claim with no heartbeat for 90 min is released to `imp:ready` by any machine — a long but live run is never stolen, because it is still beating.
+- **A claim closes.** When a run ends, however it ends (PR, gate fail, infra requeue, a thrown error), the warlock edits its claim comment once more with `endedAt` and the outcome, and a throw puts the issue back on `imp:ready` with an `<!-- imp-run-crashed -->` note. The claim also records the dispatcher's `pid`. A closed claim still on `imp:working`, or this machine's claim whose pid is gone (a hard kill or reboot), is released on the next cycle instead of after the TTL. SIGINT/SIGTERM/SIGBREAK close in-flight claims on the way out.
 - **The heartbeat is the one shared thing.** With `heartbeat: true` in
   `config.json` (or `IMPS_HEARTBEAT=1`), a cycle updates one issue titled
   `imps heartbeat: <machine>` with its kit sha, last cycle, and runs today. A
