@@ -18,6 +18,8 @@ import { HOME, LEDGER, rows, kitSha, machineName } from './runner.mjs';
 import { resolveMachine } from './runner.mjs';
 import { DEFAULTS } from './defaults.mjs';
 import { loopBudget, activeCooldowns, configNumber } from './lib.mjs';
+import { outcomeWindow, isStalled, noticeOwed, lastNotice, circuitLine, OUTCOME_HOURS, STALLED_MARK, RECOVERED_MARK } from './outcomes.mjs';
+import { readCircuit } from './circuit.mjs';
 
 const dry = process.argv.includes('--dry-run');
 const config = (() => {
@@ -61,6 +63,12 @@ const cooldownLines = cooldowns.length
     ? cooldowns.map((c) => `| ${c.repo} | \`${c.cooldownUntil}\` |`).join('\n')
     : '| none | |';
 
+// Outcomes, not just liveness: runs tried vs. produced over the window, and the circuit breaker.
+const outcomeHours = configNumber(config, 'outcomeHours', Number(process.env.IMPS_OUTCOME_HOURS) > 0 ? Number(process.env.IMPS_OUTCOME_HOURS) : OUTCOME_HOURS);
+const outcome = outcomeWindow(rows(), Date.now(), outcomeHours);
+const stalled = isStalled(outcome);
+const circuit = readCircuit(HOME);
+
 const body = [
     '<!-- imp-heartbeat -->',
     `| field | value |`,
@@ -69,6 +77,10 @@ const body = [
     `| kit sha | \`${kitSha() || 'unknown'}\` |`,
     `| last cycle | ${cycle ? `${cycle.at} (${cycle.event || 'cycle'})` : 'never'} |`,
     `| runs today | ${runsToday} |`,
+    `| runs (last ${outcome.hours} h) | ${outcome.attempted} tried, ${outcome.succeeded} produced, ${outcome.infra} infra |`,
+    `| last successful run | ${outcome.lastSuccessAt || 'never'} |`,
+    `| outcome | ${stalled ? '**stalled**' : 'ok'} |`,
+    `| circuit | ${circuitLine(circuit)} |`,
     `| reported at | ${new Date().toISOString()} |`,
     '',
     '### Local cooldowns (this machine\'s ledger — not fleet-wide)',
@@ -108,3 +120,28 @@ if (write.status !== 0) {
     process.exit(0);
 }
 console.log(`heartbeat → ${repo} (${machine})`);
+
+// One notice per stall and one per recovery, decided by the newest marker (like the watchdog). The label
+// `imps:stalled` mirrors the state so `gh issue list -l imps:stalled` shows machines that are up but producing
+// nothing. Kill switch: IMPS_OUTCOME_ALERT=0.
+const number = match?.number || (String(write.stdout || '').match(/\/issues\/(\d+)/) || [])[1];
+if (number && process.env.IMPS_OUTCOME_ALERT !== '0') {
+    const view = gh(['issue', 'view', String(number), '-R', repo, '--json', 'comments,labels']);
+    let comments = [];
+    let labels = [];
+    try {
+        const j = JSON.parse(view.stdout || '{}');
+        comments = (j.comments || []).map((c) => c.body);
+        labels = (j.labels || []).map((l) => l.name);
+    } catch { /* fall through with nothing owed */ }
+    const owed = view.status === 0 ? noticeOwed(lastNotice(comments), stalled) : null;
+    const owner = config.owner || DEFAULTS.owner;
+    if (owed === 'stalled') {
+        gh(['label', 'create', 'imps:stalled', '-R', repo, '-c', 'D93F0B', '-d', 'imps loop is alive but no run produced anything (heartbeat)', '--force']);
+        const ok = gh(['issue', 'comment', String(number), '-R', repo, '--body', `${STALLED_MARK}\n@${owner} \`${machine}\` is alive but produced nothing: ${outcome.attempted} runs in the last ${outcome.hours} h, 0 passed the gate or opened a PR (${outcome.infra} were infra). Last success: ${outcome.lastSuccessAt || 'never'}. Circuit: ${circuitLine(circuit)}. Check 9router and \`~/.imps/dispatch.jsonl\` (\`router-unhealthy\`, \`circuit-open\`, \`infra-fail\`).`]);
+        if (ok.status === 0 && !labels.includes('imps:stalled')) gh(['issue', 'edit', String(number), '-R', repo, '--add-label', 'imps:stalled']);
+    } else if (owed === 'recovered') {
+        const ok = gh(['issue', 'comment', String(number), '-R', repo, '--body', `${RECOVERED_MARK}\nRecovered: \`${machine}\` produced ${outcome.succeeded} successful run(s) in the last ${outcome.hours} h.`]);
+        if (ok.status === 0) gh(['issue', 'edit', String(number), '-R', repo, '--remove-label', 'imps:stalled']);
+    }
+}

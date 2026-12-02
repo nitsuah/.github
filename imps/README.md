@@ -105,12 +105,16 @@ hourly (:07) + label-watch (*/5) ──► dispatch.lock? ──► 9router MAX 
 | Signal | Behaviour |
 | --- | --- |
 | Lock file `~/.imps/dispatch.lock` | Skip if held by a live pid; a dead pid, a pre-boot lock, or &lt; 3h age is cleared and the cycle runs |
-| 9router probe | Wait up to 10 min with backoff before giving up a cycle (boot, provider blip) |
+| 9router probe | Wait up to 10 min with backoff before giving up a cycle (boot, provider blip). The probe (`circuit.mjs routerHealth`) logs a reason (`timeout`, `refused`, `rate-limited`, `upstream-503`, `auth`, `no-key`) and 9router's `GET /api/health`, and runs again before each launch (`router-unhealthy` stops the cycle's remaining launches; `IMPS_PREDISPATCH_PROBE=0` skips it) |
+| Circuit breaker | 3 consecutive router stalls on this machine (`infra` = router-stall / silent-timeout / transport / api-error) → pick nothing for 15 → 30 → 60 min (`~/.imps/circuit.json`, `circuit-open`/`circuit-close` events). Sweeps and heartbeat still run. Kill switch `IMPS_CIRCUIT=0` |
+| Requeue pacing | router-switch parks are released at most `IMPS_REQUEUE_CAP` (default 2) per cycle, and none while the circuit is open |
 | WIP / daily caps | Stop when the review pile or 24h run budget is full |
 | Repo cooldown | 24h pause after two straight gate failures |
 | Issue attempt cap | 2 failed/killed runs on one issue (since its latest brief) → `imp:needs-human` and one comment; a new brief comment resets it |
 | One PR per issue | closed issue, open/merged `imp/<n>-*` PR, or a merged PR that closes it → skip; open duplicates of a merged fix are closed by the sweep |
 | No-edit fail-fast | `noEditTurns` (default 12, `config.json` / `IMPS_NO_EDIT_TURNS`) tool calls with no edit → run ends `no-edit-timeout` |
+| Router-stall watchdog | no assistant event within `IMPS_FIRST_REPLY_SEC` (default 360) or no model event for `IMPS_IDLE_SEC` (default 480) → run ends `router-stall`; `0` disables. The CLI's stderr tail (redacted, 2 KB) and `firstReplyMs`/`secPerTurn` go in the ledger and the `imp-run` record |
+| Outcome alarm | the heartbeat issue shows runs tried / produced / infra over `IMPS_OUTCOME_HOURS` (default 6), the last success and the circuit. ≥2 runs tried and 0 produced → one `<!-- imps-heartbeat:stalled -->` mention + `imps:stalled` label; one recovery note clears it. Kill switch `IMPS_OUTCOME_ALERT=0` |
 | `no-brief` | an `imp:ready` issue with no brief gets one explanatory comment (not repeated) |
 | Label watch (default on) | Extra 5‑min tick for new `imp:ready`; lock still prevents overlap |
 
