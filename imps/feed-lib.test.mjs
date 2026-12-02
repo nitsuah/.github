@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FEED_DEFAULTS, draftProblems, feedHold, fedOutcome, parseVerdict, repoPaused } from './feed-lib.mjs';
+import { FEED_DEFAULTS, buildBrief, criticPrompt, draftPrompt, draftProblems, pickPrompt, testPrompt, feedHold, fedOutcome, parseVerdict, repoPaused } from './feed-lib.mjs';
 
 test('feedHold stops on a full queue, the cap, an open circuit or a failing router', () => {
     const now = Date.parse('2026-12-02T08:00:00Z');
@@ -62,4 +62,29 @@ test('draftProblems counts edit lines without the trailing newline', () => {
     assert.equal(over('y\nz\n'), false);
     assert.equal(over('y\nz'), false);
     assert.equal(over('y\nz\nw'), true);
+});
+
+test('buildBrief writes the work order: front matter, the steps, the tests and the commands with files filled in', () => {
+    const draft = { title: 'fix(math): half', why: 'half returns NaN for text.', edits: [{ file: 'app/b.js', find: 'return n / 2;', replace: 'return Number(n) / 2 || 0;' }], tests: ['- half(4) gives 2', "- half('x') gives 0"] };
+    const recipe = { test: 'npx vitest run {tests}', lint: 'npx eslint {files}' };
+    const b = buildBrief({ repo: 'fire', issue: 7, draft, pick: { test: 'tests/b.test.mjs', sources: ['app/b.js'] }, recipe, testExists: false });
+    assert.match(b, /^---\nrepo: fire\nissue: 7\nmaxLines: 80\nallow: app\/b\.js,tests\/b\.test\.mjs\ntest: npx vitest run tests\/b\.test\.mjs\nlint: npx eslint app\/b\.js tests\/b\.test\.mjs\n---\n/);
+    assert.match(b, /1\. In `app\/b\.js`, find:\n~~~\nreturn n \/ 2;\n~~~\nand replace it with:\n~~~\nreturn Number\(n\) \/ 2 \|\| 0;\n~~~/);
+    assert.match(b, /Create `tests\/b\.test\.mjs`, in the style[\s\S]*- half\('x'\) gives 0/);
+    const t = buildBrief({ repo: 'fire', issue: 8, draft: { ...draft, edits: [] }, pick: { test: 'tests/b.test.mjs', sources: ['app/b.js'] }, recipe: { test: 'npm test' }, testExists: true });
+    assert.match(t, /Test only: `app\/b\.js` must not change/);
+    assert.match(t, /Add to `tests\/b\.test\.mjs`, using its existing helpers/);
+    assert.doesNotMatch(t, /^lint:/m);
+});
+
+test('the prompts carry the inputs they are built from', () => {
+    const contents = { 'app/b.js': 'export const half = (n) => n / 2;' };
+    const p = pickPrompt({ repo: 'fire', items: [{ text: 'Fix half for text' }], tree: 'app/b.js', recipe: { ext: '.mjs' } });
+    assert.match(p, /fire's TASKS\.md[\s\S]*ending in \.mjs[\s\S]*1\. Fix half for text[\s\S]*# Files\napp\/b\.js$/);
+    for (const q of [testPrompt({ repo: 'fire', pick: { sources: ['app/b.js'], test: 'tests/b.test.mjs' }, contents, example: '' }), draftPrompt({ repo: 'fire', item: { text: 'Fix half for text' }, pick: { sources: ['app/b.js'], test: 'tests/b.test.mjs' }, contents, testText: '' })]) {
+        assert.match(q, /fire/);
+        assert.match(q, /=== app\/b\.js\nexport const half/);
+    }
+    assert.match(criticPrompt({ item: { title: 'x', text: 'x' }, brief: 'BRIEF', contents, testOnly: true }), /a case calls something that is not exported[\s\S]*VERDICT: ok[\s\S]*# Work order\nBRIEF/);
+    assert.match(criticPrompt({ item: { title: 'x', text: 'x' }, brief: 'BRIEF', contents }), /the change is already in the files/);
 });
