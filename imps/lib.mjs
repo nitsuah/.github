@@ -802,6 +802,15 @@ export function outOfScopeTracked(porcelain = '', allow = []) {
         .filter((p) => p && !allow.some((a) => p.startsWith(a)));
 }
 
+/**
+ * Tracked files outside `allow:` that the test/lint commands rewrote (a playwright or npm step touching a tracked
+ * file, a formatter reaching past scope). Only when the tree was clean before the checks ran, so every path is the
+ * checks' doing and never the imp's own edit. games#452 failed twice with tests and lint green on 1 such file.
+ */
+export function checkRewrites(dirtyBeforeChecks = '', porcelainAfter = '', allow = []) {
+    return String(dirtyBeforeChecks).trim() ? [] : outOfScopeTracked(porcelainAfter, allow);
+}
+
 export function strayUntracked(porcelain = '', allow = []) {
     if (!allow.length) return [];
     return String(porcelain)
