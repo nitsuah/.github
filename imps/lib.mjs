@@ -2479,6 +2479,7 @@ export function failurePoint(row = {}) {
     if (served.includes('<synthetic>') || new Set(served.filter((x) => x !== '<synthetic>')).size > 1 || has(/^served model mismatch/))
         return { phase: 'router', why: `served ${served.join(' → ') || '?'}` };
     if (has(/^(denied path|outside scope|diff \d+ lines)/)) return { phase: 'scope', why: reasons.filter((r) => /^(denied path|outside scope|diff )/.test(r)).join('; ') };
+    if (has(/^split first:/)) return { phase: 'size', why: reasons.filter((r) => /^split first:/.test(r)).join('; ').slice(0, 300) };
     // No Edit/Write and no commit evidence: a run that committed through Bash falls through to test/lint below.
     if (m.firstEditTurn == null && !edits && (!reasons.length || has(/^no commits$/))) {
         const why = m.end === 'no-edit-timeout'
