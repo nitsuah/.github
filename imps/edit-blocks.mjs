@@ -63,7 +63,8 @@ function locate(content, search) {
     if (found.length !== 1) return { hits: found.length };
     const offsets = [0]; for (const l of have) offsets.push(offsets[offsets.length - 1] + l.length + 1);
     const s = offsets[found[0]];
-    const e = offsets[found[0] + want.length] - 1;
+    // Keep the last line's terminator (\r\n or \n) outside the replaced range, so CRLF files stay CRLF.
+    const e = offsets[found[0] + want.length] - 1 - (have[found[0] + want.length - 1].endsWith('\r') ? 1 : 0);
     return { hits: 1, start: s, end: e };
 }
 
@@ -71,13 +72,17 @@ function locate(content, search) {
  * Apply edits to file contents. read(file) returns the text or null. Pure: returns
  * { ok, files: { path: newText }, reason }. Every block must match exactly once or nothing changes.
  */
-export function applyEdits(edits = [], read, { allowed = null } = {}) {
+export function applyEdits(edits = [], read, { allowed = null, resolve = null } = {}) {
     const no = (reason) => ({ ok: false, files: {}, reason });
     if (!edits.length) return no('no edit blocks');
-    const files = {};
+    const files = Object.create(null); // no inherited keys: a PR file named `constructor` is just a file
+    const target = new Map(); // resolved target -> PR path: two paths to one file (a symlink) would overwrite each other
     for (const [n, raw] of edits.entries()) {
         const e = { ...raw, file: prPath(raw.file, allowed) };
         if (allowed && !allowed.has(e.file)) return no(`edit ${n + 1} touches a file outside the PR (${e.file})`);
+        const real = resolve ? resolve(e.file) : e.file;
+        if (real && target.has(real) && target.get(real) !== e.file) return no(`edit ${n + 1}: ${e.file} and ${target.get(real)} are the same file`);
+        if (real) target.set(real, e.file);
         if (!e.search.trim()) return no(`edit ${n + 1} has an empty SEARCH`);
         const cur = e.file in files ? files[e.file] : read(e.file);
         if (cur == null) return no(`edit ${n + 1}: ${e.file} not found`);

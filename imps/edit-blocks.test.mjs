@@ -82,10 +82,44 @@ test('kill switch and bugbot wiring', () => {
     assert.equal(editBlocksEnabled({}), true);
     assert.equal(editBlocksEnabled({ IMPS_EDIT_BLOCKS: '0' }), false);
     const bot = readFileSync(new URL('./bugbot.mjs', import.meta.url), 'utf8');
-    assert.match(bot, /useEdits \? extractEdits/);
+    assert.match(bot, /useEdits && metrics\.end === 'success' \? extractEdits/);
     assert.match(bot, /useEdits \? 'BUGBOT-FIX\.md' : 'BUGBOT-FIX-DIFF\.md'/);
     assert.match(bot, /realpathSync\(join\(dir, f\)\)/);
     assert.match(readFileSync(new URL('./BUGBOT-FIX-DIFF.md', import.meta.url), 'utf8'), /unified `diff --git` patch/);
     assert.match(bot, /'apply', '--recount'/);
     assert.match(readFileSync(new URL('./BUGBOT-FIX.md', import.meta.url), 'utf8'), /<<<<<<< SEARCH/);
+});
+
+test('whitespace drift in a CRLF file keeps the last line CRLF', () => {
+    const text = 'if (x) {   \r\n  run(x);\t\r\n}\r\n';
+    const r = applyEdits([{ file: 'a.js', search: 'if (x) {\n  run(x);', replace: 'if (x) {\n  run(y);' }], () => text);
+    assert.equal(r.ok, true);
+    assert.equal(r.files['a.js'], 'if (x) {\r\n  run(y);\r\n}\r\n');
+    const lf = applyEdits([{ file: 'a.js', search: 'a\nb', replace: 'a\nc' }], () => 'a  \nb\t\nz\n');
+    assert.equal(lf.files['a.js'], 'a\nc\nz\n');
+});
+
+test('a PR file named like an Object key is read, and two paths to one file reject the reply', () => {
+    const r = applyEdits([{ file: 'constructor', search: 'x=1', replace: 'x=2' }], () => 'x=1\n', { allowed: new Set(['constructor']) });
+    assert.equal(r.ok, true);
+    assert.equal(r.files.constructor, 'x=2\n');
+    const same = { 'alias.js': '/clone/target.js', 'target.js': '/clone/target.js' };
+    const two = applyEdits([
+        { file: 'target.js', search: 'a=1', replace: 'a=2' },
+        { file: 'alias.js', search: 'b=1', replace: 'b=2' },
+    ], () => 'a=1;\nb=1;\n', { allowed: new Set(Object.keys(same)), resolve: (f) => same[f] });
+    assert.equal(two.ok, false);
+    assert.match(two.reason, /alias\.js and target\.js are the same file/);
+    const again = applyEdits([
+        { file: 'target.js', search: 'a=1', replace: 'a=2' },
+        { file: 'target.js', search: 'b=1', replace: 'b=2' },
+    ], () => 'a=1;\nb=1;\n', { allowed: new Set(['target.js']), resolve: (f) => same[f] });
+    assert.equal(again.files['target.js'], 'a=2;\nb=2;\n');
+});
+
+test('bugbot never parses a truncated auto-fix reply', () => {
+    const src = readFileSync(new URL('./bugbot.mjs', import.meta.url), 'utf8');
+    assert.match(src, /const edits = useEdits && metrics\.end === 'success' \? extractEdits/);
+    assert.match(src, /let patch = edits\.length \|\| metrics\.end !== 'success' \? null : extractPatch/);
+    assert.match(src, /applyEdits\(edits, read, \{ allowed: new Set\(prPaths\), resolve: inClone \}\)/);
 });

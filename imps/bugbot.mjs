@@ -538,9 +538,9 @@ async function applyAutoFix(pr, findings, prPaths, defaultBranch) {
     const prompt = `${readFileSync(join(HERE, useEdits ? 'BUGBOT-FIX.md' : 'BUGBOT-FIX-DIFF.md'), 'utf8')}\n\n## Findings\n\n${list}\n\n## The diff (head ${pr.headSha})\n\n\`\`\`diff\n${diff.slice(0, 60_000)}\n\`\`\``;
     const metrics = await chat({ model: o.model, maxTokens: 8000, minutes: 8, stream: true, prompt });
     // Edit blocks first (exact SEARCH/REPLACE, applied in code); a unified diff stays accepted as the fallback.
-    const edits = useEdits ? extractEdits(metrics.finalText || '') : [];
+    const edits = useEdits && metrics.end === 'success' ? extractEdits(metrics.finalText || '') : []; // a truncated reply may stop between blocks
     const format = edits.length ? 'edits' : 'diff';
-    let patch = edits.length ? null : extractPatch(metrics.finalText || '');
+    let patch = edits.length || metrics.end !== 'success' ? null : extractPatch(metrics.finalText || '');
     const check = canAutoFix({ fork: false, isDefaultBranch: false, findings, prPaths, patch, attemptsThisHead: 0, attemptsToday: 0 });
     if (!check.ok) {
         log({ event: 'bugbot-autofix-failed', pr: pr.url, sha: pr.headSha, reason: check.reason, format, served: metrics.served, tokens: metrics.tokens });
@@ -558,7 +558,7 @@ async function applyAutoFix(pr, findings, prPaths, defaultBranch) {
             const root = realpathSync(dir);
             const inClone = (f) => { try { const p = realpathSync(join(dir, f)); return p.startsWith(root + sep) ? p : null; } catch { return null; } };
             const read = (f) => { const p = inClone(f); try { return p ? readFileSync(p, 'utf8') : null; } catch { return null; } };
-            const res = applyEdits(edits, read, { allowed: new Set(prPaths) });
+            const res = applyEdits(edits, read, { allowed: new Set(prPaths), resolve: inClone });
             if (!res.ok) return fail(`edits not applied: ${res.reason}`);
             for (const [f, text] of Object.entries(res.files)) { const p = inClone(f); if (!p) return fail(`edits not applied: ${f} resolves outside the clone`); writeFileSync(p, text); }
             patch = git(dir, 'diff').out || '';
