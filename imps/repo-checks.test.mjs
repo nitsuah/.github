@@ -89,6 +89,19 @@ test('ruff fixes what it can before the gate, in a repo without package.json', (
     assert.equal(withRepoChecks({ ...py, format: 'mine' }, {}).format, 'mine');
 });
 
+test('a check only that repo runs in CI is added once (gcp#127, bb-mcp#226)', () => {
+    const gcp = { repo: 'gcp', allow: 'gcp/a.py, README.md', test: sh('pip install -e .[dev] && pytest -q tests/test_a.py'), lint: 'docker run python:3.12 python -m compileall -q gcp/a.py' };
+    assert.equal(withRepoChecks(gcp, {}).test, sh('pip install -e .[dev] && pytest -q tests/test_a.py && pip install -q pylint && pylint gcp/a.py'));
+    assert.equal(withRepoChecks({ ...gcp, repo: 'nitsuah/gcp' }, {}).test, withRepoChecks(gcp, {}).test);
+    assert.equal(withRepoChecks({ ...gcp, repo: 'stash' }, {}).test, gcp.test);
+    assert.equal(withRepoChecks({ ...gcp, allow: 'README.md' }, {}).test, gcp.test);
+    const once = { ...gcp, test: sh('pip install pylint && pylint gcp/a.py') };
+    assert.equal(withRepoChecks(once, {}).test, once.test);
+    const bb = { repo: 'bb-mcp', allow: 'src/http-utils.ts, tests/http-utils.test.ts', lint: sh('npm ci && npx tsc --noEmit && npx eslint src --ext .ts') };
+    assert.match(withRepoChecks(bb, {}).lint, / && npm run -s metrics:docs && npm run -s metrics:complexity"$/);
+    assert.equal(withRepoChecks({ ...bb, repo: 'constructor' }, {}).lint, bb.lint);
+});
+
 test('loadBrief applies it', () => {
     assert.match(readFileSync(new URL('./runner.mjs', import.meta.url), 'utf8'), /return \{ meta: applyRepoChecks\(/);
 });

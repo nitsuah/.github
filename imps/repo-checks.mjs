@@ -8,8 +8,14 @@ import { deriveFormat } from './lib.mjs';
 /** Adds `extra` to a docker `sh -c "..."` command that installs the repo's packages; null when it is not that shape. */
 export function appendInside(cmd, extra) {
     const c = String(cmd || '').trimEnd();
-    return /\bsh -c "[^"]*\b(?:npm (?:ci|install)|pnpm install)\b[^"]*"$/.test(c) ? `${c.slice(0, -1)}${extra}"` : null;
+    return /\bsh -c "[^"]*\b(?:npm (?:ci|install)|pnpm install|pip install)\b[^"]*"$/.test(c) ? `${c.slice(0, -1)}${extra}"` : null;
 }
+
+/** Checks only one repo's CI runs, as `&& command` over the in-scope files `when` matches. Each passes on that repo's main. */
+export const REPO_CI = {
+    'bb-mcp': { when: /^src\/(?:.*\.ts)?$/, has: /metrics:docs/, cmd: () => 'npm run -s metrics:docs && npm run -s metrics:complexity' },
+    gcp: { when: /\.py$/, has: /\bpylint\b/, cmd: (files) => `pip install -q pylint && pylint ${files.join(' ')}` },
+};
 
 const SAFE_FILE = /^[\w@.][\w./@-]*$/;
 
@@ -34,6 +40,8 @@ export function lintAllowed(meta, allow, pkg = {}) {
     return meta.lint.replace(/\bnpx eslint /, `npx eslint ${any} ${missing.join(' ')} `);
 }
 
+const repoName = (repo) => String(repo || '').split('/').pop();
+
 /** Pure: `meta` with a type check in `lint:` (or `test:`) and Prettier in `format:`, where the repo uses them. */
 export function withRepoChecks(meta, { pkg = {}, tsconfig = false } = {}) {
     if (String(meta.mode || '').trim() === 'script') return meta;
@@ -54,6 +62,15 @@ export function withRepoChecks(meta, { pkg = {}, tsconfig = false } = {}) {
         const test = lint ? null : appendInside(meta.test, tsc);
         if (lint) out.lint = lint;
         else if (test) out.test = test;
+    }
+    // gcp#127 and bb-mcp#226 passed the gate, then failed a check their briefs never mention.
+    const ci = Object.hasOwn(REPO_CI, repoName(meta.repo)) ? REPO_CI[repoName(meta.repo)] : null;
+    const ciFiles = ci ? allow.filter((f) => SAFE_FILE.test(f) && ci.when.test(f)) : [];
+    if (ciFiles.length && !ci.has.test(`${out.test || ''} ${out.lint || ''}`)) {
+        const extra = ` && ${ci.cmd(ciFiles)}`;
+        const lint = appendInside(out.lint, extra);
+        if (lint) out.lint = lint;
+        else out.test = appendInside(out.test, extra) || out.test;
     }
     // Only a repo-wide check, and only the extensions it names: anything else would reformat files CI never looks at.
     const check = String(pkg.scripts?.['format:check'] || '');
