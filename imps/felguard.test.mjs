@@ -111,3 +111,12 @@ test('RSI: three items in one class file one kit proposal with a brief and imp:r
     await runFelguard({ gh: g.gh, home, now: now + 3600_000, max: 10, requeueCap: 5 });
     assert.equal(g.calls.filter((c) => c[0] === 'issue' && c[1] === 'create' && c.includes('imps felguard: recurring "infra" failures')).length, 0, 'daily cap');
 }));
+
+test('split: an oversized diff goes back to the groomer with the imp lifecycle labels cleared', () => withHome(async (home) => {
+    const { gh, calls } = fakeGh({ 'nitsuah/osrs#90': { title: 'big', labels: ['imp', 'imp:failed'], comments: [runRec({ phase: 'size', end: 'gate-failed', toolTurns: 12, firstEditTurn: 4 })] } });
+    const r = await runFelguard({ gh, home, now, max: 5 });
+    assert.equal(r.resolved, 1);
+    const edit = calls.find((c) => c[1] === 'edit' && c[2] === '90');
+    assert.ok(edit && edit.includes('felguard:triaged') && edit.includes('imp:failed') && edit.includes('imp:ready'), 'clears the lifecycle labels so the groomer re-drafts it');
+    assert.ok(calls.some((c) => c[1] === 'comment' && /smaller briefs/.test(String(c[6]))));
+}));

@@ -4,6 +4,7 @@
 // get the same guardrails (clean env, 9router only, no shell splitting).
 import { pinnedModelEnv } from './model-pin.mjs';
 import { modelSwitched, shouldAbortModelSwitch } from './served-model.mjs';
+import { watchdogLimits, stallVerdict, appendTail, stderrForLedger } from './stall.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, createWriteStream, renameSync, appendFileSync, openSync, closeSync, unlinkSync, statSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
@@ -318,6 +319,12 @@ export function gateShell(env = process.env, platform = process.platform, exists
     const roots = [env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'Programs')].filter(Boolean);
     return roots.map((r) => join(r, 'Git', 'bin', 'bash.exe')).find((p) => exists(p)) || true;
 }
+// Poll often enough to catch the shortest active limit within ~25%, but never faster than 250 ms or slower than 5 s.
+export function watchPollMs({ firstReplySec = 0, idleSec = 0 } = {}) {
+    const active = [firstReplySec, idleSec].filter((x) => x > 0);
+    if (!active.length) return 5_000;
+    return Math.max(250, Math.min(5_000, Math.min(...active) * 250));
+}
 function spawnFailed(t0) {
     const metrics = summarizeRun([], { startedAt: t0, endedAt: Date.now() });
     metrics.end = 'spawn-failed';
@@ -326,7 +333,7 @@ function spawnFailed(t0) {
 }
 // env: optional environment for the child. Default is cleanEnv() (9router, no tokens). Callers that pass their own env
 // own its contents (it must still carry no GitHub tokens).
-export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes, budget, maxTurns = 40, noEditByTurn = 0, transcript, permissionMode = 'acceptEdits', env = null }) {
+export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes, budget, maxTurns = 40, noEditByTurn = 0, transcript, permissionMode = 'acceptEdits', env = null, watchdog = null }) {
     const guardEnabled = process.env.IMPS_REPEAT_FAILURE_GUARD === '1';
     const args = ['-p', '--model', model, '--permission-mode', permissionMode, '--strict-mcp-config',
         '--setting-sources', 'project', '--allowedTools', tools.join(' '),
@@ -377,6 +384,14 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     let switchedModels = null;
     let continuedAfterSwitch = false;
     let lastServedModel = '';
+    // Router-stall watchdog (.github#499/#500): time to the first assistant event and the gap between
+    // model-side events. Stderr is kept (bounded, redacted later) so retries and 429s are visible.
+    let firstReplyAt = null;
+    let lastEventAt = null;
+    let stderrTail = '';
+    let stalled = null;
+    let pendingTools = 0;
+    let resultSeen = false; // the CLI's result event arrived; once it has, the watchdog never fires
 
     const writeStdin = (msg) => writeStreamJsonMessage(child.stdin, msg, stdinState);
 
@@ -398,6 +413,13 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
             ev._ts = Date.now();
             events.push(ev);
             out.write(JSON.stringify(ev) + '\n');
+            if (ev.type === 'assistant' || ev.type === 'user') {
+                if (ev.type === 'assistant' && firstReplyAt === null) firstReplyAt = ev._ts;
+                lastEventAt = ev._ts;
+                const blocks = Array.isArray(ev.message?.content) ? ev.message.content : [];
+                if (ev.type === 'assistant') pendingTools += blocks.filter((c) => c.type === 'tool_use').length;
+                else pendingTools = Math.max(0, pendingTools - blocks.filter((c) => c.type === 'tool_result').length);
+            }
             if (ev.type === 'assistant') {
                 const servedModel = String(ev.message?.model || ev.model || '').trim();
                 if (servedModel) {
@@ -427,7 +449,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
                         if (firstEditTurn === null) firstEditTurn = toolTurns + 1;
                     }
                 }
-                if (uses.length && noEditByTurn && !edited && toolTurns + 1 > noEditByTurn && !capped && !noEdit) {
+                if (uses.length && noEditByTurn && !edited && toolTurns + 1 > noEditByTurn && !capped && !noEdit && !stalled) {
                     noEdit = true;
                     console.log(`  ${noEditByTurn} tool calls with no edit; stopping`);
                     child.kill('SIGTERM');
@@ -438,7 +460,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
                         const nudge = progressNudge({ toolTurns, edited, noEditByTurn, maxTurns, sent: progressSent });
                         if (nudge) writeStdin({ type: 'user', message: { role: 'user', content: nudge } });
                     }
-                    if (maxTurns > 0 && toolTurns > maxTurns && !capped) {
+                    if (maxTurns > 0 && toolTurns > maxTurns && !capped && !stalled) {
                         capped = true;
                         console.log(`  turn cap ${maxTurns} reached; stopping`);
                         child.kill('SIGTERM');
@@ -455,13 +477,25 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
                     }
                 }
             } else if (ev.type === 'result') {
+                resultSeen = true;
                 // Final result event: close stdin in streaming mode
                 if (guardEnabled) closeStdin();
             }
         }
     });
-    child.stderr.on('data', () => {});
+    child.stderr.setEncoding('utf8'); // decode incrementally: a multibyte char can span chunks
+    child.stderr.on('data', (d) => { stderrTail = appendTail(stderrTail, d); });
     const timer = setTimeout(() => child.kill('SIGTERM'), Number(minutes) * 60_000);
+    const limits = watchdog || watchdogLimits();
+    const watch = setInterval(() => {
+        if (stalled || resultSeen || capped || noEdit) return; // the first stop reason wins
+        const v = stallVerdict({ now: Date.now(), startedAt: t0, firstReplyAt, lastEventAt, pendingTools, ...limits });
+        if (!v) return;
+        stalled = { ...v, at: Date.now() };
+        console.log(`  router stall: ${v.kind === 'first-reply' ? 'no model reply' : 'no model event'} in ${v.sec}s; stopping`);
+        child.kill('SIGTERM');
+    }, watchPollMs(limits));
+    watch.unref?.();
     // `close`, not `exit`: stdout can still hold the final result event at exit.
     // spawn-failed means the process never started. An `error` after `spawn` (e.g. a failed
     // kill) must not discard the collected events: `close` still follows and ends the run.
@@ -482,22 +516,34 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
         child.once('close', done);
     });
     clearTimeout(timer);
+    clearInterval(watch);
     await new Promise((done) => out.end(done));
     if (spawnError) return spawnFailed(t0);
     const metrics = summarizeRun(events, { startedAt: t0, endedAt: Date.now() });
+    metrics.firstReplyMs = firstReplyAt === null ? null : firstReplyAt - t0;
+    const kept = stderrForLedger(stderrTail);
+    if (kept) metrics.stderrTail = kept;
     if (switchedModels && !continuedAfterSwitch) {
         metrics.end = 'model-switched';
         metrics.finalText = `Router changed serving models mid-run: ${switchedModels.join(' → ')}; aborted as infrastructure.`;
     }
     if (switchedModels) metrics.modelSwitch = switchedModels;
     if (continuedAfterSwitch) metrics.continuedAfterSwitch = true;
-    if (capped) metrics.end = 'killed-max-turns';
+    // The watchdog only fires before any result (event order, not timestamps), so its verdict stands unless another
+    // stop reason fired first or the router switched models. A result written while the CLI handles the SIGTERM,
+    // success or not, does not hide the stall.
+    if (stalled && !capped && !noEdit && metrics.end !== 'model-switched') {
+        metrics.end = 'router-stall';
+        metrics.watchdog = { kind: stalled.kind, sec: stalled.sec };
+        metrics.finalText = `Router stall: ${stalled.kind === 'first-reply' ? 'no model reply' : 'no model event'} within ${stalled.sec}s; stopped by the watchdog.`;
+    } else if (capped) metrics.end = 'killed-max-turns';
     else if (noEdit) metrics.end = 'no-edit-timeout';
     else if (metrics.end === 'no-result') metrics.end = code == null ? 'killed-timeout' : `exit-${code}`;
     metrics.toolTurns = toolTurns;
     metrics.firstEditTurn = firstEditTurn;
     if (noEdit) metrics.noEditTurns = noEditByTurn;
     if (!metrics.turns) metrics.turns = toolTurns;
+    metrics.secPerTurn = toolTurns > 0 && metrics.durationMs ? Math.round(metrics.durationMs / toolTurns / 100) / 10 : null;
     return metrics;
 }
 
