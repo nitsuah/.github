@@ -26,6 +26,7 @@ test('the failure shapes of the tools the briefs use are recognised', () => {
         "  1:32  error  'vi' is defined but never used  no-unused-vars",
         'I001 [*] Import block is un-sorted or un-formatted',
         'atlassian/x.py:3:1: F401 imported but unused',
+        'gcp/copy_folder.py:20:0: W0611: Unused MIME_ALIASES imported from gcp.mime_filters (unused-import)',
         '##[error]Process completed with exit code 1.',
         '  ● Test suite failed to run',
     ]) assert.ok(failureExcerpt(`fine\n\u001b[31m${line}\u001b[0m\nmore`).includes(line.trim()), line);
