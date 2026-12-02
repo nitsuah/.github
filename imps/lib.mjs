@@ -752,7 +752,11 @@ export function gate({ numstat, commits, testExit, dirty = false, diff, maxLines
         .split('\n')
         .filter(Boolean)
         .map((l) => {
-            const [a, d, path] = l.split('\t');
+            const [a, d, raw = ''] = l.split('\t');
+            // numstat quotes non-ASCII and special paths ("caf\303\251.js"): decode, or the deny, scope and
+            // high-risk checks below would compare against the quoted form. Malformed quoting stays as-is.
+            // Kill switch: IMPS_GATE_DECODE_PATHS=0.
+            const path = process.env.IMPS_GATE_DECODE_PATHS === '0' ? raw : (decodeGitQuotedPath(raw) ?? raw);
             return { path, lines: (Number(a) || 0) + (Number(d) || 0) };
         });
     const files = parse(numstat);
