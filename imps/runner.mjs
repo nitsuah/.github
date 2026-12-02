@@ -464,7 +464,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
                 if (uses.length) {
                     toolTurns++;
                     if (guardEnabled && process.env.IMPS_PROGRESS_NUDGE !== '0' && !noEdit && !capped) {
-                        const nudge = progressNudge({ toolTurns, edited, noEditByTurn, maxTurns, sent: progressSent });
+                        const nudge = progressNudge({ toolTurns, edited, noEditByTurn, maxTurns, sent: progressSent, elapsedMs: Date.now() - t0, budgetMs: Number(minutes) * 60_000 });
                         if (nudge) writeStdin({ type: 'user', message: { role: 'user', content: nudge } });
                     }
                     if (maxTurns > 0 && toolTurns > maxTurns && !capped && !stalled) {
