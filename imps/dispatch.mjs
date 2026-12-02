@@ -16,7 +16,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { claimOver, isPidAlive, withFirstSeenDead, touchDeadPid, CLAIM_HEARTBEAT_TTL_MS, sweepTickOn, tailSweepDue, sweepDue, isFreeRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, infraKind, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, resolveQueueOwners, normalizeRepoExclusions, parseBriefAuthors, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, RATE_LIMIT_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, salvageEligible, repoRef, repoSlug, refDirName } from './lib.mjs';
-import { MODEL_MISMATCH_MARK, expectedFamilies, modelSwitched, isModelSwitchInfrastructureFailure } from './served-model.mjs';
+import { MODEL_MISMATCH_MARK, expectedFamilies, modelSwitched } from './served-model.mjs';
+import { switchScoredInfra } from './switch-recover.mjs';
 import { routerSwitchParkNote, routerSwitchRequeueAt, parseImpResult, ROUTER_SWITCH_REQUEUED_MARK } from './router-switch-park.mjs';
 import { retryModel, allowedRequestModels } from './model-pin.mjs';
 import { routerHealth, nextCircuit, confirmSwitch, circuitKinds, readCircuit, writeCircuit, requeueCap } from './circuit.mjs';
@@ -761,7 +762,7 @@ async function workClaimed(issue, { repo, number, slug, beat }) {
             }
         }
         const switched = !row.gate?.pass && modelSwitched(row.metrics?.served);
-        if (switched && isModelSwitchInfrastructureFailure(row.metrics)) {
+        if (switched && switchScoredInfra(row)) {
             // The router changed model part-way through (paid route -> :free twin, or a <synthetic> API-error
             // turn). Such runs almost never pass, and the failure is the provider's, not the brief's: retry it
             // like an api error instead of marking the issue imp:failed.
