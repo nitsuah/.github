@@ -23,6 +23,17 @@ const TARGETS = {
     unknown: ['imps/felguard-lib.mjs', 'a new felguard class (classifier rule + ladder) for these items'],
 };
 
+/** What felguard saw on each sample, inlined: the imp has no GitHub access, so it can't open them. */
+export function evidenceLines(log = [], refs = []) {
+    const lines = ['Evidence (from felguard\'s triage log; you cannot open these issues, so this is all there is):'];
+    for (const ref of refs) {
+        const t = [...log].reverse().find((e) => e.event === 'triage' && e.ref === ref);
+        const clip = (x, n) => String(x || '').replace(/\s+/g, ' ').trim().slice(0, n);
+        lines.push(t ? `- ${ref}${t.title ? ` "${clip(t.title, 80)}"` : ''}: ${clip(t.why, 240) || 'no reason recorded'}${t.exact ? ` (exact: ${clip(t.exact, 120)})` : ''}` : `- ${ref}: no triage record`);
+    }
+    return lines;
+}
+
 /**
  * Proposals due this cycle. log: felguard.jsonl rows; openTitles: open kit issue titles; filedToday: proposals already
  * filed in the last 24 h. A class qualifies when it recurs (>= 3 items in 3 days) or its ladder is exhausted on an item
@@ -48,7 +59,8 @@ export function dueProposals({ log = [], openTitles = [], filedToday = 0, cap = 
         const table = (LADDERS[r.cls] || []).map((rem) => { const s = stats[`${r.cls}:${rem}`]; return `| ${rem} | ${s ? `${s.wins}/${s.tries}` : '0/0'} |`; });
         const body = [PROPOSAL_MARK(r.cls), `Felguard saw **${r.count}** item(s) blocked by \`${r.cls}\`: ${r.samples.slice(0, 5).join(', ')}.`, '', '| remedy | wins/tries |', '| --- | --- |', ...table, '', `Proposed: ${change}.`].join('\n');
         const brief = ['---', `repo: ${kitName}`, 'issue: (set after create)', 'maxLines: 120', `allow: ${allow}`, `test: ${KIT_TEST}`, '---',
-            `## Recurring felguard class: \`${r.cls}\` (×${r.count})`, '', `Samples: ${r.samples.slice(0, 5).join(', ')}. Read the newest \`<!-- imp-run -->\` record on each.`, '',
+            `## Recurring felguard class: \`${r.cls}\` (×${r.count})`, '', `Samples: ${r.samples.slice(0, 5).join(', ')}.`, '',
+            ...evidenceLines(log, r.samples.slice(0, 5)), '',
             '### The fix', `Make ${change}. Keep it to the files in \`allow:\`, add or extend a test in the matching \`imps/*.test.mjs\`, and don't touch \`.github/workflows/\` or secrets.`, '',
             '### Done when', `- The change lands under \`allow:\` with a test; \`${KIT_TEST}\` passes.`, '- The PR body cites the sample items.'].join('\n');
         out.push({ cls: r.cls, title, body, brief });

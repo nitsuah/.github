@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { dirtyBreakdown, failurePointBlock } from './lib.mjs';
+import { dirtyBreakdown, failurePointBlock, checkRewrites } from './lib.mjs';
 
 test('dirtyBreakdown splits in-scope edits, tracked and untracked files outside allow, deduped', () => {
     const porcelain = [' M tests/test_checkpoint.py', '?? .ruff_cache/0.8/123', ' M bot/checkpoint.py', '?? tests/new_test.py', 'R  old.py -> tests/moved.py', '?? .ruff_cache/0.8/123'].join('\n');
@@ -29,4 +29,20 @@ test('the gate cleans untracked test/lint artifacts outside allow in normal mode
     const j = src.indexOf('const dirtyAfterChecks', i);
     assert.ok(i > 0 && j > i, 'artifact cleanup runs before the final dirty check');
     assert.match(src.slice(i, j), /removeStrayUntracked\(r\.worktree, meta\.allow\)/);
+});
+
+test('checkRewrites: tracked files outside allow rewritten by the checks, only from a clean pre-check tree', () => {
+    const after = [' M app/test-results/.last-run.json', ' M app/e2e/standalone-mobile.spec.js', '?? app/report/index.html'].join('\n');
+    const allow = ['app/playwright.config.js', 'app/e2e/standalone-mobile.spec.js'];
+    assert.deepEqual(checkRewrites('', after, allow), ['app/test-results/.last-run.json']);
+    assert.deepEqual(checkRewrites(' M bot/x.py', after, allow), [], 'a dirty tree before the checks may be the imp\'s own edit');
+    assert.deepEqual(checkRewrites('', after, []), [], 'no allow list, no scope to judge');
+});
+
+test('the gate restores check-rewritten tracked files before the final dirty check, behind a kill switch', () => {
+    const src = readFileSync(new URL('./imp.mjs', import.meta.url), 'utf8');
+    const i = src.indexOf("IMPS_GATE_RESTORE_TRACKED === '0'");
+    const j = src.indexOf('const dirtyAfterChecks', i);
+    assert.ok(i > 0 && j > i, 'restore runs before the final dirty check');
+    assert.match(src.slice(i, j), /checkRewrites\(dirtyBeforeChecks, porcelainStatus\(r\.worktree\)/);
 });

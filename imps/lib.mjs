@@ -256,7 +256,23 @@ export function briefProblem(brief) {
     if (String(meta.allow || '').trim() && !allowFiles.length && !NAMED_FILE.test(body)) {
         return 'Brief names no exact file: `allow:` lists only directories (or tracking docs) and the body names no file path. Name the file and the function or line to change (STANDARD "A brief": "## The fix"); a directory-only brief makes the imp search until the no-edit watchdog stops it.';
     }
+    const ask = process.env.IMPS_BRIEF_GHREAD !== '0' && briefAsksGitHubRead(body);
+    if (ask) return `Brief asks the imp to read GitHub items it cannot open ("${ask}"). Imps have no GitHub or web access; paste the evidence (reasons, records, comments) into the brief instead.`;
     return null;
+}
+
+// Readiness hold: briefs that send the imp to issues, PRs, comments or imp-run records. Imps have no gh or web, so
+// these runs explore until the no-edit watchdog stops them (.github#511/#512/#517, Dec 2). Matched 20 of 517 past
+// briefs, all RSI "sample issues' gate reasons" briefs; no false positives. Kill switch: IMPS_BRIEF_GHREAD=0.
+const GH_READ = new RegExp([
+    String.raw`<!--\s*imp-run\s*-->`,
+    String.raw`\bsample (?:issues|items|runs)'?s?'? (?:gate reasons|records|comments|logs|threads)`,
+    String.raw`\b(?:read(?!-)|open|fetch|check|look at|review|inspect|consult)\b[^.\n]{0,60}\b(?:issues?|pull requests?|PRs?|comments?|records?|threads?|gate reasons|run logs?|transcripts?)\b\s+(?:on|of|in|from|for)\s+(?:each (?:sample|issue|item|PR|run)|every (?:sample|issue|item)|the samples?\b|the sample (?:issues|items|runs)|[\w.-]*#\d+|https?://github\.com)`,
+].join('|'), 'i');
+/** The phrase that sends the imp to GitHub, or null. */
+export function briefAsksGitHubRead(body = '') {
+    const m = String(body).match(GH_READ);
+    return m ? m[0].slice(0, 80) : null;
 }
 
 /**
@@ -800,6 +816,15 @@ export function outOfScopeTracked(porcelain = '', allow = []) {
             return paths.map(decodeGitQuotedPath);
         })
         .filter((p) => p && !allow.some((a) => p.startsWith(a)));
+}
+
+/**
+ * Tracked files outside `allow:` that the test/lint commands rewrote (a playwright or npm step touching a tracked
+ * file, a formatter reaching past scope). Only when the tree was clean before the checks ran, so every path is the
+ * checks' doing and never the imp's own edit. games#452 failed twice with tests and lint green on 1 such file.
+ */
+export function checkRewrites(dirtyBeforeChecks = '', porcelainAfter = '', allow = []) {
+    return String(dirtyBeforeChecks).trim() ? [] : outOfScopeTracked(porcelainAfter, allow);
 }
 
 export function strayUntracked(porcelain = '', allow = []) {
