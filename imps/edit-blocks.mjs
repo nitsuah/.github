@@ -16,9 +16,16 @@ export function editBlocksEnabled(env = process.env) {
     return env.IMPS_EDIT_BLOCKS !== '0' && env.IMPS_EDIT_BLOCKS !== 'false';
 }
 
-const clean = (p) => String(p || '').trim().replace(/^`+|`+$/g, '').replace(/^\.?\//, '').replace(/^[ab]\//, '');
+const clean = (p) => String(p || '').trim().replace(/^`+|`+$/g, '').replace(/^\.\//, '');
+// A model may copy the diff's a/ or b/ prefix. Use the path as written when the PR has it; strip the prefix only when it doesn't.
+function prPath(file, allowed) {
+    if (!allowed || allowed.has(file)) return file;
+    const bare = file.replace(/^[ab]\//, '');
+    return allowed.has(bare) ? bare : file;
+}
 
-/** Parse every edit block in a model reply. Fences are optional; a block without a FILE line reuses the last one. */
+/** Parse every edit block in a model reply. Fences are optional; a block without a FILE line reuses the last one.
+ *  Any unterminated block rejects the whole reply (a partial batch could commit half a rename). */
 export function extractEdits(text = '') {
     const lines = String(text).replace(/\r\n/g, '\n').split('\n');
     const edits = [];
@@ -30,10 +37,10 @@ export function extractEdits(text = '') {
         const search = []; const replace = [];
         let j = i + 1;
         while (j < lines.length && !/^={5,}\s*$/.test(lines[j].trim())) search.push(lines[j++]);
-        if (j >= lines.length) break; // unterminated block: stop, never guess
+        if (j >= lines.length) return []; // unterminated block: reject the reply, never guess
         j++;
         while (j < lines.length && !/^>{5,}\s*REPLACE\s*$/.test(lines[j].trim())) replace.push(lines[j++]);
-        if (j >= lines.length) break;
+        if (j >= lines.length) return [];
         if (file) edits.push({ file, search: search.join('\n'), replace: replace.join('\n') });
         i = j;
     }
@@ -67,7 +74,8 @@ export function applyEdits(edits = [], read, { allowed = null } = {}) {
     const no = (reason) => ({ ok: false, files: {}, reason });
     if (!edits.length) return no('no edit blocks');
     const files = {};
-    for (const [n, e] of edits.entries()) {
+    for (const [n, raw] of edits.entries()) {
+        const e = { ...raw, file: prPath(raw.file, allowed) };
         if (allowed && !allowed.has(e.file)) return no(`edit ${n + 1} touches a file outside the PR (${e.file})`);
         if (!e.search.trim()) return no(`edit ${n + 1} has an empty SEARCH`);
         const cur = e.file in files ? files[e.file] : read(e.file);

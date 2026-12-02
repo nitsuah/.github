@@ -23,7 +23,9 @@ test('extractEdits reads FILE + SEARCH/REPLACE, fenced or not', () => {
     const e = extractEdits(reply);
     assert.deepEqual(e, [{ file: 'src/a.js', search: 'if (x) {\n  run(x);', replace: 'if (x != null) {\n  run(x);' }]);
     assert.equal(extractEdits(reply.replace(/```\n?/g, '')).length, 1);
-    assert.deepEqual(extractEdits('FILE: a/src/a.js\n<<<<<<< SEARCH\nx\n=======\ny\n'), []); // unterminated: no guess
+    assert.deepEqual(extractEdits('FILE: src/a.js\n<<<<<<< SEARCH\nx\n=======\ny\n'), []); // unterminated: no guess
+    assert.deepEqual(extractEdits(reply + '\n<<<<<<< SEARCH\nx\n=======\ny\n'), []); // a partial batch is rejected whole
+    assert.deepEqual(extractEdits(reply + '\n<<<<<<< SEARCH\nx\n'), []);
     assert.equal(extractEdits('FILE: ./src/a.js\n<<<<<<< SEARCH\nx\n=======\ny\n>>>>>>> REPLACE')[0].file, 'src/a.js');
 });
 
@@ -55,6 +57,14 @@ test('applyEdits refuses ambiguous, missing, out-of-PR and no-op edits, all or n
     assert.equal(r.ok, false); assert.deepEqual(r.files, {});
 });
 
+test('a/ b/ prefixes are stripped only when the written path is not in the PR', () => {
+    const files = { 'config.json': '{"a":1}\n', 'a/config.json': '{"a":2}\n' };
+    const r1 = (f) => files[f] ?? null;
+    const e = [{ file: 'a/config.json', search: '"a"', replace: '"b"' }];
+    assert.deepEqual(Object.keys(applyEdits(e, r1, { allowed: new Set(['config.json', 'a/config.json']) }).files), ['a/config.json']);
+    assert.deepEqual(Object.keys(applyEdits(e, r1, { allowed: new Set(['config.json']) }).files), ['config.json']);
+});
+
 test('later edits see earlier edits to the same file', () => {
     const r = applyEdits([{ file: 'src/a.js', search: 'get()', replace: 'load()' }, { file: 'src/a.js', search: 'load();', replace: 'load(1);' }], read);
     assert.equal(r.files['src/a.js'].split('\n')[0], 'const x = load(1);');
@@ -64,7 +74,10 @@ test('kill switch and bugbot wiring', () => {
     assert.equal(editBlocksEnabled({}), true);
     assert.equal(editBlocksEnabled({ IMPS_EDIT_BLOCKS: '0' }), false);
     const bot = readFileSync(new URL('./bugbot.mjs', import.meta.url), 'utf8');
-    assert.match(bot, /editBlocksEnabled\(\) \? extractEdits/);
+    assert.match(bot, /useEdits \? extractEdits/);
+    assert.match(bot, /useEdits \? 'BUGBOT-FIX\.md' : 'BUGBOT-FIX-DIFF\.md'/);
+    assert.match(bot, /realpathSync\(join\(dir, f\)\)/);
+    assert.match(readFileSync(new URL('./BUGBOT-FIX-DIFF.md', import.meta.url), 'utf8'), /unified `diff --git` patch/);
     assert.match(bot, /'apply', '--recount'/);
     assert.match(readFileSync(new URL('./BUGBOT-FIX.md', import.meta.url), 'utf8'), /<<<<<<< SEARCH/);
 });

@@ -17,8 +17,8 @@
 //      stale CHANGES_REQUESTED. A fresh CodeRabbit review is never dismissed.
 //   4. On blocker/major findings: one auto-fix (≤30 lines, PR branch only) or a hand-back comment.
 // Kill switch: IMPS_BUGBOT=0. Events go to ~/.imps/bugbot.jsonl. Contract: imps/STANDARD.md § Bugbot.
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseReview, maxRisk, highRiskReason } from './lib.mjs';
@@ -533,10 +533,11 @@ async function applyAutoFix(pr, findings, prPaths, defaultBranch) {
     const diff = gh(['pr', 'diff', String(pr.number), '-R', pr.slug]).out || '';
     const list = (findings || []).filter((f) => f.severity === 'blocker' || f.severity === 'major')
         .map((f) => `- **${f.severity}** \`${f.file}:${f.line || '?'}\` ${f.title}\n  ${String(f.detail || '').slice(0, 800)}`).join('\n');
-    const prompt = `${readFileSync(join(HERE, 'BUGBOT-FIX.md'), 'utf8')}\n\n## Findings\n\n${list}\n\n## The diff (head ${pr.headSha})\n\n\`\`\`diff\n${diff.slice(0, 60_000)}\n\`\`\``;
+    const useEdits = editBlocksEnabled(); // picks both the prompt and the parser
+    const prompt = `${readFileSync(join(HERE, useEdits ? 'BUGBOT-FIX.md' : 'BUGBOT-FIX-DIFF.md'), 'utf8')}\n\n## Findings\n\n${list}\n\n## The diff (head ${pr.headSha})\n\n\`\`\`diff\n${diff.slice(0, 60_000)}\n\`\`\``;
     const metrics = await chat({ model: o.model, maxTokens: 8000, minutes: 8, stream: true, prompt });
     // Edit blocks first (exact SEARCH/REPLACE, applied in code); a unified diff stays accepted as the fallback.
-    const edits = editBlocksEnabled() ? extractEdits(metrics.finalText || '') : [];
+    const edits = useEdits ? extractEdits(metrics.finalText || '') : [];
     const format = edits.length ? 'edits' : 'diff';
     let patch = edits.length ? null : extractPatch(metrics.finalText || '');
     const check = canAutoFix({ fork: false, isDefaultBranch: false, findings, prPaths, patch, attemptsThisHead: 0, attemptsToday: 0 });
@@ -552,10 +553,13 @@ async function applyAutoFix(pr, findings, prPaths, defaultBranch) {
         if (clone.code) return fail(`clone failed: ${clone.err.slice(0, 120)}`);
         if ((git(dir, 'rev-parse', '--abbrev-ref', 'HEAD').out || '') === defaultBranch) return fail('default branch');
         if (edits.length) {
-            const read = (f) => { try { return readFileSync(join(dir, f), 'utf8'); } catch { return null; } };
+            // Resolve every path and keep it inside the clone, so a symlink named like a PR file can't reach outside.
+            const root = realpathSync(dir);
+            const inClone = (f) => { try { const p = realpathSync(join(dir, f)); return p.startsWith(root + sep) ? p : null; } catch { return null; } };
+            const read = (f) => { const p = inClone(f); try { return p ? readFileSync(p, 'utf8') : null; } catch { return null; } };
             const res = applyEdits(edits, read, { allowed: new Set(prPaths) });
             if (!res.ok) return fail(`edits not applied: ${res.reason}`);
-            for (const [f, text] of Object.entries(res.files)) writeFileSync(join(dir, f), text);
+            for (const [f, text] of Object.entries(res.files)) { const p = inClone(f); if (!p) return fail(`edits not applied: ${f} resolves outside the clone`); writeFileSync(p, text); }
             patch = git(dir, 'diff').out || '';
             const after = canAutoFix({ fork: false, isDefaultBranch: false, findings, prPaths, patch, attemptsThisHead: 0, attemptsToday: 0 });
             if (!after.ok) return fail(after.reason);
