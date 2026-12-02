@@ -235,7 +235,7 @@ test('labelWatchEnabled defaults on with kill switches', () => {
 test('DEFAULTS expose the numbers STANDARD.md and CLI must agree on', () => {
     assert.equal(DEFAULTS.maxLines, 180);
     assert.equal(DEFAULTS.perRepo, 6);
-    assert.equal(DEFAULTS.concurrency, 3);
+    assert.equal(DEFAULTS.concurrency, 4);
     assert.equal(DEFAULTS.concurrencyBurst, 2);
     assert.equal(DEFAULTS.wip, 12);
     assert.equal(DEFAULTS.dailyCap, 100);

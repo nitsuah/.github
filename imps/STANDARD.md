@@ -106,7 +106,7 @@ Source of truth: `defaults.mjs`. `node imps/check-defaults.mjs` fails if this ta
 | Turn cap per model run | imp 60 (0 disables), fix round 25, reviewer 25 (it is told to answer by ~18) | `runClaude({ maxTurns })` |
 | Wall clock per run | imp 15 min (`defaults.runMinutes`), fix 20, review 12 | `--minutes` |
 | Overflow cycle | after the main cycle has held the lock 15 min (`defaults.overflowAfterMs`), one pick-only cycle on repos it isn't touching. Locks are created exclusively and released only by their owner; each cycle publishes its busy repos (imps and fix rounds) and its unstarted picks, which count against the other cycle's daily cap. Run ids carry the repo (`imp_<time>_<issue>_<repo>`). Lock updates are atomic (temp file + rename); the protocol is `locks.mjs` | `config.json` `overflowAfterMs`, `IMPS_OVERFLOW=0` |
-| Imps per cycle | 5, up to 6 per repo, 3 repos at once, floating to 5 (same-repo imps run in sequence) | `dispatch.mjs --max/--per-repo/--concurrency` |
+| Imps per cycle | 5, up to 6 per repo, 4 repos at once, floating to 6 (same-repo imps run in sequence) | `dispatch.mjs --max/--per-repo/--concurrency` |
 | Open imp PRs | 12 in total, 6 per repo | `--wip`, `--per-repo`, `pickIssues` |
 | Imp runs per 24 h / `--daily-cap` | 100 (`dailyCap` in `~/.imps/config.json` overrides) | `loopBudget` |
 | Repo cooldown | 24 h (`defaults.cooldownMs`; `cooldownMs` in `~/.imps/config.json` overrides, 0 turns it off) after two straight gate failures in a repo | `loopBudget` |
