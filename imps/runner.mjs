@@ -4,6 +4,7 @@
 // get the same guardrails (clean env, 9router only, no shell splitting).
 import { pinnedModelEnv } from './model-pin.mjs';
 import { applyRepoChecks } from './repo-checks.mjs';
+import { applyGitLf } from './git-lf.mjs';
 import { approvedSwap, expectedFamilies, modelSwitched, shouldAbortModelSwitch, switchFlapping } from './served-model.mjs';
 import { watchdogLimits, stallVerdict, appendTail, stderrForLedger, noModelReason } from './stall.mjs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -229,6 +230,8 @@ export const sh = (bin, args, opts = {}) => {
 };
 export const git = (wt, ...args) => sh('git', ['-C', wt, ...args]);
 
+applyGitLf();
+
 export const RUNNER_COMMIT_TRAILER = 'Co-Authored-By: 9router imp <noreply@anthropic.com>';
 
 /**
@@ -273,6 +276,7 @@ export function cleanEnv(src = process.env, settings) {
     const keep = ['PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'COMSPEC', 'TEMP', 'TMP', 'USERPROFILE', 'HOME',
         'APPDATA', 'LOCALAPPDATA', 'PROGRAMFILES', 'ProgramFiles', 'ProgramData', 'HOMEDRIVE', 'HOMEPATH', 'DOCKER_HOST', 'IMPS_HOME'];
     const env = Object.fromEntries(keep.filter((k) => src[k]).map((k) => [k, src[k]]));
+    applyGitLf(env, src); // built here, not copied: half of someone else's GIT_CONFIG_* set breaks every git command
     // Nothing from the dispatching session leaks in: no Claude/GitHub tokens.
     // Only the resolved router URL/key are passed (env first, settings.json fallback).
     const { baseUrl, key } = resolveRouter({ env: src, settings });

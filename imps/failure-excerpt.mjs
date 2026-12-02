@@ -5,7 +5,10 @@ import { lastLines, redactSecrets, tailOutput } from './lib.mjs';
 
 const ANSI = /\u001b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\u0007\u001b]*(?:\u0007|\u001b[\\])?)/g;
 // Node TAP, vitest/jest, pytest, tsc, eslint, ruff, Python and JS errors, GitHub Actions.
-const FAIL_LINE = /^\s*not ok \d+|^\s*(?:✖|✗|×|●|❯) \S|^\s*FAIL\b|^FAILED |^_{3,} .+ _{3,}$|^E {2,}\S|^\s*(?:\w+\.)*\w*(?:Error|Exception)\b(?: \[\w+\])?:|\berror TS\d+|^\s*\d+:\d+\s+error\b|^\S+:\d+:\d+: \w+\d+:? |^[A-Z]{1,4}\d{3} |##\[error\]/;
+const FAIL_LINE = /^\s*not ok \d+|^\s*(?:✖|✗|×|●|❯) \S|^\s*FAIL\b|^FAILED |^_{3,} .+ _{3,}$|^E {2,}\S|\berror TS\d+|^\s*\d+:\d+\s+error\b|^\S+:\d+:\d+: \w+\d+:? |^[A-Z]{1,4}\d{3} |##\[error\]/;
+// An error message on its own line. A passing test can log these too, so they get a small share and never crowd out a failure.
+const ERROR_LINE = /^(?:# )?\s*(?:\w+\.)*\w*(?:Error|Exception)\b(?: \[\w+\])?:/;
+const ERROR_LINES_MAX = 20;
 const BEFORE = 1;
 const AFTER = 14;
 
@@ -13,14 +16,18 @@ const AFTER = 14;
 export function failureExcerpt(text = '', maxLines = 70, maxChars = 6000) {
     const lines = String(text).replace(ANSI, '').replace(/\r/g, '').split('\n');
     const keep = new Set();
-    for (let i = 0; i < lines.length && keep.size < maxLines; i++) {
-        if (!FAIL_LINE.test(lines[i])) continue;
-        for (let j = Math.max(0, i - BEFORE); j <= Math.min(lines.length - 1, i + AFTER) && keep.size < maxLines; j++) {
-            // The next passing test ends this failure's block.
-            if (j > i && /^\s*(?:ok \d+|✓|√|PASS\b|PASSED\b)/.test(lines[j])) break;
-            keep.add(j);
+    const take = (pattern, limit) => {
+        for (let i = 0; i < lines.length && keep.size < limit; i++) {
+            if (!pattern.test(lines[i])) continue;
+            for (let j = Math.max(0, i - BEFORE); j <= Math.min(lines.length - 1, i + AFTER) && keep.size < limit; j++) {
+                // The next passing test ends this failure's block.
+                if (j > i && /^\s*(?:ok \d+|✓|√|PASS\b|PASSED\b)/.test(lines[j])) break;
+                keep.add(j);
+            }
         }
-    }
+    };
+    take(FAIL_LINE, maxLines - ERROR_LINES_MAX);
+    take(ERROR_LINE, Math.min(maxLines, keep.size + ERROR_LINES_MAX));
     const out = [];
     let prev = null;
     for (const i of [...keep].sort((a, b) => a - b)) {

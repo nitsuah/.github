@@ -17,6 +17,7 @@ test('a failure early in a long run is shown, not only the passes after it (ats-
 
 test('the failure shapes of the tools the briefs use are recognised', () => {
     for (const line of [
+        "# Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'vitest' imported from /app/tests/job-text.test.mjs",
         'E   TypeError: f() missing 1 required positional argument',
         'FAILED tests/test_x.py::test_y - TypeError: nope',
         ' FAIL  tests/a.test.ts > suite > case',
@@ -32,6 +33,13 @@ test('the failure shapes of the tools the briefs use are recognised', () => {
     ]) assert.ok(failureExcerpt(`fine\n\u001b[31m${line}\u001b[0m\nmore`).includes(line.trim()), line);
     for (const line of ['tests/t.py::TestErr::test_handle_copy_error PASSED', 'ok 3 - errors are reported', 'npm notice', '✓ shows the Error: text'])
         assert.equal(failureExcerpt(line), '', line);
+});
+
+test('errors a passing test logs do not push out a later failure', () => {
+    const noise = Array.from({ length: 200 }, (_, i) => `# Error: expected ${i}`).join('\n');
+    const out = failureExcerpt(`${noise}\nok 1 - logs errors\nnot ok 2 - the real one\n  boom`);
+    assert.match(out, /not ok 2 - the real one\n {2}boom/);
+    assert.ok(out.split('\n').length < 30);
 });
 
 test('a pass is short, unknown output falls back to the tail, and everything is bounded', () => {
