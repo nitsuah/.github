@@ -2,6 +2,7 @@
 // from a ladder, learning from past outcomes. Default is to RESOLVE; a human is the last resort, only for a
 // missing secret/credential, paid or billing actions, destructive actions, or YOKAI/GHASTLY machine access.
 import { createHash } from 'node:crypto';
+import { isDeniedPath } from './lib.mjs';
 
 export const FELGUARD_MARK = '<!-- felguard';
 // Remedy ladders: the first rung not already tried on this item (and not proven useless fleet-wide) wins.
@@ -13,13 +14,17 @@ export const LADDERS = {
     'brief-broken': ['rebrief-focus', 'split', 'kit-proposal'],
     'test-fail': ['requeue', 'rebrief-focus', 'split'],
     'too-big': ['split', 'kit-proposal'],
+    // The imp needed one more file than allow: listed (merman#54: a parser test that had to touch the parser).
+    scope: ['widen-allow', 'rebrief-focus', 'split'],
+    // Imps have no web access (WebFetch/WebSearch denied): source research only burns runs (kryptos#383/#384: 0 of 12).
+    research: ['route-verify'],
     lockfile: ['lockfile-lane', 'kit-proposal'],
     'pr-ci': ['rerun-ci', 'unblock-fix', 'kit-proposal'],
     'pr-conflict': ['update-branch', 'unblock-fix'],
     'pr-review': ['unblock-fix', 'kit-proposal'],
     visual: ['route-visual'],
     verify: ['route-verify'],
-    kit: ['kit-link', 'kit-proposal'],
+    kit: ['kit-link', 'rebrief-focus', 'kit-proposal'],
     unknown: ['rebrief-focus', 'split', 'kit-proposal'],
     human: ['digest'],
 };
@@ -68,11 +73,18 @@ export function classify(ev = {}) {
     if (hasAny(/<!-- imp-visual -->/) || labels.has('ux-review')) return { cls: 'visual', why: 'visual work (screenshots/promo) an agent session with a browser can do' };
     if (/live acceptance|verify (?:it )?live|no repo-side implementation remains/i.test(recent)) return { cls: 'verify', why: 'only live verification remains' };
     if (ev.repo === ev.kitRepo && /^imps?\b/i.test(ev.title || '')) return { cls: 'kit', why: 'a kit change' };
+    if (/^\s*research\b|\bprimary sources?\b/i.test(ev.title || '')) return { cls: 'research', why: 'source research needs web access, which imps do not have' };
     if (/\block ?file|dependabot|npm audit|maintainer-only|\bbump\b.*\bto\b \d/i.test(text)) return { cls: 'lockfile', why: 'dependency/lockfile change: deterministic lane' };
     if (has(/<!-- imp-brief-broken -->|<!-- imp-script-failed -->/)) return { cls: 'brief-broken', why: "the brief's test command fails on the unchanged base" };
     if (has(/<!-- imp-rate-limit -->|imp-router-switch/)) return { cls: 'infra', why: 'router rate limit or model switch' };
     const r = lastImpRun(comments);
     if (!r) return { cls: 'unknown', why: 'no run record' };
+    // A mid-run model switch is the router's doing, whatever turn it hit (kryptos#383 was re-briefed for it).
+    if (r.phase === 'router') return { cls: 'infra', why: `the router switched models mid-run (${r.end || 'aborted'})` };
+    if (r.phase === 'scope') {
+        const paths = (recent.match(/outside scope ([^\n]+)/)?.[1] || '').split(/,\s*/).map((p) => p.trim().replace(/[`.;]+$/, '')).filter(Boolean);
+        return { cls: 'scope', why: `edited outside allow: ${paths.join(', ') || '(path not recorded)'}`, paths };
+    }
     const noEdit = r.firstEditTurn == null;
     const killed = ['killed-timeout', 'no-result', 'router-stall'].includes(r.end) || /^exit-/.test(r.end || '');
     if (noEdit && killed && (r.toolTurns ?? 0) <= 1) return { cls: 'infra', why: `${r.end} at turn ${r.toolTurns ?? 0}: the router never answered` };
@@ -151,6 +163,20 @@ export function focusBrief(brief = '', { cls, why = '' } = {}) {
         '',
     ].join('\n');
     return `${m[1]}${steps}${body.replace(/^\n+/, '\n')}`;
+}
+
+/**
+ * The brief with `paths` added to `allow:` (scope failures), or null when that is not safe to do blindly: no path,
+ * more than two, a gate-denied path (.github/, .env*, lockfiles, ...), or one already allowed.
+ */
+export function widenAllow(brief = '', paths = []) {
+    const m = String(brief).match(/^(---\r?\n[\s\S]*?)^allow:[ \t]*(.*)$([\s\S]*?\r?\n---\r?\n?)([\s\S]*)$/m);
+    if (!m || !paths.length || paths.length > 2 || paths.some((p) => isDeniedPath(p) || !/^[\w@.-]+(?:\/[\w@.-]+)*$/.test(p))) return null;
+    const allow = m[2].split(',').map((x) => x.trim()).filter(Boolean);
+    const add = paths.filter((p) => !allow.some((a) => p === a || (a.endsWith('/') && p.startsWith(a))));
+    if (!add.length) return null;
+    const note = `## Scope (felguard)\nThe last run needed ${add.map((p) => `\`${p}\``).join(' and ')}, so ${add.length > 1 ? 'they are' : 'it is'} now in \`allow:\`. Keep that change minimal.\n\n`;
+    return `${m[1]}allow: ${[...allow, ...add].join(',')}${m[3]}${note}${m[4].replace(/^## Scope \(felguard\)[\s\S]*?(?=\n## |$)\n*/, '')}`;
 }
 
 /** The one consolidated "needs Austin" digest: each item with its exact ask. */

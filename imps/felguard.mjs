@@ -15,11 +15,11 @@ import { DEFAULTS } from './defaults.mjs';
 import { repoRef, repoSlug, resolveQueueOwners, briefFromComments, BRIEF_MARK } from './lib.mjs';
 import { lintBrief } from './brieflint.mjs';
 import { dueProposals, PROPOSAL_MARK } from './felguard-rsi.mjs';
-import { classify, chooseRemedy, remedyStats, signature, judgeOutcome, focusBrief, digestBody, FELGUARD_MARK } from './felguard-lib.mjs';
+import { classify, chooseRemedy, remedyStats, signature, judgeOutcome, focusBrief, widenAllow, digestBody, FELGUARD_MARK } from './felguard-lib.mjs';
 
 export const DIGEST_TITLE = 'Felguard: needs Austin';
-const LABELS = { 'felguard:triaged': '5319e7', 'felguard:requeued': '0e8a16', 'felguard:needs-austin': 'b60205', 'felguard:lane-visual': 'c5def5', 'felguard:lane-verify': 'c5def5', 'felguard:lockfile': 'fbca04' };
-const OUTCOME_REMEDIES = new Set(['requeue', 'rebrief-focus', 'rerun-ci', 'update-branch', 'unblock-fix']);
+const LABELS = { 'felguard:triaged': '5319e7', 'felguard:requeued': '0e8a16', 'felguard:needs-austin': 'b60205', 'felguard:lane-visual': 'c5def5', 'felguard:lane-verify': 'c5def5', 'felguard:lockfile': 'fbca04', 'imp:needs-brief': 'fbca04' };
+const OUTCOME_REMEDIES = new Set(['requeue', 'rebrief-focus', 'widen-allow', 'rerun-ci', 'update-branch', 'unblock-fix']);
 
 const readJsonl = (file) => { try { return readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } };
 const parse = (s, d) => { try { return JSON.parse(s || ''); } catch { return d; } };
@@ -95,9 +95,9 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
         };
         let status = 'applied';
         if (remedy === 'requeue') status = requeue('The cause is fixed or transient, so the same brief gets another run.');
-        else if (remedy === 'rebrief-focus') {
+        else if (remedy === 'rebrief-focus' || remedy === 'widen-allow') {
             const brief = briefFromComments(comments);
-            const next = brief && focusBrief(brief, c);
+            const next = brief && (remedy === 'widen-allow' ? widenAllow(brief, c.paths) : focusBrief(brief, c));
             const lint = next && lintBrief(next);
             if (!next || lint.problems.length) status = 'skipped';
             else if (circuitOpen || requeued >= requeueCap) { deferred.push(ref); status = 'deferred'; }
@@ -109,13 +109,14 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
         else if (remedy === 'unblock-fix') status = label(['felguard:triaged'], ['imp:needs-human']) && note(`**Felguard:** ${c.why}. Returned to the fix sweep.`) ? 'applied' : 'error';
         else if (remedy === 'route-visual' || remedy === 'route-verify') {
             const lane = remedy === 'route-visual' ? 'felguard:lane-visual' : 'felguard:lane-verify';
-            status = label([lane, 'felguard:triaged'], ['imp:needs-human']) && note(`**Felguard:** ${c.why}. Routed to the \`${lane}\` agent lane (a session with a browser picks these up), not to Austin.`) ? 'applied' : 'error';
+            status = label([lane, 'felguard:triaged'], ['imp:needs-human', ...(c.cls === 'research' ? ['imp:failed'] : [])]) && note(`**Felguard:** ${c.why}. Routed to the \`${lane}\` agent lane (a session with a browser picks these up), not to Austin.`) ? 'applied' : 'error';
         } else if (remedy === 'kit-link') {
             const prs = parse(gh(['pr', 'list', '-R', kitRepo, '--state', 'all', '--search', `${it.number} in:body`, '--limit', '10', '--json', 'number,state']).out, []).filter((p) => p.state !== 'CLOSED');
             status = prs.length && label(['felguard:triaged'], ['imp:needs-human']) && note(`**Felguard:** kit work in progress: ${prs.map((p) => `#${p.number} (${p.state.toLowerCase()})`).join(', ')}.`) ? 'applied' : 'skipped';
         } else if (remedy === 'digest') status = label(['felguard:needs-austin', 'felguard:triaged']) ? 'applied' : 'error';
         else if (remedy === 'lockfile-lane') status = label(['felguard:lockfile', 'felguard:triaged'], ['imp:needs-human']) && note(`**Felguard:** ${c.why}. Queued for the lockfile lane (deterministic npm update/override, no model).`) ? 'applied' : 'error';
-        else if (remedy === 'split') status = label(['felguard:triaged'], ['imp:failed', 'imp:needs-human', 'imp:ready']) && note(`**Felguard:** ${c.why}, and a sharper brief didn't land it. Handed back to the groomer to split into smaller briefs (no \`imp:*\` label, so it gets re-drafted).`) ? 'applied' : 'error';
+        // imp:needs-brief, not "no label": a bare issue sat invisible to every queue count (nothing grooms by default).
+        else if (remedy === 'split') status = label(['felguard:triaged', 'imp:needs-brief'], ['imp:failed', 'imp:needs-human', 'imp:ready']) && note(`**Felguard:** ${c.why}, and a sharper brief didn't land it. Marked \`imp:needs-brief\`: split it into smaller briefs (each one PR), then queue those.`) ? 'applied' : 'error';
         else status = 'proposal-due'; // kit-proposal: the RSI step below files it
         if (status === 'deferred') { triaged--; continue; }
         // A skipped rung is still "tried" (the next cycle climbs the ladder), so only applied/proposal states pin the signature.
