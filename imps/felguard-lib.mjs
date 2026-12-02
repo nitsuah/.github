@@ -1,0 +1,162 @@
+// felguard: the pure half. Classifies why an imp:failed / imp:needs-human item is stuck and picks a remedy
+// from a ladder, learning from past outcomes. Default is to RESOLVE; a human is the last resort, only for a
+// missing secret/credential, paid or billing actions, destructive actions, or YOKAI/GHASTLY machine access.
+import { createHash } from 'node:crypto';
+
+export const FELGUARD_MARK = '<!-- felguard';
+// Remedy ladders: the first rung not already tried on this item (and not proven useless fleet-wide) wins.
+export const LADDERS = {
+    infra: ['requeue', 'rebrief-focus', 'kit-proposal'],
+    'gate-artifact': ['requeue', 'kit-proposal'],
+    'slow-explore': ['rebrief-focus', 'split', 'kit-proposal'],
+    'missing-path': ['rebrief-focus', 'split', 'kit-proposal'],
+    'brief-broken': ['rebrief-focus', 'split', 'kit-proposal'],
+    'test-fail': ['requeue', 'rebrief-focus', 'split'],
+    'too-big': ['split', 'kit-proposal'],
+    lockfile: ['lockfile-lane', 'kit-proposal'],
+    'pr-ci': ['rerun-ci', 'unblock-fix', 'kit-proposal'],
+    'pr-conflict': ['update-branch', 'unblock-fix'],
+    'pr-review': ['unblock-fix', 'kit-proposal'],
+    visual: ['route-visual'],
+    verify: ['route-verify'],
+    kit: ['kit-link', 'kit-proposal'],
+    unknown: ['rebrief-focus', 'split', 'kit-proposal'],
+    human: ['digest'],
+};
+
+// Only these reach Austin. Each has a pattern over the item's text and a one-line ask.
+const HUMAN = [
+    ['machine', /\b(?:on|from|to)\s+(?:YOKAI|GHASTLY)\b|\b(?:YOKAI|GHASTLY)[- ]side\b|only Austin can do on/i, 'hands on the machine', 'run the steps in the issue on that machine, then close it'],
+    ['billing', /\b(?:billing|invoice|paid (?:plan|tier)|upgrade (?:the )?plan|credit card|purchase|subscription)\b/i, 'a paid or billing action', 'make the paid or billing call the issue lists, or say no'],
+    ['destructive', /\b(?:cancel|delete|retire|decommission|tear down)\s+(?:the\s+)?(?:\w+\s+)?(?:site|account|repo(?:sitory)?|database|project|domain)\b/i, 'a destructive account action', 'do or confirm the account action yourself'],
+    ['credential', /\b(?:set|add|rotate|create|provide|mint|grant)\s+(?:an?\s+|the\s+)?(?:[\w-]+\s+){0,2}(?:secret|token|api[- ]?key|credential|password|workflow scope)\b|\b(?:Cloudflare|Netlify|Vercel|Stripe|eBay|Google|GitHub)\s+dashboard\b|dashboard\s*→|\bsign(?:ed)? in\b|imp gate rejects every diff under `?\.github\/?`?/i, 'a credential, account login or workflow-scope token', 'do the login or token step (or grant the scope), then remove imp:needs-human'],
+    ['outreach', /\b(?:FOIA|outreach|email (?:to|the)|contact (?:the|a) )/i, 'a message sent in your name', 'send it yourself or say no'],
+];
+
+/** The newest `<!-- imp-run {...} -->` record in a list of comment bodies, or null. */
+export function lastImpRun(bodies = []) {
+    for (let i = bodies.length - 1; i >= 0; i--) {
+        const m = String(bodies[i]).match(/<!-- imp-run (\{.*?\}) -->/);
+        if (m) { try { return JSON.parse(m[1]); } catch { /* keep looking */ } }
+    }
+    return null;
+}
+
+/**
+ * Classify one stuck item. ev = { kind: 'issue'|'pr', repo, title, body, labels[], comments[] (bodies, oldest first),
+ * kitRepo, checks: { failed, pending }, mergeState }. Returns { cls, why, ask? }.
+ */
+export function classify(ev = {}) {
+    const labels = new Set(ev.labels || []);
+    const comments = ev.comments || [];
+    const recent = comments.slice(-3).join('\n');
+    const text = `${ev.title || ''}\n${ev.body || ''}\n${recent}`;
+    // Kit marks count only when they are newer than the latest run record: an old router-switch park must not
+    // explain a later, different failure.
+    let lastRun = -1;
+    comments.forEach((c, i) => { if (/<!-- imp-run \{/.test(String(c))) lastRun = i; });
+    const has = (re) => comments.some((c, i) => i > lastRun && re.test(String(c)));
+    const hasAny = (re) => comments.some((c) => re.test(String(c)));
+    if (ev.kind === 'pr') {
+        if (ev.mergeState === 'DIRTY') return { cls: 'pr-conflict', why: 'merge conflicts' };
+        if (ev.checks?.failed) return { cls: 'pr-ci', why: `${ev.checks.failed} failing check(s)` };
+        return { cls: 'pr-review', why: 'review or bugbot handoff left open' };
+    }
+    if (labels.has('imp:needs-human') || !labels.has('imp:failed')) {
+        for (const [k, re, ask, exact] of HUMAN) if (re.test(text)) return { cls: 'human', why: k, ask, exact };
+    }
+    if (hasAny(/<!-- imp-visual -->/) || labels.has('ux-review')) return { cls: 'visual', why: 'visual work (screenshots/promo) an agent session with a browser can do' };
+    if (/live acceptance|verify (?:it )?live|no repo-side implementation remains/i.test(recent)) return { cls: 'verify', why: 'only live verification remains' };
+    if (ev.repo === ev.kitRepo && /^imps?\b/i.test(ev.title || '')) return { cls: 'kit', why: 'a kit change' };
+    if (/\block ?file|dependabot|npm audit|maintainer-only|\bbump\b.*\bto\b \d/i.test(text)) return { cls: 'lockfile', why: 'dependency/lockfile change: deterministic lane' };
+    if (has(/<!-- imp-brief-broken -->|<!-- imp-script-failed -->/)) return { cls: 'brief-broken', why: "the brief's test command fails on the unchanged base" };
+    if (has(/<!-- imp-rate-limit -->|imp-router-switch/)) return { cls: 'infra', why: 'router rate limit or model switch' };
+    const r = lastImpRun(comments);
+    if (!r) return { cls: 'unknown', why: 'no run record' };
+    const noEdit = r.firstEditTurn == null;
+    const killed = ['killed-timeout', 'no-result', 'router-stall'].includes(r.end) || /^exit-/.test(r.end || '');
+    if (noEdit && killed && (r.toolTurns ?? 0) <= 1) return { cls: 'infra', why: `${r.end} at turn ${r.toolTurns ?? 0}: the router never answered` };
+    if (r.phase === 'commit' && r.testExit === 0 && (r.lintExit === 0 || r.lintExit == null)) return { cls: 'gate-artifact', why: 'committed and green but the tree was dirty (test artifacts, fixed in #504)' };
+    if (noEdit && r.errorKinds?.['missing-path']) return { cls: 'missing-path', why: 'the brief points at a path that does not exist' };
+    if (noEdit) return { cls: 'slow-explore', why: `${r.toolTurns ?? 0} tool turns without an edit (${r.end})` };
+    if (r.phase === 'size') return { cls: 'too-big', why: 'diff over maxLines' };
+    if (r.phase === 'test' || r.phase === 'lint') return { cls: 'test-fail', why: `${r.phase} failed after edits` };
+    return { cls: 'unknown', why: `phase ${r.phase || '?'}` };
+}
+
+/** Success stats per "cls:remedy" from felguard log rows ({ event: 'outcome', cls, remedy, result: 'win'|'loss' }). */
+export function remedyStats(log = []) {
+    const s = {};
+    for (const e of log) {
+        if (e.event !== 'outcome' || !e.cls || !e.remedy) continue;
+        const k = `${e.cls}:${e.remedy}`;
+        const v = (s[k] ||= { tries: 0, wins: 0, losses: 0, rate: null });
+        v.tries++;
+        if (e.result === 'win') v.wins++;
+        if (e.result === 'loss') v.losses++;
+        v.rate = v.wins / v.tries;
+    }
+    return s;
+}
+
+/** A remedy proven useless: >= minTries outcomes and a win rate under minRate. */
+export const isPoor = (st, minTries = 5, minRate = 0.2) => Boolean(st && st.tries >= minTries && st.rate < minRate);
+
+/** Pick the next remedy for an item: skip rungs already tried on it and rungs that keep failing (unless it's the last). */
+export function chooseRemedy(cls, triedOnItem = [], stats = {}) {
+    const ladder = LADDERS[cls] || LADDERS.unknown;
+    const open = ladder.filter((r) => !triedOnItem.includes(r));
+    const good = open.filter((r) => !isPoor(stats[`${cls}:${r}`]));
+    return good[0] || open.at(-1) || ladder.at(-1);
+}
+
+/** Stable signature of an item's current state (felguard's own labels and comments ignored): unchanged → no re-triage. */
+export function signature(ev = {}) {
+    const last = (ev.comments || []).filter((c) => !String(c).startsWith(FELGUARD_MARK)).slice(-1)[0] || '';
+    return createHash('sha1').update([ev.repo, ev.number, [...(ev.labels || [])].filter((l) => !String(l).startsWith('felguard:')).sort().join(','), String(last).slice(0, 2000)].join('\n')).digest('hex').slice(0, 12);
+}
+
+/** Classes that recur across distinct items in the window: candidates for a kit improvement (RSI). */
+export function recurring(log = [], now = Date.now(), { days = 3, min = 3 } = {}) {
+    const since = now - days * 86400_000;
+    const by = {};
+    for (const e of log) {
+        if (e.event !== 'triage' || Date.parse(e.at) < since || e.cls === 'human') continue;
+        (by[e.cls] ||= new Set()).add(e.ref);
+    }
+    return Object.entries(by).filter(([, refs]) => refs.size >= min).map(([cls, refs]) => ({ cls, count: refs.size, samples: [...refs].slice(0, 5) })).sort((a, b) => b.count - a.count);
+}
+
+/** Did a remedy work? 'win' (closed, merged, PR opened), 'loss' (failed again since), 'stale' (3 days, no verdict), or null. */
+export function judgeOutcome({ at, now = Date.now(), state = 'OPEN', labels = [], failedSince = false } = {}) {
+    if (state !== 'OPEN' || labels.includes('imp:pr')) return 'win';
+    if (failedSince) return 'loss';
+    if (now - Date.parse(at) > 3 * 86400_000) return 'stale';
+    return null;
+}
+
+/** A sharper brief: same front matter, a "Start here" section first. Deterministic, so it needs no model. */
+export function focusBrief(brief = '', { cls, why = '' } = {}) {
+    const m = String(brief).match(/^(---\r?\n[\s\S]*?\r?\n---\r?\n?)([\s\S]*)$/);
+    if (!m) return null;
+    const allow = (m[1].match(/^allow:\s*(.*)$/m)?.[1] || '').split(',').map((s) => s.trim()).filter(Boolean);
+    const first = allow[0] ? `\`${allow[0]}\`` : 'the file named below';
+    const body = m[2].replace(/(^|\n)## Start here \(felguard\)[\s\S]*?(?=\n## |$)/, '');
+    const steps = [
+        '## Start here (felguard)',
+        `Previous attempt: ${why || cls}.`,
+        `1. Open ${first} first. Don't search the repo; everything you need is in this brief and the files in \`allow:\`.`,
+        '2. Make the edit within your first 3 tool calls, then run the test once and commit.',
+        cls === 'missing-path' ? '3. If a path named below doesn\'t exist, use the closest existing file under `allow:` and say so in the commit message.' : '3. Commit as soon as the test passes; a finished, committed change beats a perfect one.',
+        '',
+    ].join('\n');
+    return `${m[1]}${steps}${body.replace(/^\n+/, '\n')}`;
+}
+
+/** The one consolidated "needs Austin" digest: each item with its exact ask. */
+export function digestBody(items = [], { at = new Date().toISOString(), resolved = 0 } = {}) {
+    const lines = ['<!-- felguard-digest -->', `_Rebuilt by felguard each cycle (${at}). It resolved ${resolved} item(s) on its own this cycle; only what truly needs you is listed._`, ''];
+    if (!items.length) lines.push('Nothing needs you right now.');
+    for (const i of items) lines.push(`- [ ] **${i.ref}**: ${i.title ? `${i.title.slice(0, 90)}. ` : ''}Needs ${i.ask}. Ask: ${i.exact || 'do the step, then remove `imp:needs-human`'}.`);
+    return lines.join('\n');
+}
