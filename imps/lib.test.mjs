@@ -1293,7 +1293,7 @@ test('cleanEnv passes only the allowlist plus the resolved router url/key', () =
     assert.equal(env.ANTHROPIC_API_KEY, 'routerkey');
     assert.equal(env.PATH, '/bin');
     for (const k of ['GITHUB_TOKEN', 'GH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'NINEROUTER_URL', 'NINEROUTER_KEY', 'SOME_OTHER']) assert.ok(!(k in env), `${k} leaked`);
-    assert.deepEqual(Object.keys(env).sort(), ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'HOME', 'PATH']);
+    assert.deepEqual(Object.keys(env).sort(), ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'HOME', 'PATH']);
 });
 
 test('cleanEnv falls back to settings and works with no key at all', () => {
