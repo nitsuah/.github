@@ -10,7 +10,7 @@ const runRec = (r) => `gate failed\n<!-- imp-run ${JSON.stringify({ v: 1, ...r }
 const brief = '<!-- imp-brief -->\n```markdown\n---\nrepo: kryptos\nissue: 384\nmaxLines: 60\nallow: docs/research/weltzeituhr.md\ntest: docker run --rm -v "{wt}:/app" -w /app node:22 node --test docs\n---\n## Goal\nWrite `docs/research/weltzeituhr.md`.\n```';
 const ISSUES = {
     'nitsuah/osrs#83': { title: 'test(health): x', labels: ['imp', 'imp:failed'], comments: [runRec({ phase: 'explore', end: 'killed-timeout', toolTurns: 0, firstEditTurn: null })] },
-    'nitsuah/kryptos#384': { title: 'research: y', labels: ['imp', 'imp:failed'], comments: [brief, runRec({ phase: 'explore', end: 'killed-timeout', toolTurns: 3, firstEditTurn: null, errorKinds: { 'missing-path': 1 } })] },
+    'nitsuah/kryptos#384': { title: 'docs: y', labels: ['imp', 'imp:failed'], comments: [brief, runRec({ phase: 'explore', end: 'killed-timeout', toolTurns: 3, firstEditTurn: null, errorKinds: { 'missing-path': 1 } })] },
     'nitsuah/.github#489': { title: 'imps: YOKAI-side follow-ups', body: 'These steps only Austin can do on YOKAI.', labels: ['imp:needs-human'], comments: [] },
     'nitsuah/fire#710': { title: 'Media predates features', labels: ['imp:needs-human', 'ux-review'], comments: ['<!-- imp-visual -->\nvisual'] },
 };
@@ -112,11 +112,30 @@ test('RSI: three items in one class file one kit proposal with a brief and imp:r
     assert.equal(g.calls.filter((c) => c[0] === 'issue' && c[1] === 'create' && c.includes('imps felguard: recurring "infra" failures')).length, 0, 'daily cap');
 }));
 
-test('split: an oversized diff goes back to the groomer with the imp lifecycle labels cleared', () => withHome(async (home) => {
+test('split: an oversized diff is marked imp:needs-brief with the lifecycle labels cleared', () => withHome(async (home) => {
     const { gh, calls } = fakeGh({ 'nitsuah/osrs#90': { title: 'big', labels: ['imp', 'imp:failed'], comments: [runRec({ phase: 'size', end: 'gate-failed', toolTurns: 12, firstEditTurn: 4 })] } });
     const r = await runFelguard({ gh, home, now, max: 5 });
     assert.equal(r.resolved, 1);
     const edit = calls.find((c) => c[1] === 'edit' && c[2] === '90');
-    assert.ok(edit && edit.includes('felguard:triaged') && edit.includes('imp:failed') && edit.includes('imp:ready'), 'clears the lifecycle labels so the groomer re-drafts it');
+    assert.ok(edit && edit.includes('felguard:triaged') && edit.includes('imp:failed') && edit.includes('imp:ready'), 'clears the lifecycle labels');
+    assert.equal(edit[edit.indexOf('imp:needs-brief') - 1], '--add-label', 'stays visible as needs-brief instead of unlabelled');
     assert.ok(calls.some((c) => c[1] === 'comment' && /smaller briefs/.test(String(c[6]))));
+}));
+
+test('scope: the brief gets the missing path in allow: and goes back on imp:ready', () => withHome(async (home) => {
+    const brief = '<!-- imp-brief -->\n```markdown\n---\nrepo: merman\nissue: 54\nmaxLines: 30\nallow: tests/unit/parse-helpers.test.ts\ntest: docker run --rm -v {wt}:/app -w /app node:22 sh -c "npx tsx --test tests/unit/parse-helpers.test.ts"\n---\n## Goal\nAdd a case in `tests/unit/parse-helpers.test.ts`.\n```';
+    const fail = `- outside scope src/app/utils/parseMermaid.ts\n${runRec({ phase: 'scope', end: 'success', toolTurns: 12, firstEditTurn: 3 })}`;
+    const { gh, calls } = fakeGh({ 'nitsuah/merman#54': { title: 'test(parser): nested commas', labels: ['imp', 'imp:failed'], comments: [brief, fail] } });
+    const r = await runFelguard({ gh, home, now, max: 5 });
+    assert.equal(r.resolved, 1);
+    const posted = calls.find((c) => c[1] === 'comment' && String(c[6]).startsWith('<!-- imp-brief -->'));
+    assert.match(posted[6], /^allow: tests\/unit\/parse-helpers\.test\.ts,src\/app\/utils\/parseMermaid\.ts$/m);
+    assert.ok(calls.some((c) => c[1] === 'edit' && c[2] === '54' && c.includes('imp:ready')));
+}));
+
+test('research: routed to the browser lane and taken off imp:failed', () => withHome(async (home) => {
+    const { gh, calls } = fakeGh({ 'nitsuah/kryptos#384': { title: 'research: locate pre-1997 Weltzeituhr sources', labels: ['imp', 'imp:failed'], comments: [runRec({ phase: 'explore', end: 'killed-timeout', toolTurns: 3, firstEditTurn: null })] } });
+    await runFelguard({ gh, home, now, max: 5 });
+    const edit = calls.find((c) => c[1] === 'edit' && c[2] === '384');
+    assert.ok(edit.includes('felguard:lane-verify') && edit[edit.indexOf('imp:failed') - 1] === '--remove-label');
 }));
