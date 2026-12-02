@@ -1,0 +1,57 @@
+// felguard RSI: when a failure class keeps recurring (or its remedies keep losing), propose a kit improvement as an
+// imp:ready issue in the kit repo. The imps then open the PR, gated by the kit tests, bugbot and CodeRabbit like any
+// other change, so felguard never edits the kit directly. Capped per day; one open proposal per class.
+import { KIT_TEST } from './rsi-lib.mjs';
+import { recurring, remedyStats, LADDERS } from './felguard-lib.mjs';
+
+export const PROPOSAL_MARK = (cls) => `<!-- felguard-proposal cls=${cls} -->`;
+export const proposalTitle = (cls) => `imps felguard: recurring "${cls}" failures`;
+
+// Where each class is fixed in the kit, and what kind of change to try first.
+const TARGETS = {
+    infra: ['imps/stall.mjs, imps/circuit.mjs, imps/lib.mjs', 'a scaffolding fix: detect or ride out this router failure (watchdog, probe, backoff) so it stops costing runs'],
+    'gate-artifact': ['imps/imp.mjs, imps/lib.mjs', 'a gate fix: the work was committed and green, so make the gate stop failing it'],
+    'slow-explore': ['imps/PREAMBLE.md', 'a prompt tweak: one PREAMBLE rule that gets the imp to its first edit sooner'],
+    'missing-path': ['imps/brieflint.mjs, imps/PREAMBLE.md', 'a brieflint check (or PREAMBLE rule) that catches briefs naming paths that do not exist'],
+    'brief-broken': ['imps/brieflint.mjs', 'a brieflint check that catches this broken test command before a brief is posted'],
+    'test-fail': ['imps/PREAMBLE.md, imps/FIX.md', 'a prompt tweak: one lesson from the failing tests'],
+    'too-big': ['imps/PREAMBLE.md, imps/STANDARD.md', 'a brief-sizing rule so work is split before it is briefed'],
+    lockfile: ['imps/lockfile-lane.mjs', 'a deterministic lane case for this dependency fix (no model)'],
+    'pr-ci': ['imps/fix.mjs, imps/FIX.md', 'a fix-sweep improvement for this CI failure'],
+    'pr-review': ['imps/fix.mjs, imps/FIX.md', 'a fix-sweep improvement for this review pattern'],
+    'pr-conflict': ['imps/fix.mjs', 'rebase or update-branch handling in the fix sweep'],
+    unknown: ['imps/felguard-lib.mjs', 'a new felguard class (classifier rule + ladder) for these items'],
+};
+
+/**
+ * Proposals due this cycle. log: felguard.jsonl rows; openTitles: open kit issue titles; filedToday: proposals already
+ * filed in the last 24 h. A class qualifies when it recurs (>= 3 items in 3 days) or its ladder is exhausted on an item
+ * (a 'proposal-due' triage). Returns [{ cls, title, body, brief }].
+ */
+export function dueProposals({ log = [], openTitles = [], filedToday = 0, cap = 1, now = Date.now(), kitName = '.github' } = {}) {
+    const stats = remedyStats(log);
+    const counts = new Map(recurring(log, now).map((r) => [r.cls, r]));
+    for (const e of log) {
+        if (e.event !== 'triage' || e.status !== 'proposal-due' || e.cls === 'human') continue;
+        const r = counts.get(e.cls) || { cls: e.cls, count: 0, samples: [] };
+        if (!r.samples.includes(e.ref)) r.samples.push(e.ref);
+        r.count = Math.max(r.count, r.samples.length);
+        counts.set(e.cls, r);
+    }
+    const open = new Set(openTitles);
+    const out = [];
+    for (const r of [...counts.values()].sort((a, b) => b.count - a.count)) {
+        if (filedToday + out.length >= cap) break;
+        const title = proposalTitle(r.cls);
+        if (open.has(title) || !TARGETS[r.cls]) continue;
+        const [allow, change] = TARGETS[r.cls];
+        const table = (LADDERS[r.cls] || []).map((rem) => { const s = stats[`${r.cls}:${rem}`]; return `| ${rem} | ${s ? `${s.wins}/${s.tries}` : '0/0'} |`; });
+        const body = [PROPOSAL_MARK(r.cls), `Felguard saw **${r.count}** item(s) blocked by \`${r.cls}\`: ${r.samples.slice(0, 5).join(', ')}.`, '', '| remedy | wins/tries |', '| --- | --- |', ...table, '', `Proposed: ${change}.`].join('\n');
+        const brief = ['---', `repo: ${kitName}`, 'issue: (set after create)', 'maxLines: 120', `allow: ${allow}`, `test: ${KIT_TEST}`, '---',
+            `## Recurring felguard class: \`${r.cls}\` (×${r.count})`, '', `Samples: ${r.samples.slice(0, 5).join(', ')}. Read the newest \`<!-- imp-run -->\` record on each.`, '',
+            '### The fix', `Make ${change}. Keep it to the files in \`allow:\`, add or extend a test in the matching \`imps/*.test.mjs\`, and don't touch \`.github/workflows/\` or secrets.`, '',
+            '### Done when', `- The change lands under \`allow:\` with a test; \`${KIT_TEST}\` passes.`, '- The PR body cites the sample items.'].join('\n');
+        out.push({ cls: r.cls, title, body, brief });
+    }
+    return out;
+}

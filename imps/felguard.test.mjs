@@ -97,3 +97,26 @@ test('outcomes: a requeued item that failed again is a loss, and the next triage
     assert.deepEqual(rows.filter((x) => x.event === 'outcome').map((x) => [x.remedy, x.result]), [['requeue', 'loss']]);
     assert.deepEqual(rows.filter((x) => x.event === 'triage').map((x) => x.remedy), ['requeue', 'rebrief-focus']);
 }));
+
+test('RSI: three items in one class file one kit proposal with a brief and imp:ready; once only', () => withHome(async (home) => {
+    const three = Object.fromEntries([1, 2, 3].map((n) => [`nitsuah/osrs#${n}`, ISSUES['nitsuah/osrs#83']]));
+    const f = fakeGh(three);
+    const gh = (args) => (args[0] === 'issue' && args[1] === 'create' && args.includes('imps felguard: recurring "infra" failures') ? { code: 0, out: 'https://github.com/nitsuah/.github/issues/600' } : f.gh(args));
+    await runFelguard({ gh, home, now, max: 10, requeueCap: 5 });
+    const rows = readFileSync(join(home, 'felguard.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    assert.deepEqual(rows.filter((x) => x.event === 'proposal').map((x) => [x.cls, x.issue]), [['infra', 600]]);
+    assert.ok(f.calls.some((c) => c[1] === 'comment' && c[2] === '600' && /issue: 600/.test(c[6])), 'brief posted with the issue number');
+    assert.ok(f.calls.some((c) => c[1] === 'edit' && c[2] === '600' && c.includes('imp:ready')));
+    const g = fakeGh(three);
+    await runFelguard({ gh: g.gh, home, now: now + 3600_000, max: 10, requeueCap: 5 });
+    assert.equal(g.calls.filter((c) => c[0] === 'issue' && c[1] === 'create' && c.includes('imps felguard: recurring "infra" failures')).length, 0, 'daily cap');
+}));
+
+test('split: an oversized diff goes back to the groomer with the imp lifecycle labels cleared', () => withHome(async (home) => {
+    const { gh, calls } = fakeGh({ 'nitsuah/osrs#90': { title: 'big', labels: ['imp', 'imp:failed'], comments: [runRec({ phase: 'size', end: 'gate-failed', toolTurns: 12, firstEditTurn: 4 })] } });
+    const r = await runFelguard({ gh, home, now, max: 5 });
+    assert.equal(r.resolved, 1);
+    const edit = calls.find((c) => c[1] === 'edit' && c[2] === '90');
+    assert.ok(edit && edit.includes('felguard:triaged') && edit.includes('imp:failed') && edit.includes('imp:ready'), 'clears the lifecycle labels so the groomer re-drafts it');
+    assert.ok(calls.some((c) => c[1] === 'comment' && /smaller briefs/.test(String(c[6]))));
+}));
