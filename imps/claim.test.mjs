@@ -4,7 +4,7 @@
 // liveness signal a label can carry (#67), and its age is the TTL (#69).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { claimBody, latestClaim, staleClaim, parseClaim, claimExpired, claimOver, foreignLiveClaim, commitRecoveryBody, withFirstSeenDead, firstSeenDeadAt, CLAIM_MARK, CLAIM_HEARTBEAT_TTL_MS, DEAD_CLAIM_GRACE_MS } from './lib.mjs';
+import { claimBody, latestClaim, staleClaim, parseClaim, claimExpired, claimOver, foreignLiveClaim, commitRecoveryBody, liveCommitRecoveryClaim, withFirstSeenDead, firstSeenDeadAt, CLAIM_MARK, CLAIM_HEARTBEAT_TTL_MS, DEAD_CLAIM_GRACE_MS } from './lib.mjs';
 
 const HOUR = 3600_000;
 const at = (ms) => new Date(ms).toISOString();
@@ -271,8 +271,11 @@ test('a pre-publication comment snapshot can release, but a post-relabel re-fetc
     const published = { body: commitRecoveryBody({ machine: 'A', pid: 99, claimedAt: at(now - 1_000), run: 'imp_1' }), createdAt: at(now - 1_000) };
     // Reaper decided from comments fetched before the start note existed, then relabeled.
     assert.ok(staleClaim({ labels: ['imp:working'], comments: [claim], machine: 'B', now, alive: () => false }));
+    assert.equal(liveCommitRecoveryClaim([claim], now), false);
     // Re-fetch after relabel sees the published note: reclaim must be aborted (label rolled back).
+    // Queue admission uses the same check so another dispatcher cannot pick during that window.
     assert.equal(staleClaim({ labels: ['imp:working'], comments: [claim, published], machine: 'B', now, alive: () => false }), null);
+    assert.equal(liveCommitRecoveryClaim([claim, published], now), true);
 });
 
 test('an expired heartbeat with a recent stop stamp is held until the grace ends', () => {
