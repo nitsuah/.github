@@ -360,6 +360,18 @@ export function buildBugbotReview(rv, { diff = '', headSha, reason = '', model =
 }
 
 /**
+ * Why a write (review, approve, dismiss, merge) for `sha` must not go out, from a fresh `gh pr view --json state,headRefOid`,
+ * or null when the PR is still open on that head. The sweep works from a snapshot taken minutes earlier: .github#516
+ * got a request_changes review for ae239b9 two minutes after it merged on a later head (2026-12-02).
+ */
+export function staleWriteReason(view, sha) {
+    if (!view) return 'PR could not be re-read';
+    if (view.state && view.state !== 'OPEN') return `PR is ${String(view.state).toLowerCase()}`;
+    if (!view.headRefOid || view.headRefOid !== sha) return `head moved to ${String(view.headRefOid || '?').slice(0, 7)}`;
+    return null;
+}
+
+/**
  * May CodeRabbit's CHANGES_REQUESTED be dismissed? Only when CodeRabbit is
  * stalled on the head, bugbot passed this exact head, every thread is resolved
  * and checks are green. A working CodeRabbit is never overridden.

@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import {
     codeRabbitStatus, parseBugbotMarker, bugbotVerdictFor, rightSideLines, buildBugbotReview,
@@ -7,7 +8,7 @@ import {
     alwaysEnabled, shouldReviewHead, prioritizeCandidates, isDependabot, isLockfileOnly, isImpPr, BUGBOT_DEFAULTS,
     canAutoFix, patchStats, extractPatch, autofixAttempts, buildHandoffComment, parseHandoffComment, alreadyHandedBack, findingsFromThreads, HANDOFF_MARK, AUTOFIX_MAX_LINES,
     latestPassedVerdict, ownChanges, sameOwnChanges, excerptLines, citedLocations, decodeContents, diffPaths,
-    splitDiff, mergeReviews, shouldSupersedePartial, REFUSED_ANCHORS_HEADING,
+    splitDiff, mergeReviews, shouldSupersedePartial, REFUSED_ANCHORS_HEADING, staleWriteReason,
 } from './bugbot-lib.mjs';
 
 const HEAD = 'a'.repeat(40);
@@ -836,4 +837,22 @@ test('parseThreadJudgement: a bare object whose reply quotes code with braces', 
     assert.deepEqual(parseThreadJudgement(text), { decision: 'accept', reply: 'The JSDoc for `briefRisk` now says `@param {string} meta`, and `{a: 1}` is gone.' });
     assert.equal(parseThreadJudgement('{"other":1} then {"decision":"keep","reply":"Still \\"open\\" {x}"}').decision, 'keep');
     assert.equal(parseThreadJudgement('no object here').error, 'no json block');
+});
+
+test('staleWriteReason: no review, approve, dismiss or merge for a head that merged, closed or moved on (.github#516)', () => {
+    assert.equal(staleWriteReason({ state: 'OPEN', headRefOid: 'ae239b9aa' }, 'ae239b9aa'), null);
+    assert.equal(staleWriteReason({ state: 'MERGED', headRefOid: 'ae239b9aa' }, 'ae239b9aa'), 'PR is merged');
+    assert.equal(staleWriteReason({ state: 'CLOSED', headRefOid: 'ae239b9aa' }, 'ae239b9aa'), 'PR is closed');
+    assert.match(staleWriteReason({ state: 'OPEN', headRefOid: 'f00ba44cc' }, 'ae239b9aa'), /head moved to f00ba44/);
+    assert.equal(staleWriteReason(null, 'ae239b9aa'), 'PR could not be re-read');
+});
+
+test('bugbot routes every head-bound write through the stale guard and merges with the agent trailer', () => {
+    const src = readFileSync(new URL('./bugbot.mjs', import.meta.url), 'utf8');
+    const writes = [...src.matchAll(/\bgh\(\['api', [^\n]*(?:\/reviews`, '-X', 'POST'|\/dismissals`)|\bgh\(\['pr', 'merge'/g)];
+    assert.deepEqual(writes.map((m) => m[0]), [], 'no unguarded review post, dismissal or merge');
+    assert.ok((src.match(/ghOnHead\(pr, pr\.headSha, \['api', `repos\/\$\{pr\.slug\}\/pulls\/\$\{pr\.number\}\/reviews`, '-X', 'POST'/g) || []).length >= 4);
+    assert.match(src, /event: 'bugbot-skip-stale'/);
+    assert.match(src, /'pr', 'merge'[^\n]*'--body', mergeBody/);
+    assert.match(src, /mergedByAgentCommitBody\(commits, machineName\(\)\)/);
 });

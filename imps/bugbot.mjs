@@ -24,7 +24,8 @@ import { parseArgs } from 'node:util';
 import { parseReview, maxRisk, highRiskReason } from './lib.mjs';
 import { evaluateChecks, prRisk, fetchPrPaths, fetchAckEvents, ownerAcknowledged, riskMergeGate, rollupCheck, dropSupersededRuns } from './checks.mjs';
 import { DEFAULTS } from './defaults.mjs';
-import { HOME, sh, git, chat, rows } from './runner.mjs';
+import { HOME, sh, git, chat, rows, machineName } from './runner.mjs';
+import { mergedByAgentCommitBody } from './merge-attribution.mjs';
 import {
     BUGBOT_DEFAULTS, STATUS_CONTEXT, codeRabbitStatus, bugbotVerdictFor, buildBugbotReview, parseBugbotMarker, shouldDismissCodeRabbit,
     reviewGate, sweepCandidates, prioritizeCandidates, shouldReviewHead, alwaysEnabled, shouldApproveInPlace, isDependabot, isLockfileOnly,
@@ -33,7 +34,7 @@ import {
     ACCEPTED_MARK, acceptedButOpen, settledFindings, withoutSettled, requireEvidence, headArrival, canClearVerdict, APPROVE_ASK_MARK, shouldAskCodeRabbitApproval,
     latestPassedVerdict, ownChanges, sameOwnChanges, excerptLines, citedLocations, diffPaths, decodeContents,
     canRerollVerdict, REFUSED_ANCHORS_HEADING, splitDiff, mergeReviews, shouldSupersedePartial,
-    planUnjam, unjamRecord, unjamHeads, checksBesidesRiskGuard, UNJAM_HOLD_REASONS,
+    planUnjam, unjamRecord, unjamHeads, checksBesidesRiskGuard, UNJAM_HOLD_REASONS, staleWriteReason,
 } from './bugbot-lib.mjs';
 import { standoffPlan, standoffRecord, plainText, STANDOFF_MARK, FOLLOWUP_MARK } from './standoff-lib.mjs';
 
@@ -73,6 +74,22 @@ const log = (e) => {
     } catch { /* logging is best effort */ }
     console.log(JSON.stringify(line));
 };
+/**
+ * gh for a write tied to one head: re-read the PR first and refuse (bugbot-skip-stale) when it closed, merged or
+ * moved on since the snapshot. Returns gh's { code, out, err }; a refused write is { code: 1, err: 'stale: …' }.
+ */
+function ghOnHead(pr, sha, args, opts) {
+    const v = gh(['pr', 'view', String(pr.number), '-R', pr.slug, '--json', 'state,headRefOid']);
+    let view = null;
+    try { view = v.code ? null : JSON.parse(v.out); } catch { /* unreadable: refuse */ }
+    const why = staleWriteReason(view, sha);
+    if (why) {
+        log({ event: 'bugbot-skip-stale', pr: pr.url, sha, reason: why, write: args.slice(0, 2).join(' ') });
+        return { code: 1, out: '', err: `stale: ${why}` };
+    }
+    return gh(args, opts);
+}
+
 const events = () => {
     if (!existsSync(LOG)) return [];
     return readFileSync(LOG, 'utf8').split('\n').filter(Boolean).map((l) => {
@@ -256,10 +273,11 @@ async function runReview(pr, reason, { reroll = false } = {}) {
     const payload = buildBugbotReview(rv, { diff: fullDiff, headSha: pr.headSha, reason, model: o.model, served: [...served], partial, reroll, parts: parts.length });
     let url = null;
     if (!o['dry-run']) {
-        const post = (comments) => gh(['api', `repos/${pr.slug}/pulls/${pr.number}/reviews`, '-X', 'POST', '--input', '-', '--jq', '.html_url'], {
+        const post = (comments) => ghOnHead(pr, pr.headSha, ['api', `repos/${pr.slug}/pulls/${pr.number}/reviews`, '-X', 'POST', '--input', '-', '--jq', '.html_url'], {
             input: JSON.stringify({ commit_id: pr.headSha, event: 'COMMENT', body: payload.body, comments }),
         });
         let res = post(payload.comments);
+        if (String(res.err || '').startsWith('stale:')) return null; // logged as bugbot-skip-stale; nothing to retry on a gone head
         if (res.code && payload.comments.length) {
             // GitHub refuses the whole review if one line is off the diff; fall back to a summary-only review.
             // Keep each finding whole (evidence and fix), minus the thread marker.
@@ -435,7 +453,7 @@ function dismissCodeRabbit(pr, why, { before = null } = {}) {
             console.log(`would dismiss CodeRabbit review ${r.id}`);
             continue;
         }
-        const res = gh(['api', '-X', 'PUT', `repos/${pr.slug}/pulls/${pr.number}/reviews/${r.id}/dismissals`, '-f', 'event=DISMISS',
+        const res = ghOnHead(pr, pr.headSha, ['api', '-X', 'PUT', `repos/${pr.slug}/pulls/${pr.number}/reviews/${r.id}/dismissals`, '-f', 'event=DISMISS',
             '-f', `message=${before ? `Review standoff: ${why}. Bugbot approved the head, checks are green, concerns kept as follow-up issues; see the bugbot-standoff record.` : `CodeRabbit could not review the head (${why}). Bugbot reviewed it instead, every thread is resolved and checks are green.`}`]);
         log({ event: res.code ? 'bugbot-dismiss-error' : 'bugbot-dismiss', pr: pr.url, sha: pr.headSha, review: r.id, error: res.code ? res.err.slice(0, 200) : undefined });
     }
@@ -496,7 +514,11 @@ function unjam(pr, a) {
         return done(edit('--add-label', 'risk-ack'), 'ack');
     }
     dismissCodeRabbit(pr, a.crStatus.state);
-    return done(gh(['pr', 'merge', String(pr.number), '-R', pr.slug, '--squash', '--match-head-commit', pr.headSha]), 'merge');
+    // Every agent merge carries the Merged-by-agent trailer (merge-audit flags a merge without one); no machine name, no merge.
+    const commits = ghJson(['pr', 'view', String(pr.number), '-R', pr.slug, '--json', 'commits'])?.commits;
+    const mergeBody = mergedByAgentCommitBody(commits, machineName());
+    if (!mergeBody) return done({ code: 1, err: 'no machine name for the Merged-by-agent trailer' }, 'merge');
+    return done(ghOnHead(pr, pr.headSha, ['pr', 'merge', String(pr.number), '-R', pr.slug, '--squash', '--match-head-commit', pr.headSha, '--body', mergeBody]), 'merge');
 }
 
 
@@ -613,7 +635,7 @@ function signOff(pr, a) {
     let approved = !!pr.bugbotApprovedHead;
     if (want.ok && !approved && !o['dry-run']) {
         const body = `<!-- bugbot sha=${pr.headSha} verdict=approve scope=full -->\nBugbot approved this head in place of a stalled CodeRabbit.`;
-        const res = gh(['api', `repos/${pr.slug}/pulls/${pr.number}/reviews`, '-X', 'POST', '--input', '-'], {
+        const res = ghOnHead(pr, pr.headSha, ['api', `repos/${pr.slug}/pulls/${pr.number}/reviews`, '-X', 'POST', '--input', '-'], {
             input: JSON.stringify({ commit_id: pr.headSha, event: 'APPROVE', body }),
         });
         if (res.code) {
@@ -659,7 +681,7 @@ function carryOverVerdict(pr) {
     if (!sameOwnChanges(before, now)) return null;
     const body = `<!-- bugbot sha=${pr.headSha} verdict=${prior.verdict} scope=full -->\n### Bugbot review: carried over\n\nThe PR's own changes at this commit are identical to ${prior.sha.slice(0, 7)}, which bugbot already reviewed ([verdict](${prior.url})); the new commits only bring in \`${pr.baseRef}\`. The verdict carries over.\n\n<sub>bugbot</sub>`;
     if (o['dry-run']) return { ...prior, carriedFrom: prior.sha, sha: pr.headSha };
-    const post = gh(['api', `repos/${pr.slug}/pulls/${pr.number}/reviews`, '-X', 'POST', '--input', '-', '--jq', '.html_url'], {
+    const post = ghOnHead(pr, pr.headSha, ['api', `repos/${pr.slug}/pulls/${pr.number}/reviews`, '-X', 'POST', '--input', '-', '--jq', '.html_url'], {
         input: JSON.stringify({ commit_id: pr.headSha, event: 'COMMENT', body }),
     });
     if (post.code) {
@@ -692,7 +714,7 @@ async function handle(slug, number, { force = false, budget = { left: Infinity }
         const openBugbot = pr.threads.filter((t) => !t.isResolved && String(t.comments[0]?.body || '').includes(THREAD_MARK)).length;
         if (canClearVerdict({ verdict: a.bugbot.verdict, scope: a.bugbot.scope, openBugbotThreads: openBugbot, reviewBody: review?.body })) {
             const body = `<!-- bugbot sha=${pr.headSha} verdict=comment scope=full -->\n### Bugbot review: 💬 Findings answered\n\nEvery finding from the [earlier review](${a.bugbot.url}) of this commit was answered on its thread and resolved, so the verdict is cleared.\n\n<sub>bugbot</sub>`;
-            const post = gh(['api', `repos/${pr.slug}/pulls/${pr.number}/reviews`, '-X', 'POST', '--input', '-', '--jq', '.html_url'], {
+            const post = ghOnHead(pr, pr.headSha, ['api', `repos/${pr.slug}/pulls/${pr.number}/reviews`, '-X', 'POST', '--input', '-', '--jq', '.html_url'], {
                 input: JSON.stringify({ commit_id: pr.headSha, event: 'COMMENT', body }),
             });
             if (!post.code) {
