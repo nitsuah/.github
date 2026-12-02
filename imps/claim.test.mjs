@@ -264,3 +264,10 @@ test('a fresh commit-recovery comment blocks reclaim on another machine, even pa
     const ended = { body: commitRecoveryBody({ machine: 'A', pid: 99, claimedAt: at(now - 60_000), run: 'imp_1', endedAt: at(now - 30_000), outcome: 'commit-recovery-pass' }), createdAt: at(now - 30_000) };
     assert.ok(staleClaim({ labels: ['imp:working'], comments: [claim, ended], machine: 'B', now, alive: () => false }));
 });
+
+test('an expired heartbeat with a recent stop stamp is held until the grace ends', () => {
+    const now = 10 * HOUR;
+    const comments = [{ body: claimBody({ machine: 'B', pid: 4242, startedAt: at(now - 3 * HOUR), heartbeatAt: at(now - 3 * HOUR) }), createdAt: at(now - 3 * HOUR) }];
+    assert.equal(staleClaim({ labels: ['imp:working'], comments, machine: 'B', now, alive: () => false, deadSince: now }), null);
+    assert.match(staleClaim({ labels: ['imp:working'], comments, machine: 'B', now, alive: () => false, deadSince: now - DEAD_CLAIM_GRACE_MS }), /dispatcher pid 4242 is gone/);
+});

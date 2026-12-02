@@ -25,7 +25,7 @@ import { createHash } from 'node:crypto';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { isNpmEnotempty, parseBrief, validateBriefMaxLines, summarizeRun, effectiveMaxLines, effectiveMaxTestLines, strayUntracked, outOfScopeTracked, dirtyBreakdown, gate, humanOnlyPaths, report, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryBody, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, outcomeFromPr, tailOutput, deriveFormat, uniqueImpBranchName, extractFailureDiagnostic, resolveRouter, briefRepoName, brokenCommandSignature, inScopeChanged, riskClass, maxRisk, targetCheckout, refDirName } from './lib.mjs';
+import { isNpmEnotempty, parseBrief, validateBriefMaxLines, summarizeRun, effectiveMaxLines, effectiveMaxTestLines, strayUntracked, outOfScopeTracked, dirtyBreakdown, gate, humanOnlyPaths, report, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryBody, repoSlug, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, outcomeFromPr, tailOutput, deriveFormat, uniqueImpBranchName, extractFailureDiagnostic, resolveRouter, briefRepoName, brokenCommandSignature, inScopeChanged, riskClass, maxRisk, targetCheckout, refDirName } from './lib.mjs';
 import { mergedByAgentCommitBody } from './merge-attribution.mjs';
 import { expectedFamilies, mismatchLine, auditServed, auditLine, MODEL_MISMATCH_MARK } from './served-model.mjs';
 import { isComboModel, allowedRequestModels, orderRequestModels, probeCandidates, quotaPool, comboCandidates } from './model-pin.mjs';
@@ -303,11 +303,10 @@ function scriptRun(id, wt, bm) {
 const ENOTEMPTY_WAIT_MS = Number(process.env.IMPS_ENOTEMPTY_WAIT_MS) >= 0 ? Number(process.env.IMPS_ENOTEMPTY_WAIT_MS) : 45_000;
 
 function noteCommitRecovery(r, fields) {
-    if (!r?.issue || !r?.repo) return;
-    const slug = String(r.repo).replace(/^https:\/\/github\.com\//, '');
-    const body = commitRecoveryBody({ machine: machineName(), pid: process.pid, run: r.id, ...fields });
-    const posted = sh('gh', ['issue', 'comment', String(r.issue), '-R', slug, '-b', body]);
+    if (!r?.issue || !r?.repo) return false;
+    const posted = sh('gh', ['issue', 'comment', String(r.issue), '-R', repoSlug(r.repo), '-b', commitRecoveryBody({ machine: machineName(), pid: process.pid, run: r.id, ...fields })]);
     if (posted.code) console.error('commit-recovery note failed:', String(posted.err || posted.out || '').slice(0, 200));
+    return !posted.code;
 }
 
 async function runGate(id) {
@@ -437,7 +436,10 @@ async function runGate(id) {
         }
         commitRecovery = claim.row.commitRecovery;
         const claimedAt = claim.claimedAt;
-        noteCommitRecovery(r, { claimedAt });
+        if (!noteCommitRecovery(r, { claimedAt })) {
+            update(id, (cur) => cur.commitRecovery?.claimedAt === claimedAt ? { commitRecovery: { attempted: false, inProgress: false, publishFailed: true } } : {});
+            return 'commit-recovery-publish-failed';
+        }
         const beforeHead = git(r.worktree, 'rev-parse', 'HEAD').out;
         const recoveryModel = reserveQuota(quotaPool(r.model, MODEL_POOL), o.modelStrategy || 'fallback');
         const recoveryTranscript = join(HOME, 'runs', id + '-commit-recovery.jsonl');

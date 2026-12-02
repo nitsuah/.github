@@ -490,7 +490,6 @@ async function clearStaleLabels() {
 
 // ── an imp, end to end ────────────────────────────────────────────────────
 const IMP = join(HERE, 'imp.mjs');
-// Live workers, so a signal can stop them before a later tick releases their claims.
 const liveWorkers = new Set();
 const node = (args, script) => new Promise((done) => {
     const p = spawn(process.execPath, script ? [join(HERE, script), ...args.slice(1)] : [IMP, ...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, detached: process.platform !== 'win32' });
@@ -539,7 +538,6 @@ async function work(issue) {
         }
         return;
     }
-    // MACHINE (not hostname) and pid: a hard-killed dispatcher is then visible to claimOver on this machine.
     const claim = { machine: MACHINE, pid: process.pid, startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString(), pr: null };
     let cid = null;
     if (!dry) {
@@ -560,12 +558,10 @@ async function work(issue) {
     const hb = setInterval(beat, CLAIM_BEAT_MS);
     hb.unref?.();
     const key = `${repo}#${number}`;
-    // Close the claim with the run's outcome so a leftover imp:working label is released on the next tick.
     const closeClaim = (outcome) => {
         if (!cid || claim.endedAt) return;
         const ended = String(outcome || lastIssueEvent.get(key) || 'ended').slice(0, 60);
         lastIssueEvent.delete(key);
-        // A commit recovery still in progress keeps its claim open: another gate owns the worktree.
         if (ended === 'commit-recovery-in-progress') return;
         claim.endedAt = new Date().toISOString();
         claim.outcome = ended;
@@ -587,7 +583,6 @@ async function work(issue) {
     try {
         return await workClaimed(issue, { repo, number, slug, beat });
     } catch (e) {
-        // A throw anywhere in the run used to leave imp:working on until the TTL sweep: put it back now, say why.
         const error = String(e?.message || e).replace(/\s+/g, ' ').slice(0, 200);
         log({ event: 'run-crash', repo, number, error });
         if (!dry) {
@@ -600,7 +595,6 @@ async function work(issue) {
     }
 }
 
-// Signals kill the worker tree and stamp this pid dead; the reaper releases the claim after the grace (lib claimOver).
 let stoppingOnSignal = false;
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
     try {
@@ -735,6 +729,10 @@ async function workClaimed(issue, { repo, number, slug, beat }) {
                 }
             }
             return log({ event: 'commit-recovery-failed', repo, number, id, reason });
+        }
+        if (row?.commitRecovery?.publishFailed) {
+            relabel(repo, number, 'imp:ready', ['imp:working']);
+            return log({ event: 'commit-recovery-publish-failed', repo, number, id });
         }
         if (row?.commitRecovery?.inProgress || gateRun.code === 76) {
             return log({ event: 'commit-recovery-in-progress', repo, number, id });
@@ -1044,7 +1042,9 @@ if (!overflow) {
         const slug = repoSlug(w.repo);
         const comments = ghJson(['issue', 'view', String(w.number), '-R', slug, '--json', 'comments']).comments;
         const c = comments.map((x) => parseClaim(x.body)).filter(Boolean).pop();
-        if (!claimExpired(c, Date.now())) continue;
+        const tracked = touchDeadPid(readDeadPids(), c, MACHINE, isPidAlive, Date.now());
+        if (tracked.changed) writeDeadPids(tracked.store);
+        if (!staleClaim({ labels: ['imp:working'], comments, machine: MACHINE, deadSince: tracked.deadSince })) continue;
         relabel(w.repo, w.number, 'imp:ready', ['imp:working']);
         comment(w.repo, w.number, `Released: ${c.machine}'s claim had no heartbeat since ${c.heartbeatAt} (TTL ${CLAIM_HEARTBEAT_TTL_MS / 60_000} min). Back to imp:ready.`);
         log({ event: 'claim-released', repo: w.repo, number: w.number, machine: c.machine });
