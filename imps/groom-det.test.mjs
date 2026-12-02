@@ -1,0 +1,114 @@
+// node --test imps/groom-det.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { skipReason, issueFiles, templateBrief, decide, runGroomDet, briefHash, GROOM_MARK } from './groom-det.mjs';
+import { BRIEF_MARK } from './lib.mjs';
+
+const TEST = 'docker run --rm -v {wt}:/app -v imp-nm-merman:/app/node_modules -w /app node:22 sh -c "npm ci --no-audit --no-fund && npx tsx --test tests/unit/parse-helpers.test.ts"';
+const LINT = 'docker run --rm -v {wt}:/app -v imp-nm-merman:/app/node_modules -w /app node:22 sh -c "npm ci --no-audit --no-fund && npm run typecheck"';
+const example = `---\nrepo: merman\nissue: 54\nmaxLines: 30\nallow: tests/unit/parse-helpers.test.ts\ntest: ${TEST}\nlint: ${LINT}\n---\n## Goal\nx in \`tests/unit/parse-helpers.test.ts\`\n`;
+const tree = ['package.json', 'src/app/utils/routeEdge.ts', 'src/app/utils/parseMermaid.ts', 'tests/unit/parse-helpers.test.ts'];
+const issue = (over = {}) => ({ repo: 'merman', number: 55, author: 'nitsuah', labels: [], title: 'test(route): cover reconnect-anchor overlap fallback',
+    body: 'Add focused unit coverage for reconnectAnchors in routeEdge.ts. Test-only.', ...over });
+const posted = (brief, extra = '') => ({ author: { login: 'nitsuah' }, body: `${BRIEF_MARK}\n\`\`\`markdown\n${brief}\n\`\`\`${extra}` });
+const goodBrief = `---\nrepo: kryptos\nissue: 381\nmaxLines: 60\nallow: tests/unit/test_logging.py\ntest: docker run --rm -v "{wt}:/app" -w /app python:3.12-slim sh -c "pip install pytest && pytest -q tests/unit/test_logging.py"\n---\n## Goal\nCover setup_logging in \`tests/unit/test_logging.py\`.\n`;
+
+test('skipReason: exclusion labels, Austin-only, bookkeeping and research stay out', () => {
+    for (const l of ['parked', 'safety-critical', 'ux-review', 'security', 'vuln:needs-human', 'bot:repo-health', 'felguard:lane-verify', 'imp:failed'])
+        assert.ok(skipReason(issue({ labels: [{ name: l }] })), l);
+    assert.match(skipReason(issue({ title: 'Deploy fails: Cloudflare token has no access to the Worker' })), /Austin/);
+    assert.match(skipReason(issue({ title: 'imps heartbeat: YOKAI' })), /bookkeeping/);
+    assert.match(skipReason(issue({ title: 'research: verify Sanborn K4 statements against primary sources' })), /browser/);
+    assert.match(skipReason(issue({ repo: 'security-program' })), /never groomed/);
+    assert.equal(skipReason(issue()), null);
+    assert.equal(skipReason(issue({ labels: ['imp', 'testing', 'felguard:triaged'] })), null);
+});
+
+test('issueFiles resolves bare file names with exactly one match in the tree', () => {
+    assert.deepEqual(issueFiles('fix routeEdge.ts and src/app/utils/parseMermaid.ts', tree), ['src/app/utils/parseMermaid.ts', 'src/app/utils/routeEdge.ts']);
+    assert.deepEqual(issueFiles('touch index.ts', ['a/index.ts', 'b/index.ts']), []);
+});
+
+test('templateBrief: a test issue gets a new test file beside the repo test naming, and the copied commands target it', () => {
+    const t = templateBrief({ ...issue(), tree, example });
+    assert.match(t.brief, /^allow: tests\/unit\/routeEdge\.test\.ts$/m);
+    assert.match(t.brief, /npx tsx --test tests\/unit\/routeEdge\.test\.ts"$/m);
+    assert.match(t.brief, /^lint: .*typecheck"$/m);
+    assert.match(t.brief, /`src\/app\/utils\/routeEdge\.ts`/);
+    assert.match(t.brief, /Test-only: no runtime/);
+});
+
+test('templateBrief holds issues that name no real file or have no example', () => {
+    assert.match(templateBrief({ ...issue({ body: 'make it faster' }), tree, example }).reason, /names no file/);
+    assert.match(templateBrief({ ...issue(), tree, example: null }).reason, /no earlier brief/);
+});
+
+test('decide: a clear brief-less issue is promoted with a brief that passes the groomer checks', () => {
+    const d = decide({ issue: issue(), tree, example });
+    assert.equal(d.action, 'promote', JSON.stringify(d));
+    assert.equal(d.hash, briefHash(d.brief));
+});
+
+test('decide: failed lookups skip (retry next cycle) instead of labelling', () => {
+    assert.equal(decide({ issue: issue(), tree, example: null }).action, 'skip');
+    assert.equal(decide({ issue: issue(), tree: null, example }).action, 'skip');
+});
+
+test('decide: a dropped brief (commit recovery failed) is requeued once, then held', () => {
+    const fell = { author: { login: 'nitsuah' }, body: '<!-- imp-commit-recovery-failed -->\nCommit recovery failed.' };
+    const comments = [posted(goodBrief), fell];
+    const i = issue({ repo: 'kryptos', number: 381, labels: ['imp', 'testing'] });
+    assert.equal(decide({ issue: i, comments }).action, 'requeue');
+    const again = [...comments, { author: { login: 'nitsuah' }, body: `${GROOM_MARK} {"action":"requeue","hash":"${briefHash(goodBrief)}"} -->` }, fell];
+    assert.match(decide({ issue: i, comments: again }).reasons[0], /fell out of the queue again/);
+});
+
+test('decide: briefs on parents or followed by discussion are left alone', () => {
+    const i = issue({ repo: 'kryptos', number: 381 });
+    assert.match(decide({ issue: i, comments: [posted(goodBrief), { author: { login: 'nitsuah' }, body: 'Holding this until #400 lands.' }] }).reason, /discussion/);
+    assert.match(decide({ issue: { ...i, body: 'Tracking issue for the TASKS item' }, comments: [posted(goodBrief)] }).reason, /parent/);
+});
+
+test('decide: a brief that fails brieflint is held with the lint problems', () => {
+    const d = decide({ issue: issue({ repo: 'kryptos', number: 381 }), comments: [posted(goodBrief.replace(/^test: .*$/m, 'test: pytest -q'))] });
+    assert.equal(d.action, 'hold');
+    assert.ok(d.reasons.some((r) => /docker command/.test(r)));
+});
+
+function fakeGh(issues, { comments = {}, fail = () => false } = {}) {
+    const calls = [];
+    const gh = (args) => {
+        calls.push(args);
+        const [a, b] = args;
+        if (a === 'api' && b === 'user') return { code: 0, out: 'nitsuah' };
+        if (a === 'api') return { code: 0, out: tree.join('\n') };
+        if (a === 'repo') return { code: 0, out: JSON.stringify([{ name: 'merman' }, { name: 'kryptos' }]) };
+        if (a === 'search' && args.includes('--owner')) return { code: 0, out: JSON.stringify(issues) };
+        if (a === 'search') return { code: 0, out: JSON.stringify([{ number: 54, state: 'closed' }]) };
+        if (a === 'issue' && b === 'view') return { code: 0, out: JSON.stringify({ comments: args[2] === '54' ? [posted(example)] : comments[args[2]] || [] }) };
+        return { code: fail(args) ? 1 : 0, out: '' };
+    };
+    return { gh, calls };
+}
+const hit = (over = {}) => ({ repository: { name: 'merman' }, number: 55, title: issue().title, body: issue().body, labels: [], author: { login: 'nitsuah' }, ...over });
+
+test('runGroomDet posts a brief and labels imp:ready; dry run writes nothing', () => {
+    const { gh, calls } = fakeGh([hit(), hit({ number: 56, repository: { name: 'fork-repo' } })]);
+    const r = runGroomDet({ gh, max: 3 });
+    assert.equal(r.promoted, 1);
+    const post = calls.find((c) => c[0] === 'issue' && c[1] === 'comment');
+    assert.ok(post[post.indexOf('--body') + 1].startsWith(BRIEF_MARK));
+    assert.ok(calls.some((c) => c[1] === 'edit' && c.includes('imp:ready')));
+    const dry = fakeGh([hit()]);
+    assert.equal(runGroomDet({ gh: dry.gh, dry: true }).promoted, 1);
+    assert.ok(!dry.calls.some((c) => ['comment', 'edit'].includes(c[1])));
+});
+
+test('runGroomDet caps promotions per cycle and holds with imp:needs-brief', () => {
+    const many = [55, 57, 58].map((n) => hit({ number: n }));
+    assert.equal(runGroomDet({ gh: fakeGh(many).gh, max: 2 }).promoted, 2);
+    const { gh, calls } = fakeGh([hit({ body: 'make the route faster' })]);
+    const r = runGroomDet({ gh });
+    assert.equal(r.held, 1);
+    assert.ok(calls.some((c) => c[1] === 'edit' && c.includes('imp:needs-brief')));
+});

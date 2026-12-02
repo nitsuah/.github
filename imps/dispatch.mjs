@@ -984,6 +984,12 @@ if (!overflow) {
     }
 }
 
+// Deterministic grooming (no model), every cycle and before the queue is read, so what it promotes runs this cycle:
+// unlabelled issues get a templated brief + imp:ready or imp:needs-brief with reasons. Kill switch: IMPS_GROOM=0.
+if (!overflow && process.env.IMPS_GROOM !== '0' && HOME_CONFIG.groom !== false && !o.only) {
+    const gr = await node(['groom-det', ...(dry ? ['--dry-run'] : [])], 'groom-det.mjs');
+    log(gr.code ? { event: 'groom-error', code: gr.code, out: String(gr.out || '').slice(-300) } : { event: 'groom', summary: (String(gr.out).match(/^groom: .*$/m) || [''])[0] });
+}
 const queueRows = queueOwners.flatMap((owner) => ghJson(['search', 'issues', '--owner', owner, '--state', 'open', '--label', 'imp:ready', '--limit', '100',
     '--json', 'repository,number,labels,createdAt,title']).map((issue) => ({ ...issue, searchedOwner: owner })));
 const queuedRaw = discoverQueueCandidates(queueRows, [...excludedRepos], o.only)

@@ -1,0 +1,166 @@
+#!/usr/bin/env node
+// Deterministic grooming, a fixed step of every warlock cycle (2026-12-02: 44 of 63 open issues had no imp label, so
+// nothing saw them). No model. Per open issue without imp:* in a non-fork repo: skip parked/safety/vuln/ux/security/
+// bookkeeping/Austin-only/research issues; re-queue a passing brief the kit dropped (commit recovery failed, felguard
+// split) once per brief; template a brief for a clear brief-less issue (test/lint from the repo's latest brief) that must
+// pass promotionVerdict; otherwise imp:needs-brief with the reasons.   node groom-det.mjs [--dry-run] [--max 3]
+// Bounded (IMPS_GROOM_MAX, IMPS_GROOM_HOLD_MAX), idempotent. Kill switch IMPS_GROOM=0 / config.groom=false; IMPS_GROOM_DRY=1.
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { parseArgs } from 'node:util';
+import { pathToFileURL } from 'node:url';
+import { DEFAULTS } from './defaults.mjs';
+import { BRIEF_MARK, briefFromComments, parseBrief, repoSlug, resolveQueueOwners, parseBriefAuthors } from './lib.mjs';
+import { lintBrief } from './brieflint.mjs';
+import { promotionVerdict } from './groom-promote.mjs';
+import { groomEligible, isEpic, namedPaths, fetchRepoTree, treeExists, SKIP_REPOS } from './groom-select.mjs';
+import { recentBrief } from './groom-lib.mjs';
+
+export const GROOM_MARK = '<!-- imp-groom';
+const SKIP_LABEL = /^(?:parked|safety-critical|ux-review|security|needs-review|blocked|wontfix|duplicate|epic|tracking|vuln:.*|bot:.*|felguard:(?:lane-.*|needs-austin|lockfile))$/i;
+const BOOKKEEPING = /^\s*(?:imps heartbeat|felguard: needs austin|repo-health|triage:|decision:)|\bheartbeat\b|roll-?up/i;
+const AUSTIN_ONLY = /\b(?:YOKAI|GHASTLY)\b|\btoken has no access\b|\b(?:rotate|mint|set) (?:the |a |an )?(?:\w+ )?(?:token|secret|api key)\b|\bkey custody\b|\bprivate key\b|\bbilling\b|\bdashboard\b/i;
+// Imps have no web access (WebFetch/WebSearch are denied), so source-research issues can never pass the gate.
+export const RESEARCH = /^\s*research\b|\bprimary sources?\b|\bverify\b[^.\n]{0,60}\bsources?\b/i;
+const PARENT = /\btracking issue\b|\bparent (?:tracker|issue)\b|\bchild(?:ren)? (?:lifecycle|issues?)\b|<!-- imp-epic -->|<!-- imp-triage -->/i;
+const FELL_OUT = /<!-- imp-commit-recovery-failed -->|<!-- felguard \{[^}]*"remedy":"split"|<!-- imp-run \{/;
+const TEST_ISSUE = /^\s*test\b|\bunit coverage\b|\btest-only\b|\badd (?:a |focused )?tests?\b/i;
+const TEST_FILE = /(?:^|\/)(?:tests?|__tests__|spec)\/|\.(?:test|spec)\.\w+$|(?:^|\/)test_[\w-]+\.py$/i;
+const BARE = /(?<![\w./-])[\w-]+\.(?:tsx?|jsx?|mjs|cjs|py|go|rs|css|html|vue|svelte)\b/g;
+
+const names = (labels = []) => labels.map((l) => (typeof l === 'string' ? l : l?.name)).filter(Boolean);
+export const briefHash = (brief) => createHash('sha1').update(String(brief).trim()).digest('hex').slice(0, 12);
+const marks = (comments) => comments.map((c) => String(c.body || '').match(/<!-- imp-groom (\{.*?\}) -->/)).filter(Boolean).map((m) => { try { return JSON.parse(m[1]); } catch { return {}; } });
+
+/** Why an issue is out of grooming's reach, or null. Checks only the issue itself (no API calls). */
+export function skipReason(issue = {}) {
+    const labels = names(issue.labels);
+    if (labels.some((l) => l.startsWith('imp:'))) return 'already has an imp:* label';
+    const bad = labels.find((l) => SKIP_LABEL.test(l));
+    if (bad) return `label ${bad}`;
+    if (SKIP_REPOS.has(String(issue.repo || '').toLowerCase())) return `repo ${issue.repo} is never groomed`;
+    if (BOOKKEEPING.test(issue.title || '')) return 'bookkeeping issue';
+    if (AUSTIN_ONLY.test(`${issue.title}\n${issue.body || ''}`)) return "needs Austin's machine, account or money";
+    if (RESEARCH.test(issue.title || '')) return 'source research needs a browser session, not an imp';
+    return null;
+}
+
+/** Repo files named in an issue: dir/file paths that exist, plus bare file names with one match in the tree. */
+export function issueFiles(text = '', tree = []) {
+    const exists = treeExists(tree);
+    const out = namedPaths(text, 6).filter((p) => exists(p));
+    for (const m of String(text).matchAll(BARE)) {
+        const hits = tree.filter((p) => p.endsWith(`/${m[0]}`) || p === m[0]).filter((p) => !/(^|\/)(node_modules|dist|build|vendor)\//.test(p));
+        if (hits.length === 1 && !out.includes(hits[0])) out.push(hits[0]);
+    }
+    return out.slice(0, 4);
+}
+
+/** A templated brief from the issue text, or { reason } when one cannot be built without guessing. */
+export function templateBrief({ repo, number, title = '', body = '', tree = [], example = null }) {
+    if (!example) return { reason: 'no earlier brief in this repo to copy the test and lint commands from' };
+    const ex = parseBrief(example).meta;
+    const files = issueFiles(`${title}\n${body}`, tree), src = files.filter((p) => !TEST_FILE.test(p));
+    if (!files.length) return { reason: 'the issue names no file that exists on the default branch (name the file and function to change)' };
+    const isTest = TEST_ISSUE.test(`${title}\n${body}`);
+    const exTests = [...String(ex.test || '').matchAll(/\S+\.(?:test|spec)\.\w+|\S*test_[\w-]+\.py/g)].map((m) => m[0]);
+    let tests = files.filter((p) => TEST_FILE.test(p));
+    const stem = (f) => f.split('/').pop().replace(/\.\w+$/, '');
+    for (const s of src) tests.push(...tree.filter((p) => TEST_FILE.test(p) && new RegExp(`(?:^|/)(?:test_)?${stem(s).replace(/[^\w-]/g, '')}(?:[._-](?:test|spec))?\\.\\w+$`, 'i').test(p)));
+    tests = [...new Set(tests)];
+    // A test issue for code with no test file yet: a new file beside the repo's last tested file, same naming.
+    const exT = exTests[0] || '', suffix = exT.match(/\.(?:test|spec)\.\w+$/)?.[0];
+    const newTest = isTest && !tests.length && src.length && suffix ? `${exT.slice(0, exT.lastIndexOf('/') + 1)}${stem(src[0])}${suffix}` : '';
+    if (newTest) tests = [newTest];
+    if (isTest && !tests.length) return { reason: 'test issue, but no test file for the named code was found' };
+    let test = String(ex.test || '');
+    if (exTests.length) {
+        if (!tests.length) return { reason: `the repo's test command targets ${exTests[0]}; name the test file for this change` };
+        test = test.replace(exTests[0], tests[0]);
+        for (const t of exTests.slice(1)) test = test.replace(` ${t}`, '');
+    }
+    const allow = isTest ? tests : [...src, ...tests];
+    const clip = String(body).replace(/```/g, '~~~').replace(/<!--[\s\S]*?-->/g, '').trim().slice(0, 1200);
+    const brief = ['---', `repo: ${repo}`, `issue: ${number}`, `maxLines: ${isTest ? 120 : 80}`, `allow: ${allow.join(',')}`, `test: ${test}`, ...(ex.lint ? [`lint: ${ex.lint}`] : []), '---',
+        '## Goal', String(title).trim(), '', '## From the issue', clip || '(no body)', '', '## Likely files',
+        ...files.map((f) => `- \`${f}\``), ...(newTest ? [`- \`${newTest}\` (new file)`] : []), '', '## Acceptance',
+        `- The test command passes${isTest ? ' with the new test(s) added' : ''}.`, '- Changes stay inside `allow:`; no unrelated refactors.',
+        ...(isTest ? ['- Test-only: no runtime behaviour changes.'] : [])].join('\n');
+    return { brief };
+}
+
+/** The grooming decision for one issue. comments = [{ author: { login }, body }]. */
+export function decide({ issue, comments = [], briefAuthors = ['nitsuah'], owner = DEFAULTS.owner, tree = null, example = null, poster = owner }) {
+    const skip = skipReason(issue);
+    if (skip) return { action: 'skip', reason: skip };
+    const brief = briefFromComments(comments, { allowedAuthors: briefAuthors });
+    if (brief) {
+        if (isEpic(issue) || PARENT.test(`${issue.body || ''}\n${comments.slice(-3).map((c) => c.body).join('\n')}`)) return { action: 'skip', reason: 'parent or tracker issue (its children carry the briefs)' };
+        // Only re-enter work the kit dropped (commit recovery failed, felguard split); later discussion means a person decides.
+        const last = String(comments.at(-1)?.body || '');
+        if (!FELL_OUT.test(last) && !last.trimStart().startsWith(BRIEF_MARK)) return { action: 'skip', reason: 'has a brief, but discussion after it; not re-queued automatically' };
+        const hash = briefHash(brief), lint = lintBrief(brief);
+        if (marks(comments).some((m) => m.hash === hash)) return { action: 'hold', hash, reasons: ['fell out of the queue again after a groom requeue on this same brief; it needs a sharper brief or a split'] };
+        return lint.problems.length ? { action: 'hold', hash, reasons: lint.problems.map((p) => `brieflint: ${p}`) } : { action: 'requeue', hash };
+    }
+    const elig = groomEligible({ ...issue, labels: names(issue.labels).filter((l) => l !== 'imp') }, { owner, trustedAuthors: briefAuthors });
+    if (!elig.ok) return { action: 'skip', reason: elig.reason };
+    // A missing tree or example is usually a failed lookup (search rate limit), not a fact about the issue: retry next cycle.
+    if (!tree || !example) return { action: 'skip', reason: !tree ? 'repo tree unavailable' : 'no earlier brief found in this repo to copy commands from' };
+    const t = templateBrief({ ...issue, tree, example });
+    if (t.reason) return { action: 'hold', reasons: [t.reason] };
+    const v = promotionVerdict({ issue: { ...issue, labels: names(issue.labels) }, briefText: t.brief, owner, trustedAuthors: briefAuthors, briefAuthors, poster, exists: treeExists(tree) });
+    return v.promote ? { action: 'promote', brief: t.brief, hash: briefHash(t.brief) } : { action: 'hold', reasons: v.reasons, hash: briefHash(t.brief) };
+}
+
+/** One grooming pass. gh(args) -> { code, out }. Returns { promoted, requeued, held, skipped, rows }. */
+export function runGroomDet({ gh, config = {}, briefAuthors = ['nitsuah'], max = 3, holdMax = 5, dry = false, log = () => {} }) {
+    const parse = (s, d) => { try { return JSON.parse(s || ''); } catch { return d; } }, text = (args) => { const r = gh(args); if (r.code) throw new Error(r.out); return r.out; };
+    const excluded = new Set((config.excludeRepos || []).map((x) => String(x).toLowerCase()));
+    const sum = { promoted: 0, requeued: 0, held: 0, skipped: 0, rows: [] };
+    const poster = String(gh(['api', 'user', '--jq', '.login']).out || '').trim() || briefAuthors[0];
+    for (const owner of resolveQueueOwners(config, null, DEFAULTS.owner)) {
+        const repos = new Set(parse(gh(['repo', 'list', owner, '--source', '--no-archived', '--limit', '200', '--json', 'name']).out, []).map((r) => r.name)); // --source: no forks
+        const hits = parse(gh(['search', 'issues', '--owner', owner, '--state', 'open', '--limit', '200', '--json', 'repository,number,title,labels,author,body']).out, [])
+            .filter((h) => repos.has(h.repository.name) && !excluded.has(`${owner}/${h.repository.name}`.toLowerCase()))
+            .sort((a, b) => a.number - b.number);
+        const ctx = new Map();
+        for (const h of hits) {
+            if (sum.promoted + sum.requeued >= max && sum.held >= holdMax) break;
+            const issue = { repo: h.repository.name, number: h.number, title: h.title, body: h.body, labels: h.labels, author: h.author?.login };
+            if (skipReason(issue)) { sum.skipped++; continue; }
+            const slug = repoSlug(issue.repo, owner);
+            const comments = parse(gh(['issue', 'view', String(h.number), '-R', slug, '--json', 'comments']).out, {}).comments || [];
+            if (!ctx.has(issue.repo)) ctx.set(issue.repo, { tree: fetchRepoTree(text, owner, issue.repo), example: recentBrief((a) => parse(text(a), null), owner, issue.repo, { exclude: h.number }) });
+            const d = decide({ issue, comments, briefAuthors, owner, poster, ...ctx.get(issue.repo) });
+            if (d.action === 'skip') { sum.skipped++; continue; }
+            const ready = d.action !== 'hold';
+            if (ready ? sum.promoted + sum.requeued >= max : sum.held >= holdMax) continue;
+            const mark = `${GROOM_MARK} ${JSON.stringify({ action: d.action, hash: d.hash || null })} -->`;
+            const note = d.action === 'promote' ? `${BRIEF_MARK}\n\`\`\`markdown\n${d.brief.trim()}\n\`\`\`\n${mark}\nDeterministic groom: templated from the issue; passed brieflint and the groomer's safety checks. Remove \`imp:ready\` to stop it.`
+                : d.action === 'requeue' ? `${mark}\n**Groom:** this issue had a passing brief but no \`imp:*\` label, so nothing would run it. Back on \`imp:ready\`.`
+                    : `${mark}\n**Groom:** not queued for an imp yet:\n${d.reasons.map((r) => `- ${r}`).join('\n')}\n\nFix the brief (or the issue text) and remove \`imp:needs-brief\`; the next cycle re-checks it.`;
+            if (!dry) {
+                if (!ready) gh(['label', 'create', 'imp:needs-brief', '-R', slug, '-c', 'fbca04', '--force']);
+                if (gh(['issue', 'comment', String(h.number), '-R', slug, '--body', note]).code) continue;
+                gh(['issue', 'edit', String(h.number), '-R', slug, ...(ready ? ['imp', 'imp:ready'] : ['imp:needs-brief']).flatMap((l) => ['--add-label', l])]);
+            }
+            sum[{ promote: 'promoted', requeue: 'requeued', hold: 'held' }[d.action]]++;
+            sum.rows.push({ event: 'groom', ref: `${slug}#${h.number}`, action: d.action, ...(d.reasons ? { reasons: d.reasons } : {}), dry });
+            log(sum.rows.at(-1));
+        }
+    }
+    return sum;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+    const { values: o } = parseArgs({ options: { 'dry-run': { type: 'boolean' }, max: { type: 'string' } } });
+    const { HOME, sh } = await import('./runner.mjs');
+    const config = (() => { try { return JSON.parse(readFileSync(join(HOME, 'config.json'), 'utf8')); } catch { return {}; } })();
+    if (process.env.IMPS_GROOM === '0' || config.groom === false) process.exit(0);
+    const gh = (args) => { const r = sh('gh', args); return { code: r.code, out: r.out }; };
+    const r = runGroomDet({ gh, config, briefAuthors: parseBriefAuthors(process.env.IMPS_BRIEF_AUTHORS), dry: Boolean(o['dry-run']) || process.env.IMPS_GROOM_DRY === '1',
+        max: Number(o.max ?? process.env.IMPS_GROOM_MAX ?? config.groomMax ?? 3) || 3, holdMax: Number(process.env.IMPS_GROOM_HOLD_MAX ?? 5) || 5, log: (row) => console.log(JSON.stringify(row)) });
+    console.log(`groom: promoted ${r.promoted}, requeued ${r.requeued}, held ${r.held}, skipped ${r.skipped}`);
+}
