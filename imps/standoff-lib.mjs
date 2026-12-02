@@ -10,6 +10,8 @@
 // new actionable-code thread): threads resolved, CodeRabbit's block dismissed once per head. Kill switch IMPS_STANDOFF=0.
 export const STANDOFF_MARK = '<!-- bugbot-standoff';
 export const FOLLOWUP_MARK = '<!-- bugbot-standoff-followup';
+/** Review text as plain lines: kit comment lines dropped, angle brackets removed (it is echoed into comments/issues). */
+export const plainText = (s) => String(s || '').split('\n').filter((l) => !l.trim().startsWith('<!--')).join('\n').replace(/[<>]/g, '');
 export const STANDOFF_CYCLE_MS = 60 * 60_000;
 
 const NIT = /nitpick|\bnit\b|\(optional\)|\boptional:|_🧹|\bconsider renaming\b|\btypo\b/i;
@@ -70,7 +72,7 @@ export function standoffPlan({ pr = {}, bugbot = null, now = Date.now(), cycleMs
 
 /** The once-per-head record comment: the mini-review of every open thread. */
 export function standoffRecord({ headSha, threads = [], checks = 0, at = new Date().toISOString() }) {
-    const rows = threads.map(({ t, cls }) => `- \`${t.path || 'file'}${t.line ? `:${t.line}` : ''}\` **${cls}**: ${String(t.comments?.[0]?.body || '').replace(/<!--[\s\S]*?-->/g, '').replace(/[*_`>#]/g, '').split('\n').map((l) => l.trim()).find(Boolean)?.slice(0, 120) || '(no text)'}${followupOf(t) ? ` (follow-up #${followupOf(t)})` : ''}`);
+    const rows = threads.map(({ t, cls }) => `- \`${t.path || 'file'}${t.line ? `:${t.line}` : ''}\` **${cls}**: ${plainText(t.comments?.[0]?.body).replace(/[*_`#]/g, '').split('\n').map((l) => l.trim()).find(Boolean)?.slice(0, 120) || '(no text)'}${followupOf(t) ? ` (follow-up #${followupOf(t)})` : ''}`);
     return [`${STANDOFF_MARK} ${JSON.stringify({ sha: headSha, at })} -->`, '**Review standoff (bugbot).** Every check is green and bugbot approved this head. CodeRabbit still requests changes, but none of its open threads asks for a change this diff can make:',
         ...rows, '', `Platform-limit and out-of-scope concerns are kept as linked follow-up issues. If one cycle passes with no new actionable thread, bugbot resolves these threads and dismisses the blocking review once for this head (${checks} checks green). Reply with a concrete change to stop it.`].join('\n');
 }

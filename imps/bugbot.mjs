@@ -35,7 +35,7 @@ import {
     canRerollVerdict, REFUSED_ANCHORS_HEADING, splitDiff, mergeReviews, shouldSupersedePartial,
     planUnjam, unjamRecord, unjamHeads, checksBesidesRiskGuard, UNJAM_HOLD_REASONS,
 } from './bugbot-lib.mjs';
-import { standoffPlan, standoffRecord, STANDOFF_MARK, FOLLOWUP_MARK } from './standoff-lib.mjs';
+import { standoffPlan, standoffRecord, plainText, STANDOFF_MARK, FOLLOWUP_MARK } from './standoff-lib.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const LOG = join(HOME, 'bugbot.jsonl');
@@ -581,9 +581,9 @@ function standoffStep(pr, a) {
     if (p.stage === 'file-followups') {
         gh(['label', 'create', 'felguard:followup', '-R', pr.slug, '-c', 'c5def5', '-d', 'A review concern kept as its own issue (felguard/grooming)', '--force']);
         for (const t of p.followups.slice(0, 3)) {
-            const ask = String(t.comments[0]?.body || '').replace(/<!--[\s\S]*?-->/g, '').trim();
+            const ask = plainText(t.comments[0]?.body).trim();
             const cls = p.threads.find((x) => x.t === t)?.cls;
-            const title = `Follow-up from PR #${pr.number}: ${ask.replace(/[*_`>#]/g, '').split('\n').map((l) => l.trim()).find(Boolean)?.slice(0, 80) || 'review concern'}`;
+            const title = `Follow-up from PR #${pr.number}: ${ask.replace(/[*_`#]/g, '').split('\n').map((l) => l.trim()).find(Boolean)?.slice(0, 80) || 'review concern'}`;
             const made = gh(['issue', 'create', '-R', pr.slug, '--title', title, '--label', 'felguard:followup', '--body',
                 `Kept from a review thread on ${pr.url} (\`${t.path || ''}${t.line ? `:${t.line}` : ''}\`), classed **${cls}**: not something that PR's diff can do, so it gets its own issue instead of being dropped.\n\n> ${ask.slice(0, 1500).replace(/\n/g, '\n> ')}`]);
             const url = String(made.out || '').trim();
