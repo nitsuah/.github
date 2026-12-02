@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { feedHold, fedOutcome, parseVerdict, repoPaused } from './feed-lib.mjs';
+import { draftProblems, feedHold, fedOutcome, parseVerdict, repoPaused } from './feed-lib.mjs';
 
 test('feedHold stops on a full queue, the cap, an open circuit or a failing router', () => {
     const now = Date.parse('2026-12-02T08:00:00Z');
@@ -30,4 +30,27 @@ test('parseVerdict fails closed', () => {
     assert.equal(parseVerdict('**VERDICT:** reject\nAlready done.').ok, false);
     assert.equal(parseVerdict('Looks ok to me').ok, false);
     assert.equal(parseVerdict('').ok, false);
+});
+
+test('draftProblems: an exact draft passes; each way a draft is loose is named', () => {
+    const contents = { 'app/b.js': 'export function half(n) {\n    return n / 2;\n}\n' };
+    const ok = { title: 'fix(math): half returns 0 for text input', why: '`half` returns NaN for text, and callers add that into a total.', edits: [{ file: 'app/b.js', find: '    return n / 2;', replace: '    return Number.isFinite(n) ? n / 2 : 0;' }], tests: ['- half(4) gives 2', "- half('x') gives 0"] };
+    assert.deepEqual(draftProblems(ok, contents), []);
+    const bad = (patch, re, testOnly = false) => assert.ok(draftProblems({ ...ok, ...patch }, contents, undefined, testOnly).some((p) => re.test(p)), String(re));
+    bad({ title: 'Make half better' }, /conventional title/);
+    bad({ why: 'short' }, /no reason/);
+    bad({ edits: [] }, /no FIND\/REPLACE/);
+    bad({ tests: ['- one'] }, /1 test cases/);
+    bad({ edits: [{ ...ok.edits[0], find: 'nope' }] }, /matches app\/b\.js 0 times/);
+    bad({ edits: [{ ...ok.edits[0], file: 'app/c.js' }] }, /was not picked/);
+    bad({ edits: [{ ...ok.edits[0], replace: ok.edits[0].find }] }, /changes nothing/);
+    bad({ why: `${ok.why} <!-- x -->` }, /fence or an HTML comment/);
+    bad({ tests: [...ok.tests, '- or similar'] }, /hedges/);
+});
+
+test('draftProblems: a test-only brief has no edits and a test: title', () => {
+    const t = { title: 'test(math): half covers text and zero input', why: 'half has no tests; these pin its numeric and text behavior.', edits: [], tests: ['- half(4) gives 2', '- half(0) gives 0'] };
+    assert.deepEqual(draftProblems(t, {}, undefined, true), []);
+    assert.deepEqual(draftProblems({ ...t, title: 'fix(math): half covers text and zero input' }, {}, undefined, true), ['a test-only brief must have a test: title']);
+    assert.ok(draftProblems({ ...t, edits: [{ file: 'a.js', find: 'a', replace: 'b' }] }, { 'a.js': 'a' }, undefined, true).includes('a test-only brief must not edit code'));
 });

@@ -11,6 +11,8 @@ export function draftProblems(draft, contents, limits = FEED_DEFAULTS, testOnly 
     if (!/^(?:fix|feat|test|refactor|perf)(?:\([\w.-]+\))?: \S.{8,90}$/.test(draft.title)) out.push(`title "${draft.title.slice(0, 60)}" is not a short conventional title`);
     if (draft.why.length < 30) out.push('no reason given');
     if (testOnly && draft.edits.length) out.push('a test-only brief must not edit code');
+    // The coverage lane files test-only briefs; a `fix:`/`feat:` title would promise a code change the brief must not make.
+    if (testOnly && !draft.title.startsWith('test')) out.push('a test-only brief must have a test: title');
     if (!testOnly && !draft.edits.length) out.push('no FIND/REPLACE edit');
     if (draft.tests.length < 2 || draft.tests.length > 8) out.push(`${draft.tests.length} test cases (2 to 8 needed)`);
     if (draft.edits.reduce((n, e) => n + lines(e.replace), 0) > limits.maxEditLines) out.push(`edit is over ${limits.maxEditLines} lines`);
