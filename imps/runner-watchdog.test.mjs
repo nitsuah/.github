@@ -25,11 +25,11 @@ function fake(name, body) {
     return script;
 }
 
-async function run(bin, watchdog) {
+async function run(bin, watchdog, extra = {}) {
     const prev = process.env.IMPS_CLAUDE_BIN;
     process.env.IMPS_CLAUDE_BIN = bin;
     try {
-        return await runClaude({ cwd: tempHome, prompt: 'p', model: 'MAX', tools: [], minutes: 0.5, budget: 0.1, transcript: join(tempHome, `${Date.now()}.jsonl`), watchdog });
+        return await runClaude({ cwd: tempHome, prompt: 'p', model: 'MAX', tools: [], minutes: 0.5, budget: 0.1, transcript: join(tempHome, `${Date.now()}.jsonl`), watchdog, ...extra });
     } finally {
         if (prev === undefined) delete process.env.IMPS_CLAUDE_BIN;
         else process.env.IMPS_CLAUDE_BIN = prev;
@@ -101,6 +101,27 @@ test('a result that arrived first keeps its end even if the CLI then lingers pas
     const m = await run(bin, { firstReplySec: 1, idleSec: 1 });
     assert.equal(m.end, 'success');
     assert.equal(m.watchdog, undefined);
+});
+
+test('a tool event buffered after the watchdog fired does not replace the stall with a turn cap', { skip }, async () => {
+    const bin = fake('stallthencap', [
+        "emit({ type: 'assistant', message: { model: 'm', content: [{ type: 'tool_use', id: 'a1', name: 'Read', input: {} }] } });",
+        "emit({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'a1', content: 'x' }] } });",
+        "process.on('SIGTERM', () => { emit({ type: 'assistant', message: { model: 'm', content: [{ type: 'tool_use', id: 'a2', name: 'Read', input: {} }] } }); setTimeout(() => process.exit(0), 50); });",
+        'setInterval(() => {}, 1000);',
+    ].join('\n'));
+    const m = await run(bin, { firstReplySec: 30, idleSec: 1 }, { maxTurns: 1 });
+    assert.equal(m.end, 'router-stall');
+    assert.deepEqual(m.watchdog, { kind: 'idle', sec: 1 });
+});
+
+test('stderr keeps a multibyte character split across chunks', { skip }, async () => {
+    const bin = fake('splitutf8', [
+        "const b = Buffer.from('caf\u00e9 boom');",
+        "process.stderr.write(b.subarray(0, 4), () => setTimeout(() => process.stderr.write(b.subarray(4), () => setTimeout(() => process.exit(3), 50)), 100));",
+    ].join('\n'));
+    const m = await run(bin, { firstReplySec: 30, idleSec: 30 });
+    assert.match(m.stderrTail, /caf\u00e9 boom/);
 });
 
 test('a model-switch stop keeps model-switched even if the watchdog fires while the child lingers', { skip }, async () => {

@@ -449,7 +449,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
                         if (firstEditTurn === null) firstEditTurn = toolTurns + 1;
                     }
                 }
-                if (uses.length && noEditByTurn && !edited && toolTurns + 1 > noEditByTurn && !capped && !noEdit) {
+                if (uses.length && noEditByTurn && !edited && toolTurns + 1 > noEditByTurn && !capped && !noEdit && !stalled) {
                     noEdit = true;
                     console.log(`  ${noEditByTurn} tool calls with no edit; stopping`);
                     child.kill('SIGTERM');
@@ -460,7 +460,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
                         const nudge = progressNudge({ toolTurns, edited, noEditByTurn, maxTurns, sent: progressSent });
                         if (nudge) writeStdin({ type: 'user', message: { role: 'user', content: nudge } });
                     }
-                    if (maxTurns > 0 && toolTurns > maxTurns && !capped) {
+                    if (maxTurns > 0 && toolTurns > maxTurns && !capped && !stalled) {
                         capped = true;
                         console.log(`  turn cap ${maxTurns} reached; stopping`);
                         child.kill('SIGTERM');
@@ -483,11 +483,12 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
             }
         }
     });
+    child.stderr.setEncoding('utf8'); // decode incrementally: a multibyte char can span chunks
     child.stderr.on('data', (d) => { stderrTail = appendTail(stderrTail, d); });
     const timer = setTimeout(() => child.kill('SIGTERM'), Number(minutes) * 60_000);
     const limits = watchdog || watchdogLimits();
     const watch = setInterval(() => {
-        if (stalled || resultSeen) return;
+        if (stalled || resultSeen || capped || noEdit) return; // the first stop reason wins
         const v = stallVerdict({ now: Date.now(), startedAt: t0, firstReplyAt, lastEventAt, pendingTools, ...limits });
         if (!v) return;
         stalled = { ...v, at: Date.now() };
