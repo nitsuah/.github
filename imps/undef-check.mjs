@@ -78,7 +78,7 @@ export function declarators(code, i) {
         else if (')]}'.includes(ch) && --depth < 0) break;
         else if (depth === 0 && (ch === ';' || /^\s(?:of|in)\s/.test(code.slice(j, j + 4)))) break;
         // No semicolon: a line break ends the statement unless it clearly continues.
-        else if (depth === 0 && ch === '\n' && !/[,=+\-*/&|?:<>.([{]\s*$/.test(code.slice(i, j)) && !/^\s*[,=+\-*/&|?:<>.)\]}]/.test(code.slice(j + 1, j + 80))) break;
+        else if (depth === 0 && ch === '\n' && !/[,=+\-*/&|?:<>.([{]\s*$/.test(code.slice(i, j)) && !/^\s*[,=+\-*/&|?:<>.()[\]}]/.test(code.slice(j + 1, j + 80))) break;
     }
     return withoutDefaults(code.slice(i, j));
 }
@@ -90,7 +90,7 @@ export function declaredNames(code) {
     for (const m of code.matchAll(/\bimport\s+([^'"]*?)\s+from\b/g)) add(m[1].replace(/\b\w+\s+as\b/g, ''));
     for (const m of code.matchAll(/\b(?:function\*?|class)\s+([\w$]+)/g)) names.add(m[1]);
     // Variables: every declarator in the statement (`let a, b;`), destructuring patterns with nesting and defaults.
-    for (const m of code.matchAll(/\b(?:const|let|var)\s+/g)) add(declarators(code, m.index + m[0].length).replace(/[\w$]+\s*:/g, ''));
+    for (const m of code.matchAll(/\b(?:const|let|var)\s+/g)) add(declarators(code, m.index + m[0].length).replace(/\[[^\[\]]*\]\s*:/g, '').replace(/[\w$]+\s*:/g, ''));
     // Parameter lists, with nested parens in defaults: `function f(a, { log = () => {} } = {})`, `(a, b) =>`, and
     // methods `name(...) {` (object, class). A default's own references count as declared too: harmless.
     for (let i = code.indexOf('('); i >= 0; i = code.indexOf('(', i + 1)) {
@@ -116,7 +116,7 @@ export function undefinedCalls(src) {
     const known = declaredNames(code);
     const out = new Set();
     // Lookbehind, so the `(` of an outer call is not consumed: log(missing()). A single dot is a member call, `...` is a spread.
-    for (const m of code.matchAll(/(?<![\w$#])(?<!(?:^|[^.])\.\s*)([A-Za-z_$][\w$]*)\s*\(/g)) {
+    for (const m of code.matchAll(/(?<![\w$#])(?<!(?:^|[^.])\.\s*)([A-Za-z_$][\w$]*)\s*(?:\?\.\s*)?\(/g)) {
         const name = m[1];
         if (!KEYWORDS.has(name) && !GLOBALS.has(name) && !known.has(name)) out.add(name);
     }

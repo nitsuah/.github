@@ -58,3 +58,9 @@ test('multiple declarators, nested destructuring and destructuring defaults are 
 test('runtime globals need no list', () => {
     assert.deepEqual(undefinedCalls('new Uint32Array(1); new Blob([]); new WeakRef({}); clearImmediate(1); new AggregateError([]);'), []);
 });
+
+test('call initialisers on the next line, computed keys and optional calls', () => {
+    assert.deepEqual(undefinedCalls('const a = String\n(1), b = () => {};\nb();'), []);
+    assert.deepEqual(undefinedCalls('const { [missing()]: fn, value: g } = {}; fn(); g();'), ['missing']);
+    assert.deepEqual(undefinedCalls('missing?.(); const o = {}; o?.method(); o.cb?.();'), ['missing']);
+});
