@@ -477,12 +477,16 @@ async function clearStaleLabels() {
 
 // ── an imp, end to end ────────────────────────────────────────────────────
 const IMP = join(HERE, 'imp.mjs');
+// Live workers, so a signal can stop them before their claims are released (a released issue must not have a
+// worker still running for it).
+const liveWorkers = new Set();
 const node = (args, script) => new Promise((done) => {
     const p = spawn(process.execPath, script ? [join(HERE, script), ...args.slice(1)] : [IMP, ...args], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    liveWorkers.add(p);
     let out = '';
     p.stdout.on('data', (d) => (out += d));
     p.stderr.on('data', (d) => (out += d));
-    p.on('close', (code) => done({ code, out }));
+    p.on('close', (code) => { liveWorkers.delete(p); done({ code, out }); });
 });
 // The ledger is read fresh each time it is needed: a fix round appended rows
 // while this cycle was running. A missing file is an empty ledger, not a crash.
@@ -524,7 +528,8 @@ async function work(issue) {
         return;
     }
     // pid: a hard-killed dispatcher leaves no finally behind; its own machine then sees the dead pid (lib claimOver).
-    const claim = { machine: hostname(), pid: process.pid, startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString(), pr: null };
+    // MACHINE, not hostname(): staleClaim compares claims with MACHINE (IMPS_MACHINE / config.machine may override).
+    const claim = { machine: MACHINE, pid: process.pid, startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString(), pr: null };
     let cid = null;
     if (!dry) {
         try {
@@ -578,7 +583,7 @@ async function work(issue) {
         log({ event: 'run-crash', repo, number, error });
         if (!dry) {
             try { relabel(repo, number, 'imp:ready', ['imp:working']); } catch (e2) { log({ event: 'run-crash-relabel-error', repo, number, error: String(e2.message).slice(0, 200) }); }
-            note(repo, number, `<!-- imp-run-crashed -->\nThe dispatcher hit an error while running this issue (\`${error}\`). Nothing was counted against the brief; it is back on \`imp:ready\`.`);
+            note(repo, number, `<!-- imp-run-crashed -->\nThe dispatcher hit an error while running this issue (\`${error}\`). It is back on \`imp:ready\`; a gate verdict this run already recorded still counts as an attempt.`);
         }
     } finally {
         clearInterval(hb);
@@ -594,6 +599,9 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
         process.on(sig, () => {
             if (closingOnSignal) return;
             closingOnSignal = true;
+            // Stop the workers first: an issue released while its worker still runs could be claimed twice. The PR is
+            // opened by this dispatcher, so a worker's own leftover child (the model CLI) can never publish anything.
+            for (const w of liveWorkers) { try { w.kill('SIGKILL'); } catch { /* already gone */ } }
             for (const c of [...inflightClaims.values()]) {
                 log({ event: 'claim-interrupted', repo: c.repo, number: c.number, signal: sig });
                 if (!dry) {

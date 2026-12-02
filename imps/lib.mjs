@@ -1468,17 +1468,21 @@ export function foreignLiveClaim(comments, machine, now = Date.now()) {
 
 export function staleClaim({ labels = [], comments = [], ledgerHasRow = false, ledgerRow = null, machine = '', ttl = CLAIM_HEARTBEAT_TTL_MS, now = Date.now(), alive = isPidAlive } = {}) {
     if (!labels.includes('imp:working')) return null;
-    // A ledger row only exempts the claim if the run is still alive (no endedAt).
-    // If the row exists but endedAt is set, the run finished and the claim is stranded.
+    // A ledger row only exempts the claim while its run is alive: no endedAt, and its pid (when recorded) still
+    // running. A hard-killed run never writes endedAt, so a dead pid is checked here.
     const rowEnded = ledgerRow && ledgerRow.endedAt;
-    if (ledgerHasRow && !rowEnded) return null;
+    const rowPid = Number.isInteger(ledgerRow?.pid) && ledgerRow.pid > 0 ? ledgerRow.pid : null;
+    if (ledgerHasRow && !rowEnded && (!rowPid || alive(rowPid))) return null;
     const claim = latestClaim(comments);
     if (!claim) return 'imp:working with no claim comment — pre-lease claim, or the label was set by hand';
     const parsed = parseClaim(claim.body);
     // If the claim has an associated PR, don't reclaim — the work has been delivered.
     if (parsed?.pr) return null;
-    // Closed or dead-dispatcher claims are stranded now, not after the TTL.
-    const over = claimOver(parsed, machine, alive);
+    // This machine's dispatcher that wrote the claim is still running: it owns the issue, whatever the row says.
+    if (parsed && !parsed.legacy && parsed.machine === machine && Number.isInteger(parsed.pid) && parsed.pid > 0 && alive(parsed.pid)) return null;
+    // Closed or dead-dispatcher claims are stranded now, not after the TTL, unless a commit recovery for the
+    // row is still in progress (its owner may outlive the dispatcher; the TTL decides as before).
+    const over = ledgerRow?.commitRecovery?.inProgress ? null : claimOver(parsed, machine, alive);
     if (over) return over;
     const at = Date.parse((parsed && (parsed.heartbeatAt || parsed.startedAt)) || claim.createdAt || '');
     if (!Number.isFinite(at)) return `unparseable claim time on ${claim.createdAt || 'comment'}`;
@@ -1492,7 +1496,7 @@ export function staleClaim({ labels = [], comments = [], ledgerHasRow = false, l
     // A run is alive if it has no endedAt AND the process is still running (PID exists).
     if (who === machine && ledgerHasRow && !rowEnded) {
         const pid = ledgerRow?.pid;
-        if (pid && isPidAlive(pid)) return null; // our run is still alive, claim is valid
+        if (pid && alive(pid)) return null; // our run is still alive, claim is valid
         return `claimed by ${machine}, run ${pid || 'unknown pid'} not alive — claim stranded`;
     }
     return `claimed by ${who}, no heartbeat for ${Math.round((now - at) / 60_000)}min, and no run here`;
