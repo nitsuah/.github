@@ -13,6 +13,7 @@ import { DEFAULTS } from './defaults.mjs';
 import { configNumber, normalizeRepoExclusions, parseBriefAuthors, resolveQueueOwners, runGhWithReadRetry } from './lib.mjs';
 import { hasExplicitOwnerArg } from './queue-discovery.mjs';
 import { kitSha, machineName } from './runner.mjs';
+import { pacedGh } from './search-pace.mjs';
 
 export function loadHomeConfig() {
     try {
@@ -65,10 +66,10 @@ export const log = (ev) => {
     console.log(JSON.stringify(line));
     if (!dry) appendFileSync(LOG, JSON.stringify(line) + '\n');
 };
+const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const runGh = pacedGh((command) => spawnSync('gh', command, { encoding: 'utf8', windowsHide: true }), { pause: sleepSync });
 export const gh = (args) => {
-    const r = runGhWithReadRetry(args,
-        (command) => spawnSync('gh', command, { encoding: 'utf8', windowsHide: true }),
-        () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000));
+    const r = runGhWithReadRetry(args, runGh, () => sleepSync(3000));
     if (r.status) throw new Error(`gh ${args.slice(0, 3).join(' ')}: ${(r.stderr || '').trim()}`);
     return r.stdout.trim();
 };
