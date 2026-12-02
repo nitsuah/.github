@@ -4,7 +4,7 @@
 // liveness signal a label can carry (#67), and its age is the TTL (#69).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { claimBody, latestClaim, staleClaim, parseClaim, claimExpired, claimOver, foreignLiveClaim, CLAIM_MARK, CLAIM_HEARTBEAT_TTL_MS } from './lib.mjs';
+import { claimBody, latestClaim, staleClaim, parseClaim, claimExpired, claimOver, foreignLiveClaim, commitRecoveryBody, withFirstSeenDead, firstSeenDeadAt, CLAIM_MARK, CLAIM_HEARTBEAT_TTL_MS, DEAD_CLAIM_GRACE_MS } from './lib.mjs';
 
 const HOUR = 3600_000;
 const at = (ms) => new Date(ms).toISOString();
@@ -240,4 +240,27 @@ test('a live, fresh commit-recovery holder keeps the claim, even past the TTL; a
     assert.equal(staleClaim({ labels: ['imp:working'], comments, ledgerHasRow: true, ledgerRow: row(now - 60_000), machine: 'B', now, alive: (p) => p === 999 }), null);
     assert.ok(staleClaim({ labels: ['imp:working'], comments, ledgerHasRow: true, ledgerRow: row(now - 60_000), machine: 'B', now, alive: () => false }));
     assert.ok(staleClaim({ labels: ['imp:working'], comments, ledgerHasRow: true, ledgerRow: row(now - 30 * 60_000), machine: 'B', now, alive: (p) => p === 999 }));
+});
+
+test('a stale heartbeat does not release a dead pid until deadSince has passed the grace', () => {
+    const now = 10 * HOUR;
+    const comments = [{ body: claimBody({ machine: 'B', pid: 4242, startedAt: at(now - 20 * 60_000), heartbeatAt: at(now - 20 * 60_000) }), createdAt: at(now - 20 * 60_000) }];
+    // First sighting now: hold, even though the heartbeat is already past the grace.
+    assert.equal(staleClaim({ labels: ['imp:working'], comments, machine: 'B', now, alive: () => false, deadSince: now }), null);
+    assert.match(staleClaim({ labels: ['imp:working'], comments, machine: 'B', now, alive: () => false, deadSince: now - DEAD_CLAIM_GRACE_MS }), /dispatcher pid 4242 is gone/);
+    const store = withFirstSeenDead({}, 'B', 4242, now);
+    assert.equal(firstSeenDeadAt(store, 'B', 4242, now + 60_000), now);
+    assert.equal(withFirstSeenDead(store, 'B', 4242, now + 60_000), store);
+});
+
+test('a fresh commit-recovery comment blocks reclaim on another machine, even past the claim TTL', () => {
+    const now = 10 * HOUR;
+    const claim = { body: claimBody({ machine: 'A', pid: 1, startedAt: at(now - 3 * HOUR), heartbeatAt: at(now - 3 * HOUR) }), createdAt: at(now - 3 * HOUR) };
+    const live = { body: commitRecoveryBody({ machine: 'A', pid: 99, claimedAt: at(now - 60_000), run: 'imp_1' }), createdAt: at(now - 60_000) };
+    // Machine B has no local ledger row and the claim heartbeat is expired: still held.
+    assert.equal(staleClaim({ labels: ['imp:working'], comments: [claim, live], machine: 'B', now, alive: () => false }), null);
+    const stale = { body: commitRecoveryBody({ machine: 'A', pid: 99, claimedAt: at(now - 30 * 60_000), run: 'imp_1' }), createdAt: at(now - 30 * 60_000) };
+    assert.ok(staleClaim({ labels: ['imp:working'], comments: [claim, stale], machine: 'B', now, alive: () => false }));
+    const ended = { body: commitRecoveryBody({ machine: 'A', pid: 99, claimedAt: at(now - 60_000), run: 'imp_1', endedAt: at(now - 30_000), outcome: 'commit-recovery-pass' }), createdAt: at(now - 30_000) };
+    assert.ok(staleClaim({ labels: ['imp:working'], comments: [claim, ended], machine: 'B', now, alive: () => false }));
 });

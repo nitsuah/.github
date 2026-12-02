@@ -25,7 +25,7 @@ import { createHash } from 'node:crypto';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { isNpmEnotempty, parseBrief, validateBriefMaxLines, summarizeRun, effectiveMaxLines, effectiveMaxTestLines, strayUntracked, outOfScopeTracked, dirtyBreakdown, gate, humanOnlyPaths, report, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, outcomeFromPr, tailOutput, deriveFormat, uniqueImpBranchName, extractFailureDiagnostic, resolveRouter, briefRepoName, brokenCommandSignature, inScopeChanged, riskClass, maxRisk, targetCheckout, refDirName } from './lib.mjs';
+import { isNpmEnotempty, parseBrief, validateBriefMaxLines, summarizeRun, effectiveMaxLines, effectiveMaxTestLines, strayUntracked, outOfScopeTracked, dirtyBreakdown, gate, humanOnlyPaths, report, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryBody, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, outcomeFromPr, tailOutput, deriveFormat, uniqueImpBranchName, extractFailureDiagnostic, resolveRouter, briefRepoName, brokenCommandSignature, inScopeChanged, riskClass, maxRisk, targetCheckout, refDirName } from './lib.mjs';
 import { mergedByAgentCommitBody } from './merge-attribution.mjs';
 import { expectedFamilies, mismatchLine, auditServed, auditLine, MODEL_MISMATCH_MARK } from './served-model.mjs';
 import { isComboModel, allowedRequestModels, orderRequestModels, probeCandidates, quotaPool, comboCandidates } from './model-pin.mjs';
@@ -302,6 +302,14 @@ function scriptRun(id, wt, bm) {
 
 const ENOTEMPTY_WAIT_MS = Number(process.env.IMPS_ENOTEMPTY_WAIT_MS) >= 0 ? Number(process.env.IMPS_ENOTEMPTY_WAIT_MS) : 45_000;
 
+function noteCommitRecovery(r, fields) {
+    if (!r?.issue || !r?.repo) return;
+    const slug = String(r.repo).replace(/^https:\/\/github\.com\//, '');
+    const body = commitRecoveryBody({ machine: machineName(), pid: process.pid, run: r.id, ...fields });
+    const posted = sh('gh', ['issue', 'comment', String(r.issue), '-R', slug, '-b', body]);
+    if (posted.code) console.error('commit-recovery note failed:', String(posted.err || posted.out || '').slice(0, 200));
+}
+
 async function runGate(id) {
     const r = rows().find((x) => x.id === id);
     const { meta } = loadBrief(r.brief, r.worktree);
@@ -429,6 +437,7 @@ async function runGate(id) {
         }
         commitRecovery = claim.row.commitRecovery;
         const claimedAt = claim.claimedAt;
+        noteCommitRecovery(r, { claimedAt });
         const beforeHead = git(r.worktree, 'rev-parse', 'HEAD').out;
         const recoveryModel = reserveQuota(quotaPool(r.model, MODEL_POOL), o.modelStrategy || 'fallback');
         const recoveryTranscript = join(HOME, 'runs', id + '-commit-recovery.jsonl');
@@ -510,6 +519,7 @@ async function runGate(id) {
             if (finalized.commitRecovery?.claimedAt !== claimedAt) return COMMIT_RECOVERY_IN_PROGRESS;
             writeTelemetry({ home: HOME, runId: id, repo: r.repo, event: 'commit-recovery', outcome: COMMIT_RECOVERY_FAILED, failureSignatures: ['commit-recovery-failed'] });
             console.log('commit recovery failed: ' + (recovery.reason || 'new commit and clean status were not verified'));
+            noteCommitRecovery(r, { claimedAt, endedAt: new Date().toISOString(), outcome: COMMIT_RECOVERY_FAILED });
             return COMMIT_RECOVERY_FAILED;
         }
         const finalized = update(id, (current) => current.commitRecovery?.claimedAt === claimedAt
@@ -520,6 +530,7 @@ async function runGate(id) {
         commitRecovery = recovery;
         impHead = afterHead;
         writeTelemetry({ home: HOME, runId: id, repo: r.repo, event: 'commit-recovery', outcome: 'commit-recovery-pass', failureSignatures: [] });
+        noteCommitRecovery(r, { claimedAt, endedAt: new Date().toISOString(), outcome: 'commit-recovery-pass' });
     }
     // A verified recovery commit is formatted as a separate runner commit; the
     // normal gate then tests the final, clean tree.
