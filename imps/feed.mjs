@@ -190,7 +190,7 @@ async function feedRepo(repo) {
     if (!critic.ok) return reject(`critic: ${critic.why}`);
     if (dry) return { filed: `${repo} (dry run)`, task: item.title.slice(0, 80), brief: `${draft.title}\n${brief(1)}` };
 
-    const dir = mkdtempSync(join(tmpdir(), 'imp-feed-'));
+    const dir = mkdtempSync(join(tmpdir(), 'imp-feed-XXXXXX'));
     const body = (text) => { const p = join(dir, 'body.md'); writeFileSync(p, text); return p; };
     let issue;
     try {
