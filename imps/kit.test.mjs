@@ -10,7 +10,18 @@ import { DEFAULTS } from './defaults.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const src = (f) => readFileSync(join(HERE, f), 'utf8');
-const exported = (f) => new Set([...src(f).matchAll(/^export\s+(?:async\s+)?(?:function\*?|const|let|class)\s+(\w+)/gm)].map((m) => m[1]));
+// Follows `export * from './x.mjs'` and `export { a, b as c } from './x.mjs'`, so a module split into
+// siblings (pure moves + re-exports, e.g. lib.mjs -> claims.mjs) still satisfies every importer.
+const exported = (f, seen = new Set()) => {
+    if (seen.has(f)) return new Set();
+    seen.add(f);
+    const text = src(f);
+    const names = new Set([...text.matchAll(/^export\s+(?:async\s+)?(?:function\*?|const|let|class)\s+(\w+)/gm)].map((m) => m[1]));
+    for (const m of text.matchAll(/^export\s*\*\s*from\s*'\.\/([\w.-]+\.mjs)'/gm)) for (const n of exported(m[1], seen)) names.add(n);
+    for (const m of text.matchAll(/^export\s*\{([^}]*)\}\s*from\s*'\.\/[\w.-]+\.mjs'/gm))
+        for (const part of m[1].split(',').map((x) => x.trim()).filter(Boolean)) names.add(part.split(/\s+as\s+/).pop());
+    return names;
+};
 
 test('every named import from a sibling module resolves to an export', () => {
     for (const f of readdirSync(HERE).filter((x) => x.endsWith('.mjs') && !x.endsWith('.test.mjs'))) {
@@ -20,6 +31,14 @@ test('every named import from a sibling module resolves to an export', () => {
                 assert.ok(have.has(name), `${f} imports ${name} from ${m[2]}, which does not export it`);
         }
     }
+});
+
+test('re-exports count as exports, and a split module is reachable through lib.mjs', async () => {
+    const lib = await import('./lib.mjs');
+    const claims = await import('./claims.mjs');
+    for (const name of Object.keys(claims)) assert.equal(lib[name], claims[name], `lib.mjs re-exports ${name}`);
+    assert.ok(exported('lib.mjs').has('claimOver'));
+    assert.ok(exported('lib.mjs').has('lockIsStale'));
 });
 
 test('dispatch.mjs declares MACHINE, which the claim heartbeat and stranded-claim sweep use', () => {
