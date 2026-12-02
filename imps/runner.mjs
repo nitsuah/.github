@@ -391,7 +391,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     let stderrTail = '';
     let stalled = null;
     let pendingTools = 0;
-    let resultAt = null; // when the CLI's result event arrived: one written after the watchdog fired doesn't count
+    let resultSeen = false; // the CLI's result event arrived; once it has, the watchdog never fires
 
     const writeStdin = (msg) => writeStreamJsonMessage(child.stdin, msg, stdinState);
 
@@ -477,7 +477,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
                     }
                 }
             } else if (ev.type === 'result') {
-                resultAt = ev._ts;
+                resultSeen = true;
                 // Final result event: close stdin in streaming mode
                 if (guardEnabled) closeStdin();
             }
@@ -487,7 +487,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     const timer = setTimeout(() => child.kill('SIGTERM'), Number(minutes) * 60_000);
     const limits = watchdog || watchdogLimits();
     const watch = setInterval(() => {
-        if (stalled) return;
+        if (stalled || resultSeen) return;
         const v = stallVerdict({ now: Date.now(), startedAt: t0, firstReplyAt, lastEventAt, pendingTools, ...limits });
         if (!v) return;
         stalled = { ...v, at: Date.now() };
@@ -528,10 +528,10 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     }
     if (switchedModels) metrics.modelSwitch = switchedModels;
     if (continuedAfterSwitch) metrics.continuedAfterSwitch = true;
-    // The watchdog's verdict stands unless the run had already finished (a result before the kill), another stop
-    // reason fired first, or the router switched models (model-switched keeps its own handling). A result written
-    // while the CLI handles the SIGTERM, success or not, does not hide the stall.
-    if (stalled && !capped && !noEdit && metrics.end !== 'model-switched' && !(resultAt !== null && resultAt < stalled.at)) {
+    // The watchdog only fires before any result (event order, not timestamps), so its verdict stands unless another
+    // stop reason fired first or the router switched models. A result written while the CLI handles the SIGTERM,
+    // success or not, does not hide the stall.
+    if (stalled && !capped && !noEdit && metrics.end !== 'model-switched') {
         metrics.end = 'router-stall';
         metrics.watchdog = { kind: stalled.kind, sec: stalled.sec };
         metrics.finalText = `Router stall: ${stalled.kind === 'first-reply' ? 'no model reply' : 'no model event'} within ${stalled.sec}s; stopped by the watchdog.`;
