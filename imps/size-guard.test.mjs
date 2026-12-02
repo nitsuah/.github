@@ -1,0 +1,83 @@
+// node --test imps/*.test.mjs. This file is also the kit's CI size check: it fails when a source file grows
+// past the limit without a baseline entry, or a baselined file grows. No workflow change needed.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, dirname } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+import { ratchetReasons, guardProblems, staleBaseline, isSizedSource, countLines, changedSizes, ratchetOn, ratchetLimits, repoSizes, SPLIT_MARK } from './size-ratchet.mjs';
+import { failurePoint } from './lib.mjs';
+import { classify } from './felguard-lib.mjs';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+test('CI: no kit source file is over the limit unless baselined, and none grew past its baseline', () => {
+    const baseline = JSON.parse(readFileSync(join(ROOT, 'imps', 'size-baseline.json'), 'utf8')).files;
+    assert.deepEqual(guardProblems(repoSizes(ROOT), baseline), []);
+});
+
+test('only source code is sized: tests, docs, data, vendored office validators are exempt', () => {
+    for (const p of ['imps/lib.mjs', 'src/a.ts', 'app/x.py', 'run.ps1']) assert.equal(isSizedSource(p), true, p);
+    for (const p of ['imps/lib.test.mjs', 'tests/a.js', 'test_x.py', 'README.md', 'a.json', 'x.min.js', 'types.d.ts', 'skills/pptx/scripts/office/validators/base.py', 'App.css'])
+        assert.equal(isSizedSource(p), false, p);
+    assert.equal(countLines('a\nb\n'), 2); assert.equal(countLines('a\nb'), 2); assert.equal(countLines(''), 0);
+});
+
+test('gate ratchet: crossing the limit, or growing an over-limit file past the allowance, says split first', () => {
+    const r = ratchetReasons([
+        { path: 'src/a.js', before: 790, after: 805 },
+        { path: 'src/big.js', before: 1076, after: 1090 },
+        { path: 'src/big2.js', before: 1076, after: 1100 },
+        { path: 'src/new.js', before: null, after: 900 },
+        { path: 'src/small.js', before: 100, after: 300 },
+        { path: 'tests/huge.test.js', before: 10, after: 2000 },
+        { path: 'src/shrunk.js', before: 1500, after: 1200 },
+    ]);
+    assert.equal(r.length, 3);
+    assert.match(r[0], /^split first: src\/a\.js would grow 790 -> 805 lines, past the 800-line limit/);
+    assert.match(r[1], /^split first: src\/big2\.js is already 1076 lines and grew by 24 \(max 20/);
+    assert.match(r[2], /src\/new\.js would grow 0 -> 900/);
+    assert.deepEqual(ratchetReasons([{ path: 'src/a.js', before: 790, after: 805 }], { threshold: 1000, growth: 20 }), []);
+});
+
+test('baseline ratchet: growth fails, unlisted big files fail, shrink is flagged for tightening', () => {
+    const sizes = { 'a.mjs': 900, 'b.mjs': 1200, 'c.mjs': 700, 'd.mjs': 850 };
+    const p = guardProblems(sizes, { 'a.mjs': 900, 'b.mjs': 1100, 'c.mjs': 950 });
+    assert.equal(p.length, 2);
+    assert.match(p[0], /b\.mjs: 1200 lines, up from its baseline of 1100/);
+    assert.match(p[1], /d\.mjs: 850 lines .* not in imps\/size-baseline\.json/);
+    assert.deepEqual(staleBaseline(sizes, { 'a.mjs': 950, 'b.mjs': 1200, 'c.mjs': 950, 'gone.mjs': 900 }), ['a.mjs', 'c.mjs', 'gone.mjs']);
+});
+
+test('changedSizes reads base and head from git without touching the worktree', () => {
+    const d = mkdtempSync(join(tmpdir(), 'ratchet-'));
+    const g = (...a) => spawnSync('git', a, { cwd: d, encoding: 'utf8' });
+    try {
+        g('init', '-q'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't');
+        writeFileSync(join(d, 'a.js'), 'x\n'.repeat(795)); writeFileSync(join(d, 'n.md'), 'x\n'); g('add', '.'); g('commit', '-qm', 'base');
+        const base = g('rev-parse', 'HEAD').stdout.trim();
+        writeFileSync(join(d, 'a.js'), 'x\n'.repeat(810)); writeFileSync(join(d, 'b.js'), 'y\n'); g('add', '.'); g('commit', '-qm', 'head');
+        const sizes = changedSizes(d, base, 'HEAD', ['a.js', 'b.js', 'n.md']);
+        assert.deepEqual(sizes, [{ path: 'a.js', before: 795, after: 810 }, { path: 'b.js', before: null, after: 1 }]);
+        assert.match(ratchetReasons(sizes)[0], /a\.js would grow 795 -> 810/);
+    } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test('a split-first failure is phase size, and felguard names the file to split', () => {
+    const reason = `${SPLIT_MARK} vhs/src/server.js would grow 790 -> 830 lines, past the 800-line limit. Split it by responsibility before adding to it.`;
+    assert.equal(failurePoint({ gate: { reasons: [reason] }, metrics: { firstEditTurn: 3, tools: { Edit: 2 } } }).phase, 'size');
+    const c = classify({ kind: 'issue', repo: 'vhs', title: 'fix: x', labels: ['imp:failed'], comments: [`The gate failed: ${reason}\n<!-- imp-run {"v":1,"phase":"size","end":"success","firstEditTurn":3} -->`] });
+    assert.equal(c.cls, 'too-big');
+    assert.match(c.why, /vhs\/src\/server\.js is over the size limit: split that file/);
+});
+
+test('switches and tuning', () => {
+    assert.equal(ratchetOn({}), true);
+    assert.equal(ratchetOn({ IMPS_SIZE_RATCHET: '0' }), false);
+    assert.deepEqual(ratchetLimits({}), { threshold: 800, growth: 20 });
+    assert.deepEqual(ratchetLimits({ IMPS_SIZE_THRESHOLD: '1000', IMPS_SIZE_GROWTH: 'x' }), { threshold: 1000, growth: 20 });
+    const imp = readFileSync(join(ROOT, 'imps', 'imp.mjs'), 'utf8');
+    assert.match(imp, /if \(ratchetOn\(\)\) \{\s*const split = ratchetReasons\(changedSizes\(r\.worktree, r\.baseSha, impHead, g\.files \|\| \[\]\), ratchetLimits\(\)\);/);
+});

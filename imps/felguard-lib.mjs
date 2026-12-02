@@ -91,7 +91,11 @@ export function classify(ev = {}) {
     if (r.phase === 'commit' && r.testExit === 0 && (r.lintExit === 0 || r.lintExit == null)) return { cls: 'gate-artifact', why: 'committed and green but the tree was dirty (test artifacts, fixed in #504)' };
     if (noEdit && r.errorKinds?.['missing-path']) return { cls: 'missing-path', why: 'the brief points at a path that does not exist' };
     if (noEdit) return { cls: 'slow-explore', why: `${r.toolTurns ?? 0} tool turns without an edit (${r.end})` };
-    if (r.phase === 'size') return { cls: 'too-big', why: 'diff over maxLines' };
+    if (r.phase === 'size') {
+        // The gate's size ratchet (size-ratchet.mjs): the file itself is too big, so the split is of the file, not the brief.
+        const file = recent.match(/split first: (\S+)/)?.[1];
+        return file ? { cls: 'too-big', why: `${file} is over the size limit: split that file by responsibility first (pure moves + re-exports), then re-run this brief`, paths: [file] } : { cls: 'too-big', why: 'diff over maxLines' };
+    }
     if (r.phase === 'test' || r.phase === 'lint') return { cls: 'test-fail', why: `${r.phase} failed after edits` };
     return { cls: 'unknown', why: `phase ${r.phase || '?'}` };
 }

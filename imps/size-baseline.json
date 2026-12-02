@@ -1,0 +1,10 @@
+{
+  "note": "Source files already over the size threshold (imps/size-ratchet.mjs). Each may only shrink: lower the number when you split a file, and remove the entry once it's under the limit. Values include the open PRs as of 2026-12-02 3:30 AM ET (#526, #531, #532).",
+  "files": {
+    "imps/bugbot-lib.mjs": 1012,
+    "imps/bugbot.mjs": 911,
+    "imps/dispatch.mjs": 1385,
+    "imps/imp.mjs": 869,
+    "imps/lib.mjs": 2635
+  }
+}
