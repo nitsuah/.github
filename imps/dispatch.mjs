@@ -15,7 +15,7 @@ import { homedir, hostname, uptime } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { claimOver, CLAIM_HEARTBEAT_TTL_MS, isFreeRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, infraKind, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, resolveQueueOwners, normalizeRepoExclusions, parseBriefAuthors, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, RATE_LIMIT_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, repoRef, repoSlug, refDirName } from './lib.mjs';
+import { salvageEligible, claimOver, CLAIM_HEARTBEAT_TTL_MS, isFreeRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, infraKind, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, runGhWithReadRetry, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, resolveQueueOwners, normalizeRepoExclusions, parseBriefAuthors, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, RATE_LIMIT_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, repoRef, repoSlug, refDirName } from './lib.mjs';
 import { MODEL_MISMATCH_MARK, expectedFamilies, modelSwitched, isModelSwitchInfrastructureFailure } from './served-model.mjs';
 import { routerSwitchParkNote, routerSwitchRequeueAt, parseImpResult, ROUTER_SWITCH_REQUEUED_MARK } from './router-switch-park.mjs';
 import { retryModel, allowedRequestModels } from './model-pin.mjs';
@@ -819,6 +819,19 @@ async function workClaimed(issue, { repo, number, slug, beat }) {
             relabel(repo, number, 'imp:ready', ['imp:working']);
             note(repo, number, "The imp didn't pass the gate (run " + id + ": " + stats + "): " + row.gate.reasons.join('; ') + "." + diagSummary + failurePointBlock(row) + "\n\nRetrying once with the failing output.");
             return log({ event: 'retry-feedback', repo, number, id, reasons: row.gate.reasons });
+        }
+        // Salvage (IMPS_SALVAGE=0 / config salvage:false turns it off): committed, in-scope work that only fails its
+        // tests or lint becomes a draft PR the fix sweep finishes, instead of being thrown away (lib salvageEligible).
+        if (process.env.IMPS_SALVAGE !== '0' && HOME_CONFIG.salvage !== false && salvageEligible(row.gate)) {
+            const sv = await node(['salvage', id]);
+            const url = (sv.out.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) || [])[0];
+            if (url) {
+                beat(url);
+                relabel(repo, number, 'imp:pr', ['imp:working']);
+                note(repo, number, "The imp didn't pass the gate (run " + id + ": " + stats + "): " + row.gate.reasons.join('; ') + "." + diagSummary + "\n\nKept the committed work as draft PR " + url + ": the fix sweep finishes it from the gate output and CI, then marks it ready for review.");
+                return log({ event: 'salvaged', repo, number, id, url, reasons: row.gate.reasons });
+            }
+            log({ event: 'salvage-error', repo, number, id, out: String(sv.out || '').slice(-300) });
         }
         relabel(repo, number, 'imp:failed', ['imp:working']);
         note(repo, number, "The imp didn't pass the gate (run " + id + ": " + stats + ").\n\n" + (row.gate?.reasons || ['no gate result']).map((x) => "- " + x).join('\n') + diagSummary + (process.env.IMPS_COMMENT_OUTPUT === '1' ? outputSection('Test', 1, row.gate?.testTail) + outputSection('Lint', 1, row.gate?.lintTail) : '') + failurePointBlock(row) + "\n\nNeeds a new brief or a human.");

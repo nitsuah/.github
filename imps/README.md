@@ -105,6 +105,7 @@ hourly (:07) + label-watch (*/5) ──► dispatch.lock? ──► 9router MAX 
 | Signal | Behaviour |
 | --- | --- |
 | Lock file `~/.imps/dispatch.lock` | Skip if held by a live pid; a dead pid, a pre-boot lock, or &lt; 3h age is cleared and the cycle runs |
+| Salvage | A run whose final gate fails only on `tests exit N` / `lint exit N`, with committed in-scope work, is pushed as a **draft** PR labelled `imp:salvage` (issue → `imp:pr`) instead of being thrown away. The fix sweep feeds it the gate output, and the first round that passes the gate marks it ready for review. Bugbot and demonguard leave drafts alone, and demonguard hands a draft older than a day to a human. Kill switch `IMPS_SALVAGE=0` / config `"salvage": false` |
 | 9router probe | Wait up to 10 min with backoff before giving up a cycle (boot, provider blip). The probe (`circuit.mjs routerHealth`) logs a reason (`timeout`, `refused`, `rate-limited`, `upstream-503`, `auth`, `no-key`) and 9router's `GET /api/health`, and runs again before each launch (`router-unhealthy` stops the cycle's remaining launches; `IMPS_PREDISPATCH_PROBE=0` skips it) |
 | Circuit breaker | 3 consecutive router stalls on this machine (`infra` = router-stall / silent-timeout / transport / api-error) → pick nothing for 15 → 30 → 60 min (`~/.imps/circuit.json`, `circuit-open`/`circuit-close` events). Sweeps and heartbeat still run. Kill switch `IMPS_CIRCUIT=0` |
 | Requeue pacing | router-switch parks are released at most `IMPS_REQUEUE_CAP` (default 2) per cycle, and none while the circuit is open |

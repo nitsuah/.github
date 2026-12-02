@@ -39,8 +39,10 @@ export const HUMAN_AFTER_MS = 24 * 3600_000;
  * @param {boolean} [p.botChangesRequested]  a bot's latest review is CHANGES_REQUESTED
  * @param {number} [p.openThreads]      unresolved review threads
  */
-export function assessPr({ now = Date.now(), createdAt, state = 'OPEN', mergeState = '', checks = [], verdict, trust = { ok: false, reason: 'trust unknown' }, botChangesRequested = false, openThreads = 0, minAgeMs = MIN_AGE_MS, humanAfterMs = HUMAN_AFTER_MS, reviewedAt, lastCommitAt, risk, riskNeedsHuman = true } = {}) {
+export function assessPr({ now = Date.now(), createdAt, state = 'OPEN', mergeState = '', checks = [], verdict, trust = { ok: false, reason: 'trust unknown' }, botChangesRequested = false, openThreads = 0, minAgeMs = MIN_AGE_MS, humanAfterMs = HUMAN_AFTER_MS, reviewedAt, lastCommitAt, risk, riskNeedsHuman = true, isDraft = false } = {}) {
     if (state !== 'OPEN') return { action: 'none', reason: `PR is ${state.toLowerCase()}` };
+    // A salvaged draft is the fix sweep's until a round passes the gate and marks it ready: no review, no merge.
+    if (isDraft) return now - (Date.parse(createdAt || '') || now) >= humanAfterMs ? { action: 'needs-human', reason: 'still a draft after a day of fix rounds' } : { action: 'wait-fix', reason: 'draft; the fix-sweep is finishing it' };
     // A high-risk PR without both reviews goes to a human at once, whatever its age. An unknown class is high.
     if (!['low', 'medium'].includes(risk) && riskNeedsHuman) return { action: 'needs-human', reason: 'risk:high without both a CodeRabbit and a bugbot approval of the head' };
     const age = now - Date.parse(createdAt || '') || 0;
@@ -105,7 +107,7 @@ async function main() {
         const m = r.pr.match(/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/);
         if (!m) continue;
         const [, slug, num] = m;
-        const pr = ghJson(['pr', 'view', r.pr, '--json', 'state,mergeStateStatus,headRefOid,createdAt,reviews,labels,commits']);
+        const pr = ghJson(['pr', 'view', r.pr, '--json', 'state,isDraft,mergeStateStatus,headRefOid,createdAt,reviews,labels,commits']);
         if (!pr) continue; // GitHub unreachable this tick: try again next one
         if ((pr.labels || []).some((l) => l.name === 'imp:needs-human')) continue; // a human owns it now (the fix-sweep skips these too)
         const checks = ghJson(['pr', 'checks', r.pr, '--json', 'name,state']) || [];
@@ -130,7 +132,7 @@ async function main() {
         });
         if (!dry && !(pr.labels || []).some((l) => l.name === `risk:${risk}`)) applyRiskLabel(r.pr, slug, risk);
         const trust = mayAutoMerge({ repo: r.repo, reviewVerdict: verdict, rows: ledger, trust: threshold, githubCount, githubSeedError, gate: r.gate, risk });
-        const a = assessPr({ createdAt: pr.createdAt, state: pr.state, mergeState: pr.mergeStateStatus, checks, verdict, trust, botChangesRequested, openThreads, minAgeMs, reviewedAt: r.review?.at, lastCommitAt: (pr.commits || []).at(-1)?.committedDate, risk, riskNeedsHuman });
+        const a = assessPr({ createdAt: pr.createdAt, state: pr.state, mergeState: pr.mergeStateStatus, checks, verdict, trust, botChangesRequested, openThreads, minAgeMs, reviewedAt: r.review?.at, lastCommitAt: (pr.commits || []).at(-1)?.committedDate, risk, riskNeedsHuman, isDraft: !!pr.isDraft });
         summary.assessed++;
         summary.actions[a.action] = (summary.actions[a.action] || 0) + 1;
         const tag = `${r.repo}#${num}`;

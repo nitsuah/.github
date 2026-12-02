@@ -21,7 +21,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
-import { outcomeFromPr, feedbackItems, shouldAskCodeRabbitApprove, parseFixDecisions, latestDecisiveReviews, shouldResolveFixDecision, parseBriefAuthors, fixRoundProgress, feedbackCutoff } from './lib.mjs';
+import { salvageGateItem, outcomeFromPr, feedbackItems, shouldAskCodeRabbitApprove, parseFixDecisions, latestDecisiveReviews, shouldResolveFixDecision, parseBriefAuthors, fixRoundProgress, feedbackCutoff } from './lib.mjs';
 import { HOME, rows, update, sh, git, runClaude, loadBrief, IMP_TOOLS, applyRiskLabel } from './runner.mjs';
 import { prRisk, dropStaleAck } from './checks.mjs';
 import { lockPush, pushUnlocked } from './push-lock.mjs';
@@ -63,6 +63,9 @@ for (const c of checks.filter((x) => /FAILURE|ERROR/i.test(x.state) && /actions\
 }
 const since = r.fixes?.length ? r.fixes[r.fixes.length - 1].at : r.gate?.at || null;
 const items = feedbackItems({ threads, comments, checks, impReview: r.review, since, allowedAuthors: parseBriefAuthors(process.env.IMPS_BRIEF_AUTHORS) });
+// A salvaged draft (imp.mjs salvage) carries its failed gate as the first item until a round passes the gate.
+const salvageItem = salvageGateItem(r);
+if (salvageItem) items.unshift(salvageItem);
 
 // ── 2. nothing to do / stale CodeRabbit block / limits ───────────────────
 const latestBy = latestDecisiveReviews(pr.reviews);
@@ -172,6 +175,11 @@ if (committed) {
     applyRiskLabel(r.pr, slug, level);
     const push = pushUnlocked(r.worktree, ['-q', 'origin', `HEAD:${pr.headRefName}`]);
     if (push.code) throw new Error(`push failed: ${push.err}`);
+    // The salvaged draft now passes the gate: hand it to review (CodeRabbit, bugbot, demonguard) like any imp PR.
+    if (r.salvaged === true && pr.isDraft && !sh('gh', ['pr', 'ready', String(number), '-R', slug]).code) {
+        update(id, { salvaged: 'ready' });
+        sh('gh', ['pr', 'comment', String(number), '-R', slug, '-b', `<!-- imp-fix -->\nFix round ${round} passed the gate on this salvaged draft; marked ready for review.`]);
+    }
 }
 const sha = git(r.worktree, 'rev-parse', '--short', 'HEAD').out;
 const label = { fix: `Fixed in ${sha}`, pushback: 'Pushing back', skip: 'Not in this PR' };
