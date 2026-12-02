@@ -497,9 +497,15 @@ export const isImpPr = (labels = []) => (labels || []).some((l) => {
 });
 
 /** Stalled first (so a CodeRabbit stall is reviewed this sweep), then imp PRs, green checks, oldest head. */
-export function prioritizeCandidates(prs = []) {
+export function prioritizeCandidates(prs = [], { answeredFirst = answeredFirstOn() } = {}) {
     const age = (p) => ts(p.headAt) || Number.POSITIVE_INFINITY;
+    // A reply waiting on a bugbot thread is a cheap judgement that can unblock a PR at once, while a new
+    // review takes minutes. Answered PRs go first so a long sweep doesn't leave them for the next cycle
+    // (.github#520 waited 55 min after its threads were answered, Dec 2). Kill switch: IMPS_BUGBOT_ANSWERED_FIRST=0.
+    const answered = (p) => answeredFirst && threadsAwaitingBugbot(p.threads || []).length > 0;
     return [...prs].sort((a, b) => {
+        const ans = answered(b) - answered(a);
+        if (ans) return ans;
         const stall = !!b.stalled - !!a.stalled;
         if (stall) return stall;
         const imp = isImpPr(b.labels) - isImpPr(a.labels);
@@ -509,6 +515,8 @@ export function prioritizeCandidates(prs = []) {
         return age(a) - age(b) || (a.number || 0) - (b.number || 0);
     });
 }
+
+export const answeredFirstOn = (env = process.env) => env.IMPS_BUGBOT_ANSWERED_FIRST !== '0' && env.IMPS_BUGBOT_ANSWERED_FIRST !== 'false';
 
 /** Not drafts, forks, skipRepos, skipLabel, or bot authors (except Dependabot). Lockfile-only Dependabot PRs drop when a file list is already present. */
 export function sweepCandidates(prs = [], { skipRepos = BUGBOT_DEFAULTS.skipRepos, skipLabel = BUGBOT_DEFAULTS.skipLabel } = {}) {
