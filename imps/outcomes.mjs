@@ -48,5 +48,5 @@ export function lastNotice(bodies = []) {
 
 export function circuitLine(c = {}) {
     if (!c || !c.open) return c?.consecutive ? `closed (${c.consecutive} trailing stall(s))` : 'closed';
-    return `**open** until ${c.openUntil} (${c.reason || 'router stalls'})`;
+    return `**open** until ${c.openUntil} (${c.reason || 'router stalls'}${c.switch?.lastServed ? `; last served ${c.switch.lastServed}` : ''})`;
 }
