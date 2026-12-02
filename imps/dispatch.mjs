@@ -887,6 +887,11 @@ if (!overflow) {
             log({ event: 'felguard-error', error: String(e.message).slice(0, 200) });
         }
     }
+    // lockfile lane: deterministic npm update/override PRs for felguard:lockfile items (no model). IMPS_LOCKFILE_LANE=0 off.
+    if (process.env.IMPS_FELGUARD !== '0' && process.env.IMPS_LOCKFILE_LANE !== '0' && !dry) {
+        const ll = await node(['lockfile-lane'], 'lockfile-lane.mjs').catch((e) => ({ code: 1, out: e.message }));
+        if (ll.code) log({ event: 'lockfile-lane-error', code: ll.code, out: String(ll.out || '').slice(-300) });
+    }
 
     // Release stale imp:working claims whose heartbeat is older than 90 min (#69).
     for (const w of searchOwners('issues', ['--state', 'open', '--label', 'imp:working', '--limit', '100', '--json', 'repository,number'])) {
