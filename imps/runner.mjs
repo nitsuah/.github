@@ -5,6 +5,7 @@
 import { pinnedModelEnv } from './model-pin.mjs';
 import { applyRepoChecks } from './repo-checks.mjs';
 import { applyGitLf } from './git-lf.mjs';
+import { writeGuardSettings } from './write-guard.mjs';
 import { approvedSwap, expectedFamilies, modelSwitched, shouldAbortModelSwitch, switchFlapping } from './served-model.mjs';
 import { watchdogLimits, stallVerdict, appendTail, stderrForLedger, noModelReason } from './stall.mjs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -353,6 +354,8 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
         '--disallowedTools', [...ALWAYS_DENY, ...deny].join(' '), '--max-budget-usd', String(budget),
         '--output-format', 'stream-json', '--verbose'];
     const viaStdin = !guardEnabled && promptNeedsStdin(prompt);
+    const guardSettings = tools.some((t) => /^Write\b/.test(t)) ? writeGuardSettings() : null;
+    if (guardSettings) args.push('--settings', guardSettings);
     if (!guardEnabled) {
         // Preserve the original CLI argument order: -p, prompt, then options.
         if (!viaStdin) args.splice(1, 0, prompt);
