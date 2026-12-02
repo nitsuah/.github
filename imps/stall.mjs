@@ -55,3 +55,14 @@ export function stderrForLedger(tail, max = 2000) {
 
 // transientText lives in lib.mjs (isApiInfraError uses it); re-exported here for the watchdog's callers.
 export { transientText } from './lib.mjs';
+
+/** Why a run has no served model, or null when one served it. Pure; reads runner metrics. */
+export function noModelReason(m = {}) {
+    const served = (m.served || []).filter((s) => s && s !== '<synthetic>');
+    if (served.length) return null;
+    if (m.end === 'spawn-failed') return 'claude did not start';
+    if ((m.served || []).includes('<synthetic>')) return 'only API-error turns (the CLI wrote them itself)';
+    if (m.end === 'router-stall') return `watchdog: ${m.watchdog?.kind === 'first-reply' ? 'no first reply' : 'no model event'} in ${m.watchdog?.sec ?? '?'}s`;
+    if (m.firstReplyMs == null) return `no assistant event before ${m.end || 'exit'}`;
+    return 'assistant events carried no model id';
+}

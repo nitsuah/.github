@@ -4,7 +4,7 @@
 // get the same guardrails (clean env, 9router only, no shell splitting).
 import { pinnedModelEnv } from './model-pin.mjs';
 import { approvedSwap, expectedFamilies, modelSwitched, shouldAbortModelSwitch, switchFlapping } from './served-model.mjs';
-import { watchdogLimits, stallVerdict, appendTail, stderrForLedger } from './stall.mjs';
+import { watchdogLimits, stallVerdict, appendTail, stderrForLedger, noModelReason } from './stall.mjs';
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, createWriteStream, renameSync, appendFileSync, openSync, closeSync, unlinkSync, statSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
@@ -548,6 +548,8 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     else if (noEdit) metrics.end = 'no-edit-timeout';
     else if (metrics.end === 'no-result') metrics.end = code == null ? 'killed-timeout' : `exit-${code}`;
     metrics.toolTurns = toolTurns;
+    const noModel = noModelReason(metrics);
+    if (noModel) metrics.noModelReason = noModel;
     metrics.firstEditTurn = firstEditTurn;
     if (noEdit) metrics.noEditTurns = noEditByTurn;
     if (!metrics.turns) metrics.turns = toolTurns;
