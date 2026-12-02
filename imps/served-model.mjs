@@ -136,3 +136,15 @@ export function shouldAbortModelSwitch({ edited = false, continuedAfterSwitch = 
 export function isModelSwitchInfrastructureFailure(metrics = {}) {
     return Boolean(modelSwitched(metrics.served) && !metrics.continuedAfterSwitch);
 }
+
+/**
+ * Router flapping (.github#547): each of this machine's last `n` finished runs in the window switched models. Then
+ * aborting on a switch produces nothing at all (12:00Z Dec 2: every run aborted 1.5-5 min in, both directions), so
+ * runs keep going through switches and the gate, which never trusts the model, judges the work. Kill switch:
+ * IMPS_SWITCH_TOLERATE=0.
+ */
+export function switchFlapping(rows = [], { now = Date.now(), n = 3, windowMs = 2 * 3600_000, env = process.env } = {}) {
+    if (env.IMPS_SWITCH_TOLERATE === '0') return false;
+    const recent = rows.filter((r) => r?.metrics && Date.parse(r.startedAt) >= now - windowMs).slice(-n);
+    return recent.length >= n && recent.every((r) => r.infra === 'model-switch' || r.metrics.end === 'model-switched' || r.metrics.modelSwitch?.length > 0);
+}
