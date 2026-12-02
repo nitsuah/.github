@@ -224,9 +224,10 @@ for (const d of answeredOnly(decisions)) {
 }
 // Feedback nobody answered must still be new to the next round.
 if (feedbackLeft(decisions)) record.at = feedbackCutoff({ previousSince: since, failed: true, completedAt: record.at });
-if (committed) sh('gh', ['pr', 'edit', String(number), '-R', slug, '--remove-label', 'imp:failed']);
+// A pushed round that left nothing unanswered also ends an earlier park; otherwise a person still has to look.
+if (committed) for (const l of feedbackLeft(decisions) ? ['imp:failed'] : ['imp:failed', 'imp:needs-human']) sh('gh', ['pr', 'edit', String(number), '-R', slug, '--remove-label', l]);
 update(id, (row) => ({
-    fixes: [...(row.fixes || []), { ...record, pushed: committed }],
+    fixes: [...(row.fixes || []), { ...record, pushed: committed, ...(committed ? { pushedAt: new Date().toISOString() } : {}) }],
     ...(items.some((i) => i.kind === 'review') && !decisions.some((d) => d.kind === 'review' && !d.answered) ? { review: { ...row.review, handled: true } } : {}),
 }));
 say('done', { round, committed, decisions: decisions.map((d) => `${d.id}:${d.action}`) });

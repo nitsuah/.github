@@ -90,7 +90,7 @@ export function warlockRows(d, { color = true, lanes = null, maxRunning = 3 } = 
     const rows = [agentRow({ state, name: 'warlock', word, fields, color })];
     for (const r of running.slice(0, maxRunning)) {
         const errs = r.toolErrors > 0 ? c('red', `e${r.toolErrors}`) : c('dim', `e${r.toolErrors ?? 0}`);
-        rows.push(`  ${c('cyan', '■')} ${pad(`${clean(r.repo, 14)}#${clean(r.issue, 6)}`, 20)} ${pad(dur(d.now - r.t0), 7)} t${pad(String(r.turns ?? 0), 3)} ${errs} ${c('dim', clean(r.tool, 24))}`);
+        rows.push(`  ${c('cyan', '■')} ${pad(`${clean(r.repo, 14)}#${clean(r.issue, 6)}`, 20)} ${pad(dur(d.now - r.t0), 7)} t${pad(String(r.turns ?? '-'), 3)} ${errs} ${c('dim', clean(r.tool, 24))}`);
     }
     if (running.length > maxRunning) rows.push(c('dim', `  +${running.length - maxRunning} more running`));
     return rows;
