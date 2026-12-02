@@ -169,6 +169,16 @@ $env:IMPS_GROOM = '1'; node imps/groom.mjs --dry-run   # one-off manual run: pri
 - Kill switches: `IMPS_GROOM=0` / `false` (checked first in the wrapper), `-SkipGroomer` (deprecated; off is the default), or `~/.imps/config.json` `"groom": false`, which wins even when `IMPS_GROOM=1`.
 - `warlock.mjs` reports the task as informational and does not fail when it is absent.
 
+## Felguard (resolve stuck work)
+
+Each main cycle, after bugbot, `felguard.mjs` scans open `imp:failed` / `imp:needs-human` issues and PRs across the queue owners, classifies the blocker from the evidence (the `imp-run` record, kit marks, labels, checks) and applies the next rung of that class's remedy ladder (`felguard-lib.mjs`): requeue (router stalls, green-but-dirty gates), a sharper brief (`focusBrief`, brieflint-checked; a new brief resets the attempt count), rerun failed CI, update a conflicted branch, hand a PR back to the fix sweep, route visual/verification work to an agent lane, link kit work, or queue a lockfile bump. **A human is the last resort**: only a credential or dashboard login, a paid/billing or destructive account action, outreach in Austin's name, or hands on YOKAI/GHASTLY. Those go to one issue, **Felguard: needs Austin**, rebuilt each cycle with the exact ask.
+
+- Bounded: `IMPS_FELGUARD_MAX` (default 6) items per cycle, at most 3 requeues, none while the circuit breaker is open.
+- Idempotent: an item whose state hasn't changed (signature ignores felguard's own labels/comments) is skipped.
+- Learns: every triage, remedy and outcome (win / loss / stale) goes to `~/.imps/felguard.jsonl`; a remedy with ≥5 outcomes and <20% wins is skipped for that class, and a rung already tried on an item isn't repeated.
+- Labels: `felguard:triaged`, `felguard:requeued`, `felguard:needs-austin`, `felguard:lane-visual`, `felguard:lane-verify`, `felguard:lockfile`.
+- Kill switch: `IMPS_FELGUARD=0` or `"felguard": false` in `config.json`. Try it with `node imps/felguard.mjs --dry-run`.
+
 ## Recover a broken runner
 
 ```powershell
