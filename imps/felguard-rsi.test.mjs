@@ -1,0 +1,29 @@
+// node --test imps/*.test.mjs
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { dueProposals, proposalTitle, PROPOSAL_MARK } from './felguard-rsi.mjs';
+import { lintBrief } from './brieflint.mjs';
+
+const now = Date.parse('2026-12-02T00:00:00Z');
+const tri = (ref, cls, status = 'applied') => ({ event: 'triage', at: '2026-12-01T20:00:00Z', ref, cls, status });
+
+test('a class seen on 3+ items becomes one kit proposal with a brief and the remedy table', () => {
+    const log = [tri('a#1', 'infra'), tri('b#2', 'infra'), tri('c#3', 'infra'), { event: 'outcome', cls: 'infra', remedy: 'requeue', result: 'loss' }];
+    const [p, ...rest] = dueProposals({ log, now });
+    assert.equal(rest.length, 0);
+    assert.equal(p.title, proposalTitle('infra'));
+    assert.ok(p.body.startsWith(PROPOSAL_MARK('infra')));
+    assert.match(p.body, /\| requeue \| 0\/1 \|/);
+    assert.match(p.brief, /^---\nrepo: \.github\n/);
+    assert.match(p.brief, /allow: imps\/stall\.mjs, imps\/circuit\.mjs, imps\/lib\.mjs/);
+    const lint = lintBrief(p.brief.replace('issue: (set after create)', 'issue: 600'));
+    assert.deepEqual(lint.problems.filter((x) => !/docker command/.test(x)), [], 'only the kit-test docker rule differs (same as rsi.mjs kit briefs)');
+});
+
+test('an exhausted ladder (proposal-due) qualifies on one item; open proposals and the daily cap hold it back', () => {
+    const log = [tri('x#9', 'slow-explore', 'proposal-due')];
+    assert.equal(dueProposals({ log, now })[0].cls, 'slow-explore');
+    assert.deepEqual(dueProposals({ log, now, openTitles: [proposalTitle('slow-explore')] }), []);
+    assert.deepEqual(dueProposals({ log, now, filedToday: 1, cap: 1 }), []);
+    assert.deepEqual(dueProposals({ log: [tri('h#1', 'human', 'proposal-due'), tri('h#2', 'human'), tri('h#3', 'human'), tri('h#4', 'human')], now }), []);
+});

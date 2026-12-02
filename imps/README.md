@@ -173,6 +173,7 @@ Each main cycle, after bugbot, `felguard.mjs` scans open `imp:failed` / `imp:nee
 - Idempotent: an item whose state hasn't changed (signature ignores felguard's own labels/comments) is skipped.
 - Learns: every triage, remedy and outcome (win / loss / stale) goes to `~/.imps/felguard.jsonl`; a remedy with ≥5 outcomes and <20% wins is skipped for that class, and a rung already tried on an item isn't repeated.
 - Labels: `felguard:triaged`, `felguard:requeued`, `felguard:needs-austin`, `felguard:lane-visual`, `felguard:lane-verify`, `felguard:lockfile`.
+- Self-improves (RSI): a class that hits ≥3 items in 3 days, or whose ladder is exhausted on an item, becomes one `imps felguard: recurring "<class>" failures` issue in the kit repo with an `imp:ready` brief aimed at where that class is fixed (scaffolding, gate, brieflint, PREAMBLE prompt, fix sweep, lockfile lane). The imps open the PR through the normal gate, bugbot and CodeRabbit. `IMPS_FELGUARD_PROPOSALS` per day (default 1, `0` off). The `split` rung hands an item back to the groomer by clearing its `imp:*` labels.
 - Kill switch: `IMPS_FELGUARD=0` or `"felguard": false` in `config.json`. Try it with `node imps/felguard.mjs --dry-run`.
 
 ## Recover a broken runner

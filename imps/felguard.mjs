@@ -14,6 +14,7 @@ import { pathToFileURL } from 'node:url';
 import { DEFAULTS } from './defaults.mjs';
 import { repoRef, repoSlug, resolveQueueOwners, briefFromComments, BRIEF_MARK } from './lib.mjs';
 import { lintBrief } from './brieflint.mjs';
+import { dueProposals, PROPOSAL_MARK } from './felguard-rsi.mjs';
 import { classify, chooseRemedy, remedyStats, signature, judgeOutcome, focusBrief, digestBody, FELGUARD_MARK } from './felguard-lib.mjs';
 
 export const DIGEST_TITLE = 'Felguard: needs Austin';
@@ -114,7 +115,8 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
             status = prs.length && label(['felguard:triaged'], ['imp:needs-human']) && note(`**Felguard:** kit work in progress: ${prs.map((p) => `#${p.number} (${p.state.toLowerCase()})`).join(', ')}.`) ? 'applied' : 'skipped';
         } else if (remedy === 'digest') status = label(['felguard:needs-austin', 'felguard:triaged']) ? 'applied' : 'error';
         else if (remedy === 'lockfile-lane') status = label(['felguard:lockfile', 'felguard:triaged'], ['imp:needs-human']) && note(`**Felguard:** ${c.why}. Queued for the lockfile lane (deterministic npm update/override, no model).`) ? 'applied' : 'error';
-        else status = 'proposal-due'; // split / kit-proposal: the RSI step files these
+        else if (remedy === 'split') status = label(['felguard:triaged'], ['imp:failed', 'imp:needs-human', 'imp:ready']) && note(`**Felguard:** ${c.why}, and a sharper brief didn't land it. Handed back to the groomer to split into smaller briefs (no \`imp:*\` label, so it gets re-drafted).`) ? 'applied' : 'error';
+        else status = 'proposal-due'; // kit-proposal: the RSI step below files it
         if (status === 'deferred') { triaged--; continue; }
         // A skipped rung is still "tried" (the next cycle climbs the ladder), so only applied/proposal states pin the signature.
         write({ event: 'triage', ref, repo: it.repo, number: it.number, kind: it.kind, title: String(j.title || '').slice(0, 120), cls: c.cls, why: c.why, ask: c.ask || null, exact: c.exact || null, remedy, sig: ['applied', 'proposal-due'].includes(status) ? sig : null, status });
@@ -123,7 +125,25 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
         else { human.delete(ref); if (status === 'applied') resolved++; }
     }
 
-    // 3. The one digest. Rebuilt every cycle from the human items still open.
+    // 3. RSI: recurring classes (or exhausted ladders) become kit-improvement issues with a brief, so the imps open the
+    // PR through the normal gate, bugbot and CodeRabbit. IMPS_FELGUARD_PROPOSALS per day (default 1; 0 turns it off).
+    const cap = Number(process.env.IMPS_FELGUARD_PROPOSALS ?? config.felguardProposals ?? 1);
+    const all = [...history, ...(dry ? [] : readJsonl(logFile).slice(history.length))];
+    const filedToday = all.filter((e) => e.event === 'proposal' && now - Date.parse(e.at) < 86400_000).length;
+    if (cap > 0) {
+        const openTitles = parse(gh(['issue', 'list', '-R', kitRepo, '--state', 'open', '--search', 'felguard in:title', '--limit', '50', '--json', 'title']).out, []).map((i) => i.title);
+        for (const p of dueProposals({ log: all, openTitles, filedToday, cap, now, kitName })) {
+            if (dry) { log({ event: 'proposal-dry', cls: p.cls, title: p.title }); continue; }
+            const made = gh(['issue', 'create', '-R', kitRepo, '--title', p.title, '--body', p.body]);
+            const num = (String(made.out).match(/\/issues\/(\d+)/) || [])[1];
+            if (made.code || !num) continue;
+            gh(['issue', 'comment', num, '-R', kitRepo, '--body', `${BRIEF_MARK}\n\`\`\`markdown\n${p.brief.replace('issue: (set after create)', `issue: ${num}`)}\n\`\`\`\n${PROPOSAL_MARK(p.cls)}`]);
+            gh(['issue', 'edit', num, '-R', kitRepo, '--add-label', 'imp', '--add-label', 'imp:ready']);
+            write({ event: 'proposal', cls: p.cls, issue: Number(num) });
+        }
+    }
+
+    // 4. The one digest. Rebuilt every cycle from the human items still open.
     const open = [...human.values()].filter((h) => h.cls === 'human' && items.has(h.ref));
     const body = digestBody(open.map((h) => ({ ref: h.ref, title: h.title, ask: h.ask || 'a decision', exact: h.exact })), { at: new Date(now).toISOString(), resolved });
     if (!dry) {
