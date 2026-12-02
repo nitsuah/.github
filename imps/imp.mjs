@@ -25,7 +25,7 @@ import { createHash } from 'node:crypto';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { isNpmEnotempty, parseBrief, validateBriefMaxLines, summarizeRun, effectiveMaxLines, effectiveMaxTestLines, strayUntracked, outOfScopeTracked, gate, humanOnlyPaths, report, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, outcomeFromPr, tailOutput, deriveFormat, uniqueImpBranchName, extractFailureDiagnostic, resolveRouter, briefRepoName, brokenCommandSignature, inScopeChanged, riskClass, maxRisk, targetCheckout, refDirName } from './lib.mjs';
+import { isNpmEnotempty, parseBrief, validateBriefMaxLines, summarizeRun, effectiveMaxLines, effectiveMaxTestLines, strayUntracked, outOfScopeTracked, dirtyBreakdown, gate, humanOnlyPaths, report, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, outcomeFromPr, tailOutput, deriveFormat, uniqueImpBranchName, extractFailureDiagnostic, resolveRouter, briefRepoName, brokenCommandSignature, inScopeChanged, riskClass, maxRisk, targetCheckout, refDirName } from './lib.mjs';
 import { mergedByAgentCommitBody } from './merge-attribution.mjs';
 import { expectedFamilies, mismatchLine, auditServed, auditLine, MODEL_MISMATCH_MARK } from './served-model.mjs';
 import { isComboModel, allowedRequestModels, orderRequestModels, probeCandidates, quotaPool, comboCandidates } from './model-pin.mjs';
@@ -550,6 +550,7 @@ async function runGate(id) {
         )
         : [];
     const dirtyBeforeChecks = git(r.worktree, 'status', '--porcelain').out;
+    const dirtyBeforeRaw = dirtyBeforeChecks ? porcelainStatus(r.worktree, '--untracked-files=all') : '';
     let testExit = null;
     let lintExit = null;
     if (meta.test && commits.length) {
@@ -567,9 +568,21 @@ async function runGate(id) {
     if (String(meta.mode || '').trim() === 'script') {
         removeStrayUntracked(r.worktree, meta.allow);
         revertOutOfScope(r.worktree, meta.allow);
+    } else if ((testExit !== null || lintExit !== null) && process.env.IMPS_GATE_CLEAN_ARTIFACTS !== '0') {
+        // Test and lint runs leave caches and reports (pytest/ruff/coverage/build output) as untracked files outside
+        // `allow:`. They are never the imp's work, and counting them as "edits left uncommitted" failed osrs#86 with
+        // tests and lint green (.github#500). Tracked changes and anything inside `allow:` still count.
+        const artifacts = removeStrayUntracked(r.worktree, meta.allow);
+        if (artifacts.length) {
+            console.log(`removed ${artifacts.length} untracked test/lint artifact(s) outside allow: ${artifacts.slice(0, 5).join(', ')}`);
+            update(id, (current) => ({ testArtifactsRemoved: [...(current.testArtifactsRemoved || []), ...artifacts].slice(0, 20) }));
+        }
     }
     const dirtyAfterChecks = git(r.worktree, 'status', '--porcelain').out;
     const dirty = Boolean(dirtyBeforeChecks || dirtyAfterChecks);
+    // Which files kept the tree dirty, by kind, so a failure study can tell a missed commit from tool litter.
+    const gateAllow = String(meta.allow || '').split(',').map((x) => x.trim()).filter(Boolean);
+    const dirtyParts = dirty ? dirtyBreakdown([porcelainStatus(r.worktree, '--untracked-files=all'), dirtyBeforeRaw].join('\n'), gateAllow) : null;
     const g = gate({
         numstat, commits, testExit, dirty, diff,
         sizeNumstat: git(r.worktree, 'diff', '--numstat', '--no-renames', `${r.baseSha}..${impHead}`).out,
@@ -592,7 +605,7 @@ async function runGate(id) {
         ...(current.outcome === COMMIT_RECOVERY_FAILED ? { outcome: null } : {}),
         // Never lowered by a later gate of the same run (a fix round that reverts the sensitive file).
         risk: current.risk ? maxRisk(current.risk, g.risk) : g.risk,
-        gate: { ...g, formatted, commitRecovered, ...(commitRecovery ? { commitRecovery } : {}), testExit, lintExit, ...(tails.test && testExit !== 0 ? { testTail: tails.test } : {}), ...(tails.lint && lintExit !== 0 ? { lintTail: tails.lint } : {}), ...(ends.test ? { testEnd: ends.test } : {}), ...(ends.lint ? { lintEnd: ends.lint } : {}), head, at: new Date().toISOString() },
+        gate: { ...g, formatted, commitRecovered, ...(commitRecovery ? { commitRecovery } : {}), testExit, lintExit, ...(dirtyParts ? { dirtyKinds: { inScope: dirtyParts.inScope.length, trackedOutside: dirtyParts.trackedOutside.length, untrackedOutside: dirtyParts.untrackedOutside.length }, dirtyPaths: [...dirtyParts.inScope, ...dirtyParts.trackedOutside, ...dirtyParts.untrackedOutside].slice(0, 20) } : {}), ...(tails.test && testExit !== 0 ? { testTail: tails.test } : {}), ...(tails.lint && lintExit !== 0 ? { lintTail: tails.lint } : {}), ...(ends.test ? { testEnd: ends.test } : {}), ...(ends.lint ? { lintEnd: ends.lint } : {}), head, at: new Date().toISOString() },
     }));
     writeTelemetry({ home: HOME, runId: id, repo: r.repo, event: 'gate-end', outcome: g.pass ? 'gate-pass' : 'gate-fail', failureSignatures: gateFailureSignatures(g.reasons) });
     console.log(g.pass ? `gate passed: ${g.lines} lines in ${g.files.join(', ')}${commitRecovered ? ' (one-shot commit recovery verified)' : ''}` : `gate failed: ${g.reasons.join('; ')}`);
