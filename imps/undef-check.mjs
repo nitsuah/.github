@@ -53,6 +53,24 @@ export function codeOnly(src) {
 
 const IDS = (text) => text.match(/[A-Za-z_$][\w$]*/g) || [];
 
+/** A parameter list without its default expressions: `a, { b = f(), c: d } = {}` -> `a, { b, c: d }`. */
+export function withoutDefaults(text) {
+    let out = '';
+    let depth = 0;
+    let skipAt = -1; // depth at which a default expression started
+    for (let i = 0; i < text.length; i++) {
+        const c = text[i];
+        if (skipAt < 0 && c === '=' && text[i + 1] !== '>' && text[i + 1] !== '=' && text[i - 1] !== '=') { skipAt = depth; out = out.trimEnd(); continue; }
+        if ('([{'.includes(c)) depth++;
+        if (')]}'.includes(c)) depth--;
+        if (skipAt >= 0) {
+            if (depth < skipAt || (depth === skipAt && c === ',')) skipAt = -1; else continue;
+        }
+        out += c;
+    }
+    return out;
+}
+
 /** Names a module declares anywhere: imports, functions, classes, variables (with destructuring), params, methods. */
 export function declaredNames(code) {
     const names = new Set();
@@ -72,7 +90,7 @@ export function declaredNames(code) {
         const isFn = /\bfunction\*?\s*[\w$]*\s*$/.test(before) || /^\s*=>/.test(after) || (head && !KEYWORDS.has(head) && /^\s*\{/.test(after));
         if (!isFn) continue;
         if (head && !KEYWORDS.has(head) && /^\s*\{/.test(after)) names.add(head);
-        add(code.slice(i + 1, j).replace(/[\w$]+\s*:/g, ''));
+        add(withoutDefaults(code.slice(i + 1, j)).replace(/[\w$]+\s*:/g, ''));
     }
     for (const m of code.matchAll(/([\w$]+)\s*=>/g)) names.add(m[1]);
     for (const m of code.matchAll(/\bcatch\s*\(\s*([\w$]+)/g)) names.add(m[1]);

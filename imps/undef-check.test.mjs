@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { codeOnly, declaredNames, scanDir, undefinedCalls } from './undef-check.mjs';
+import { codeOnly, declaredNames, scanDir, undefinedCalls, withoutDefaults } from './undef-check.mjs';
 
 const DIR = fileURLToPath(new URL('.', import.meta.url));
 
@@ -38,4 +38,10 @@ test('declared names: params with nested defaults, destructuring, methods, catch
     assert.deepEqual(undefinedCalls(src), ['Foo', 'missingInTemplate', 'parseArgs2']);
     assert.ok(declaredNames(codeOnly(src)).has('stop'));
     assert.doesNotMatch(codeOnly(src), /notCalled/);
+});
+
+test('a call inside a parameter default is still checked (bugbot on #554)', () => {
+    assert.deepEqual(undefinedCalls('export function f(x = missing(), { y = other(1), z: w } = {}) { return x + y + w; }'), ['missing', 'other']);
+    assert.equal(withoutDefaults('a, { b = f(1, 2), c: d } = {}, ...rest'), 'a, { b, c: d }, ...rest');
+    assert.deepEqual(undefinedCalls('const g = (cb = () => null, n = 2) => cb(n);'), []);
 });
