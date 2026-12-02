@@ -6,6 +6,9 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, posix, relative, resolve, sep, win32 } from 'node:path';
+// Claim leases and the cycle lock move to claims.mjs in pure-move PRs; re-exported so `import … from './lib.mjs'` keeps working.
+export * from './claims.mjs';
+import { CLAIM_HEARTBEAT_TTL_MS, CLAIM_MARK, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_FAILED_MARK, COMMIT_RECOVERY_LEASE_MS, parseClaim } from './claims.mjs';
 
 export function resolveImpsCodeRoot({ env = process.env, home = homedir() } = {}) {
     const explicit = typeof env.IMPS_CODE === 'string' && env.IMPS_CODE !== '' ? env.IMPS_CODE : '';
@@ -589,9 +592,6 @@ const NON_CODE = { test: (p) => !CODE_EXT.test(p) && NON_CODE_RE.test(p) };
 
 // A dirty worktree gets one commit-only recovery prompt. The caller verifies
 // a new HEAD and a clean porcelain status before allowing the normal gate to run.
-export const COMMIT_RECOVERY_FAILED = 'commit-recovery-failed';
-export const COMMIT_RECOVERY_IN_PROGRESS = 'commit-recovery-in-progress';
-export const COMMIT_RECOVERY_FAILED_MARK = '<!-- imp-commit-recovery-failed -->';
 
 export function shouldPromptCommitRecovery({ dirty, attempted = false } = {}) {
     return !!dirty && !attempted;
@@ -1303,67 +1303,6 @@ export function briefFromComments(comments = [], options = {}) {
     const body = c.body.trimStart().slice(BRIEF_MARK.length).replace(/\r\n/g, '\n');
     const fenced = body.match(/```(?:markdown|md)?\n([\s\S]*?)\n```/);
     return (fenced ? fenced[1] : body).trim() + '\n';
-}
-
-// ── claim lease ───────────────────────────────────────────────────────────
-// `imp:ready` → `imp:working` is the queue lock across machines, but a label
-// has no owner and no expiry: a machine that dies mid-run leaves the issue on
-// imp:working for everyone, and no other machine can release it because
-// runs.jsonl is per machine (#60). So a claim is written as a comment carrying
-// who took it and when, and the dispatcher reclaims stale ones.
-export const CLAIM_MARK = '<!-- imp-claim -->';
-export const RECLAIM_MARK = '<!-- imp-reclaim -->';
-
-// Generous: an imp run is `--minutes 25`, plus gate, PR, review. A claim older
-// than this with no ledger row on this machine is stranded, not slow.
-export const CLAIM_TTL_MS = 3 * 3600_000;
-
-export function claimBody(c = {}) {
-    const lines = [
-        CLAIM_MARK,
-        `<!-- ${JSON.stringify(c)} -->`,
-        `Imp claim: **${c.machine}**, started ${c.startedAt}, last heartbeat ${c.heartbeatAt}${c.pr ? `, PR ${c.pr}` : ''}${c.endedAt ? `; ended ${c.endedAt}${c.outcome ? ` (${c.outcome})` : ''}` : ''}.`
-    ];
-    return lines.join('\n');
-}
-
-// The hidden JSON line makes a claim machine-readable (who, when, last heartbeat,
-// PR) without a second comment. Kept as a marker pair so an imp reviewer does
-// not read it as feedback.
-export const CLAIM_META_OPEN = '<!-- imp-claim-meta ';
-export const CLAIM_META_CLOSE = ' -->';
-
-export function parseClaim(body = '') {
-    const s = String(body || '');
-    if (!s.startsWith(CLAIM_MARK)) return null;
-    const lines = s.split('\n');
-    if (lines.length < 2) return null;
-    // Check line 1 for JSON format
-    const line1 = lines[1].trim();
-    // New format: <!-- {"machine":"X",...} -->
-    if (line1.startsWith('<!-- ') && line1.endsWith(' -->')) {
-        try {
-            const parsed = JSON.parse(line1.slice(5, -4));
-            return { ...parsed, legacy: false };
-        } catch {
-            // Corrupted JSON - fall through to prose fallback on next lines
-        }
-    }
-    // Old prose format: Claimed by `OLD-BOX` as `imp_1` at ... (could be on line 1 or 2)
-    for (let i = 1; i < lines.length; i++) {
-        const m = lines[i].match(/Claimed by\s+`([^`]+)`\s+as\s+`([^`]+)`/);
-        if (m) {
-            return { machine: m[1], legacy: true };
-        }
-    }
-    return null;
-}
-
-export const CLAIM_HEARTBEAT_TTL_MS = 90 * 60_000;
-export const COMMIT_RECOVERY_LEASE_MS = 10 * 60_000;
-
-export function claimExpired(claim, now = Date.now(), ttlMs = CLAIM_HEARTBEAT_TTL_MS) {
-    return !!claim && now - Date.parse(claim.heartbeatAt) > ttlMs;
 }
 
 export const DEAD_CLAIM_GRACE_MS = 15 * 60_000;
