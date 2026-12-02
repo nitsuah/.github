@@ -19,6 +19,7 @@ import { isFreeRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, 
 import { MODEL_MISMATCH_MARK, expectedFamilies, modelSwitched, isModelSwitchInfrastructureFailure } from './served-model.mjs';
 import { routerSwitchParkNote, routerSwitchRequeueAt, parseImpResult, ROUTER_SWITCH_REQUEUED_MARK } from './router-switch-park.mjs';
 import { retryModel, allowedRequestModels } from './model-pin.mjs';
+import { routerHealth, nextCircuit, readCircuit, writeCircuit, requeueCap } from './circuit.mjs';
 import { kitSha, machineName, lookupIssueGuard, originUrl, update as updateRun } from './runner.mjs';
 import { DEFAULTS } from './defaults.mjs';
 import { hasExplicitOwnerArg, discoverQueueCandidates } from './queue-discovery.mjs';
@@ -177,20 +178,16 @@ const reserveRepo = (repo, base = []) => {
 };
 
 // ── 9router must be up ────────────────────────────────────────────────────
+// Returns { ok, reason, status, latencyMs, health } (.github#499): a failed probe says why (timeout, refused,
+// rate-limited, upstream-503, auth, no-key) and whether 9router's own GET /api/health answered.
+let lastRouterHealth = null;
+async function routerCheck() {
+    const { baseUrl, key } = resolveRouter();
+    lastRouterHealth = await routerHealth({ baseUrl, key }); // never probes keyless (or a refused anthropic.com config)
+    return lastRouterHealth;
+}
 async function routerUp() {
-    const { baseUrl: base, key } = resolveRouter();
-    if (!key) return false; // never probe keyless (or with a refused anthropic.com config)
-    try {
-        const r = await fetch(`${base}/messages`, {
-            method: 'POST',
-            signal: AbortSignal.timeout(60_000),
-            headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-            body: JSON.stringify({ model: 'MAX', max_tokens: 5, stream: false, messages: [{ role: 'user', content: 'say ok' }] }),
-        });
-        return r.ok;
-    } catch {
-        return false;
-    }
+    return (await routerCheck()).ok;
 }
 
 // At boot, and after a provider blip, one failed probe used to cost the whole
@@ -380,7 +377,14 @@ async function requeueRouterSwitchParks() {
         }
     }
     const requeued = [];
+    // Pace releases (.github#499): six parks released at once into a degraded route made the 10:30 cliff.
+    // None while the circuit is open; at most requeueCap per cycle otherwise.
+    const cap = circuit.open ? 0 : requeueCap(process.env, HOME_CONFIG);
     for (const issue of candidates.values()) {
+        if (requeued.length >= cap) {
+            log({ event: 'router-requeue-capped', cap, circuitOpen: Boolean(circuit.open) });
+            break;
+        }
         const slug = repoSlug(issue.repo);
         try {
             const comments = ghJson(['issue', 'view', String(issue.number), '-R', slug, '--json', 'comments']).comments || [];
@@ -766,10 +770,28 @@ async function work(issue) {
 // ── the cycle ─────────────────────────────────────────────────────────────
 const router = await waitForRouter();
 if (!router.up) {
-    log({ event: 'skip', reason: '9router not up after 10 min', attempts: router.attempts, waitedMs: router.waitedMs });
+    log({ event: 'skip', reason: '9router not up after 10 min', attempts: router.attempts, waitedMs: router.waitedMs, probe: lastRouterHealth });
     process.exit(0);
 }
 if (router.attempts > 1) log({ event: 'router-up', attempts: router.attempts, waitedMs: router.waitedMs });
+
+// Circuit breaker (.github#499): after 3 consecutive router stalls on this machine, pick nothing for 15 → 30 → 60 min.
+// Housekeeping, PR sweeps and the heartbeat still run. Kill switch: IMPS_CIRCUIT=0.
+const circuitOn = process.env.IMPS_CIRCUIT !== '0' && HOME_CONFIG.circuit !== false;
+let circuit = { open: false };
+function refreshCircuit() {
+    if (!circuitOn) return circuit;
+    const prev = readCircuit(HOME);
+    const next = nextCircuit({ rows: readLedger(), prev, machine: MACHINE });
+    if (next.open && !prev.open) log({ event: 'circuit-open', until: next.openUntil, level: next.level, reason: next.reason });
+    if (!next.open && prev.open) log({ event: 'circuit-close', consecutive: next.consecutive });
+    if (JSON.stringify(next) !== JSON.stringify(prev) && !dry) {
+        try { writeCircuit(HOME, next); } catch (e) { log({ event: 'circuit-write-error', error: String(e.message).slice(0, 200) }); }
+    }
+    circuit = next;
+    return next;
+}
+refreshCircuit();
 
 // Housekeeping and the PR sweeps belong to the main cycle only (see the overflow note at the lock).
 if (!overflow) {
@@ -1096,6 +1118,10 @@ if (dry) process.exit(0);
 // they share the repo's `imp-nm-<repo>` node_modules volume, and two `npm ci` runs on it would race.
 // A cycle that picks nothing still goes on to RSI and the heartbeat below: it used to exit here, so an
 // idle machine never beat and the watchdog would have called it down after 4 quiet hours.
+if (picked.length && circuit.open) {
+    log({ event: 'circuit-skip', until: circuit.openUntil, picked: picked.length, reason: circuit.reason });
+    picked.length = 0;
+}
 if (picked.length) {
     // Mark first, check second (see reserveRepo): a repo the other cycle took meanwhile is dropped from this
     // cycle untouched. Nothing is claimed yet, so a dropped issue stays imp:ready for the next tick.
@@ -1122,6 +1148,21 @@ if (picked.length) {
     await Promise.all(Array.from({ length: lanes }, async () => {
         while (pool.length) {
             for (const i of pool.shift()) {
+                // Check the route before each run, not just once per cycle: a route that degrades mid-cycle
+                // stops further launches instead of eating a 15-minute slot each. IMPS_PREDISPATCH_PROBE=0 skips it.
+                if (refreshCircuit().open) {
+                    log({ event: 'circuit-skip', repo: i.repo, number: i.number, until: circuit.openUntil });
+                    pool.length = 0;
+                    break;
+                }
+                if (process.env.IMPS_PREDISPATCH_PROBE !== '0') {
+                    const h = await routerCheck();
+                    if (!h.ok) {
+                        log({ event: 'router-unhealthy', repo: i.repo, number: i.number, reason: h.reason, status: h.status, latencyMs: h.latencyMs, health: h.health });
+                        pool.length = 0;
+                        break;
+                    }
+                }
                 try {
                     await work(i);
                 } catch (e) {
