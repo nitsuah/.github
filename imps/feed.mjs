@@ -10,7 +10,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { DEFAULTS } from './defaults.mjs';
-import { BRIEF_MARK, configNumber, parseBriefAuthors } from './lib.mjs';
+import { BRIEF_MARK, configNumber, isPidAlive, parseBriefAuthors } from './lib.mjs';
+import { acquireLock, releaseLock } from './locks.mjs';
 import { HOME, chat, rows } from './runner.mjs';
 import { groomEligible, fetchRepoTree, treeContext, treeExists } from './groom-select.mjs';
 import { promotionVerdict } from './groom-promote.mjs';
@@ -46,16 +47,33 @@ const log = (e) => {
     if (!dry) appendFileSync(join(HOME, 'feed.jsonl'), `${JSON.stringify({ at: new Date().toISOString(), ...e })}\n`);
 };
 
+// One feeder at a time: groom-triggered and standalone runs share feed.json and would file the same task twice.
+const LOCK = join(HOME, 'feed.lock');
+const me = { pid: process.pid, startedAt: new Date().toISOString() };
+const lockStale = (st) => { try { return isPidAlive(JSON.parse(st.text).pid) ? (Date.now() - st.mtimeMs > 3 * 3600_000 ? 'over 3 h old' : null) : 'owner gone'; } catch { return 'unreadable'; } };
+if (!dry && !acquireLock(LOCK, me, lockStale)) { console.log('feed: another feeder run holds feed.lock'); process.exit(0); }
+process.on('exit', () => { if (!dry) releaseLock(LOCK, me); });
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(130)); // so 'exit' runs and frees the lock
+
 const STATE = join(HOME, 'feed.json');
 const state = { fed: [], rejected: {}, ...readJson(STATE, {}) };
 const save = () => { if (!dry) writeFileSync(STATE, `${JSON.stringify(state, null, 2)}\n`); };
 const today = new Date().toISOString().slice(0, 10);
 
-// Learn how earlier fed issues ended, so a repo whose briefs keep failing is paused.
-for (const f of state.fed.filter((x) => !x.outcome).slice(-20)) {
+// A run that died mid-filing left an issue with no brief: close it and free the task (it still counts for the day).
+for (const f of state.fed.filter((x) => x.filing)) {
+    try { gh(['issue', 'close', String(f.issue), '-R', `${owner}/${f.repo}`, '--reason', 'not planned', '--comment', 'The feeder stopped before this got its brief, so it is closed.']); } catch { /* closed by hand already */ }
+    Object.assign(f, { rolledBack: true, outcome: 'rolled-back', filing: undefined });
+}
+// Learn how earlier fed issues ended, so a repo whose briefs keep failing is paused. Least recently checked first,
+// so every undecided record is read in turn; outcomeAt (not the filing time) starts the pause.
+const byChecked = (a, b) => ((a.checkedAt || '') < (b.checkedAt || '') ? -1 : 1);
+for (const f of state.fed.filter((x) => !x.outcome).sort(byChecked).slice(0, 20)) {
+    f.checkedAt = new Date().toISOString();
     try {
         const i = JSON.parse(gh(['issue', 'view', String(f.issue), '-R', `${owner}/${f.repo}`, '--json', 'state,stateReason,labels']));
         f.outcome = fedOutcome({ ...i, labels: i.labels.map((l) => l.name) });
+        if (f.outcome) f.outcomeAt = f.checkedAt;
     } catch { /* decided next time */ }
 }
 save();
@@ -111,3 +129,124 @@ async function draftFor(prompt, pick, contents, testOnly) {
     }
     return { why: problems.join('; ') };
 }
+
+/** Source 1: an imp-sized TASKS.md item. Null (with the reason pushed to `why`) when none works out. */
+async function fromTask({ repo, recipe, tree, items, why }) {
+    const pick = parsePick(await ask(pickPrompt({ repo, items, tree: treeContext(tree, { max: 600 }), recipe }), 3000), items.length);
+    if (pick.none) {
+        for (const i of items) setAside(repo, i.key, 'not picked');
+        why.push(`nothing picked from ${items.length}: ${pick.none.slice(0, 100)}`);
+        return null;
+    }
+    const item = items[pick.item];
+    const no = (reason) => { setAside(repo, item.key, reason); why.push(`task "${item.title.slice(0, 50)}": ${reason}`); return null; };
+    const bad = pickProblem(pick, tree, recipe);
+    if (bad) return no(bad);
+    const contents = {};
+    for (const p of pick.sources) {
+        const t = file(repo, p);
+        if (t === null || t.split('\n').length > limits.maxFileLines) return no(`${p} is unreadable or over ${limits.maxFileLines} lines`);
+        contents[p] = t;
+    }
+    const testExists = tree.includes(pick.test);
+    const r = await draftFor(draftPrompt({ repo, item, pick, contents, testText: testExists ? file(repo, pick.test) || '' : '' }), pick, contents, false);
+    return r.draft ? { item, pick, contents, draft: r.draft, testExists, testOnly: false } : no(r.why);
+}
+
+/** Source 2: a small module no test is named after. Test only, so production code cannot change. */
+async function fromModule({ repo, recipe, tree, fresh, why }) {
+    const example = file(repo, tree.find((f) => TEST_FILE.test(f) && f.endsWith(recipe.ext)) || '') || '';
+    let drafts = 0;
+    for (const m of untestedModules(tree, recipe).filter((x) => fresh(taskKey(x.path)) && !state.fed.some((f) => f.repo === repo && f.key === taskKey(x.path) && !f.rolledBack)).slice(0, 25)) {
+        if (drafts >= 2) break;
+        const text = file(repo, m.path) || '';
+        const bad = moduleProblem(text) || (tree.includes(m.test) ? `${m.test} exists` : null);
+        if (bad) { setAside(repo, taskKey(m.path), bad); continue; }
+        drafts++;
+        const pick = { sources: [m.path], test: m.test };
+        const contents = { [m.path]: text };
+        const r = await draftFor(testPrompt({ repo, pick, contents, example }), pick, contents, true);
+        const title = `No test file covers \`${m.path}\`.`;
+        if (r.draft) return { item: { title, text: title, key: taskKey(m.path) }, pick, contents, draft: r.draft, testExists: false, testOnly: true };
+        setAside(repo, taskKey(m.path), r.why);
+        why.push(`${m.path}: ${r.why}`);
+    }
+    return null;
+}
+
+async function feedRepo(repo) {
+    const recipe = recipes.get(repo);
+    const info = JSON.parse(gh(['api', `repos/${owner}/${repo}`, '--jq', '{private,archived}']));
+    if (info.private || info.archived) return { skip: 'private or archived' };
+    const open = JSON.parse(gh(['issue', 'list', '-R', `${owner}/${repo}`, '--state', 'open', '--limit', '100', '--json', 'number,title,labels']));
+    if (!dry && open.some((i) => i.labels.some((l) => l.name === 'imp:ready'))) return { skip: 'already has ready work' };
+    const md = file(repo, 'TASKS.md') ?? file(repo, 'docs/TASKS.md') ?? '';
+    const fresh = (key) => {
+        const r = state.rejected[`${repo}:${key}`];
+        return !r || Date.now() - Date.parse(r.at) > limits.retryDays * 86400_000;
+    };
+    const all = parseTasks(md);
+    const items = all.filter((i) => !taskSkipReason(i) && fresh(i.key) && !state.fed.some((f) => f.repo === repo && f.key === i.key && !f.rolledBack)
+        && groomEligible({ repo, title: i.title, body: i.text, labels: [], author: owner }, { owner }).ok).slice(0, 12);
+    const tree = fetchRepoTree(gh, owner, repo);
+    if (!tree || tree.truncated) return { skip: 'file list unavailable' };
+    const why = [];
+    const work = (items.length && await fromTask({ repo, recipe, tree, items, why })) || await fromModule({ repo, recipe, tree, fresh, why });
+    if (!work) return { skip: why.join(' | ') || `no imp-sized task (${all.length} open) and no untested module` };
+    const { item, pick, contents, draft, testExists, testOnly } = work;
+    const reject = (reason) => { setAside(repo, item.key, reason); return { skip: [...why, reason].join(' | '), task: item.title.slice(0, 80) }; };
+    if (open.some((i) => i.title.toLowerCase() === draft.title.toLowerCase())) return reject('an open issue has the same title');
+
+    const brief = (issue) => buildBrief({ repo, issue, draft, pick, recipe, testExists });
+    // ownerKeywordHold: a model wrote this, so the owner's exemption from the sensitive-word hold does not apply.
+    const verdict = promotionVerdict({
+        issue: { repo, number: 1, title: draft.title, body: item.text, labels: [], author: owner },
+        briefText: brief(1), owner, poster, briefAuthors: parseBriefAuthors(process.env.IMPS_BRIEF_AUTHORS), ownerKeywordHold: true, exists: treeExists(tree),
+    });
+    if (!verdict.promote) return reject(verdict.reasons.join('; '));
+    const critic = parseVerdict(await ask(criticPrompt({ item, brief: brief(1), contents, testOnly }), 3000));
+    if (!critic.ok) return reject(`critic: ${critic.why}`);
+    if (dry) return { filed: `${repo} (dry run)`, task: item.title.slice(0, 80), brief: `${draft.title}\n${brief(1)}` };
+
+    const dir = mkdtempSync(join(tmpdir(), 'imp-feed-'));
+    const body = (text) => { const p = join(dir, 'body.md'); writeFileSync(p, text); return p; };
+    let issue;
+    let rec = null;
+    try {
+        for (const [l, c] of [['no-changelog', 'ededed'], ['imp:ready', '0e8a16']]) {
+            try { gh(['label', 'create', l, '-R', `${owner}/${repo}`, '-c', c]); } catch { /* exists */ }
+        }
+        const url = gh(['issue', 'create', '-R', `${owner}/${repo}`, '--title', draft.title, '--body-file', body(`${draft.why}\n\n${testOnly ? item.title : `From TASKS.md: ${item.title}`}\n\nFiled by the imps feeder.`)]).trim();
+        issue = Number(url.split('/').pop());
+        // Recorded before anything else can fail, so the task is never filed twice (and the daily cap counts it).
+        rec = { repo, issue, key: item.key, at: new Date().toISOString(), outcome: '', filing: true };
+        state.fed.push(rec);
+        save();
+        gh(['issue', 'comment', String(issue), '-R', `${owner}/${repo}`, '--body-file', body(`${BRIEF_MARK}\nFiled by the imps feeder. Remove \`imp:ready\` to stop it.\n\`\`\`markdown\n${brief(issue)}\n\`\`\`\n`)]);
+        gh(['issue', 'edit', String(issue), '-R', `${owner}/${repo}`, '--add-label', 'no-changelog,imp:ready']);
+        delete rec.filing;
+        return { filed: `${repo}#${issue}`, task: item.title.slice(0, 80) };
+    } catch (e) {
+        if (issue) {
+            try { gh(['issue', 'close', String(issue), '-R', `${owner}/${repo}`, '--reason', 'not planned', '--comment', 'The feeder could not finish filing this, so it is closed.']); } catch { /* reported below */ }
+        }
+        // Rolled back: still counts toward today's cap, but the task may be fed again and is not a brief failure.
+        if (rec) Object.assign(rec, { rolledBack: true, outcome: 'rolled-back', filing: undefined });
+        throw e;
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
+let filed = 0;
+for (const repo of repos) {
+    if (filed >= limits.perRun) break;
+    if (state.fed.filter((f) => f.at.startsWith(today)).length >= limits.dailyCap) { log({ event: 'hold', reason: 'daily cap reached' }); break; }
+    if (repoPaused(state.fed, repo)) { log({ event: 'skip', repo, reason: 'paused: 2 of its last 3 fed issues failed' }); continue; }
+    try {
+        const r = await feedRepo(repo);
+        if (r.filed) filed++;
+        log(r.filed ? { event: 'filed', issue: r.filed, task: r.task } : { event: 'skip', repo, reason: r.skip, task: r.task });
+        if (r.brief) console.log(r.brief);
+    } catch (e) { log({ event: 'error', repo, reason: String(e.message).slice(0, 240) }); }
+    save();
+}
+log({ event: 'done', filed, repos: repos.length, ready });

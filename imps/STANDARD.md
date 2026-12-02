@@ -488,3 +488,18 @@ Sensitive changes require explicit owner approval before merge: `.github/workflo
 Every failure comment (gate fail, retry-with-feedback, free no-op retry) ends with a **Failure point** line and one machine-readable `<!-- imp-run {...} -->` record (`failurePointBlock` in `lib.mjs`). The phase is one of `router` (model switch or `<synthetic>`), `explore` (no Edit/Write before the run stopped), `commit` (edited, never committed), `test`, `lint`, `scope` or `unknown`. The record holds counts and tool names only: turns, first-edit turn, tool counts, error kinds, the last six tool names, runtest calls, diff lines and files, test/lint exits and minutes. Never tool inputs, paths or command output. Before this, a failed run's comment said only "N turns, M tool errors", so failed runs could not be compared with passing ones from GitHub.
 
 **npm ENOTEMPTY (exit 217).** npm exits 217 when another npm is rewriting the shared `imp-nm-<repo>` node_modules volume. Before each test/lint step, the gate (up to 5 min) and `runtest.mjs` (up to 90 s) wait until no running container mounts that volume (`waitForFreeVolumes`; `IMPS_VOLUME_WAIT=0` turns it off). This covers a container left running after a timed-out runtest call, and a second imp in the same repo. If npm still exits 217, they wait 45 s and run the step once more, and the diagnostic summary names the exit instead of "unavailable". Kill switch: `IMPS_ENOTEMPTY_RETRY=0`; wait: `IMPS_ENOTEMPTY_WAIT_MS` (gate only).
+
+## Feeder
+
+`feed.mjs` files narrow issues with ready briefs when the queue runs low. The model picks the work and drafts it; code decides everything else. A draft that fails a check is dropped with its reason in `~/.imps/feed.jsonl`. It is never filed as a held draft.
+
+1. **When:** only if fewer than `feedBelow` issues are ready, the daily cap is not used up, the router circuit is closed, and, once the last hour has at least 4 runs, under half of them hit infra failures (fewer runs are too few to judge). Feeding a failing router burns issues.
+2. **Source 1, TASKS.md:** an unchecked item that does not need the owner, a screen, a deploy or research, and has no security term. The edit is FIND/REPLACE blocks in 1 or 2 existing source files. Each FIND must match its file exactly once, and the edit stays within 60 lines.
+3. **Source 2, untested modules:** a module of 20 to 250 lines that no test file is named after and that runs without a browser. Test only: the brief allows one new test file and nothing else.
+4. **Commands** are copied from a brief that merged in the same repo, with only the file names changed. The model never writes a command.
+5. **Never touched:** CI, dependency, lock and dot files.
+6. **Tests:** 2 to 8 named cases with exact results.
+7. **Review:** the brief must pass `promotionVerdict` with the owner's keyword exemption off, then a second model call that has to answer `VERDICT: ok`.
+8. **Feedback:** a repo stops being fed for 3 days when 2 of its last 3 fed issues failed.
+
+Kill switch: `"feed": false`, or remove the key.
