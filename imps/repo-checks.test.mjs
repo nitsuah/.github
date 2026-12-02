@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { appendInside, applyRepoChecks, withRepoChecks } from './repo-checks.mjs';
+import { appendInside, applyRepoChecks, lintAllowed, withRepoChecks } from './repo-checks.mjs';
 
 const sh = (inner) => `docker run --rm -v "/w:/app" -w /app node:22 sh -c "${inner}"`;
 const meta = {
@@ -57,12 +57,36 @@ test('names the shell could act on are left out, and other command shapes are un
 test('applyRepoChecks reads the worktree; no package.json or the kill switch leaves the brief alone', () => {
     const wt = mkdtempSync(join(tmpdir(), 'repo-checks-'));
     try {
-        assert.equal(applyRepoChecks(meta, wt, {}), meta);
+        assert.deepEqual(applyRepoChecks(meta, wt, {}), meta);
         writeFileSync(join(wt, 'package.json'), JSON.stringify(pkg));
         writeFileSync(join(wt, 'tsconfig.json'), '{}');
         assert.match(applyRepoChecks(meta, wt, {}).lint, /tsc --noEmit"$/);
         assert.equal(applyRepoChecks(meta, wt, { IMPS_REPO_CHECKS: '0' }), meta);
     } finally { rmSync(wt, { recursive: true, force: true }); }
+});
+
+test('a repo-wide eslint covers the new test file too (fire#798)', () => {
+    const fire = { scripts: { lint: 'eslint . --config config/eslint.config.mjs' } };
+    const allow = ['app/lib/fees.mjs', 'app/index.html', 'tests/unit/fees.test.mjs'];
+    const test_ = sh('npm ci --no-audit --no-fund && npx vitest run tests/unit/fees.test.mjs');
+    const lint = sh('npm ci --no-audit --no-fund && npx eslint --config config/eslint.config.mjs app/lib/fees.mjs');
+    assert.equal(lintAllowed({ lint, test: test_ }, allow, fire),
+        sh('npm ci --no-audit --no-fund && npx eslint --no-error-on-unmatched-pattern tests/unit/fees.test.mjs --config config/eslint.config.mjs app/lib/fees.mjs'));
+    assert.equal(lintAllowed({ test: test_ }, allow, fire),
+        sh('npm ci --no-audit --no-fund && npx eslint --no-error-on-unmatched-pattern --config config/eslint.config.mjs app/lib/fees.mjs tests/unit/fees.test.mjs'));
+    assert.equal(lintAllowed({ lint, test: test_ }, allow, { scripts: { lint: 'eslint src/server.js' } }), lint, 'CI lints less than everything');
+    const tree = sh('npm ci && npx eslint .');
+    assert.equal(lintAllowed({ lint: tree, test: test_ }, allow, fire), tree);
+    assert.equal(lintAllowed({ test: 'docker run node:22 node --test a.mjs' }, allow, fire), undefined);
+    assert.equal(lintAllowed({ lint, test: test_ }, ['app/lib/fees.mjs', 'a;rm.js', '--x.js'], fire), lint);
+});
+
+test('ruff fixes what it can before the gate, in a repo without package.json', () => {
+    const py = { allow: 'a.py', lint: sh('pip install -q ruff && ruff check --no-cache a.py') };
+    const out = withRepoChecks(py, {});
+    assert.equal(out.format, sh('pip install -q ruff && ruff check --fix --no-cache a.py'));
+    assert.equal(out.lint, py.lint);
+    assert.equal(withRepoChecks({ ...py, format: 'mine' }, {}).format, 'mine');
 });
 
 test('loadBrief applies it', () => {
