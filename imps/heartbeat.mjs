@@ -20,6 +20,7 @@ import { DEFAULTS } from './defaults.mjs';
 import { loopBudget, activeCooldowns, configNumber } from './lib.mjs';
 import { outcomeWindow, isStalled, noticeOwed, lastNotice, circuitLine, OUTCOME_HOURS, STALLED_MARK, RECOVERED_MARK } from './outcomes.mjs';
 import { readCircuit } from './circuit.mjs';
+import { servedLine } from './switch-recover.mjs';
 
 const dry = process.argv.includes('--dry-run');
 const config = (() => {
@@ -81,6 +82,7 @@ const body = [
     `| last successful run | ${outcome.lastSuccessAt || 'never'} |`,
     `| outcome | ${stalled ? '**stalled**' : 'ok'} |`,
     `| circuit | ${circuitLine(circuit)} |`,
+    `| served (last run) | ${servedLine(rows())} |`,
     `| reported at | ${new Date().toISOString()} |`,
     '',
     '### Local cooldowns (this machine\'s ledger — not fleet-wide)',
