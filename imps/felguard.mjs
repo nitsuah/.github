@@ -15,10 +15,11 @@ import { DEFAULTS } from './defaults.mjs';
 import { repoRef, repoSlug, resolveQueueOwners, briefFromComments, BRIEF_MARK } from './lib.mjs';
 import { lintBrief } from './brieflint.mjs';
 import { dueProposals, PROPOSAL_MARK } from './felguard-rsi.mjs';
+import { SPLIT_LABEL } from './feed-slice.mjs';
 import { classify, chooseRemedy, remedyStats, signature, judgeOutcome, focusBrief, widenAllow, digestBody, FELGUARD_MARK } from './felguard-lib.mjs';
 
 export const DIGEST_TITLE = 'Felguard: needs Austin';
-const LABELS = { 'felguard:triaged': '5319e7', 'felguard:requeued': '0e8a16', 'felguard:needs-austin': 'b60205', 'felguard:lane-visual': 'c5def5', 'felguard:lane-verify': 'c5def5', 'felguard:lockfile': 'fbca04', 'imp:needs-brief': 'fbca04' };
+const LABELS = { 'felguard:triaged': '5319e7', 'felguard:requeued': '0e8a16', 'felguard:needs-austin': 'b60205', 'felguard:lane-visual': 'c5def5', 'felguard:lane-verify': 'c5def5', 'felguard:lockfile': 'fbca04', 'imp:needs-brief': 'fbca04', [SPLIT_LABEL]: 'fbca04' };
 const OUTCOME_REMEDIES = new Set(['requeue', 'rebrief-focus', 'widen-allow', 'rerun-ci', 'update-branch', 'unblock-fix']);
 
 const readJsonl = (file) => { try { return readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } };
@@ -115,8 +116,8 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
             status = prs.length && label(['felguard:triaged'], ['imp:needs-human']) && note(`**Felguard:** kit work in progress: ${prs.map((p) => `#${p.number} (${p.state.toLowerCase()})`).join(', ')}.`) ? 'applied' : 'skipped';
         } else if (remedy === 'digest') status = label(['felguard:needs-austin', 'felguard:triaged']) ? 'applied' : 'error';
         else if (remedy === 'lockfile-lane') status = label(['felguard:lockfile', 'felguard:triaged'], ['imp:needs-human']) && note(`**Felguard:** ${c.why}. Queued for the lockfile lane (deterministic npm update/override, no model).`) ? 'applied' : 'error';
-        // imp:needs-brief, not "no label": a bare issue sat invisible to every queue count (nothing grooms by default).
-        else if (remedy === 'split') status = label(['felguard:triaged', 'imp:needs-brief'], ['imp:failed', 'imp:needs-human', 'imp:ready']) && note(`**Felguard:** ${c.why}, and a sharper brief didn't land it. Marked \`imp:needs-brief\`: split it into smaller briefs (each one PR), then queue those.`) ? 'applied' : 'error';
+        // The feeder takes `imp:split` issues first, one slice at a time (feed-slice.mjs). This used to be imp:needs-brief, which nothing read.
+        else if (remedy === 'split') status = label(['felguard:triaged', SPLIT_LABEL], ['imp:failed', 'imp:needs-human', 'imp:ready']) && note(`**Felguard:** ${c.why}, and a sharper brief didn't land it. Marked \`${SPLIT_LABEL}\`: the feeder splits off one small slice at a time and queues it.`) ? 'applied' : 'error';
         else status = 'proposal-due'; // kit-proposal: the RSI step below files it
         if (status === 'deferred') { triaged--; continue; }
         // A skipped rung is still "tried" (the next cycle climbs the ladder), so only applied/proposal states pin the signature.

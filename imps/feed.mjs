@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Feeder: when the imp queue runs low, file narrow issues with exact briefs, from TASKS.md or for untested modules.
+// Feeder: when the imp queue runs low, file narrow issues with exact briefs: the next slice of big work, TASKS.md items, untested modules.
 //   node feed.mjs [--dry-run] [--repo name]
 // Opt-in: ~/.imps/config.json { "feed": true } (a --dry-run works without it and files nothing). The dispatcher starts it
 // when the queue is low (feed-trigger.mjs), so it needs no task of its own.
@@ -16,8 +16,9 @@ import { discoverQueueCandidates } from './queue-discovery.mjs';
 import { acquireLock, releaseLock } from './locks.mjs';
 import { HOME, chat, rows } from './runner.mjs';
 import { groomEligible, fetchRepoTree, treeContext, treeExists } from './groom-select.mjs';
-import { promotionVerdict } from './groom-promote.mjs';
+import { promotionVerdict, sensitiveTerm } from './groom-promote.mjs';
 import { FEED_DEFAULTS, buildBrief, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
+import { SPLIT_LABEL, doneSlices, parseSlice, sliceHold, slicePrompt, sliceProblem, splitItem } from './feed-slice.mjs';
 import { TEST_FILE, bestRecipe, moduleProblem, parseDraft, parsePick, parseTasks, pickProblem, taskKey, taskSkipReason, untestedModules } from './feed-tasks.mjs';
 
 const { values: o } = parseArgs({ options: { 'dry-run': { type: 'boolean', default: false }, repo: { type: 'string' } } });
@@ -159,6 +160,37 @@ async function fromTask({ repo, recipe, tree, items, why }) {
     return r.draft ? { item, pick, contents, draft: r.draft, testExists, testOnly: false } : no(r.why);
 }
 
+/** The next slice of work that is too big for one imp: an `imp:split` issue or a TASKS.md item. Null when there is none. */
+async function fromSlice({ repo, recipe, tree, item, why }) {
+    const no = (reason) => { setAside(repo, `slice:${item.key}`, reason); why.push(`slice of "${item.title.slice(0, 50)}": ${reason}`); return null; };
+    const prompt = slicePrompt({ repo, item, recipe, tree: treeContext(tree, { max: 600 }), done: doneSlices(state.fed, repo, item.key) });
+    let s;
+    let bad = '';
+    for (let n = 0; n < 2; n++) {
+        s = parseSlice(await ask(bad ? `${prompt}\n\nYour last answer was refused: ${bad}. Choose again.` : prompt, 12_000));
+        bad = s.slice ? sliceProblem(s, tree, recipe) : null;
+        if (!bad) break;
+    }
+    if (s.done && item.parent && !dry) {
+        gh(['issue', 'comment', String(item.parent), '-R', `${owner}/${repo}`, '--body', `<!-- imp-split -->\nNothing is left here that an imp can do: ${s.done}\n\nCheck it and close it, or add \`${SPLIT_LABEL}\` again with what is missing.`]);
+        gh(['issue', 'edit', String(item.parent), '-R', `${owner}/${repo}`, '--remove-label', SPLIT_LABEL]);
+    }
+    if (!s.slice || bad) return no(bad || (s.done ? `done: ${s.done}` : s.none));
+    const contents = {};
+    for (const p of new Set([...s.sources, ...s.read])) {
+        const t = file(repo, p);
+        if (t === null || t.split('\n').length > limits.maxFileLines) return no(`${p} is unreadable or over ${limits.maxFileLines} lines`);
+        contents[p] = t;
+    }
+    if (s.create) contents[s.create] = null;
+    const pick = { sources: s.sources, create: s.create, test: s.test };
+    const work = { ...item, text: `${item.text}\n\nWrite only this slice of it: ${s.slice}` };
+    const testExists = tree.includes(s.test);
+    const r = await draftFor(draftPrompt({ repo, item: work, pick, contents, testText: testExists ? file(repo, s.test) || '' : '' }), pick, contents, false);
+    if (r.draft?.edits.some((e) => !s.sources.includes(e.file) && e.file !== s.create)) return no('edits a file it was only given to read');
+    return r.draft ? { item: work, pick, contents, draft: r.draft, testExists, testOnly: false, slice: s.slice } : no(r.why);
+}
+
 /** Source 2: a small module no test is named after. Test only, so production code cannot change. */
 async function fromModule({ repo, recipe, tree, fresh, why }) {
     const example = file(repo, tree.find((f) => TEST_FILE.test(f) && f.endsWith(recipe.ext)) || '') || '';
@@ -184,7 +216,7 @@ async function feedRepo(repo) {
     const recipe = recipes.get(repo);
     const info = JSON.parse(gh(['api', `repos/${owner}/${repo}`, '--jq', '{private,archived}']));
     if (info.private || info.archived) return { skip: 'private or archived' };
-    const open = JSON.parse(gh(['issue', 'list', '-R', `${owner}/${repo}`, '--state', 'open', '--limit', '100', '--json', 'number,title,labels']));
+    const open = JSON.parse(gh(['issue', 'list', '-R', `${owner}/${repo}`, '--state', 'open', '--limit', '100', '--json', 'number,title,labels,body,author']));
     if (!dry && open.some((i) => i.labels.some((l) => l.name === 'imp:ready'))) return { skip: 'already has ready work' };
     const md = file(repo, 'TASKS.md') ?? file(repo, 'docs/TASKS.md') ?? '';
     const fresh = (key) => {
@@ -197,17 +229,25 @@ async function feedRepo(repo) {
     const tree = fetchRepoTree(gh, owner, repo);
     if (!tree || tree.truncated) return { skip: 'file list unavailable' };
     const why = [];
-    const work = (items.length && await fromTask({ repo, recipe, tree, items, why })) || await fromModule({ repo, recipe, tree, fresh, why });
+    // Split issues first: an imp already failed on them. Then whole small tasks, one slice of a big one, and tests for a module.
+    const sliceable = (list) => list.filter((i) => fresh(`slice:${i.key}`) && !sliceHold(state.fed, repo, i.key));
+    const [split] = sliceable(open.map((i) => splitItem(i, owner)).filter((i) => i && !sensitiveTerm(i.text)));
+    let work = split ? await fromSlice({ repo, recipe, tree, item: split, why }) : null;
+    if (!work && items.length) work = await fromTask({ repo, recipe, tree, items, why });
+    for (const big of sliceable(all.filter((i) => !taskSkipReason(i))).slice(0, 2)) work ||= await fromSlice({ repo, recipe, tree, item: big, why });
+    if (!work) work = await fromModule({ repo, recipe, tree, fresh, why });
     if (!work) return { skip: why.join(' | ') || `no imp-sized task (${all.length} open) and no untested module` };
-    const { item, pick, contents, draft, testExists, testOnly } = work;
-    const reject = (reason) => { setAside(repo, item.key, reason); return { skip: [...why, reason].join(' | '), task: item.title.slice(0, 80) }; };
+    const { item, pick, contents, draft, testExists, testOnly, slice } = work;
+    const reject = (reason) => { setAside(repo, slice ? `slice:${item.key}` : item.key, reason); return { skip: [...why, reason].join(' | '), task: item.title.slice(0, 80) }; };
     if (open.some((i) => i.title.toLowerCase() === draft.title.toLowerCase())) return reject('an open issue has the same title');
 
     const brief = (issue) => buildBrief({ repo, issue, draft, pick, recipe, testExists });
     // ownerKeywordHold: a model wrote this, so the owner's exemption from the sensitive-word hold does not apply.
     const verdict = promotionVerdict({
         issue: { repo, number: 1, title: draft.title, body: item.text, labels: [], author: owner },
-        briefText: brief(1), owner, poster, briefAuthors: parseBriefAuthors(process.env.IMPS_BRIEF_AUTHORS), ownerKeywordHold: true, exists: treeExists(tree),
+        briefText: brief(1), owner, poster, briefAuthors: parseBriefAuthors(process.env.IMPS_BRIEF_AUTHORS), ownerKeywordHold: true,
+        // sliceProblem already checked that the file to create sits beside others like it.
+        exists: (p) => p === pick.create || treeExists(tree)(p),
     });
     if (!verdict.promote) return reject(verdict.reasons.join('; '));
     const critic = parseVerdict(await ask(criticPrompt({ item, brief: brief(1), contents, testOnly }), 12_000));
@@ -222,15 +262,16 @@ async function feedRepo(repo) {
         for (const [l, c] of [['no-changelog', 'ededed'], ['imp:ready', '0e8a16']]) {
             try { gh(['label', 'create', l, '-R', `${owner}/${repo}`, '-c', c]); } catch { /* exists */ }
         }
-        const url = gh(['issue', 'create', '-R', `${owner}/${repo}`, '--title', draft.title, '--body-file', body(`${draft.why}\n\n${testOnly ? item.title : `From TASKS.md: ${item.title}`}\n\nFiled by the imps feeder.`)]).trim();
+        const url = gh(['issue', 'create', '-R', `${owner}/${repo}`, '--title', draft.title, '--body-file', body(`${draft.why}\n\n${testOnly ? item.title : item.parent ? `Part of #${item.parent}.` : `${slice ? 'One slice of a TASKS.md item' : 'From TASKS.md'}: ${item.title}`}\n\nFiled by the imps feeder.`)]).trim();
         issue = Number(url.split('/').pop());
         // Recorded before anything else can fail, so the task is never filed twice (and the daily cap counts it).
-        rec = { repo, issue, key: item.key, at: new Date().toISOString(), outcome: '', filing: true };
+        rec = { repo, issue, key: item.key, title: draft.title, at: new Date().toISOString(), outcome: '', filing: true };
         state.fed.push(rec);
         save();
         gh(['issue', 'comment', String(issue), '-R', `${owner}/${repo}`, '--body-file', body(`${BRIEF_MARK}\nFiled by the imps feeder. Remove \`imp:ready\` to stop it.\n\`\`\`markdown\n${brief(issue)}\n\`\`\`\n`)]);
         gh(['issue', 'edit', String(issue), '-R', `${owner}/${repo}`, '--add-label', 'no-changelog,imp:ready']);
         delete rec.filing;
+        if (item.parent) try { gh(['issue', 'comment', String(item.parent), '-R', `${owner}/${repo}`, '--body', `<!-- imp-split -->\nSplit off #${issue}: ${draft.title}. The next slice is planned when it merges.`]); } catch { /* the child links here anyway */ }
         return { filed: `${repo}#${issue}`, task: item.title.slice(0, 80) };
     } catch (e) {
         if (issue) {
