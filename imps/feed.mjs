@@ -134,10 +134,7 @@ const ask = async (prompt, maxTokens, { repo = null, look = false } = {}) => {
         const m = checkout.dir && await runClaude({ ...PLANNER_RUN, cwd: checkout.dir, model: 'MAX', prompt: `${prompt}${PLANNER_RULES}`, transcript: join(HOME, 'plan', `${repo}.jsonl`) });
         try { found = m ? evidence(readFileSync(join(HOME, 'plan', `${repo}.jsonl`), 'utf8'), checkout.dir) : ''; } catch { found = ''; }
         const text = m && plannerAnswer(m);
-        if (text) {
-            planned.add('runner');
-            return text;
-        }
+        if (text) { planned.add('runner'); return text; }
         if (!found) log({ event: 'planner-fallback', repo, reason: m ? `${m.end}, ${m.toolTurns} lookups` : 'no checkout' });
     }
     planned.add(repo && found ? 'runner' : 'chat');
