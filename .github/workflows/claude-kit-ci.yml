@@ -14,7 +14,7 @@ jobs:
   guard:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Routine guard tests (Windows PowerShell 5.1, which the hook uses)
         run: pwsh -NoProfile -File claude/hooks/routine-guard/guard.test.ps1 -Shell powershell
       - name: Routine guard tests (PowerShell 7)
