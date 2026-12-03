@@ -26,6 +26,7 @@ import { rsiDue } from './rsi-lib.mjs';
 import { labelCleanupDue } from './search-pace.mjs';
 
 // Process-wide state (args, config, HOME, machine, log, gh) lives in dispatch-ctx.mjs so this script can be split into modules.
+import { startFeeder } from './feed-trigger.mjs';
 import { HERE, HOME, HOME_CONFIG, loadHomeConfig, o, queueOwners, excludedRepos, briefAuthors, perRepo, dry, LOG, MACHINE, PROVENANCE, lastIssueEvent, log, gh, ghJson } from './dispatch-ctx.mjs';
 
 // ── one cycle at a time ───────────────────────────────────────────────────
@@ -1222,6 +1223,11 @@ ${fails} imp attempts on this issue failed or were killed without a PR, so the d
 }
 log({ event: 'cycle', ...(overflow ? { overflow: true } : {}), queued: queued.length, queuedBeforePreflight: queuedRaw.length, skippedMissingCheckout: missingCheckoutRepos.size, openImpPRs: impPRs.length, runsLast24h: budget.runsLast24h, cooldown: budget.cooldown, repos, picked: picked.map((i) => `${i.repo}#${i.number}`) });
 if (dry) process.exit(0);
+// A low queue refills while this cycle's imps run, instead of waiting for the 3-hourly groom task.
+if (!overflow && !o.only) {
+    const pid = startFeeder({ home: HOME, here: HERE, config: loadHomeConfig(), ready: queued.length });
+    if (pid) log({ event: 'feed-start', ready: queued.length, pid });
+}
 
 // Run up to `concurrency` repos at once. Imps for the same repo run one after another:
 // they share the repo's `imp-nm-<repo>` node_modules volume, and two `npm ci` runs on it would race.

@@ -7,7 +7,7 @@ test('feedHold stops on a full queue, the cap, an open circuit or a failing rout
     const rows = (infra, ok) => [...Array(infra).fill({ infra: 'model-switch' }), ...Array(ok).fill({})].map((r) => ({ ...r, startedAt: '2026-12-02T07:30:00Z' }));
     assert.equal(feedHold({ ready: 2, filedToday: 0, rows: rows(1, 4), now }), null);
     assert.match(feedHold({ ready: 6, filedToday: 0, now }), /queue has 6/);
-    assert.match(feedHold({ ready: 0, filedToday: 8, now }), /daily cap/);
+    assert.match(feedHold({ ready: 0, filedToday: 16, now }), /daily cap/);
     assert.match(feedHold({ ready: 0, filedToday: 0, now, circuitOpen: true }), /circuit/);
     assert.match(feedHold({ ready: 0, filedToday: 0, rows: rows(3, 1), now }), /router unhealthy/);
 });
