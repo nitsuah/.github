@@ -37,20 +37,22 @@ export function askClaude({ prompt, model, bin, env, cwd, minutes = 6, spawnFn =
     return new Promise((resolve) => {
         const args = ['-p', '--model', model, '--setting-sources', 'project', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence', '--tools', '', '--output-format', 'json'];
         let out = '';
+        let err = '';
         let child;
         const timer = setTimeout(() => { done({ ok: false, why: `no answer in ${minutes} min` }); child?.kill(); }, minutes * 60_000);
         const done = (r) => { clearTimeout(timer); resolve(r); };
         try {
-            child = spawnFn(bin, args, { cwd, env: planEnv(env), stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+            child = spawnFn(bin, args, { cwd, env: planEnv(env), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
         } catch (e) { done({ ok: false, why: String(e.message).slice(0, 200) }); return; }
         child.on('error', (e) => done({ ok: false, why: String(e.message).slice(0, 200) }));
         child.stdin.on('error', () => { /* it exited before reading; 'close' says why */ });
         child.stdout.on('data', (d) => { out += d; });
+        child.stderr.on('data', (d) => { err += d; });
         child.on('close', (code) => {
             let j = {};
             try { j = JSON.parse(out); } catch { /* not JSON: reported below */ }
             const text = String(j.result || '');
-            done(code === 0 && !j.is_error && text ? { ok: true, text } : { ok: false, why: (text || out || `exit ${code}`).trim().slice(0, 200) });
+            done(code === 0 && !j.is_error && text ? { ok: true, text } : { ok: false, why: (text || out || err || `exit ${code}`).trim().slice(0, 200) });
         });
         child.stdin.end(prompt);
     });

@@ -30,12 +30,12 @@ test('planEnv removes only the router address and key', () => {
     assert.deepEqual(planEnv({ PATH: 'p', HOME: 'h', ANTHROPIC_BASE_URL: 'u', ANTHROPIC_API_KEY: 'k' }), { PATH: 'p', HOME: 'h' });
 });
 
-function fake({ out = '', code = 0, error = null, hang = false }) {
+function fake({ out = '', err = '', code = 0, error = null, hang = false }) {
     const seen = {};
     const spawnFn = (bin, args, opts) => {
-        const c = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stdin: Object.assign(new EventEmitter(), { end: (t) => { seen.prompt = t; } }), kill: () => { seen.killed = true; } });
+        const c = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), stdin: Object.assign(new EventEmitter(), { end: (t) => { seen.prompt = t; } }), kill: () => { seen.killed = true; } });
         Object.assign(seen, { args, opts });
-        if (!hang) setImmediate(() => { if (error) c.emit('error', error); else { c.stdout.emit('data', out); c.emit('close', code); } });
+        if (!hang) setImmediate(() => { if (error) c.emit('error', error); else { c.stdout.emit('data', out); c.stderr.emit('data', err); c.emit('close', code); } });
         return c;
     };
     return { seen, ask: (over = {}) => askClaude({ prompt: 'plan', model: 'm', bin: 'claude', env: { PATH: 'p', ANTHROPIC_API_KEY: 'k' }, cwd: '.', spawnFn, ...over }) };
@@ -56,6 +56,7 @@ test('askClaude never rejects: every failure is an answer the caller falls back 
     assert.match(await why({ code: 0, out: 'not json' }), /not json/);
     assert.match(await why({ code: 0, out: JSON.stringify({ result: '' }) }), /result/);
     assert.match(await why({ code: 3 }), /exit 3/);
+    assert.match(await why({ code: 1, err: 'error: unknown option' }), /unknown option/);
     assert.match(await why({ error: new Error('ENOENT') }), /ENOENT/);
     assert.match(await why({}, { bin: null }), /not found/);
     assert.match(await why({}, { spawnFn: () => { throw new Error('EPERM'); } }), /EPERM/);
