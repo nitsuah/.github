@@ -64,7 +64,7 @@ export function sliceProblem(s, tree, recipe) {
     if (s.create) {
         if (s.sources.length > 1) return 'a slice with a new file may change only one existing file';
         if (files.has(s.create)) return `${s.create} exists already`;
-        if (!/^[\w./@-]+$/.test(s.create) || s.create.includes('..') || DENIED.test(s.create) || !SOURCE_FILE.test(s.create) || TEST_FILE.test(s.create)) return `${s.create} is not a source file path`;
+        if (!/^[\w./@[\]-]+$/.test(s.create) || s.create.includes('..') || DENIED.test(s.create) || !SOURCE_FILE.test(s.create) || TEST_FILE.test(s.create)) return `${s.create} is not a source file path`;
         const dir = s.create.slice(0, s.create.lastIndexOf('/') + 1);
         if (!dir || !tree.some((f) => f.startsWith(dir) && !f.slice(dir.length).includes('/') && SOURCE_FILE.test(f) && !TEST_FILE.test(f))) return `no source files live in ${dir || 'the repo root'}`;
     } else if (!s.sources.length) return 'no file to change';
