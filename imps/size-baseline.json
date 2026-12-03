@@ -4,7 +4,6 @@
     "imps/bugbot-lib.mjs": 1013,
     "imps/bugbot.mjs": 912,
     "imps/dispatch.mjs": 1385,
-    "imps/imp.mjs": 869,
-    "imps/lib.mjs": 2635
+    "imps/imp.mjs": 869
   }
 }

@@ -1,4 +1,4 @@
-# Shared by setup.ps1 and doctor.ps1. Mirrors resolveRouter() in lib.mjs:
+# Shared by setup.ps1 and doctor.ps1. Mirrors resolveRouter() in router-config.mjs:
 # user-level env vars first, ~/.claude/settings.json `env` as the fallback.
 # Never returns or prints the key itself; only whether it is set and where.
 function Resolve-Router {
@@ -19,7 +19,7 @@ function Resolve-Router {
         if ([string]::IsNullOrWhiteSpace($v)) { return $null }
         return $v.Trim()
     }
-    # Mirrors resolveRouter() in lib.mjs: router-specific names first, ambient ANTHROPIC_* distrusted, anthropic.com refused.
+    # Mirrors resolveRouter() in router-config.mjs: router-specific names first, ambient ANTHROPIC_* distrusted, anthropic.com refused.
     function IsAnthropicHost([string]$u) {
         try { $h = ([Uri]$u).Host.ToLowerInvariant(); return ($h -eq 'anthropic.com' -or $h.EndsWith('.anthropic.com')) } catch { return $true }
     }
