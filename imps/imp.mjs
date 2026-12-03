@@ -803,7 +803,7 @@ function openPr(id, { salvage = false } = {}) {
     try { headSha = String(JSON.parse(live.out || '{}').headRefOid || ''); } catch { /* fall through */ }
     const ready = mergeReady({ headSha, pushedHead, checks: finalChecks });
     if (!ready.ok) return console.log(`pre-merge recheck failed: ${ready.reason}, leaving the PR open`);
-    const commitInfo = sh('gh', ['pr', 'view', pr.out, '-R', slug, '--json', 'commits']);
+    const commitInfo = sh('gh', ['pr', 'view', pr.out, '-R', repoSlug, '--json', 'commits']);
     if (commitInfo.code) return console.log(`could not collect squash attribution: ${commitInfo.err}, leaving the PR open`);
     let commits = [];
     try { commits = JSON.parse(commitInfo.out || '{}').commits || []; }
