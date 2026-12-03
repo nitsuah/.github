@@ -506,11 +506,12 @@ Every failure comment (gate fail, retry-with-feedback, free no-op retry) ends wi
 
 1. **When:** the main dispatch cycle starts it (`feed-trigger.mjs`), at most once every `feedEveryMinutes` (60), and only if fewer than `feedBelow` issues an imp could run are ready (excluded repos do not count), the daily cap is not used up, the router circuit is closed, and, once the last hour has at least 4 runs, under half of them hit infra failures (fewer runs are too few to judge). Feeding a failing router burns issues.
 2. **Source 1, TASKS.md:** an unchecked item that does not need the owner, a screen, a deploy or research, and has no security term. The edit is FIND/REPLACE blocks in 1 or 2 existing source files. Each FIND must match its file exactly once, and the edit stays within 60 lines.
-3. **Source 2, untested modules:** a module of 20 to 250 lines that no test file is named after and that runs without a browser. Test only: the brief allows one new test file and nothing else.
-4. **Commands** are copied from a brief that merged in the same repo, with only the file names changed. The model never writes a command.
-5. **Never touched:** CI, dependency, lock and dot files.
-6. **Tests:** 2 to 8 named cases with exact results.
-7. **Review:** the brief must pass `promotionVerdict` with the owner's keyword exemption off, then a second model call that has to answer `VERDICT: ok`.
-8. **Feedback:** a repo stops being fed for 3 days when 2 of its last 3 fed issues failed.
+3. **Source 2, slices of big work:** an open issue labelled `imp:split`, filed by the owner, comes before everything else. felguard adds that label when retries and a sharper brief did not land an issue, and anyone may add it by hand. A TASKS.md item the picker finds too big is sliced the same way. The model plans only the next slice: an edit to 1 or 2 files, or one new module of at most 120 lines, with a test. The next slice is planned when that one merges, from the code as it then is. It stops after 6 slices, or when a slice fails. A finished `imp:split` issue gets a comment and loses the label; closing it is the owner's call.
+4. **Source 3, untested modules:** a module of 20 to 250 lines that no test file is named after and that runs without a browser. Test only: the brief allows one new test file and nothing else.
+5. **Commands** are copied from a brief that merged in the same repo, with only the file names changed. The model never writes a command.
+6. **Never touched:** CI, dependency, lock and dot files.
+7. **Tests:** 2 to 8 named cases with exact results.
+8. **Review:** the brief must pass `promotionVerdict` with the owner's keyword exemption off, then a second model call that has to answer `VERDICT: ok`.
+9. **Feedback:** a repo stops being fed for 3 days when 2 of its last 3 fed issues failed.
 
 Kill switch: `"feed": false`, or remove the key. `IMPS_FEED=0` stops only the dispatcher's trigger.

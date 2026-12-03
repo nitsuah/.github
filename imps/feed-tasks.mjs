@@ -6,9 +6,9 @@ import { createHash } from 'node:crypto';
 import { parseBrief } from './lib.mjs';
 import { sensitiveTerm, unsafeCommand } from './groom-promote.mjs';
 export const TEST_FILE = /(?:\.(?:test|spec)\.[cm]?[jt]sx?|(?:^|\/)test_[\w-]+\.py|_test\.(?:py|go))$/;
-const SOURCE_FILE = /\.(?:[cm]?[jt]sx?|py|go|rs)$/;
+export const SOURCE_FILE = /\.(?:[cm]?[jt]sx?|py|go|rs)$/;
 // Never edited by a fed brief: CI, dependencies, lockfiles, config dotfiles.
-const DENIED = /(?:^|\/)\.|(?:^|\/)(?:package(?:-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|requirements[\w.-]*\.txt|pyproject\.toml|Dockerfile|node_modules)(?:$|\/)/i;
+export const DENIED = /(?:^|\/)\.|(?:^|\/)(?:package(?:-lock)?\.json|pnpm-lock\.yaml|yarn\.lock|requirements[\w.-]*\.txt|pyproject\.toml|Dockerfile|node_modules)(?:$|\/)/i;
 
 // Work a person has to do or decide, or that needs eyes on a screen.
 const NOT_IMP = /\b(?:owner|decision|decide|blocked|deferred|parked|manual(?:ly)?|live|production|deploy\w*|visuals?|screenshots?|showcase|promo|video|diagrams?|logo|redesign|animation|hardware|GPU|upstream|once\b.*\b(?:ships?|supports?|approved)|epic|phase|waiting|investigate|evaluate|research|roadmap|netlify|cancell?ed)\b|\[20\d\d-Q\d\]/i;
@@ -85,7 +85,7 @@ export function bestRecipe(briefs, repo) {
     return all.find((r) => r.lint) || all[0] || null;
 }
 
-const field = (text, name) => (String(text).match(new RegExp(`^\\W*${name}\\W*:\\**[ \\t]*(.+)$`, 'mi')) || [])[1]?.replace(/[`*]/g, '').trim() || '';
+export const field = (text, name) => (String(text).match(new RegExp(`^\\W*${name}\\W*:\\**[ \\t]*(.+)$`, 'mi')) || [])[1]?.replace(/[`*]/g, '').trim() || '';
 
 /** The picker's answer: { item, sources, test } or { none: reason }. */
 export function parsePick(text, count) {
@@ -143,7 +143,8 @@ export function moduleProblem(text = '') {
 
 /** The drafter's answer: { title, why, edits: [{ file, find, replace }], tests }. */
 export function parseDraft(text = '') {
-    const src = String(text).replace(/\r\n/g, '\n');
+    // A new file has an empty FIND, with or without a blank line in it.
+    const src = String(text).replace(/\r\n/g, '\n').replace(/^(<{5,} FIND)\n(={5,})$/gm, '$1\n\n$2');
     const edits = [];
     // One block per match: neither part may run across another block's FIND/REPLACE marker or FILE header,
     // so a malformed block is dropped without swallowing the valid one after it.

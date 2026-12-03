@@ -112,14 +112,14 @@ test('RSI: three items in one class file one kit proposal with a brief and imp:r
     assert.equal(g.calls.filter((c) => c[0] === 'issue' && c[1] === 'create' && c.includes('imps felguard: recurring "infra" failures')).length, 0, 'daily cap');
 }));
 
-test('split: an oversized diff is marked imp:needs-brief with the lifecycle labels cleared', () => withHome(async (home) => {
+test('split: an oversized diff is marked imp:split with the lifecycle labels cleared', () => withHome(async (home) => {
     const { gh, calls } = fakeGh({ 'nitsuah/osrs#90': { title: 'big', labels: ['imp', 'imp:failed'], comments: [runRec({ phase: 'size', end: 'gate-failed', toolTurns: 12, firstEditTurn: 4 })] } });
     const r = await runFelguard({ gh, home, now, max: 5 });
     assert.equal(r.resolved, 1);
     const edit = calls.find((c) => c[1] === 'edit' && c[2] === '90');
     assert.ok(edit && edit.includes('felguard:triaged') && edit.includes('imp:failed') && edit.includes('imp:ready'), 'clears the lifecycle labels');
-    assert.equal(edit[edit.indexOf('imp:needs-brief') - 1], '--add-label', 'stays visible as needs-brief instead of unlabelled');
-    assert.ok(calls.some((c) => c[1] === 'comment' && /smaller briefs/.test(String(c[6]))));
+    assert.equal(edit[edit.indexOf('imp:split') - 1], '--add-label', 'the feeder picks it up by this label');
+    assert.ok(calls.some((c) => c[1] === 'comment' && /one small slice at a time/.test(String(c[6]))));
 }));
 
 test('scope: the brief gets the missing path in allow: and goes back on imp:ready', () => withHome(async (home) => {
