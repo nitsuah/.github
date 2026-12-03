@@ -17,6 +17,7 @@
 //      stale CHANGES_REQUESTED. A fresh CodeRabbit review is never dismissed.
 //   4. On blocker/major findings: one auto-fix (≤30 lines, PR branch only) or a hand-back comment.
 // Kill switch: IMPS_BUGBOT=0. Events go to ~/.imps/bugbot.jsonl. Contract: imps/STANDARD.md § Bugbot.
+import { REVIEW_ATTEMPTS } from './review-attempts.mjs';
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -240,7 +241,6 @@ async function runReview(pr, reason, { reroll = false } = {}) {
         `## The diff (head ${pr.headSha})\n\n\`\`\`diff\n${diff}\n\`\`\``,
         settled.length ? `## Already settled on this PR\n\nYou raised these on an earlier head and accepted the pushback. Do not raise them again.\n\n${settled.map((x) => `- \`${x.path}\`: ${x.title}. Answer: ${x.reply.replace(/\s+/g, ' ')}`).join('\n')}` : '',
     ].filter(Boolean).join('\n\n');
-    const RETRY = `\n\n**Your previous answer ended without the \`json\` block. Output only that block, nothing before it.**`;
     let metrics;
     let rv;
     const reviews = [];
@@ -248,8 +248,8 @@ async function runReview(pr, reason, { reroll = false } = {}) {
     const tokens = {};
     for (const [index, diff] of parts.entries()) {
         const prompt = promptFor(diff, index);
-        for (const [maxTokens, extra] of [[6000, ''], [16000, RETRY]]) {
-            metrics = await chat({ model: o.model, maxTokens, minutes: 12, stream: true, prompt: prompt + extra });
+        for (const { maxTokens, extra, effort } of REVIEW_ATTEMPTS) {
+            metrics = await chat({ model: o.model, maxTokens, effort, minutes: 12, stream: true, prompt: prompt + extra });
             rv = parseReview(metrics.finalText);
             if (!rv.error) break;
         }
@@ -260,7 +260,7 @@ async function runReview(pr, reason, { reroll = false } = {}) {
         for (const [k, v] of Object.entries(metrics.tokens || {})) if (typeof v === 'number') tokens[k] = (tokens[k] || 0) + v;
     }
     if (rv.error) {
-        log({ event: 'bugbot-error', pr: pr.url, sha: pr.headSha, error: rv.error, end: metrics.end, detail: metrics.error ? String(metrics.error).slice(0, 200) : undefined });
+        log({ event: 'bugbot-error', pr: pr.url, sha: pr.headSha, error: rv.error, end: metrics.end, served: metrics.served, tokens: metrics.tokens, detail: metrics.error ? String(metrics.error).slice(0, 200) : undefined });
         return null;
     }
     if (reviews.length > 1) rv = mergeReviews(reviews);
