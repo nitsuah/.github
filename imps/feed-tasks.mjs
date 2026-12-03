@@ -68,7 +68,7 @@ function slotIn(cmd, files, slot) {
 }
 
 // A name filter belongs to the tests of the brief it came from: with it, a new test file would run nothing (kryptos#386, `-k bearing`).
-const NAME_FILTER = /\s-k[\s=]|\s--(?:grep|testNamePattern)\b|\b(?:vitest|jest)\b.*\s-t\s/;
+const NAME_FILTER = /\s-k[\s=]|\s--(?:grep|testNamePattern)\b|\b(?:vitest|jest)\b.*\s-t[\s=]/;
 
 /** Command templates from a brief that merged: { test, lint, ext }, or null when it has no single-file shape. */
 export function recipeFrom(briefText, repo) {
