@@ -16,7 +16,7 @@ import { discoverQueueCandidates } from './queue-discovery.mjs';
 import { acquireLock, releaseLock } from './locks.mjs';
 import { HOME, chat, git, rows, runClaude } from './runner.mjs';
 import { targetCheckout } from './checkout.mjs';
-import { PLANNER_RULES, PLANNER_RUN, closeCheckout, evidence, openCheckout, plannerAnswer, plannerOn, withEvidence } from './planner.mjs';
+import { PLANNER_RULES, PLANNER_RUN, closeCheckout, evidence, openCheckout, plainAnswer, plannerAnswer, plannerOn, withEvidence } from './planner.mjs';
 import { groomEligible, fetchRepoTree, treeContext, treeExists } from './groom-select.mjs';
 import { promotionVerdict, sensitiveTerm } from './groom-promote.mjs';
 import { FEED_DEFAULTS, buildBrief, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
@@ -139,14 +139,7 @@ const ask = async (prompt, maxTokens, { repo = null, look = false } = {}) => {
     }
     planned.add(repo && found ? 'runner' : 'chat');
     if (repo) prompt = withEvidence(prompt, found);
-    // The limit includes the model's thinking, so an answer can be cut off: once more with double the room and less thinking.
-    // With the looking done, the answer needs little thinking: 11 s at low effort and over 70 s without, for the same evidence.
-    let r = await chat({ prompt, maxTokens, minutes: repo && found ? 4 : 8, stream: true, effort: repo && found ? 'low' : null });
-    if (r.end === 'length') r = await chat({ prompt, maxTokens: maxTokens * 2, minutes: 8, stream: true, effort: 'low' });
-    // A low-effort answer is sometimes empty (vhs, 2026-12-03): once more at the normal effort.
-    if (r.end === 'success' && !r.finalText) r = await chat({ prompt, maxTokens: maxTokens * 2, minutes: 8, stream: true });
-    if (r.end !== 'success' || !r.finalText) throw new Error(`model call ended ${r.end}${r.finalText ? '' : ' with no text'}`);
-    return r.finalText;
+    return plainAnswer(chat, { prompt, maxTokens, looked: Boolean(repo && found) });
 };
 
 const setAside = (repo, key, why) => { state.rejected[`${repo}:${key}`] = { at: new Date().toISOString(), why, by: [...planned].join('+') }; };
