@@ -2,10 +2,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { autoCommitScoped, RUNNER_COMMIT_TRAILER } from './runner.mjs';
+import { join, sep } from 'node:path';
+import { autoCommitScoped, failedHooks, RUNNER_COMMIT_TRAILER } from './runner.mjs';
 
 const run = (wt, ...args) => spawnSync('git', ['-C', wt, ...args], { encoding: 'utf8' });
 
@@ -60,5 +60,37 @@ test('autoCommitScoped does nothing when no changed path is in scope or the tree
         assert.equal(r.pass, false);
         assert.match(r.reason, /no in-scope/);
         assert.equal(run(wt, 'rev-list', '--count', 'HEAD').stdout.trim(), '1');
+    } finally { rmSync(wt, { recursive: true, force: true }); }
+});
+
+function hook(wt, body) {
+    const dir = join(wt, '.git', 'hooks');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'pre-commit'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    run(wt, 'config', 'core.hooksPath', dir.split(sep).join('/'));
+}
+
+test('a hook that tidies the files and aborts gets the second commit it expects', () => {
+    const wt = repo();
+    try {
+        hook(wt, 'if grep -q UNTIDY src/a.js; then sed "s/UNTIDY/tidy/" src/a.js > t.tmp && cat t.tmp > src/a.js && rm t.tmp; echo "black....Failed"; exit 1; fi');
+        writeFileSync(join(wt, 'src', 'a.js'), 'export const a = "UNTIDY";\n');
+        const r = autoCommitScoped(wt, ['src/'], 256);
+        assert.equal(r.pass, true, r.reason);
+        assert.match(run(wt, 'show', 'HEAD:src/a.js').stdout, /"tidy"/);
+        assert.equal(run(wt, 'rev-list', '--count', 'HEAD').stdout.trim(), '2');
+    } finally { rmSync(wt, { recursive: true, force: true }); }
+});
+
+test('a hook that keeps failing is never skipped, and is named', () => {
+    const wt = repo();
+    try {
+        hook(wt, 'echo run >> .git/hook-runs; echo "black..........Passed"; echo "mypy (python)..........Failed"; exit 1');
+        writeFileSync(join(wt, 'src', 'a.js'), 'export const a = 9;\n');
+        const r = autoCommitScoped(wt, ['src/'], 256);
+        assert.deepEqual([r.pass, r.reason], [false, 'git commit failed (hook: mypy (python))']);
+        assert.equal(run(wt, 'rev-list', '--count', 'HEAD').stdout.trim(), '1');
+        assert.equal(readFileSync(join(wt, '.git', 'hook-runs'), 'utf8').trim().split('\n').length, 1, 'nothing was tidied, so no retry');
+        assert.equal(failedHooks('error: something else'), '');
     } finally { rmSync(wt, { recursive: true, force: true }); }
 });

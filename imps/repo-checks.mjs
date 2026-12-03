@@ -40,6 +40,9 @@ export function lintAllowed(meta, allow, pkg = {}) {
     return meta.lint.replace(/\bnpx eslint /, `npx eslint ${any} ${missing.join(' ')} `);
 }
 
+/** The fixing twin of a ruff lint command. `;` before the formatter: what ruff cannot fix must not stop it. */
+const ruffFormat = (lint) => lint.replace(/ --no-fix\b/g, '').replace(/\bruff check /g, 'ruff check --fix ').replace(/ && ruff format --check\b/g, '; ruff format');
+
 const repoName = (repo) => String(repo || '').split('/').pop();
 
 /** Pure: `meta` with a type check in `lint:` (or `test:`) and Prettier in `format:`, where the repo uses them. */
@@ -50,7 +53,7 @@ export function withRepoChecks(meta, { pkg = {}, tsconfig = false } = {}) {
     const lintCmd = lintAllowed(meta, allow, pkg);
     if (lintCmd) out.lint = lintCmd;
     // Import order and unused imports are mechanical, so ruff fixes them, not the model (stash#526).
-    if (!meta.format && /\bruff check /.test(out.lint || '') && !/--fix\b/.test(out.lint)) out.format = out.lint.replace(/\bruff check /g, 'ruff check --fix ');
+    if (!meta.format && /\bruff check /.test(out.lint || '') && !/ --fix\b/.test(out.lint)) out.format = ruffFormat(out.lint);
     const deps = { ...pkg.dependencies, ...pkg.devDependencies };
     // A whole word of the command, so `eslint src/typecheck.ts` is not mistaken for a type check.
     const checked = /(?:^|[\s"';&|])(?:tsc|type-?check)(?=$|[\s"';&|])/.test(`${meta.test || ''} ${meta.lint || ''}`);

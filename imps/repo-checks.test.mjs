@@ -87,6 +87,8 @@ test('ruff fixes what it can before the gate, in a repo without package.json', (
     const out = withRepoChecks(py, {});
     assert.equal(out.format, sh('pip install -q ruff && ruff check --fix --no-cache a.py'));
     assert.equal(out.lint, py.lint);
+    const kryptos = { ...py, lint: sh('pip install ruff && ruff check --no-fix a.py && ruff format --check a.py') };
+    assert.equal(withRepoChecks(kryptos, {}).format, sh('pip install ruff && ruff check --fix a.py; ruff format a.py'));
     assert.equal(withRepoChecks({ ...py, format: 'mine' }, {}).format, 'mine');
 });
 
