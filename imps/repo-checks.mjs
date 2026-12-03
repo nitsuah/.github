@@ -41,8 +41,36 @@ export function lintAllowed(meta, allow, pkg = {}) {
     return meta.lint.replace(/\bnpx eslint /, `npx eslint ${any} ${missing.join(' ')} `);
 }
 
-/** The fixing twin of a ruff lint command. `;` before the formatter: what ruff cannot fix must not stop it. */
-const ruffFormat = (lint) => lint.replace(/ --no-fix\b/g, '').replace(/\bruff check /g, 'ruff check --fix ').replace(/ && ruff format --check\b/g, '; ruff format');
+/**
+ * Every `ruff check|format` in `cmd` with `edit(args, inScope)` applied to its arguments; `inScope` are the .py files `allow:` covers.
+ * osrs sets `fix = true`, so a lint of bot/checkpoint.py rewrote a file osrs#86 may not touch, and the gate blamed the imp.
+ */
+const eachRuff = (cmd, allow, edit) => cmd.replace(/\bruff (check|format) ([^"&;|]*?)(?=\s*(?:["&;|]|$))/g, (_all, sub, rest) => {
+    const args = rest.trim().split(/\s+/);
+    return `ruff ${sub} ${edit(args, args.filter((a) => a.endsWith('.py') && allow.some((p) => a.startsWith(p))), sub).join(' ')}`;
+});
+
+const RUFF_MODE = /^--(?:no-fix|fix|fix-only|check|diff)$/;
+const RUFF_VALUE = /^--(?:config|select|ignore|extend-select|extend-ignore|target-version|line-length|exclude|extend-exclude)$/;
+
+/** Linting never edits, and skips the named files the brief may not change: their old errors are not the imp's to fix. */
+export const ruffLint = (cmd, allow) => eachRuff(cmd, allow, (args, inScope, sub) => {
+    const kept = inScope.length ? args.filter((a) => !a.endsWith('.py') || inScope.includes(a)) : args;
+    return [sub === 'check' ? '--no-fix' : '--check', ...kept.filter((a) => !RUFF_MODE.test(a))];
+});
+
+/** The fixing twin: only on named in-scope files, or null when there are none. `;` before the formatter: what ruff cannot fix must not stop it. */
+export const ruffFormat = (cmd, allow) => {
+    let files = 0;
+    const out = eachRuff(cmd, allow, (args, inScope, sub) => {
+        files += inScope.length;
+        // Nothing in scope here: an empty path list would mean the whole tree, and `--help` exits 0 without reading a file.
+        if (!inScope.length) return ['--help'];
+        const flags = args.filter((a, i) => (a.startsWith('-') && !RUFF_MODE.test(a)) || RUFF_VALUE.test(args[i - 1] || ''));
+        return [...(sub === 'check' ? ['--fix'] : []), ...flags, ...inScope];
+    });
+    return files ? out.replace(/ && ruff format /g, '; ruff format ') : null;
+};
 
 const repoName = (repo) => String(repo || '').split('/').pop();
 
@@ -54,7 +82,11 @@ export function withRepoChecks(meta, { pkg = {}, tsconfig = false } = {}) {
     const lintCmd = lintAllowed(meta, allow, pkg);
     if (lintCmd) out.lint = lintCmd;
     // Import order and unused imports are mechanical, so ruff fixes them, not the model (stash#526).
-    if (!meta.format && /\bruff check /.test(out.lint || '') && !/ --fix\b/.test(out.lint)) out.format = ruffFormat(out.lint);
+    if (/\bruff check /.test(out.lint || '')) {
+        const format = meta.format ? null : ruffFormat(out.lint, allow);
+        if (format) out.format = format;
+        out.lint = ruffLint(out.lint, allow);
+    }
     const deps = { ...pkg.dependencies, ...pkg.devDependencies };
     // A whole word of the command, so `eslint src/typecheck.ts` is not mistaken for a type check.
     const checked = /(?:^|[\s"';&|])(?:tsc|type-?check)(?=$|[\s"';&|])/.test(`${meta.test || ''} ${meta.lint || ''}`);
