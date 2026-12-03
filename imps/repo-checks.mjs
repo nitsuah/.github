@@ -11,10 +11,11 @@ export function appendInside(cmd, extra) {
     return /\bsh -c "[^"]*\b(?:npm (?:ci|install)|pnpm install|pip install)\b[^"]*"$/.test(c) ? `${c.slice(0, -1)}${extra}"` : null;
 }
 
-/** Checks only one repo's CI runs, as `&& command` over the in-scope files `when` matches. Each passes on that repo's main. */
+/** Checks only one repo's CI runs, as `&& command` when an in-scope file matches `when`. Each passes on that
+ * repo's main. gcp's pylint gets the whole tree, as in CI: it also compares files with each other (gcp#128's copied tests). */
 export const REPO_CI = {
     'bb-mcp': { when: /^src\/(?:.*\.ts)?$/, has: /metrics:docs/, cmd: () => 'npm run -s metrics:docs && npm run -s metrics:complexity' },
-    gcp: { when: /\.py$/, has: /\bpylint\b/, cmd: (files) => `pip install -q pylint && pylint ${files.join(' ')}` },
+    gcp: { when: /\.py$/, has: /\bpylint\b/, cmd: () => 'pip install -q pylint && pylint gcp tests' },
 };
 
 const SAFE_FILE = /^[\w@.][\w./@-]*$/;

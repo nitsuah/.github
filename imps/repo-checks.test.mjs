@@ -92,7 +92,7 @@ test('ruff fixes what it can before the gate, in a repo without package.json', (
 
 test('a check only that repo runs in CI is added once (gcp#127, bb-mcp#226)', () => {
     const gcp = { repo: 'gcp', allow: 'gcp/a.py, README.md', test: sh('pip install -e .[dev] && pytest -q tests/test_a.py'), lint: 'docker run python:3.12 python -m compileall -q gcp/a.py' };
-    assert.equal(withRepoChecks(gcp, {}).test, sh('pip install -e .[dev] && pytest -q tests/test_a.py && pip install -q pylint && pylint gcp/a.py'));
+    assert.equal(withRepoChecks(gcp, {}).test, sh('pip install -e .[dev] && pytest -q tests/test_a.py && pip install -q pylint && pylint gcp tests'));
     assert.equal(withRepoChecks({ ...gcp, repo: 'nitsuah/gcp' }, {}).test, withRepoChecks(gcp, {}).test);
     assert.equal(withRepoChecks({ ...gcp, repo: 'stash' }, {}).test, gcp.test);
     assert.equal(withRepoChecks({ ...gcp, allow: 'README.md' }, {}).test, gcp.test);

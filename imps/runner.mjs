@@ -645,7 +645,7 @@ function dockerPsVolume(volume) {
 export function loadBrief(path, wt) {
     const { meta, body } = parseBrief(readFileSync(path, 'utf8'));
     const preamble = readFileSync(join(HERE, 'PREAMBLE.md'), 'utf8');
-    const fill = (s) => s.replaceAll('{wt}', wt.replaceAll('\\', '/')).replaceAll('{issue}', meta.issue || '');
+    const fill = (s) => s.replaceAll('{wt}', wt.replaceAll('\\', '/')).replaceAll('{issue}', meta.issue || '').replaceAll('{runtest}', RUNTEST);
     // The gate's scope and size limits go in the prompt too, so the imp knows them.
     const limits = [
         meta.allow && `- You may only change files under: ${meta.allow}. Anything else fails the gate.`,
