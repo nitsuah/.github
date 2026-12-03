@@ -307,6 +307,9 @@ export function brokenCommandSignature(status, output = '') {
         // skyview#253 (2026-11-23): a Playwright test run in plain node:22 has no browsers, so the base never
         // passes and every imp attempt dies at the gate with "tests exit 1".
         [all, /^\s*(?:Error: )?browserType\.launch(?:PersistentContext)?: Executable doesn't exist at \S+/im, 'the test command runs Playwright without its browsers installed (use mcr.microsoft.com/playwright:<version>, or install them into the configured PLAYWRIGHT_BROWSERS_PATH)'],
+        // kryptos#381 (2026-12-01): pytest could not load conftest.py for a missing package, so 9 attempts had no chance.
+        // Only pytest's own exit 4: a failing test (exit 1) may print the same line from a nested pytest.
+        [status === 4 ? all : '', /^ImportError while loading conftest /m, 'pytest cannot load conftest.py on the unchanged base (the test command does not install a package it imports)'],
         [all, /^(?:#\d+ )?ERROR: failed to solve\b/im,'the docker build in the test command fails on the unchanged base'],
         [all, /^(?:ERROR: )?(?:unable to prepare context|failed to read dockerfile)\b/im, 'the docker build context or Dockerfile path is wrong'],
     ];

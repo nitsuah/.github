@@ -1,5 +1,5 @@
 - 4 runs ended with work not committed; commit immediately after RUNTEST passes: `git add <files>` then `git commit -m ...` (kryptos#365, kryptos#333).
-- 13 commands denied; one allowed command per Bash call, run tests only via RUNTEST (`node C:/Users/ajhar/AppData/Local/imps-runner/imps/runtest.mjs`) (kryptos#365).
+- 13 commands denied; one allowed command per Bash call, run tests only via RUNTEST (`{runtest}`) (kryptos#365).
 - 8 tool calls hit missing paths; use forward-slash repo-relative paths (`imps/memory/kryptos.md`), never Windows backslash paths (kryptos#365).
 - Served model mismatch gate failures (kryptos#333, kryptos#365); configure `expectedModelFamilies` in `~/.imps/config.json` or `IMPS_EXPECT_MODEL_FAMILY` to match the intended model family.
 - Brief's `allow:` lists only files you may edit (here: `imps/memory/kryptos.md`); edits outside scope discarded at gate (kryptos#333).

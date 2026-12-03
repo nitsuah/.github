@@ -1,5 +1,5 @@
 - **Commit after RUNTEST passes** — 2 runs lost work by not committing. Rule 5: `git add <files>` then `git commit` with three `-m` lines immediately after tests pass.
-- **Run RUNTEST before committing** — 5 runs failed tests at gate. Rule 4/10: always run `node C:/Users/ajhar/AppData/Local/imps-runner/imps/runtest.mjs` and read full output before staging.
+- **Run RUNTEST before committing** — 5 runs failed tests at gate. Rule 4/10: always run `{runtest}` and read full output before staging.
 - **Don't edit outside `allow:` paths** — runs edited `config/vitest.setup.ts` which runner discards. Only touch `imps/memory/farm-3j.md` per this brief.
 - **One command per Bash call** — 44 commands denied for chaining (`&&`, pipes). Run each allowed command in a separate Bash call.
 - **Use repo-relative forward-slash paths** — 5 tool calls failed on Windows backslash paths. In Bash, use `imps/memory/farm-3j.md` not `C:\...`.

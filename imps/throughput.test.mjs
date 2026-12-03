@@ -46,6 +46,8 @@ test('brokenCommandSignature: catches a command that cannot run, ignores ordinar
     const pw = "error: option '-u, --update-snapshots [mode]' argument 'tests/journeys/collection.spec.js' is invalid. Allowed choices are all, changed, missing, none, default.";
     assert.match(brokenCommandSignature(1, pw), /invalid option argument/);
     assert.match(brokenCommandSignature(1, 'npm error Missing script: "test:e2e"'), /npm script/);
+    assert.match(brokenCommandSignature(4, "ImportError while loading conftest '/app/tests/conftest.py'.\nE   ModuleNotFoundError: No module named 'fastapi'"), /cannot load conftest/);
+    assert.equal(brokenCommandSignature(1, "ImportError while loading conftest '/tmp/nested/conftest.py'."), null, 'printed by a failing test');
     assert.match(brokenCommandSignature(127, ''), /exit 127/);
     assert.match(brokenCommandSignature(1, '#5 ERROR: failed to solve: failed to read dockerfile'), /docker build/);
     // skyview#253: node:22 has no Playwright browsers, so the base test can never pass.
