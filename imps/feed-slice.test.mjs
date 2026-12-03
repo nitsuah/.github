@@ -46,6 +46,7 @@ test('sliceProblem: a new file sits beside source files, and existing paths must
     const why = (over) => sliceProblem({ ...s, ...over }, tree, recipe);
     assert.equal(why({}), null);
     assert.equal(why({ create: null, sources: ['app/a.js'] }), null);
+    assert.equal(sliceProblem({ ...s, create: 'app/[name]/new.js' }, [...tree, 'app/[name]/old.js'], recipe), null, 'a Next.js route folder');
     assert.match(why({ create: 'app/b.js' }), /exists already/);
     assert.match(why({ create: 'lib/new.js' }), /no source files live in lib\//);
     assert.match(why({ create: 'new.js' }), /repo root/);

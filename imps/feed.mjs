@@ -14,8 +14,9 @@ import { DEFAULTS } from './defaults.mjs';
 import { BRIEF_MARK, configNumber, isPidAlive, normalizeRepoExclusions, parseBriefAuthors } from './lib.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
 import { acquireLock, releaseLock } from './locks.mjs';
-import { HOME, chat, cleanEnv, resolveClaudeBin, rows } from './runner.mjs';
-import { afterCall, askClaude, plannerReady } from './planner.mjs';
+import { HOME, chat, git, rows, runClaude } from './runner.mjs';
+import { targetCheckout } from './checkout.mjs';
+import { PLANNER_RULES, PLANNER_RUN, closeCheckout, evidence, openCheckout, plannerAnswer, plannerOn, withEvidence } from './planner.mjs';
 import { groomEligible, fetchRepoTree, treeContext, treeExists } from './groom-select.mjs';
 import { promotionVerdict, sensitiveTerm } from './groom-promote.mjs';
 import { FEED_DEFAULTS, buildBrief, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
@@ -120,23 +121,30 @@ const repos = wanted.filter((r) => recipes.has(r)).sort((a, b) => lastFed(a).loc
 let poster = null;
 try { poster = gh(['api', 'user', '--jq', '.login']).trim(); } catch { /* the promotion check holds an unknown poster */ }
 
-let planned = new Set(); // who answered for the current repo: 'claude', '9router' or both
-/** Claude plans first when it is on and has calls left today; 9router answers whenever Claude does not, so feeding never stops. */
-const ask = async (prompt, maxTokens, { claude = true } = {}) => {
-    const c = claude ? plannerReady(config, state.planner) : null;
-    if (c) {
-        const r = await askClaude({ prompt, model: c.model, bin: resolveClaudeBin(), env: cleanEnv(), cwd: tmpdir() });
-        state.planner = afterCall(state.planner, r);
-        save();
-        if (r.ok) {
-            planned.add('claude');
-            return r.text;
+let planned = new Set(); // who answered for the current repo: 'runner', 'chat' or both
+let checkout = null; // the current repo's clean checkout: { repoDir, dir }, dir null when it could not be made
+let found = ''; // what the runner read for the work at hand: the draft and the second review use it too
+/** With `look`, a read-only runner looks at the repo first. If it gives no answer, one plain 9router call answers from what it read. */
+const ask = async (prompt, maxTokens, { repo = null, look = false } = {}) => {
+    if (look && plannerOn(config)) {
+        if (!checkout) {
+            const repoDir = targetCheckout(repo, { exists: existsSync, originOf: (d) => git(d, 'remote', 'get-url', 'origin').out }).path;
+            checkout = { repoDir, dir: openCheckout(repoDir, join(HOME, 'plan', repo), git) };
         }
-        log({ event: 'planner-fallback', reason: r.why });
+        const m = checkout.dir && await runClaude({ ...PLANNER_RUN, cwd: checkout.dir, model: 'MAX', prompt: `${prompt}${PLANNER_RULES}`, transcript: join(HOME, 'plan', `${repo}.jsonl`) });
+        try { found = m ? evidence(readFileSync(join(HOME, 'plan', `${repo}.jsonl`), 'utf8'), checkout.dir) : ''; } catch { found = ''; }
+        const text = m && plannerAnswer(m);
+        if (text) {
+            planned.add('runner');
+            return text;
+        }
+        if (!found) log({ event: 'planner-fallback', repo, reason: m ? `${m.end}, ${m.toolTurns} lookups` : 'no checkout' });
     }
-    planned.add('9router');
+    planned.add(repo && found ? 'runner' : 'chat');
+    if (repo) prompt = withEvidence(prompt, found);
     // The limit includes the model's thinking, so an answer can be cut off: once more with double the room and less thinking.
-    let r = await chat({ prompt, maxTokens, minutes: 8, stream: true });
+    // With the looking done, the answer needs little thinking: 11 s at low effort and over 70 s without, for the same evidence.
+    let r = await chat({ prompt, maxTokens, minutes: repo && found ? 4 : 8, stream: true, effort: repo && found ? 'low' : null });
     if (r.end === 'length') r = await chat({ prompt, maxTokens: maxTokens * 2, minutes: 8, stream: true, effort: 'low' });
     if (r.end !== 'success' || !r.finalText) throw new Error(`model call ended ${r.end}${r.finalText ? '' : ' with no text'}`);
     return r.finalText;
@@ -145,10 +153,10 @@ const ask = async (prompt, maxTokens, { claude = true } = {}) => {
 const setAside = (repo, key, why) => { state.rejected[`${repo}:${key}`] = { at: new Date().toISOString(), why, by: [...planned].join('+') }; };
 
 /** Two tries at a draft: the second one sees exactly which checks the first one failed. */
-async function draftFor(prompt, pick, contents, testOnly) {
+async function draftFor(repo, prompt, pick, contents, testOnly) {
     let problems = [];
     for (let n = 0; n < 2; n++) {
-        const text = await ask(problems.length ? `${prompt}\n\nYour last answer was refused: ${problems.join('; ')}. Answer again in full.` : prompt, 16_000, { claude: !testOnly });
+        const text = await ask(problems.length ? `${prompt}\n\nYour last answer was refused: ${problems.join('; ')}. Answer again in full.` : prompt, 16_000, { repo: testOnly ? null : repo });
         if (/^\W*NONE\W*:/m.test(text)) return { why: `drafter: ${text.trim().slice(0, 160)}` };
         const draft = parseDraft(text);
         // Test code in an edit block is only an illustration: the TESTS list is what the imp works from.
@@ -161,7 +169,7 @@ async function draftFor(prompt, pick, contents, testOnly) {
 
 /** Source 1: an imp-sized TASKS.md item. Null (with the reason pushed to `why`) when none works out. */
 async function fromTask({ repo, recipe, tree, items, why }) {
-    const pick = parsePick(await ask(pickPrompt({ repo, items, tree: treeContext(tree, { max: 600 }), recipe }), 8000), items.length);
+    const pick = parsePick(await ask(pickPrompt({ repo, items, tree: treeContext(tree, { max: 600 }), recipe }), 8000, { repo, look: true }), items.length);
     if (pick.none) {
         for (const i of items) setAside(repo, i.key, 'not picked');
         why.push(`nothing picked from ${items.length}: ${pick.none.slice(0, 100)}`);
@@ -178,7 +186,7 @@ async function fromTask({ repo, recipe, tree, items, why }) {
         contents[p] = t;
     }
     const testExists = tree.includes(pick.test);
-    const r = await draftFor(draftPrompt({ repo, item, pick, contents, testText: testExists ? file(repo, pick.test) || '' : '' }), pick, contents, false);
+    const r = await draftFor(repo, draftPrompt({ repo, item, pick, contents, testText: testExists ? file(repo, pick.test) || '' : '' }), pick, contents, false);
     return r.draft ? { item, pick, contents, draft: r.draft, testExists, testOnly: false } : no(r.why);
 }
 
@@ -189,7 +197,7 @@ async function fromSlice({ repo, recipe, tree, item, why }) {
     let s;
     let bad = '';
     for (let n = 0; n < 2; n++) {
-        s = parseSlice(await ask(bad ? `${prompt}\n\nYour last answer was refused: ${bad}. Choose again.` : prompt, 12_000));
+        s = parseSlice(await ask(bad ? `${prompt}\n\nYour last answer was refused: ${bad}. Choose again.` : prompt, 12_000, { repo, look: n === 0 }));
         bad = s.slice ? sliceProblem(s, tree, recipe) : null;
         if (!bad) break;
     }
@@ -208,7 +216,7 @@ async function fromSlice({ repo, recipe, tree, item, why }) {
     const pick = { sources: s.sources, create: s.create, test: s.test };
     const work = { ...item, text: `${item.text}\n\nWrite only this slice of it: ${s.slice}` };
     const testExists = tree.includes(s.test);
-    const r = await draftFor(draftPrompt({ repo, item: work, pick, contents, testText: testExists ? file(repo, s.test) || '' : '' }), pick, contents, false);
+    const r = await draftFor(repo, draftPrompt({ repo, item: work, pick, contents, testText: testExists ? file(repo, s.test) || '' : '' }), pick, contents, false);
     if (r.draft?.edits.some((e) => !s.sources.includes(e.file) && e.file !== s.create)) return no('edits a file it was only given to read');
     return r.draft ? { item: work, pick, contents, draft: r.draft, testExists, testOnly: false, slice: s.slice } : no(r.why);
 }
@@ -225,7 +233,7 @@ async function fromModule({ repo, recipe, tree, fresh, why }) {
         drafts++;
         const pick = { sources: [m.path], test: m.test };
         const contents = { [m.path]: text };
-        const r = await draftFor(testPrompt({ repo, pick, contents, example }), pick, contents, true);
+        const r = await draftFor(repo, testPrompt({ repo, pick, contents, example }), pick, contents, true);
         const title = `No test file covers \`${m.path}\`.`;
         if (r.draft) return { item: { title, text: title, key: taskKey(m.path) }, pick, contents, draft: r.draft, testExists: false, testOnly: true };
         setAside(repo, taskKey(m.path), r.why);
@@ -243,8 +251,8 @@ async function feedRepo(repo) {
     const md = file(repo, 'TASKS.md') ?? file(repo, 'docs/TASKS.md') ?? '';
     const fresh = (key) => {
         const r = state.rejected[`${repo}:${key}`];
-        // What only 9router refused is worth another look while Claude is planning.
-        return !r || Date.now() - Date.parse(r.at) > limits.retryDays * 86400_000 || (!/claude/.test(r.by || '') && plannerReady(config, state.planner) !== null);
+        // What the one-shot planner refused is worth another look now that the planner can read the repo.
+        return !r || Date.now() - Date.parse(r.at) > limits.retryDays * 86400_000 || (!/runner/.test(r.by || '') && plannerOn(config));
     };
     const all = parseTasks(md);
     const items = all.filter((i) => !taskSkipReason(i) && fresh(i.key) && !state.fed.some((f) => f.repo === repo && f.key === i.key && !f.rolledBack)
@@ -273,7 +281,7 @@ async function feedRepo(repo) {
         exists: (p) => p === pick.create || treeExists(tree)(p),
     });
     if (!verdict.promote) return reject(verdict.reasons.join('; '));
-    const critic = parseVerdict(await ask(criticPrompt({ item, brief: brief(1), contents, testOnly }), 12_000, { claude: !testOnly }));
+    const critic = parseVerdict(await ask(criticPrompt({ item, brief: brief(1), contents, testOnly }), 12_000, { repo: testOnly ? null : repo }));
     if (!critic.ok) return reject(`critic: ${critic.why}`);
     if (dry) return { filed: `${repo} (dry run)`, task: item.title.slice(0, 80), brief: `${draft.title}\n${brief(1)}` };
 
@@ -313,11 +321,15 @@ for (const repo of repos) {
     if (repoPaused(state.fed, repo)) { log({ event: 'skip', repo, reason: 'paused: 2 of its last 3 fed issues failed' }); continue; }
     try {
         planned = new Set();
+        checkout = null;
+        found = '';
         const r = await feedRepo(repo);
         if (r.filed) filed++;
         log(r.filed ? { event: 'filed', issue: r.filed, task: r.task, planner: [...planned].join('+') } : { event: 'skip', repo, reason: r.skip, task: r.task });
         if (r.brief) console.log(r.brief);
-    } catch (e) { log({ event: 'error', repo, reason: String(e.message).slice(0, 240) }); }
+    } catch (e) { log({ event: 'error', repo, reason: String(e.message).slice(0, 240) }); } finally {
+        if (checkout) closeCheckout(checkout.repoDir, join(HOME, 'plan', repo), git);
+    }
     save();
 }
 log({ event: 'done', filed, repos: repos.length, ready });

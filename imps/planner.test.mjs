@@ -1,73 +1,86 @@
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { PLANNER_DEFAULTS, afterCall, askClaude, planEnv, plannerReady } from './planner.mjs';
+import { PLANNER_RUN, closeCheckout, evidence, openCheckout, plannerAnswer, plannerOn, withEvidence } from './planner.mjs';
 
-const now = Date.parse('2026-12-03T20:00:00Z');
-const on = { claudePlanner: true };
+const git = (dir, ...args) => {
+    const r = spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { encoding: 'utf8', windowsHide: true });
+    return { code: r.status, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
+};
+const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
-test('plannerReady: opt-in, capped per day, off for a while after a failure', () => {
-    assert.equal(plannerReady({}, {}, now, {}), null);
-    assert.deepEqual(plannerReady(on, {}, now, {}), PLANNER_DEFAULTS);
-    assert.equal(plannerReady(on, {}, now, { IMPS_CLAUDE_PLANNER: '0' }), null);
-    assert.equal(plannerReady({ claudePlanner: { callsPerDay: 2 } }, { day: '2026-12-03', calls: 2 }, now, {}), null);
-    assert.equal(plannerReady({ claudePlanner: { callsPerDay: 2 } }, { day: '2026-12-02', calls: 2 }, now, {}).callsPerDay, 2, 'a new day');
-    assert.equal(plannerReady(on, { offUntil: '2026-12-03T21:00:00Z' }, now, {}), null);
-    assert.ok(plannerReady(on, { offUntil: '2026-12-03T19:00:00Z' }, now, {}));
-    assert.equal(plannerReady({ claudePlanner: { model: 'claude-opus-5-5' } }, {}, now, {}).model, 'claude-opus-5-5');
+test('plannerOn: on unless the config or the environment says no', () => {
+    assert.equal(plannerOn({}, {}), true);
+    assert.equal(plannerOn({ feedRunner: false }, {}), false);
+    assert.equal(plannerOn({}, { IMPS_FEED_RUNNER: '0' }), false);
 });
 
-test('afterCall counts the call, and a limit or login failure waits longer than a crash', () => {
-    assert.deepEqual(afterCall({ day: '2026-12-03', calls: 3 }, { ok: true }, now), { day: '2026-12-03', calls: 4 });
-    assert.deepEqual(afterCall({ day: '2026-12-02', calls: 9 }, { ok: true }, now), { day: '2026-12-03', calls: 1 });
-    const off = (why) => (Date.parse(afterCall({}, { ok: false, why }, now).offUntil) - now) / 3600_000;
-    for (const why of ['Failed to authenticate: OAuth session expired and could not be refreshed', "You've hit your weekly limit", 'Please run /login']) assert.equal(off(why), 3, why);
-    assert.equal(off('no answer in 6 min'), 0.5);
+test('the planner can read and search, and nothing else', () => {
+    assert.deepEqual(PLANNER_RUN.tools, ['Read', 'Glob', 'Grep']);
+    assert.equal(PLANNER_RUN.permissionMode, 'default');
+    for (const t of ['Edit', 'Write', 'Bash']) assert.ok(PLANNER_RUN.deny.includes(t), t);
 });
 
-test('planEnv removes only the router address and key', () => {
-    assert.deepEqual(planEnv({ PATH: 'p', HOME: 'h', ANTHROPIC_BASE_URL: 'u', ANTHROPIC_API_KEY: 'k' }), { PATH: 'p', HOME: 'h' });
+test('plannerAnswer takes a finished run in a form the feeder reads, and nothing else', () => {
+    const a = (finalText, end = 'success') => plannerAnswer({ end, finalText });
+    for (const t of ['SLICE: x', '**ITEM:** 2', 'NONE: no', 'DONE: all there', 'VERDICT: ok', 'I looked.\n\nTITLE: feat: x']) assert.equal(a(t), t, t);
+    assert.equal(a('I would start with the parser.'), null);
+    assert.equal(a('SLICE: x', 'killed-max-turns'), null);
+    assert.equal(a(''), null);
+    assert.equal(plannerAnswer(), null);
 });
 
-function fake({ out = '', err = '', code = 0, error = null, hang = false }) {
-    const seen = {};
-    const spawnFn = (bin, args, opts) => {
-        const c = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter(), stdin: Object.assign(new EventEmitter(), { end: (t) => { seen.prompt = t; } }), kill: () => { seen.killed = true; } });
-        Object.assign(seen, { args, opts });
-        if (!hang) setImmediate(() => { if (error) c.emit('error', error); else { c.stdout.emit('data', out); c.stderr.emit('data', err); c.emit('close', code); } });
-        return c;
-    };
-    return { seen, ask: (over = {}) => askClaude({ prompt: 'plan', model: 'm', bin: 'claude', env: { PATH: 'p', ANTHROPIC_API_KEY: 'k' }, cwd: '.', spawnFn, ...over }) };
-}
-
-test('askClaude returns the text, passes the prompt on stdin, and gives the model no tools', async () => {
-    const f = fake({ out: JSON.stringify({ result: 'SLICE: x', is_error: false }) });
-    assert.deepEqual(await f.ask(), { ok: true, text: 'SLICE: x' });
-    assert.equal(f.seen.prompt, 'plan');
-    assert.equal(f.seen.args[f.seen.args.indexOf('--tools') + 1], '');
-    assert.equal(f.seen.args[f.seen.args.indexOf('--setting-sources') + 1], 'project');
-    assert.deepEqual(f.seen.opts.env, { PATH: 'p' });
+test('evidence lists what the run read and found, without errors, and keeps the newest when it is too much', () => {
+    const use = (id, name, input) => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name, input }] } });
+    const res = (id, content, is_error) => JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id, content, is_error }] } });
+    const root = 'C:\\plan\\fire';
+    const t = [use('1', 'Read', { file_path: 'C:\\plan\\fire\\app\\a.js' }), res('1', [{ type: 'text', text: 'export const a = 1;' }]),
+        use('2', 'Grep', { pattern: 'trend', path: 'C:\\plan\\fire\\app' }), res('2', 'C:\\plan\\fire\\app\\b.js:3: trend'),
+        use('3', 'Read', { file_path: 'C:\\plan\\fire\\nope.js' }), res('3', 'File does not exist.', true), 'not json', '{"type":"result"}'].join('\n');
+    assert.equal(evidence(t, root), '=== read app/a.js\nexport const a = 1;\n\n=== grep trend in app\napp\\b.js:3: trend');
+    assert.equal(evidence(t, root, 60), '=== grep trend in app\napp\\b.js:3: trend');
+    assert.equal(evidence('', root), '');
+    assert.equal(withEvidence('p', ''), 'p');
+    assert.match(withEvidence('p', '=== read a'), /^p\n\n# What a reader opened[\s\S]*=== read a$/);
 });
 
-test('askClaude never rejects: every failure is an answer the caller falls back on', async () => {
-    const why = async (o, over) => { const r = await fake(o).ask(over); assert.equal(r.ok, false); return r.why; };
-    assert.match(await why({ code: 1, out: JSON.stringify({ is_error: true, result: 'OAuth session expired' }) }), /OAuth session expired/);
-    assert.match(await why({ code: 0, out: 'not json' }), /not json/);
-    assert.match(await why({ code: 0, out: JSON.stringify({ result: '' }) }), /result/);
-    assert.match(await why({ code: 3 }), /exit 3/);
-    assert.match(await why({ code: 1, err: 'error: unknown option' }), /unknown option/);
-    assert.match(await why({ error: new Error('ENOENT') }), /ENOENT/);
-    assert.match(await why({}, { bin: null }), /not found/);
-    assert.match(await why({}, { spawnFn: () => { throw new Error('EPERM'); } }), /EPERM/);
-    const hung = fake({ hang: true });
-    assert.match((await hung.ask({ minutes: 0.0005 })).why, /no answer/);
-    assert.equal(hung.seen.killed, true);
+test('openCheckout gives the newest default branch, replaces a stale one, and leaves the owner\'s checkout alone', () => {
+    const root = mkdtempSync(join(tmpdir(), 'planner-'));
+    try {
+        const remote = join(root, 'remote'), mine = join(root, 'mine'), dest = join(root, 'plan', 'r');
+        mkdirSync(remote);
+        const commit = (t) => { writeFileSync(join(remote, 'a.txt'), t); git(remote, 'add', '-A'); assert.equal(git(remote, 'commit', '-qm', t).code, 0); };
+        git(remote, 'init', '-q', '-b', 'main');
+        commit('one');
+        assert.equal(git(root, 'clone', '-q', remote, mine).code, 0);
+        writeFileSync(join(mine, 'a.txt'), 'my unsaved work');
+        commit('two');
+        assert.equal(openCheckout(mine, dest, git), dest);
+        assert.equal(readFileSync(join(dest, 'a.txt'), 'utf8'), 'two');
+        assert.equal(readFileSync(join(mine, 'a.txt'), 'utf8'), 'my unsaved work');
+        commit('three');
+        assert.equal(openCheckout(mine, dest, git), dest, 'a leftover from a killed pass is replaced');
+        assert.equal(readFileSync(join(dest, 'a.txt'), 'utf8'), 'three');
+        closeCheckout(mine, dest, git);
+        assert.equal(existsSync(dest), false);
+        assert.equal(git(mine, 'worktree', 'list').out.split('\n').length, 1);
+        assert.equal(openCheckout(join(root, 'nowhere'), dest, git), null);
+        rmSync(remote, { recursive: true, force: true });
+        assert.equal(openCheckout(mine, dest, git), null, 'no fetch, no checkout: stale code would be planned from');
+    } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('feed.mjs asks Claude first and goes on to 9router whenever there is no answer', () => {
-    const src = readFileSync(new URL('./feed.mjs', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
-    const ask = src.slice(src.indexOf('const ask = async'), src.indexOf('const setAside'));
-    assert.ok(ask.indexOf('askClaude(') > 0 && ask.indexOf('askClaude(') < ask.indexOf('await chat('));
-    assert.match(ask, /if \(r\.ok\) \{[^}]*return r\.text;/);
+test('feed.mjs asks the runner first, falls back to one plain call, and always removes the checkout', () => {
+    const f = src('./feed.mjs');
+    const ask = f.slice(f.indexOf('const ask = async'), f.indexOf('const setAside'));
+    assert.ok(ask.indexOf('await runClaude(') > 0 && ask.indexOf('await runClaude(') < ask.indexOf('await chat('));
+    assert.match(f, /finally \{\n\s+if \(checkout\) closeCheckout\(/);
+    assert.doesNotMatch(f, /askClaude|claudePlanner/);
+});
+
+test('a read-only run never gets the "finish and commit" nudges', () => {
+    assert.match(src('./runner.mjs'), /if \(guardEnabled && guardSettings && process\.env\.IMPS_PROGRESS_NUDGE !== '0'/);
 });

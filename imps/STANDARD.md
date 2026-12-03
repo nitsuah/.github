@@ -511,7 +511,7 @@ Every failure comment (gate fail, retry-with-feedback, free no-op retry) ends wi
 5. **Commands** are copied from a brief that merged in the same repo, with only the file names changed. The model never writes a command.
 6. **Never touched:** CI, dependency, lock and dot files.
 7. **Tests:** 2 to 8 named cases with exact results.
-8. **Planner:** with `"claudePlanner": true` in `config.json` (or `{ "model": ..., "callsPerDay": 12 }`), the feeder asks Claude on the owner's plan for picks, slices, edits and the second review. It uses the CLI's own login and gives the model no tools. 9router answers whenever Claude does not: off, over the daily cap, signed out, over a limit, slow or broken. After a failure Claude is left alone for 30 minutes, or 3 hours for a login or limit problem. Test-only briefs always use 9router. `feed.jsonl` and `feed.json` say who planned each issue. Kill switch: `IMPS_CLAUDE_PLANNER=0`.
+8. **Planner:** picks, slices, edits and the second review come from a read-only `claude -p` run through 9router (`planner.mjs`), in a throwaway checkout of the newest default branch. It may read and search, not change or run anything. When it gives no usable answer, one plain 9router call answers instead. Test-only briefs always use the plain call. `feed.jsonl` and `feed.json` say who planned each issue (`runner`, `chat` or both). Kill switch: `"feedRunner": false` in `config.json`, or `IMPS_FEED_RUNNER=0`.
 9. **Review:** the brief must pass `promotionVerdict` with the owner's keyword exemption off, then a second model call that has to answer `VERDICT: ok`.
 10. **Feedback:** a repo stops being fed for 3 days when 2 of its last 3 fed issues failed.
 
