@@ -59,8 +59,9 @@ export const DEFAULTS = {
     // Overflow cycle: once the running cycle has held the lock this long, the
     // next tick may start a pick-only cycle on repos the running one is not
     // touching, so a slow run no longer starves new work (2026-11-19: 2.5 h of
-    // skipped ticks). At most one overflow cycle runs at a time.
-    overflowAfterMs: 15 * 60_000,
+    // skipped ticks). At most one overflow cycle runs at a time. Under one 5-minute tick: a cycle starts with
+    // 12 minutes of PR chores (median, Dec 1-3), and ready issues waited for all of them.
+    overflowAfterMs: 4 * 60_000,
 
     // Model quota: runs allowed per model per window, per machine. Lives in
     // IMPS_HOME (not the runner checkout) and refills every window, so a

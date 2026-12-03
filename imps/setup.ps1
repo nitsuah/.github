@@ -380,10 +380,14 @@ git fetch -q origin $Branch
 if errorlevel 1 exit /b 1
 git reset -q --hard origin/$Branch
 if errorlevel 1 exit /b 1
-node imps\preflight.mjs >> "%IMPS_HOME%\label-watch.log" 2>&1
+REM Ticks overlap a running cycle, and cmd cannot append to a log another tick holds open: take the first free one.
+set WLOG=
+for %%N in (label-watch label-watch-2 label-watch-3 label-watch-4) do if not defined WLOG 2>nul (>>"%IMPS_HOME%\%%N.log" (call )) && set WLOG=%IMPS_HOME%\%%N.log
+if not defined WLOG exit /b 0
+node imps\preflight.mjs >> "%WLOG%" 2>&1
 if errorlevel 1 exit /b 1
-REM Cheap tick: dispatch no-ops under the lock if a cycle is already running.
-node imps\dispatch.mjs %IMPS_DRY_ARGS% >> "%IMPS_HOME%\label-watch.log" 2>&1
+REM With a cycle already running, dispatch starts an overflow cycle or a PR sweep, or does nothing.
+node imps\dispatch.mjs %IMPS_DRY_ARGS% >> "%WLOG%" 2>&1
 "@
     Set-Content -LiteralPath $watch -Value $watchBody -Encoding ascii
     Write-Ok "wrote $watch (5-min label watch; lock prevents overlap)"
@@ -443,7 +447,17 @@ if (-not $SkipTask) {
     & schtasks /Delete /TN $WatchName /F 2>$null | Out-Null
     if ($wantLabelWatch) {
         & schtasks /Create /TN $WatchName /SC MINUTE /MO 5 /TR "conhost.exe --headless cmd.exe /d /c $q$watch$q" /RL LIMITED /F | Out-Null
-        if ($LASTEXITCODE -eq 0) { Write-Ok "registered task '$WatchName' (every 5 min; lock prevents overlap)" }
+        if ($LASTEXITCODE -eq 0) {
+            Write-Ok "registered task '$WatchName' (every 5 min)"
+            # The default, IgnoreNew, drops every tick while a cycle this task started still runs. Overflow cycles and
+            # PR sweeps then started once an hour, from the other task (found 2026-12-03).
+            try {
+                $w = Get-ScheduledTask -TaskName $WatchName -ErrorAction Stop
+                $w.Settings.MultipleInstances = 'Parallel'
+                Set-ScheduledTask -InputObject $w -ErrorAction Stop | Out-Null
+                Write-Ok "'$WatchName' ticks may overlap (dispatch.lock decides what each one does)"
+            } catch { Write-Bad "'$WatchName' cannot overlap itself: $($_.Exception.Message)" }
+        }
         else { Write-Bad "could not register '$WatchName'" }
     } else {
         Write-Ok "skipped '$WatchName' (IMPS_LABEL_WATCH=0 / -SkipLabelWatch / labelWatch:false)"

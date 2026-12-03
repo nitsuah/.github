@@ -13,7 +13,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, statSync, o
 import { readLock, lockOwnedBy, acquireLock, releaseLock, writeLockAtomic } from './locks.mjs';
 import { hostname, uptime } from 'node:os';
 import { join } from 'node:path';
-import { claimOver, isPidAlive, withFirstSeenDead, touchDeadPid, CLAIM_HEARTBEAT_TTL_MS, sweepTickOn, tailSweepDue, sweepDue, isFreeRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, infraKind, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, RATE_LIMIT_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, salvageEligible, repoRef, repoSlug, refDirName } from './lib.mjs';
+import { claimOver, isPidAlive, withFirstSeenDead, touchDeadPid, CLAIM_HEARTBEAT_TTL_MS, overflowWasEmpty, sharedLanes, sweepTickOn, tailSweepDue, sweepDue, isFreeRun, noopRetryOk, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraCooling, isRateLimitError, floatConcurrency, isApiInfraError, infraKind, sweepIsRepeat, isTransientNetworkError, isReadOnlyGh, outputSection, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, claimBody, latestClaim, staleClaim, staleImpLabels, STALE_ON_CLOSE, lockIsStale, routerWaitDelays, parseClaim, claimExpired, prGuard, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, normalizeModelStrategy, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, RATE_LIMIT_MARK, NO_BRIEF_MARK, resolveRouter, validateBriefMeta, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, COMMIT_RECOVERY_FAILED_MARK, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, salvageEligible, repoRef, repoSlug, refDirName } from './lib.mjs';
 import { MODEL_MISMATCH_MARK, expectedFamilies, modelSwitched } from './served-model.mjs';
 import { switchScoredInfra } from './switch-recover.mjs';
 import { routerSwitchParkNote, routerSwitchRequeueAt, parseImpResult, ROUTER_SWITCH_REQUEUED_MARK } from './router-switch-park.mjs';
@@ -73,7 +73,7 @@ let sweepOnly = false;
 if (!acquire(LOCK, lockInfo)) {
     const main = lockState(LOCK);
     const overflowAfterMs = Number(loadHomeConfig().overflowAfterMs ?? DEFAULTS.overflowAfterMs);
-    const ok = !!main && process.env.IMPS_OVERFLOW !== '0' && !o.only && mayOverflow({
+    const ok = !!main && process.env.IMPS_OVERFLOW !== '0' && !o.only && !overflowWasEmpty(tailText(LOG, 64 * 1024).split(/\r?\n/)) && mayOverflow({
         mainText: main.text,
         mainMtimeMs: main.mtimeMs,
         overflow: existsSync(OVERFLOW_LOCK) ? OVERFLOW_LOCK : null,
@@ -1111,6 +1111,11 @@ for (const i of pickable()) {
     const issueData = ghJson(['issue', 'view', String(i.number), '-R', repoSlug(i.repo), '--json', 'body,comments,labels']);
     const comments = issueData.comments || [];
     const liveLabels = (issueData.labels || []).map((label) => label.name);
+    // Search lags by up to a minute: the other cycle may have run this issue since.
+    if (!liveLabels.includes('imp:ready')) {
+        log({ event: 'skip', repo: i.repo, number: i.number, reason: 'no longer imp:ready' });
+        continue;
+    }
     if (isEpicIssueBody(issueData.body)) {
         log({ event: 'skip-epic', repo: i.repo, number: i.number });
         continue;
@@ -1252,17 +1257,17 @@ if (picked.length) {
     const pool = [...byRepo.values()];
     // --concurrency pins it; otherwise float between `concurrency` and `concurrency + concurrencyBurst`
     // by queue depth and the last hour's infra (429/503) rate.
+    const base = configNumber(HOME_CONFIG, 'concurrency', DEFAULTS.concurrency);
+    const burst = configNumber(HOME_CONFIG, 'concurrencyBurst', DEFAULTS.concurrencyBurst);
+    const running = readLedger().filter((r) => !r.endedAt && r.machine === MACHINE && isPidAlive(r.pid)).length;
     const lanes = o.concurrency !== undefined
         ? Math.max(1, Math.min(Number(o.concurrency), pool.length))
-        : floatConcurrency({
-            base: configNumber(HOME_CONFIG, 'concurrency', DEFAULTS.concurrency),
-            burst: configNumber(HOME_CONFIG, 'concurrencyBurst', DEFAULTS.concurrencyBurst),
-            repos: pool.length, rows: readLedger(),
-        });
+        : sharedLanes(floatConcurrency({ base, burst, repos: pool.length, rows: readLedger() }), running, base + burst);
     log({ event: 'lanes', lanes, repos: pool.length, pinned: o.concurrency !== undefined });
     await Promise.all(Array.from({ length: lanes }, async () => {
         while (pool.length) {
-            for (const i of pool.shift()) {
+            const group = pool.shift();
+            for (const i of group) {
                 // Check the route before each run, not just once per cycle: a route that degrades mid-cycle
                 // stops further launches instead of eating a 15-minute slot each. IMPS_PREDISPATCH_PROBE=0 skips it.
                 if (refreshCircuit().open) {
@@ -1285,8 +1290,12 @@ if (picked.length) {
                 }
                 markPicks(myPicks.filter((k) => k !== `${i.repo}#${i.number}`));
             }
+            // This repo is done: the other cycle may take its next issue without waiting for the slowest lane.
+            markBusy(myBusy.filter((r) => r !== group[0].repo));
         }
     }));
+    markBusy([]);
+    markPicks([]);
     log({ event: 'done', ...(overflow ? { overflow: true } : {}) });
 }
 // An overflow cycle stops here: RSI and the heartbeat belong to the main cycle.
