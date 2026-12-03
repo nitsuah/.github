@@ -10,7 +10,8 @@ const lines = (s) => (s ? s.split('\n').length - (s.endsWith('\n') ? 1 : 0) : 0)
 export function defines(text, name) {
     const n = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const code = text.replace(/\/\*[\s\S]*?\*\/|^\s*(?:\/\/|#).*$/gm, '');
-    return [`\\b(?:function\\*?|def|class|const|let|var)\\s+${n}(?![\\w$])`, `(?<![\\w$.])${n}\\s*[:=]\\s*(?:async\\s*)?(?:function\\b|\\()`,
+    // A declaration starts its line, and a property follows `{`, `,` or the line start, so code in a trailing comment does not match.
+    return [`^\\s*(?:[a-z]+\\s+)*(?:function\\*?|def|class|const|let|var)\\s+${n}(?![\\w$])`, `(?:^|[{,])\\s*${n}\\s*[:=]\\s*(?:async\\s*)?(?:function\\b|\\()`,
         `^\\s*(?:(?:public|static|async)\\s+)*${n}\\s*\\([^)]*\\)[^;{}\\n]*\\{\\s*$`].some((re) => new RegExp(re, 'm').test(code));
 }
 
