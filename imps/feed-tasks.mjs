@@ -152,5 +152,7 @@ export function parseDraft(text = '') {
     for (const m of src.matchAll(re)) edits.push({ file: m[1], find: m[2], replace: m[3] });
     const tail = src.split(/^\W*TESTS\W*:\**[ \t]*$/m)[1] || '';
     const tests = tail.split('\n').map((l) => l.trim()).filter((l) => /^[-*] \S/.test(l)).map((l) => `- ${l.slice(2)}`);
-    return { title: field(src, 'TITLE'), why: field(src, 'WHY'), edits, tests };
+    // A block whose markers are off is dropped above. Filing the rest would be half a change.
+    const unread = Math.max((src.match(/^\W*FILE\W*:/gm) || []).length, (src.match(/^<{5,} FIND/gm) || []).length) - edits.length;
+    return { title: field(src, 'TITLE'), why: field(src, 'WHY'), edits, tests, ...(unread > 0 ? { unread } : {}) };
 }
