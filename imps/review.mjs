@@ -9,6 +9,7 @@
 // with REVIEW.md's JSON. The runner recomputes the verdict from the findings
 // and posts it. It never approves, requests changes as a blocking review, or
 // merges: GitHub's COMMENT event only. Contract: imps/STANDARD.md § Review.
+import { REVIEW_ATTEMPTS } from './review-attempts.mjs';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -77,10 +78,9 @@ if (mode === 'chat') {
     // A reasoning model can spend the default output budget before it reaches
     // the JSON block, so a miss gets one more completion with more room and a
     // terser ask before the (much costlier) agent session.
-    const RETRY = `\n\n**Your previous answer ended without the \`json\` block. Output only that block, nothing before it.**`;
-    for (const [maxTokens, extra] of [[6000, ''], [16000, RETRY]]) {
+    for (const { maxTokens, extra, effort } of REVIEW_ATTEMPTS) {
         const previous = metrics;
-        metrics = await chat({ model: o.model, minutes: o.minutes, maxTokens, prompt: `${prompt}
+        metrics = await chat({ model: o.model, minutes: o.minutes, maxTokens, effort, stream: true, prompt: `${prompt}
 
 ${CHAT_ONLY}${extra}` });
         metrics = combineMetrics(previous, metrics);

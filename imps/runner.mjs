@@ -575,14 +575,14 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
 // One plain chat completion through 9router (OpenAI format): no agent loop, no tools, no
 // 30k-token session resent every turn. For read-only work whose whole input fits in one prompt
 // (reviews). Returns the same shape the review path reads from runClaude.
-export async function chat({ prompt, model = 'MAX', maxTokens = 6000, minutes = 6, stream = false }) {
+export async function chat({ prompt, model = 'MAX', maxTokens = 6000, minutes = 6, stream = false, effort = null }) {
     const env = cleanEnv();
     const t0 = Date.now();
     try {
         const res = await fetch(`${env.ANTHROPIC_BASE_URL.replace(/\/$/, '')}/chat/completions`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.ANTHROPIC_API_KEY}` },
-            body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens, stream, ...(stream ? { stream_options: { include_usage: true } } : {}) }),
+            body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens, stream, ...(effort ? { reasoning_effort: effort } : {}), ...(stream ? { stream_options: { include_usage: true } } : {}) }),
             signal: AbortSignal.timeout(Number(minutes) * 60_000),
         });
         // Streaming: headers arrive at once, so Node's 300 s headers timeout cannot kill a long completion
