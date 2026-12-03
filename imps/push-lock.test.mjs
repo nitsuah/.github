@@ -62,9 +62,23 @@ test('lockPush is repeatable', (t) => {
 
 test('lockPush fails closed when a shared push URL would still receive the push', (t) => {
     const { remote, main, wt } = fixture(t);
-    ok(main, 'config', 'remote.origin.pushurl', remote);
+    const other = `${remote}-mirror`;
+    ok(main, 'config', 'remote.origin.pushurl', other);
     assert.throws(() => lockPush(wt, git), /still pushes to/);
-    assert.equal(ok(main, 'config', '--local', 'remote.origin.pushurl'), remote);
+    assert.equal(ok(main, 'config', '--local', 'remote.origin.pushurl'), other);
+    // The normal address plus a mirror is a choice the owner made, so neither is removed.
+    ok(main, 'config', '--add', 'remote.origin.pushurl', remote);
+    assert.throws(() => lockPush(wt, git), /still pushes to/);
+    assert.equal(ok(main, 'config', '--local', '--get-all', 'remote.origin.pushurl'), `${other}\n${remote}`);
+});
+
+test('lockPush clears a shared push URL that only repeats the fetch URL', (t) => {
+    const { remote, main, wt } = fixture(t);
+    ok(main, 'remote', 'set-url', '--push', 'origin', remote);
+    lockPush(wt, git);
+    assert.equal(pushUrls(wt), 'no_push');
+    assert.equal(pushUrls(main), remote);
+    ok(main, 'push', '-q', 'origin', 'HEAD:refs/heads/from-main');
 });
 
 test('pushUnlocked pushes the branch, then locks the worktree again', (t) => {

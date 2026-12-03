@@ -19,6 +19,11 @@ test('parseTasks keeps open top-level items with their details and drops done on
 
 test('taskSkipReason holds work for people, screens and sensitive areas', () => {
     const why = (t) => taskSkipReason({ text: t });
+    assert.match(why('Wire `model-manifest.json` into model loading or retire it'), /offers a choice/);
+    assert.match(why('Wire `model-manifest.json` into model loading or add a loader'), /offers a choice/);
+    assert.match(why('Either cache the list or fetch it each time'), /offers a choice/);
+    assert.equal(why('Let `parseTags` add or remove one tag'), null);
+    assert.equal(why('Return null for an empty or missing name'), null);
     for (const t of ['Owner decision on hosting', '[2027-Q1] 3D map', 'Retake the screenshots', 'Blocked on upstream', 'Rotate the API keys', 'OAuth state check']) assert.ok(why(t), t);
     assert.equal(why('Add a CLI flag to pick the edge routing mode'), null);
 });

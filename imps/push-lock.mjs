@@ -19,6 +19,11 @@ export function lockPush(wt, git = runGit) {
     // a real push URL set by the owner stays.
     const heal = git(wt, 'config', '--local', '--unset-all', KEY, `^${LOCK}$`);
     if (heal.code && heal.code !== UNSET_NOTHING) throw new Error(`could not clear the shared push lock: ${heal.err}`);
+    // A shared push URL that only repeats the fetch URL means the same as none, but would still receive the push
+    // (2026-12-03: `remote set-url --push` back to the normal address left one, and no imp could start).
+    const shared = (key) => git(wt, 'config', '--local', '--get-all', key).out;
+    const url = shared('remote.origin.url');
+    if (url && !url.includes('\n') && shared(KEY) === url) must(git(wt, 'config', '--local', '--unset', KEY), 'could not clear the repeated push URL');
     must(git(wt, 'config', '--worktree', '--replace-all', KEY, LOCK), 'could not disable push');
     // pushurl is multi-valued: a shared one would still receive the push.
     const urls = must(git(wt, 'remote', 'get-url', '--push', '--all', 'origin'), 'could not read push URLs').out;
