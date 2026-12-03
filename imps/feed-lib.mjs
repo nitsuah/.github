@@ -6,19 +6,21 @@ export const FEED_DEFAULTS = { below: 6, perRun: 4, dailyCap: 16, everyMinutes: 
 // Lines of text, a trailing newline not counting as one more: '' is 0, 'a' and 'a\n' are 1, '\n' is 1.
 const lines = (s) => (s ? s.split('\n').length - (s.endsWith('\n') ? 1 : 0) : 0);
 
-/** Is `name` defined in this source text (JS, TS or Python)? A use, an import or an entry in an export list does not count. */
+/** Is `name` defined in this source text (JS, TS or Python)? A use, an import, a comment or an export list does not count. */
 export function defines(text, name) {
-    const n = name.replace(/\$/g, '\\$');
+    const n = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const code = text.replace(/\/\*[\s\S]*?\*\/|^\s*(?:\/\/|#).*$/gm, '');
     return [`\\b(?:function\\*?|def|class|const|let|var)\\s+${n}(?![\\w$])`, `(?<![\\w$.])${n}\\s*[:=]\\s*(?:async\\s*)?(?:function\\b|\\()`,
-        `^\\s*(?:(?:public|static|async)\\s+)*${n}\\s*\\([^)]*\\)[^;{}\\n]*\\{\\s*$`].some((re) => new RegExp(re, 'm').test(text));
+        `^\\s*(?:(?:public|static|async)\\s+)*${n}\\s*\\([^)]*\\)[^;{}\\n]*\\{\\s*$`].some((re) => new RegExp(re, 'm').test(code));
 }
 
 /**
  * Tests that prove nothing. Both of these got past the reviewing model on 2026-12-03: a draft whose tests called three functions
  * it only added to `__all__`, and one that added a constant and called it the same way in all six cases.
  */
+const BUILT_IN = /^(?:Math|JSON|Object|Array|Number|String|Date|Promise|Reflect|console)\./;
 export function testProblems(tests = [], texts = []) {
-    const calls = tests.map((t) => t.split(/\s+gives\s+/)[0].match(/(?<![\w$.])([A-Za-z_$][\w$]*)\((.*)\)/)).filter(Boolean);
+    const calls = tests.map((t) => t.split(/\s+gives\s+/)[0].match(/(?<![\w$.])(?:[\w$]+\.)*([A-Za-z_$][\w$]*)\((.*)\)/)).filter((c) => c && !BUILT_IN.test(c[0]));
     const out = [...new Set(calls.map((c) => c[1]))].filter((n) => !texts.some((t) => defines(t, n))).map((n) => `the tests call ${n}, which no file here defines`);
     if (calls.length > 1 && calls.length === tests.length && new Set(calls.map((c) => c[0])).size === 1) out.push('every test makes the same call');
     return out;

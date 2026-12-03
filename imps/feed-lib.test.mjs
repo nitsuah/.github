@@ -100,7 +100,7 @@ test('the repo pause runs from when the failures became known, not when the issu
 
 test('defines finds JS, TS and Python definitions, never a use, an import or an export list', () => {
     const yes = ['export function half(n) {', 'export async function half(n) {', 'def half(n):', 'class half {', 'const half = (n) => n / 2;', 'export const half = async (n) => n;', 'class A {\n  async half(n) {\n  }\n}', 'export default {\n  half: (n) => n,\n};'];
-    const no = ['import { half } from "./b.js";', '__all__ = [\n    "half",\n]', 'const x = half(3);', 'if (half(3)) {\n}', 'a.half = (n) => n;', 'function halfway(n) {', 'return half(n);'];
+    const no = ['import { half } from "./b.js";', '__all__ = [\n    "half",\n]', 'const x = half(3);', 'if (half(3)) {\n}', 'a.half = (n) => n;', 'function halfway(n) {', 'return half(n);', '// function half(n) { return n; }', '/*\n * def half(n):\n */', '# def half(n):'];
     for (const t of yes) assert.equal(defines(t, 'half'), true, t);
     for (const t of no) assert.equal(defines(t, 'half'), false, t);
     assert.equal(defines('const $x = () => 1;', '$x'), true);
@@ -111,6 +111,8 @@ test('testProblems: tests must call something that exists, and not the same call
     assert.deepEqual(testProblems(['- align("A") gives 1', '- align("B") gives 2'], src), []);
     assert.deepEqual(testProblems(['- align("A") gives 1', '- mask("B") gives 2', '- mask("C") gives 2'], src), ['the tests call mask, which no file here defines']);
     assert.deepEqual(testProblems(['- align("A") gives "x"', '- align("A") starts with "x" gives true'], src), ['every test makes the same call']);
+    assert.deepEqual(testProblems(['- api.mask(1) gives 1', '- api.mask(1) gives 1'], src), ['the tests call mask, which no file here defines', 'every test makes the same call']);
+    assert.deepEqual(testProblems(['- Math.max(1, 2) gives 2', '- align("A") gives 1'], src), []);
     assert.deepEqual(testProblems(['- an empty list gives 0', '- one row gives 1'], src), [], 'prose cases are left to the reviewer');
     assert.deepEqual(testProblems(['- align(shuffle("A")) gives 1', '- align("B").length gives 2'], src), [], 'only the call under test counts');
 });
