@@ -235,6 +235,12 @@ applyGitLf();
 
 export const RUNNER_COMMIT_TRAILER = 'Co-Authored-By: 9router imp <noreply@anthropic.com>';
 
+/** The pre-commit hooks that failed, by name only: ` (hook: mypy (python))`, or '' when the output names none. */
+export const failedHooks = (out = '') => {
+    const names = [...String(out).matchAll(/^(.{1,60}?)\.{3,}\s*Failed\s*$/gm)].map((m) => m[1].trim());
+    return names.length ? ` (hook: ${names.slice(0, 4).join(', ')})` : '';
+};
+
 /**
  * Commit an imp's uncommitted work for it, deterministically (#256). Models that stop with edits in the
  * tree (Nemotron: commit-recovery-failed, vigil#437) lose the run even when the work is right, and a
@@ -248,12 +254,18 @@ export function autoCommitScoped(wt, allow = [], issue = '') {
     if (status.status !== 0) return { pass: false, reason: 'git status failed', paths: [] };
     const paths = inScopeChanged(String(status.stdout || '').trimEnd(), allow).filter((p) => !isDeniedPath(p));
     if (!paths.length) return { pass: false, reason: 'no in-scope changed path to commit', paths };
-    for (const p of paths) {
-        if (git(wt, 'add', '--', p).code) return { pass: false, reason: 'git add failed', paths };
-    }
     const subject = `imp: work for #${issue} (runner commit)`;
-    const c = git(wt, 'commit', '-q', '-m', [subject, '', RUNNER_COMMIT_TRAILER].join(String.fromCharCode(10)));
-    if (c.code) return { pass: false, reason: 'git commit failed', paths };
+    // A pre-commit hook that tidies a file aborts the commit and expects another one with the tidied file: kryptos lost
+    // 12 runs to this. The hook is never skipped, so one that still fails ends the attempt, and its name is the reason.
+    for (let attempt = 1; ; attempt++) {
+        for (const p of paths) {
+            if (git(wt, 'add', '--', p).code) return { pass: false, reason: 'git add failed', paths };
+        }
+        const c = git(wt, 'commit', '-q', '-m', [subject, '', RUNNER_COMMIT_TRAILER].join(String.fromCharCode(10)));
+        if (!c.code) break;
+        const tidied = git(wt, 'diff', '--name-only', '--', ...paths).out;
+        if (attempt >= 3 || !tidied) return { pass: false, reason: `git commit failed${failedHooks(`${c.out}\n${c.err}`)}`, paths };
+    }
     const after = spawnSync('git', ['-C', wt, 'status', '--porcelain'], { encoding: 'utf8', windowsHide: true });
     if (String(after.stdout || '').trim()) return { pass: false, reason: 'worktree not clean after the runner commit', paths };
     return { pass: true, reason: null, paths };
