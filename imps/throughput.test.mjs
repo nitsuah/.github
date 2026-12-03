@@ -1,7 +1,8 @@
 // Brief preflight, script mode and overflow-cycle helpers (2026-11-19 throughput pass).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { briefProblem, validateBriefMeta, brokenCommandSignature, inScopeChanged, lockBusyRepos, mayOverflow, pendingPicks, SIGNATURE_HEAD_LINES } from './lib.mjs';
+import { readFileSync } from 'node:fs';
+import { briefProblem, validateBriefMeta, brokenCommandSignature, inScopeChanged, lockBusyRepos, mayOverflow, overflowWasEmpty, pendingPicks, sharedLanes, SIGNATURE_HEAD_LINES } from './lib.mjs';
 import { lintBrief } from './brieflint.mjs';
 
 const NL = String.fromCharCode(10);
@@ -98,6 +99,31 @@ test('lockBusyRepos reads the busy list and tolerates legacy locks', () => {
     assert.deepEqual(lockBusyRepos(JSON.stringify({ pid: 1 })), []);
     assert.deepEqual(lockBusyRepos('1234'), []);
     assert.deepEqual(lockBusyRepos(''), []);
+});
+
+test('overflowWasEmpty: after an overflow cycle with nothing to run, the next tick sweeps instead', () => {
+    const now = Date.parse('2026-12-03T12:00:00Z');
+    const cyc = (min, over) => JSON.stringify({ at: new Date(now - min * 60_000).toISOString(), event: 'cycle', overflow: true, picked: [], ...over });
+    assert.equal(overflowWasEmpty([cyc(5)], now), true);
+    assert.equal(overflowWasEmpty([cyc(10)], now), false, 'every other tick looks for work again');
+    assert.equal(overflowWasEmpty([cyc(8), cyc(3, { picked: ['fire#1'] })], now), false);
+    assert.equal(overflowWasEmpty([cyc(5), cyc(1, { overflow: undefined })], now), true, 'a main cycle says nothing about it');
+    assert.equal(overflowWasEmpty(['"event":"cycle","overflow":true} cut', ''], now), false);
+    assert.equal(overflowWasEmpty([], now), false);
+});
+
+test('sharedLanes: both cycles together stay within the ceiling, and each gets at least one lane', () => {
+    assert.equal(sharedLanes(4, 0, 6), 4);
+    assert.equal(sharedLanes(4, 3, 6), 3);
+    assert.equal(sharedLanes(2, 3, 6), 2);
+    assert.equal(sharedLanes(4, 9, 6), 1);
+});
+
+test('dispatch frees a repo as its lane ends, and skips an issue the other cycle took off imp:ready', () => {
+    const d = readFileSync(new URL('./dispatch.mjs', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    const free = d.indexOf('markBusy(myBusy.filter((r) => r !== group[0].repo));');
+    assert.ok(free > d.indexOf('await work(i);') && free < d.indexOf("log({ event: 'done'"));
+    assert.match(d, /if \(!liveLabels\.includes\('imp:ready'\)\) \{/);
 });
 
 test('mayOverflow: only after the main cycle has run a while, and only one overflow at a time', () => {

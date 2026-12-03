@@ -15,6 +15,13 @@ test('setup.ps1 contains -AtLogOn', () => {
   assert.match(ps1, /-AtLogOn/);
 });
 
+test('the 5-minute task may overlap itself, with a log each (2026-12-03: IgnoreNew left only hourly ticks)', () => {
+  assert.match(ps1, /\$w\.Settings\.MultipleInstances = 'Parallel'/);
+  const body = ps1.slice(ps1.indexOf('$watchBody = @"'), ps1.indexOf('Set-Content -LiteralPath $watch'));
+  assert.match(body, /for %%N in \(label-watch label-watch-2 label-watch-3 label-watch-4\) do if not defined WLOG/);
+  assert.equal((body.match(/>> "%WLOG%" 2>&1/g) || []).length, 2);
+});
+
 test('setup.ps1 contains PT2M', () => {
   assert.match(ps1, /PT2M/);
 });

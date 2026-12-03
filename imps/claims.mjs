@@ -299,6 +299,24 @@ export function lockBusyRepos(text = '') {
 }
 
 /**
+ * True when the newest overflow cycle in `lines` (dispatch.jsonl) found nothing to run less than `ms` ago. The tick then sweeps
+ * PRs instead: an overflow cycle with nothing to do is over in seconds, so it would win every tick and no sweep tick would run.
+ */
+export function overflowWasEmpty(lines = [], now = Date.now(), ms = 9 * 60_000) {
+    for (const l of [...lines].reverse()) {
+        if (!l.includes('"event":"cycle"') || !l.includes('"overflow":true')) continue;
+        try {
+            const e = JSON.parse(l);
+            return !e.picked?.length && now - Date.parse(e.at) < ms;
+        } catch { /* a line cut off at the start of the tail */ }
+    }
+    return false;
+}
+
+/** Lanes this cycle may open: main and overflow cycles together stay within `ceiling` imps, and each always gets one. */
+export const sharedLanes = (lanes, running, ceiling) => Math.min(lanes, Math.max(1, ceiling - running));
+
+/**
  * Whether a tick that found the main dispatch lock held (and live) may start
  * a pick-only overflow cycle. Yes once the main cycle has held the lock for
  * `overflowAfterMs` and no live overflow cycle is running. A slow run used to
