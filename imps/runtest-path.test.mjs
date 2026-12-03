@@ -14,14 +14,7 @@ test('a prompt names one test command, and it is the real one', () => {
     const dir = mkdtempSync(join(tmpdir(), 'runtest-path-'));
     try {
         const brief = join(dir, 'b.md');
-        writeFileSync(brief, '---
-repo: games
-issue: 1
-test: node --test
-allow: a.js
----
-Do it.
-');
+        writeFileSync(brief, '---\nrepo: games\nissue: 1\ntest: node --test\nallow: a.js\n---\nDo it.\n');
         const { prompt } = loadBrief(brief, dir);
         const named = [...prompt.matchAll(/node \S*runtest\.mjs/g)].map((m) => m[0]);
         assert.ok(named.length >= 2);
