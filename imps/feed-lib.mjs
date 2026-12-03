@@ -22,7 +22,9 @@ const BUILT_IN = /^(?:Math|JSON|Object|Array|Number|String|Date|Promise|Reflect|
 export function testProblems(tests = [], texts = []) {
     const calls = tests.map((t) => t.split(/\s+gives\s+/)[0].match(/(?<![\w$.])(?:[\w$]+\.)*([A-Za-z_$][\w$]*)\((.*)\)/)).filter((c) => c && !BUILT_IN.test(c[0]));
     const out = [...new Set(calls.map((c) => c[1]))].filter((n) => !texts.some((t) => defines(t, n))).map((n) => `the tests call ${n}, which no file here defines`);
-    if (calls.length > 1 && calls.length === tests.length && new Set(calls.map((c) => c[0])).size === 1) out.push('every test makes the same call');
+    // The same call under different mocked data is a real set of cases.
+    const setUp = tests.some((t) => /\b(?:mock\w*|when|after|given|returning|returns|throws|fixed)\b/i.test(t.split(/\s+gives\s+/)[0]));
+    if (!setUp && calls.length > 1 && calls.length === tests.length && new Set(calls.map((c) => c[0])).size === 1) out.push('every test makes the same call');
     return out;
 }
 

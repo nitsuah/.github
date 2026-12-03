@@ -112,6 +112,7 @@ test('testProblems: tests must call something that exists, and not the same call
     assert.deepEqual(testProblems(['- align("A") gives 1', '- mask("B") gives 2', '- mask("C") gives 2'], src), ['the tests call mask, which no file here defines']);
     assert.deepEqual(testProblems(['- align("A") gives "x"', '- align("A") starts with "x" gives true'], src), ['every test makes the same call']);
     assert.deepEqual(testProblems(['- api.mask(1) gives 1', '- api.mask(1) gives 1'], src), ['the tests call mask, which no file here defines', 'every test makes the same call']);
+    assert.deepEqual(testProblems(['- align(a) with a mock returning [] gives 0', '- align(a) with a mock returning [1] gives 1'], src), []);
     assert.deepEqual(testProblems(['- Math.max(1, 2) gives 2', '- align("A") gives 1'], src), []);
     assert.deepEqual(testProblems(['- an empty list gives 0', '- one row gives 1'], src), [], 'prose cases are left to the reviewer');
     assert.deepEqual(testProblems(['- align(shuffle("A")) gives 1', '- align("B").length gives 2'], src), [], 'only the call under test counts');
