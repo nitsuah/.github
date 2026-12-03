@@ -143,6 +143,8 @@ const ask = async (prompt, maxTokens, { repo = null, look = false } = {}) => {
     // With the looking done, the answer needs little thinking: 11 s at low effort and over 70 s without, for the same evidence.
     let r = await chat({ prompt, maxTokens, minutes: repo && found ? 4 : 8, stream: true, effort: repo && found ? 'low' : null });
     if (r.end === 'length') r = await chat({ prompt, maxTokens: maxTokens * 2, minutes: 8, stream: true, effort: 'low' });
+    // A low-effort answer is sometimes empty (vhs, 2026-12-03): once more at the normal effort.
+    if (r.end === 'success' && !r.finalText) r = await chat({ prompt, maxTokens: maxTokens * 2, minutes: 8, stream: true });
     if (r.end !== 'success' || !r.finalText) throw new Error(`model call ended ${r.end}${r.finalText ? '' : ' with no text'}`);
     return r.finalText;
 };

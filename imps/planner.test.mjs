@@ -77,6 +77,7 @@ test('feed.mjs asks the runner first, falls back to one plain call, and always r
     const f = src('./feed.mjs');
     const ask = f.slice(f.indexOf('const ask = async'), f.indexOf('const setAside'));
     assert.ok(ask.indexOf('await runClaude(') > 0 && ask.indexOf('await runClaude(') < ask.indexOf('await chat('));
+    assert.ok(ask.includes("if (r.end === 'success' && !r.finalText) r = await chat("), 'an empty answer is asked for once more');
     assert.match(f, /finally \{\n\s+if \(checkout\) closeCheckout\(/);
     assert.doesNotMatch(f, /askClaude|claudePlanner/);
 });
