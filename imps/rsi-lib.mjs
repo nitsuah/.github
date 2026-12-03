@@ -204,7 +204,7 @@ export function proposeRsiIssues({
         const title = `imps RSI: reduce gate failure "${sig}"`;
         const key = `gate:${sig}`;
         const isSize = /^diff N lines/.test(sig);
-        const allow = isSize ? 'imps/PREAMBLE.md, imps/STANDARD.md' : 'imps/PREAMBLE.md, imps/lib.mjs, imps/FIX.md, imps/REVIEW.md';
+        const allow = isSize ? 'imps/PREAMBLE.md, imps/STANDARD.md' : 'imps/PREAMBLE.md, imps/gate.mjs, imps/FIX.md, imps/REVIEW.md';
         const brief = [
             '---',
             `repo: ${targetKit}`,
@@ -220,7 +220,7 @@ export function proposeRsiIssues({
             '### The fix',
             isSize
                 ? 'Add one PREAMBLE lesson: briefs must set a realistic `maxLines` and split oversized work. Do not raise the global default without evidence.'
-                : 'Add one PREAMBLE (or FIX/REVIEW) lesson citing the sample runs, or tighten the gate in `lib.mjs` if the failure is a missing deterministic check. One lesson line. Do not touch `.github/workflows/` or secrets.',
+                : 'Add one PREAMBLE (or FIX/REVIEW) lesson citing the sample runs, or tighten the gate in `gate.mjs` if the failure is a missing deterministic check. One lesson line. Do not touch `.github/workflows/` or secrets.',
             '',
             '### Done when',
             '- One lesson or gate rule lands under `allow:`.',
