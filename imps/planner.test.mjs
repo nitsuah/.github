@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { PLANNER_RUN, closeCheckout, evidence, openCheckout, plannerAnswer, plannerOn, withEvidence } from './planner.mjs';
+import { PLANNER_RUN, closeCheckout, evidence, openCheckout, plainAnswer, plannerAnswer, plannerOn, withEvidence } from './planner.mjs';
 
 const git = (dir, ...args) => {
     const r = spawnSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], { encoding: 'utf8', windowsHide: true });
@@ -47,6 +47,22 @@ test('evidence lists what the run read and found, without errors, and keeps the 
     assert.match(withEvidence('p', '=== read a'), /^p\n\n# What a reader opened[\s\S]*=== read a$/);
 });
 
+test('plainAnswer asks again once, with settings that fit what went wrong, and then gives up', async () => {
+    const run = async (answers, opts = {}) => {
+        const calls = [];
+        const chat = async (c) => { calls.push([c.maxTokens, c.effort, c.minutes]); return answers[calls.length - 1]; };
+        try { return { text: await plainAnswer(chat, { prompt: 'p', maxTokens: 100, ...opts }), calls }; } catch (e) { return { error: e.message, calls }; }
+    };
+    const ok = { end: 'success', finalText: 'SLICE: x' }, empty = { end: 'success', finalText: '' }, cut = { end: 'length', finalText: 'SLI' };
+    assert.deepEqual(await run([ok]), { text: 'SLICE: x', calls: [[100, null, 8]] });
+    assert.deepEqual(await run([ok], { looked: true }), { text: 'SLICE: x', calls: [[100, 'low', 4]] });
+    assert.deepEqual(await run([empty, ok], { looked: true }), { text: 'SLICE: x', calls: [[100, 'low', 4], [200, null, 8]] });
+    assert.deepEqual(await run([cut, ok]), { text: 'SLICE: x', calls: [[100, null, 8], [200, 'low', 8]] });
+    assert.deepEqual(await run([cut, empty]), { error: 'model call ended success with no text', calls: [[100, null, 8], [200, 'low', 8]] });
+    assert.deepEqual(await run([empty, cut]), { error: 'model call ended length', calls: [[100, null, 8], [200, null, 8]] });
+    assert.deepEqual(await run([{ end: 'chat-error', finalText: '' }]), { error: 'model call ended chat-error with no text', calls: [[100, null, 8]] });
+});
+
 test('openCheckout gives the newest default branch, replaces a stale one, and leaves the owner\'s checkout alone', () => {
     const root = mkdtempSync(join(tmpdir(), 'planner-'));
     try {
@@ -76,7 +92,7 @@ test('openCheckout gives the newest default branch, replaces a stale one, and le
 test('feed.mjs asks the runner first, falls back to one plain call, and always removes the checkout', () => {
     const f = src('./feed.mjs');
     const ask = f.slice(f.indexOf('const ask = async'), f.indexOf('const setAside'));
-    assert.ok(ask.indexOf('await runClaude(') > 0 && ask.indexOf('await runClaude(') < ask.indexOf('await chat('));
+    assert.ok(ask.indexOf('await runClaude(') > 0 && ask.indexOf('await runClaude(') < ask.indexOf('plainAnswer(chat'));
     assert.match(f, /finally \{\n\s+if \(checkout\) closeCheckout\(/);
     assert.doesNotMatch(f, /askClaude|claudePlanner/);
 });
