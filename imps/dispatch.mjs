@@ -1341,6 +1341,16 @@ if (rsiDue({ flag: o.rsi, env: process.env, config: loadHomeConfig(), dispatchLi
     }
 }
 
+// Once a day: rebuild the cycle-time numbers and their chart page (about 20 s, no model). Kill switch: IMPS_METRICS=0.
+if (!dry && process.env.IMPS_METRICS !== '0') {
+    let age = Infinity;
+    try { age = Date.now() - statSync(join(HOME, 'metrics', 'throughput.json')).mtimeMs; } catch { /* never built */ }
+    if (age > 20 * 3600_000) {
+        const m = await node(['throughput'], 'throughput.mjs');
+        log({ event: 'metrics', code: m.code, out: String(m.out || '').trim().slice(m.code ? -200 : 0, m.code ? undefined : 80) });
+    }
+}
+
 // Tell the fleet this machine is alive and what it is running. Off unless
 // explicitly enabled, and never fatal — see heartbeat.mjs (#61).
 const beat = await node(['heartbeat', ...(dry ? ['--dry-run'] : [])], 'heartbeat.mjs');

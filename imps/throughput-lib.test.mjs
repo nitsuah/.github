@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { busyMs, daily, fmt, histogram, localDay, prRow, summarize, textHistogram, weekly } from './throughput-lib.mjs';
+import { busyMs, daily, fmt, histogram, localDay, pageWith, prRow, summarize, textHistogram, weekly } from './throughput-lib.mjs';
 
 const H = 3600_000;
 const at = (iso) => new Date(iso).getTime();
@@ -57,6 +58,22 @@ test('weekly: full weeks back from now, each merge in exactly one', () => {
     assert.equal(w[2].median, 2 * H);
     assert.equal(w[2].to, localDay(now));
     assert.deepEqual(w.map((x) => x.partial), [true, false, false]);
+});
+
+test('pageWith puts the numbers in the real template once, and cannot be broken out of', () => {
+    const template = readFileSync(new URL('./throughput.html', import.meta.url), 'utf8');
+    const html = pageWith(template, { x: '</script><b>$&' });
+    assert.ok(html.startsWith('<!doctype html>'));
+    assert.ok(html.includes('const S = {"x":"\\u003c/script>\\u003cb>$&"};'));
+    assert.equal(html.split('</script>').length, 2);
+    assert.throws(() => pageWith('no slot', {}), /exactly one/);
+});
+
+test('the dispatcher rebuilds the numbers once a day, and never in a dry run', () => {
+    const d = readFileSync(new URL('./dispatch.mjs', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+    const at = d.indexOf("await node(['throughput'], 'throughput.mjs')");
+    assert.ok(at > d.indexOf('if (overflow) process.exit(0);'), 'main cycle only');
+    assert.match(d, /if \(!dry && process\.env\.IMPS_METRICS !== '0'\) \{/);
 });
 
 test('summarize covers all three ranges; text output names the count and the median', () => {

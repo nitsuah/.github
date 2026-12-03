@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 // Cycle time and throughput of every merged imp PR, rebuilt from GitHub and the local ledger on each run.
 //   node imps/throughput.mjs [--range all|30d|7d] [--json]
-// Prints histograms and writes ~/.imps/metrics/throughput.json. Definitions: throughput-lib.mjs.
+// Prints histograms and writes throughput.json and the chart page throughput.html to ~/.imps/metrics. Definitions: throughput-lib.mjs.
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { DEFAULTS } from './defaults.mjs';
 import { HOME, rows as ledgerRows } from './runner.mjs';
-import { fmt, prRow, summarize, textHistogram } from './throughput-lib.mjs';
+import { fmt, pageWith, prRow, summarize, textHistogram } from './throughput-lib.mjs';
 
 const { values: o } = parseArgs({ options: { range: { type: 'string', default: 'all' }, json: { type: 'boolean', default: false }, owner: { type: 'string', default: DEFAULTS.owner } } });
 if (!['all', '30d', '7d'].includes(o.range)) throw new Error('--range must be all, 30d or 7d');
@@ -46,7 +46,9 @@ const s = { ...summarize(prs, ledger), prs };
 const dir = join(HOME, 'metrics');
 mkdirSync(dir, { recursive: true });
 const write = (name, text) => { const p = join(dir, name); writeFileSync(`${p}.tmp`, text); renameSync(`${p}.tmp`, p); return p; };
-const file = write('throughput.json', `${JSON.stringify(s)}\n`);
+write('throughput.json', `${JSON.stringify(s)}\n`);
+// The page needs the totals only, not each PR.
+const page = write('throughput.html', pageWith(readFileSync(new URL('./throughput.html', import.meta.url), 'utf8'), { ...s, prs: undefined }));
 
 if (o.json) console.log(JSON.stringify(s, null, 2));
 else {
@@ -55,6 +57,6 @@ else {
         `${s.merged} merged imp PRs since ${s.daily[0]?.day}; range: ${o.range}`, '',
         textHistogram('Cycle time (queued to merged)', r.cycle), '', textHistogram('Waiting for an imp', r.wait), '',
         textHistogram('First run to PR', r.build), '', textHistogram('PR open to merged', r.review), '',
-        'Week to       merged  median     p90', ...s.weekly.map((w) => `${w.to}  ${String(w.merged).padStart(6)}  ${fmt(w.median).padStart(6)}  ${fmt(w.p90).padStart(6)}`), '', `saved ${file}`,
+        'Week to       merged  median     p90', ...s.weekly.map((w) => `${w.to}  ${String(w.merged).padStart(6)}  ${fmt(w.median).padStart(6)}  ${fmt(w.p90).padStart(6)}`), '', `chart: ${page}`,
     ].join('\n'));
 }

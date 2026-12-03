@@ -1,0 +1,87 @@
+<title>Imp Throughput</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* One column: the question, the answer in four numbers, the histogram, its three stages, then the days and weeks. */
+:root { --bg: #f4f6f8; --panel: #fcfcfb; --ink: #0b0b0b; --ink2: #52514e; --line: #dfe3e8; --bar: #2a78d6; --bar-hot: #184f95;
+  --display: 'Space Grotesk', 'Segoe UI', sans-serif; --text: Inter, 'Segoe UI', system-ui, sans-serif; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg: #111315; --panel: #1a1a19; --ink: #f0efec; --ink2: #c3c2b7; --line: #34373b; --bar: #3987e5; --bar-hot: #86b6ef; color-scheme: dark } }
+:root[data-theme="dark"] { --bg: #111315; --panel: #1a1a19; --ink: #f0efec; --ink2: #c3c2b7; --line: #34373b; --bar: #3987e5; --bar-hot: #86b6ef; color-scheme: dark }
+* { box-sizing: border-box }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(--text) }
+main { max-width: 1040px; margin: 0 auto; padding-block: 32px 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); display: grid; gap: 28px }
+h1, h2, h3 { font-family: var(--display); margin: 0; text-wrap: balance; line-height: 1.2 }
+h1 { font-size: 30px } h2 { font-size: 19px } h3 { font-size: 15px }
+p { margin: 4px 0 0; color: var(--ink2); max-width: 68ch }
+.row { display: flex; flex-wrap: wrap; gap: 16px 24px; align-items: end; justify-content: space-between }
+.seg { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel) }
+.seg button { font: 500 14px var(--text); color: var(--ink2); background: none; border: 0; padding: 8px 14px; cursor: pointer }
+.seg button[aria-pressed="true"] { background: var(--bar); color: #fff }
+:root[data-theme="dark"] .seg button[aria-pressed="true"] { color: #0b0b0b }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .seg button[aria-pressed="true"] { color: #0b0b0b } }
+.seg button:focus-visible { outline: 2px solid var(--ink); outline-offset: -3px }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px 24px; margin: 0 }
+.tiles dt { color: var(--ink2); font-size: 13px } .tiles dd { margin: 0; font: 600 28px/1.2 var(--display) }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; min-width: 0 }
+.three { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 28px }
+.three > div { min-width: 0 }
+.chart { margin-top: 14px; min-height: 120px } svg { display: block; width: 100% }
+svg text { fill: var(--ink2); font: 12px var(--text) } svg .v { fill: var(--ink); font-weight: 500 }
+svg .b { fill: var(--bar) } svg g.c:hover .b, svg g.c:focus .b { fill: var(--bar-hot) } svg .hit { fill: transparent } svg g.c { outline: none } svg line { stroke: var(--line) }
+#tip { position: fixed; pointer-events: none; background: var(--ink); color: var(--bg); padding: 6px 10px; border-radius: 6px; font-size: 13px; max-width: 260px; z-index: 5 }
+.scroll { overflow-x: auto } table { border-collapse: collapse; width: 100%; margin-top: 12px; font-variant-numeric: tabular-nums }
+th, td { text-align: right; padding: 7px 12px; border-bottom: 1px solid var(--line); white-space: nowrap } th:first-child, td:first-child { text-align: left } th { color: var(--ink2); font-weight: 500; font-size: 13px }
+</style>
+<main>
+  <header class="row"><div><h1>How long does an imp issue take?</h1><p id="lede"></p></div>
+    <div class="seg" role="group" aria-label="PRs merged in"><button id="r-all" data-r="all">All history</button><button id="r-30d" data-r="30d">30 days</button><button id="r-7d" data-r="7d">7 days</button></div></header>
+  <dl class="tiles" id="tiles"></dl>
+  <section class="panel"><h2>Cycle time, queued to merged</h2><p id="cycle-note"></p><div class="chart" id="cycle"></div></section>
+  <section class="panel"><h2>Where that time goes</h2><p>Each PR passes through all three stages. Stages are timed separately, so their medians do not add up to the total.</p>
+    <div class="three" style="margin-top:18px"><div><h3>Waiting for an imp</h3><p id="wait-note"></p><div class="chart" id="wait"></div></div><div><h3>First run to PR</h3><p id="build-note"></p><div class="chart" id="build"></div></div><div><h3>PR open to merged</h3><p id="review-note"></p><div class="chart" id="review"></div></div></div></section>
+  <section class="panel"><h2>PRs merged per day</h2><p>Every day since the first merge. Today is still running.</p><div class="chart" id="merged"></div></section>
+  <section class="panel"><h2>Hours a day with an imp working</h2><p>At least one imp running on this machine, out of 24. The rest is an empty queue, chores, or the machine being off. Runs on other machines are not counted.</p><div class="chart" id="busy"></div></section>
+  <section class="panel"><h2>Week by week</h2><div class="scroll"><table id="weeks"></table></div></section>
+</main>
+<div id="tip" hidden></div>
+<script>
+const S = /*DATA*/null;
+const $ = (id) => document.getElementById(id), H = 36e5;
+const fmt = (x) => x === null ? 'no data' : x < H ? Math.round(x / 6e4) + ' min' : x < 48 * H ? (x / H).toFixed(1) + ' h' : (x / H / 24).toFixed(1) + ' days';
+const day = (d, o) => new Date(d + 'T12:00').toLocaleDateString('en-US', o || { month: 'short', day: 'numeric' });
+const avg = (a) => a.reduce((x, y) => x + y, 0) / (a.length || 1);
+/** Columns on one zero-based scale. bars: [{ label, value, tip }]; every: print each nth x label; values: print counts on top. */
+function columns(id, bars, { every = 1, values = true, height = 220, max = 0 } = {}) {
+  const el = $(id), w = Math.max(240, el.clientWidth), tilt = every === 1 && w / bars.length < 62, left = values ? 4 : 30, top = 20, bottom = tilt ? 58 : 26, plot = height - top - bottom;
+  const peak = max || Math.max(1, ...bars.map((b) => b.value)), step = (w - left - 4) / bars.length, bw = Math.min(step - 2, values ? 72 : 24), y = (v) => top + plot * (1 - v / peak);
+  let s = `<line x1="${left}" x2="${w}" y1="${top + plot}" y2="${top + plot}"/>`;
+  if (!values) for (const t of [peak / 2, peak]) s += `<line x1="${left}" x2="${w}" y1="${y(t)}" y2="${y(t)}"/><text x="${left - 6}" y="${y(t) + 4}" text-anchor="end">${+t.toFixed(1)}</text>`;
+  bars.forEach((b, i) => {
+    const x = left + step * i + (step - bw) / 2, cx = x + bw / 2, h = plot * b.value / peak, r = Math.min(4, h, bw / 2), y0 = top + plot;
+    const lab = i % every ? '' : tilt ? `<text transform="translate(${cx + 4} ${y0 + 14}) rotate(-45)" text-anchor="end">${b.label}</text>` : `<text x="${cx}" y="${y0 + 18}" text-anchor="middle">${b.label}</text>`;
+    s += `<g class="c" tabindex="0" role="img" aria-label="${b.tip}" data-tip="${b.tip}"><rect class="hit" x="${left + step * i}" y="${top}" width="${step}" height="${plot}"/>${h > 0 ? `<path class="b" d="M${x} ${y0}V${y0 - h + r}Q${x} ${y0 - h} ${x + r} ${y0 - h}H${x + bw - r}Q${x + bw} ${y0 - h} ${x + bw} ${y0 - h + r}V${y0}Z"/>` : ''}${values ? `<text class="v" x="${cx}" y="${y(b.value) - 6}" text-anchor="middle">${b.value}</text>` : ''}</g>${lab}`;
+  });
+  el.innerHTML = `<svg viewBox="0 0 ${w} ${height}" height="${height}">${s}</svg>`;
+}
+let range = 'all';
+function draw() {
+  const R = S.ranges[range], last7 = S.daily.filter((d) => !d.partial).slice(-7), name = { all: 'all history', '30d': 'the last 30 days', '7d': 'the last 7 days' }[range];
+  document.querySelectorAll('.seg button').forEach((b) => b.setAttribute('aria-pressed', b.dataset.r === range));
+  $('lede').textContent = `${S.merged} imp PRs merged since ${day(S.daily[0].day, { month: 'long', day: 'numeric', year: 'numeric' })}. Updated ${new Date(S.generatedAt).toLocaleString('en-US', { dateStyle: 'medium', timeStyle: 'short' })}.`;
+  $('tiles').innerHTML = [['Median cycle time', fmt(R.cycle.median)], ['90% merged within', fmt(R.cycle.p90)], ['Merged a day, last 7 days', avg(last7.map((d) => d.merged)).toFixed(1)], ['Hours a day with an imp working, last 7 days', avg(last7.map((d) => d.busyHours)).toFixed(1)]].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+  $('cycle-note').textContent = `From the issue's first imp:ready label to the merge, for ${name}: ${R.cycle.n} of ${R.review.n} merged PRs have both times. The bins get wider to the right. Issues that never merged are not here.`;
+  for (const k of ['cycle', 'wait', 'build', 'review']) {
+    if (k !== 'cycle') $(k + '-note').textContent = `Median ${fmt(R[k].median)}, 90% within ${fmt(R[k].p90)} (${R[k].n} PRs)`;
+    columns(k, R[k].bins.map((b) => ({ label: b.label.replace('-', '–'), value: b.count, tip: `${b.label}: ${b.count} PRs, ${Math.round(100 * b.count / (R[k].n || 1))}%` })), { height: k === 'cycle' ? 260 : 190 });
+  }
+  const every = Math.ceil(S.daily.length / Math.max(3, Math.floor($('merged').clientWidth / 64)));
+  columns('merged', S.daily.map((d) => ({ label: day(d.day), value: d.merged, tip: `${day(d.day)}${d.partial ? ' so far' : ''}: ${d.merged} merged, ${d.runs} runs on this machine` })), { every: Math.max(2, every), values: false, max: Math.ceil(Math.max(1, ...S.daily.map((d) => d.merged)) / 10) * 10 });
+  columns('busy', S.daily.map((d) => ({ label: day(d.day), value: d.busyHours, tip: `${day(d.day)}${d.partial ? ' so far' : ''}: ${d.busyHours} h of 24` })), { every: Math.max(2, every), values: false, max: 24 });
+  $('weeks').innerHTML = '<tr><th>Week</th><th>Merged</th><th>Median cycle</th><th>90% within</th></tr>' + [...S.weekly].reverse().map((w) => `<tr><td>${day(w.from)} – ${day(w.to)}${w.partial ? ' (partial)' : ''}</td><td>${w.merged}</td><td>${w.timed ? fmt(w.median) : '–'}</td><td>${w.timed ? fmt(w.p90) : '–'}</td></tr>`).join('');
+}
+const tip = $('tip'), show = (e) => { const g = e.target.closest?.('g.c'); if (!g) { tip.hidden = true; return; } tip.textContent = g.dataset.tip; tip.hidden = false; const b = g.getBoundingClientRect(), t = tip.getBoundingClientRect(); tip.style.left = Math.max(8, Math.min(innerWidth - t.width - 8, b.left + b.width / 2 - t.width / 2)) + 'px'; tip.style.top = Math.max(8, b.top - t.height - 4) + 'px'; };
+for (const ev of ['mousemove', 'focusin', 'click']) document.addEventListener(ev, show);
+document.addEventListener('focusout', () => { tip.hidden = true; });
+document.querySelectorAll('.seg button').forEach((b) => b.addEventListener('click', () => { range = b.dataset.r; draw(); }));
+let seenW = 0; new ResizeObserver(([e]) => { if (Math.abs(e.contentRect.width - seenW) > 2) { seenW = e.contentRect.width; draw(); } }).observe(document.querySelector('main'));
+</script>
