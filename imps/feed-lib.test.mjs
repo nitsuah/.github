@@ -99,8 +99,8 @@ test('the repo pause runs from when the failures became known, not when the issu
 });
 
 test('defines finds JS, TS and Python definitions, never a use, an import or an export list', () => {
-    const yes = ['export function half(n) {', 'export async function half(n) {', 'def half(n):', 'class half {', 'const half = (n) => n / 2;', 'export const half = async (n) => n;', 'class A {\n  async half(n) {\n  }\n}', 'export default {\n  half: (n) => n,\n};'];
-    const no = ['import { half } from "./b.js";', '__all__ = [\n    "half",\n]', 'const x = half(3);', 'if (half(3)) {\n}', 'a.half = (n) => n;', 'function halfway(n) {', 'return half(n);', '// function half(n) { return n; }', '/*\n * def half(n):\n */', '# def half(n):'];
+    const yes = ['export function half(n) {', 'export async function half(n) {', 'def half(n):', 'class half {', 'const half = (n) => n / 2;', 'export const half = async (n) => n;', 'class A {\n  async half(n) {\n  }\n}', 'export default {\n  half: (n) => n,\n};', 'module.exports = { one: 1, half: (n) => n };', '    async def half(n):', 'export default async function half(n) {', 'export abstract class half {', 'const url = "http://x";\nfunction half(n) {'];
+    const no = ['import { half } from "./b.js";', '__all__ = [\n    "half",\n]', 'const x = half(3);', 'if (half(3)) {\n}', 'a.half = (n) => n;', 'function halfway(n) {', 'return half(n);', '// function half(n) { return n; }', '/*\n * def half(n):\n */', '# def half(n):', 'const ready = true; // function half(n) {}', 'value = 1  # def half(n):', 'go(); // half = (n) => n'];
     for (const t of yes) assert.equal(defines(t, 'half'), true, t);
     for (const t of no) assert.equal(defines(t, 'half'), false, t);
     assert.equal(defines('const $x = () => 1;', '$x'), true);
