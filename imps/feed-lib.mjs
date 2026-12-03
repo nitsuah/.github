@@ -14,6 +14,22 @@ export function defines(text, name) {
         `^\\s*(?:(?:public|static|async)\\s+)*${n}\\s*\\([^)]*\\)[^;{}\\n]*\\{\\s*$`].some((re) => new RegExp(re, 'm').test(code));
 }
 
+// Not names a framework calls: decorated functions, and the HTTP methods a route file exports.
+const TOP_LEVEL = /(?<!^@[^\n]*\n)^(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:function\*?|def|class|const|let|var)\s+(?!(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b)([A-Za-z_$][\w$]*)/gm;
+/**
+ * Names the draft adds to a file that already exists and that nothing in the changed files uses: padding, whatever its tests say
+ * (a 30-line copy of fetchJson, fire 2026-12-03). An export or an `__all__` entry is not a use. A new file is exempt.
+ */
+export function unusedAdditions(before = {}, after = {}) {
+    const all = Object.values({ ...before, ...after }).filter(Boolean).join('\n');
+    const names = (t) => [...t.matchAll(TOP_LEVEL)].map((m) => m[1]);
+    return Object.entries(after).filter(([f]) => before[f]).flatMap(([f, t]) => names(t).filter((n) => !names(before[f]).includes(n))).filter((n) => {
+        const w = n.replace(/\$/g, () => '\\$');
+        const uses = all.replace(new RegExp(`(?:function\\*?|def|class|const|let|var)\\s+${w}(?![\\w$])|^\\s*(?:export\\s*\\{.*\\};?|["']?${w}["']?,?)\\s*$|module\\.exports.*`, 'gm'), '');
+        return !new RegExp(`(?<![\\w$])${w}(?![\\w$])`).test(uses);
+    });
+}
+
 /**
  * Tests that prove nothing. Both of these got past the reviewing model on 2026-12-03: a draft whose tests called three functions
  * it only added to `__all__`, and one that added a constant and called it the same way in all six cases.
@@ -49,6 +65,7 @@ export function draftProblems(draft, contents, limits = FEED_DEFAULTS, testOnly 
         else after[e.file] = text.replace(e.find, () => e.replace);
     }
     out.push(...testProblems(draft.tests, Object.values({ ...contents, ...after }).filter(Boolean)));
+    for (const n of unusedAdditions(contents, after)) out.push(`adds ${n}, which nothing uses`);
     if (draft.unread) out.push(`${draft.unread} FILE block(s) could not be read`);
     const all = [draft.title, draft.why, ...draft.tests, ...draft.edits.flatMap((e) => [e.find, e.replace])].join('\n');
     if (/~~~|```|<!--/.test(all)) out.push('contains a fence or an HTML comment');
@@ -149,7 +166,7 @@ TESTS:
 - <exact call with literal arguments> gives <exact expected result>
 (2 to 8 cases with different arguments, including one that fails on today's code)
 
-Rules: edit only ${pick.sources.join(' and ')}. Tests go in ${pick.test}. No new dependencies. Keep existing exports and behaviour unless the task changes them. Write every function you name in full. Never make up a value, a shape or a rule that the task and the files do not give. Never write "or similar" or "TODO". If the task is already done or cannot be done here, answer only "NONE: <reason>".
+Rules: edit only ${pick.sources.join(' and ')}. Tests go in ${pick.test}. No new dependencies. Keep existing exports and behaviour unless the task changes them. Write every function you name in full. A function you add to an existing file must be called by code in this change. Never make up a value, a shape or a rule that the task and the files do not give. Never write "or similar" or "TODO". If the task is already done or cannot be done here, answer only "NONE: <reason>".
 
 ${shown(contents)}
 

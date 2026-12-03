@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FEED_DEFAULTS, buildBrief, criticPrompt, draftPrompt, draftProblems, pickPrompt, testPrompt, feedHold, fedOutcome, parseVerdict, repoPaused, defines, testProblems } from './feed-lib.mjs';
+import { FEED_DEFAULTS, buildBrief, criticPrompt, draftPrompt, draftProblems, pickPrompt, testPrompt, feedHold, fedOutcome, parseVerdict, repoPaused, defines, testProblems, unusedAdditions } from './feed-lib.mjs';
 
 test('feedHold stops on a full queue, the cap, an open circuit or a failing router', () => {
     const now = Date.parse('2026-12-02T08:00:00Z');
@@ -116,4 +116,20 @@ test('testProblems: tests must call something that exists, and not the same call
     assert.deepEqual(testProblems(['- Math.max(1, 2) gives 2', '- align("A") gives 1'], src), []);
     assert.deepEqual(testProblems(['- an empty list gives 0', '- one row gives 1'], src), [], 'prose cases are left to the reviewer');
     assert.deepEqual(testProblems(['- align(shuffle("A")) gives 1', '- align("B").length gives 2'], src), [], 'only the call under test counts');
+});
+
+test('unusedAdditions names what an edit adds to an existing file and nothing uses', () => {
+    const before = { 'a.js': 'export function a() {\n    return 1;\n}\n' };
+    const add = (tail, rest = {}) => unusedAdditions({ ...before, ...rest }, { 'a.js': `${before['a.js']}${tail}` });
+    assert.deepEqual(add('export function b() {\n    return 2;\n}\n'), ['b']);
+    assert.deepEqual(add('function b() {\n    return 2;\n}\nexport { a, b };\n'), ['b']);
+    assert.deepEqual(add('const b = () => 2;\nexport const c = b();\n'), ['c']);
+    assert.deepEqual(unusedAdditions(before, { 'a.js': 'export function a() {\n    return b();\n}\nfunction b() {\n    return 2;\n}\n' }), []);
+    assert.deepEqual(unusedAdditions({ ...before, 'use.js': 'a();\n' }, { 'a.js': `${before['a.js']}export function b() {}\n`, 'use.js': "import { b } from './a.js';\nb();\n" }), []);
+    const py = { 'm.py': '__all__ = [\n    "a",\n]\n\ndef a():\n    return 1\n' };
+    assert.deepEqual(unusedAdditions(py, { 'm.py': '__all__ = [\n    "a",\n    "b",\n]\n\ndef a():\n    return 1\n\ndef b():\n    return 2\n' }), ['b']);
+    assert.deepEqual(unusedAdditions({ 'new.js': null }, { 'new.js': 'export function b() {}\n' }), [], 'a new file is for a later slice to use');
+    assert.deepEqual(unusedAdditions(before, {}), []);
+    assert.deepEqual(add('export async function GET() {\n    return a();\n}\n'), [], 'the framework calls it');
+    assert.deepEqual(unusedAdditions(py, { 'm.py': `${py['m.py']}\n@app.get("/b")\ndef b():\n    return a()\n` }), [], 'a decorator registers it');
 });
