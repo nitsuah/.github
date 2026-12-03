@@ -111,14 +111,15 @@ export function feedHold({ ready, filedToday, rows = [], now = Date.now(), limit
 
 /** True when 2 of the repo's last 3 fed issues ended failed: its recipe or tasks need a look first. */
 export function repoPaused(fed = [], repo, now = Date.now(), days = FEED_DEFAULTS.pauseDays) {
-    const last = fed.filter((f) => f.repo === repo && f.outcome).slice(-3);
+    const last = fed.filter((f) => f.repo === repo && f.outcome && !f.broken).slice(-3);
     const failed = last.filter((f) => f.outcome === 'failed');
     return failed.length >= 2 && now - Date.parse(failed.at(-1).outcomeAt || failed.at(-1).at) < days * 86400_000;
 }
 
 /** A fed issue's outcome from its state and labels; '' while undecided. */
 export function fedOutcome({ state, stateReason, labels = [] }) {
-    if (labels.some((l) => l === 'imp:failed' || l === 'imp:needs-human')) return 'failed';
+    // imp:split is felguard giving up on it. The state decides first: a fixed issue may keep an old label.
+    if (String(state).toUpperCase() !== 'CLOSED' && labels.some((l) => ['imp:failed', 'imp:needs-human', 'imp:split'].includes(l))) return 'failed';
     if (String(state).toUpperCase() !== 'CLOSED') return '';
     return String(stateReason).toUpperCase() === 'NOT_PLANNED' ? 'failed' : 'done';
 }

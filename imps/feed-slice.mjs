@@ -11,6 +11,8 @@ export const SLICE_DEFAULTS = { maxSlices: 6, maxNewLines: 120 };
 export function splitItem(issue = {}, owner) {
     const labels = (issue.labels || []).map((l) => l.name);
     if (!labels.includes(SPLIT_LABEL) || String(issue.author?.login).toLowerCase() !== String(owner).toLowerCase()) return null;
+    // A slice is never sliced again: kryptos#401 failed, and #402 and #403 were the same idea, each "part of" the one before.
+    if (/^Filed by the imps feeder\.\s*$/m.test(String(issue.body || ''))) return null;
     if (labels.some((l) => /^security$|^ux-review$|^parked$|^imp:(?:ready|working|pr)$/.test(l))) return null;
     return { title: issue.title, text: `${issue.title}\n${String(issue.body || '').slice(0, 5000)}`, key: `issue-${issue.number}`, parent: issue.number };
 }
@@ -20,7 +22,8 @@ export function sliceHold(fed = [], repo, key, limits = SLICE_DEFAULTS) {
     const mine = fed.filter((f) => f.repo === repo && f.key === key && !f.rolledBack);
     if (mine.some((f) => !f.outcome)) return 'a slice of it is still open';
     if (mine.length >= limits.maxSlices) return `${limits.maxSlices} slices filed already`;
-    if (mine.length && mine.at(-1).outcome === 'failed') return 'its last slice failed';
+    // A command that no longer runs says nothing about the slice, and the feeder drops that command.
+    if (mine.length && mine.at(-1).outcome === 'failed' && !mine.at(-1).broken) return 'its last slice failed';
     return null;
 }
 

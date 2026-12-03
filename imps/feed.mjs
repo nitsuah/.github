@@ -76,9 +76,14 @@ for (const f of state.fed.filter((x) => !x.outcome).sort(byChecked).slice(0, 20)
     try {
         const i = JSON.parse(gh(['issue', 'view', String(f.issue), '-R', `${owner}/${f.repo}`, '--json', 'state,stateReason,labels,comments']));
         f.outcome = fedOutcome({ ...i, labels: i.labels.map((l) => l.name) });
+        // The gate found the copied command failing before any change: never copy that one again. felguard may have relabelled
+        // the issue by now, so the comment decides (kryptos#401-404 all ran the same dead command).
+        if (f.outcome !== 'done' && i.comments.some((c) => c.body.startsWith('<!-- imp-brief-broken -->'))) Object.assign(f, { broken: true, outcome: 'failed' });
         if (f.outcome) f.outcomeAt = f.checkedAt;
-        // The gate found the copied command failing before any change: never copy that one again.
-        if (f.outcome === 'failed' && i.comments.some((c) => c.body.startsWith('<!-- imp-brief-broken -->'))) f.broken = true;
+        // The work is still in TASKS.md or in the parent issue, and the feeder plans it afresh from there.
+        if (!dry && f.outcome === 'failed' && i.state === 'OPEN' && i.labels.some((l) => l.name === SPLIT_LABEL)) {
+            gh(['issue', 'close', String(f.issue), '-R', `${owner}/${f.repo}`, '--reason', 'not planned', '--comment', `<!-- imp-split -->\nClosed: ${f.broken ? 'its test command no longer runs, so the feeder will not use that command again' : 'the imps could not land this slice'}. The feeder plans it afresh.`]);
+        }
     } catch { /* decided next time */ }
 }
 save();
