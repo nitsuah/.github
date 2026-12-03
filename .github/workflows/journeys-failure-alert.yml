@@ -18,7 +18,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Comment on the Dependabot PR
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         env:
           # Untrusted values go through env, never into script or shell source.
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
