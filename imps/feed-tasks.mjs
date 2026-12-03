@@ -14,7 +14,7 @@ const DENIED = /(?:^|\/)\.|(?:^|\/)(?:package(?:-lock)?\.json|pnpm-lock\.yaml|ya
 const NOT_IMP = /\b(?:owner|decision|decide|blocked|deferred|parked|manual(?:ly)?|live|production|deploy\w*|visuals?|screenshots?|showcase|promo|video|diagrams?|logo|redesign|animation|hardware|GPU|upstream|once\b.*\b(?:ships?|supports?|approved)|epic|phase|waiting|investigate|evaluate|research|roadmap|netlify|cancell?ed)\b|\[20\d\d-Q\d\]/i;
 
 // "Wire the manifest in or retire it" (motor-pool#313): the feeder picked one, and the choice was the owner's.
-const CHOICE = /\b(?:either|whether)\b|(?<!\badd )\bor (?:else )?(?:retire|remove|drop|delete|deprecate|archive|keep|leave|accept|document|close|skip)\b/i;
+const CHOICE = /\b(?:either|whether)\b|(?<!\badd )\bor (?:else )?(?:retire|remove|drop|delete|deprecate|archive|keep|leave|accept|document|close|skip|add|use|move|switch|replace|rename|merge|split|build|write|make)\b/i;
 
 /** Unchecked items with their indented detail lines: [{ title, text, key }]. */
 export function parseTasks(md = '') {
