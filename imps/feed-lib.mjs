@@ -174,7 +174,7 @@ TESTS:
 - <exact call with literal arguments> gives <exact expected result>
 (2 to 8 cases with different arguments, including one that fails on today's code)
 
-Rules: edit only ${[...pick.sources, pick.create].filter(Boolean).join(' and ')}.${pick.create ? ` Create ${pick.create} with one FILE block that has an empty FIND and the whole file, at most 100 lines, as REPLACE; a test that calls it fails on today's code.` : ''} Tests go in ${pick.test}. No new dependencies. Keep existing exports and behaviour unless the task changes them. Write every function you name in full. A function you add to an existing file must be called by code in this change. Never make up a value, a shape or a rule that the task and the files do not give. Never write "or similar" or "TODO". If the task is already done or cannot be done here, answer only "NONE: <reason>".
+Rules: edit only ${[...pick.sources, pick.create].filter(Boolean).join(' and ')}.${pick.create ? ` Create ${pick.create} with one FILE block that has an empty FIND and the whole file, at most 120 lines, as REPLACE; a test that calls it fails on today's code.` : ''} Tests go in ${pick.test}. No new dependencies. Keep existing exports and behaviour unless the task changes them. Write every function you name in full. A function you add to an existing file must be called by code in this change. Never make up a value, a shape or a rule that the task and the files do not give. Never write "or similar" or "TODO". If the task is already done or cannot be done here, answer only "NONE: <reason>".
 
 ${shown(contents)}
 
