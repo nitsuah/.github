@@ -14,7 +14,8 @@ import { DEFAULTS } from './defaults.mjs';
 import { BRIEF_MARK, configNumber, isPidAlive, normalizeRepoExclusions, parseBriefAuthors } from './lib.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
 import { acquireLock, releaseLock } from './locks.mjs';
-import { HOME, chat, rows } from './runner.mjs';
+import { HOME, chat, cleanEnv, resolveClaudeBin, rows } from './runner.mjs';
+import { afterCall, askClaude, plannerReady } from './planner.mjs';
 import { groomEligible, fetchRepoTree, treeContext, treeExists } from './groom-select.mjs';
 import { promotionVerdict, sensitiveTerm } from './groom-promote.mjs';
 import { FEED_DEFAULTS, buildBrief, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
@@ -119,7 +120,21 @@ const repos = wanted.filter((r) => recipes.has(r)).sort((a, b) => lastFed(a).loc
 let poster = null;
 try { poster = gh(['api', 'user', '--jq', '.login']).trim(); } catch { /* the promotion check holds an unknown poster */ }
 
-const ask = async (prompt, maxTokens) => {
+let planned = new Set(); // who answered for the current repo: 'claude', '9router' or both
+/** Claude plans first when it is on and has calls left today; 9router answers whenever Claude does not, so feeding never stops. */
+const ask = async (prompt, maxTokens, { claude = true } = {}) => {
+    const c = claude ? plannerReady(config, state.planner) : null;
+    if (c) {
+        const r = await askClaude({ prompt, model: c.model, bin: resolveClaudeBin(), env: cleanEnv(), cwd: tmpdir() });
+        state.planner = afterCall(state.planner, r);
+        save();
+        if (r.ok) {
+            planned.add('claude');
+            return r.text;
+        }
+        log({ event: 'planner-fallback', reason: r.why });
+    }
+    planned.add('9router');
     // The limit includes the model's thinking, so an answer can be cut off: once more with double the room and less thinking.
     let r = await chat({ prompt, maxTokens, minutes: 8, stream: true });
     if (r.end === 'length') r = await chat({ prompt, maxTokens: maxTokens * 2, minutes: 8, stream: true, effort: 'low' });
@@ -127,13 +142,13 @@ const ask = async (prompt, maxTokens) => {
     return r.finalText;
 };
 
-const setAside = (repo, key, why) => { state.rejected[`${repo}:${key}`] = { at: new Date().toISOString(), why }; };
+const setAside = (repo, key, why) => { state.rejected[`${repo}:${key}`] = { at: new Date().toISOString(), why, by: [...planned].join('+') }; };
 
 /** Two tries at a draft: the second one sees exactly which checks the first one failed. */
 async function draftFor(prompt, pick, contents, testOnly) {
     let problems = [];
     for (let n = 0; n < 2; n++) {
-        const text = await ask(problems.length ? `${prompt}\n\nYour last answer was refused: ${problems.join('; ')}. Answer again in full.` : prompt, 16_000);
+        const text = await ask(problems.length ? `${prompt}\n\nYour last answer was refused: ${problems.join('; ')}. Answer again in full.` : prompt, 16_000, { claude: !testOnly });
         if (/^\W*NONE\W*:/m.test(text)) return { why: `drafter: ${text.trim().slice(0, 160)}` };
         const draft = parseDraft(text);
         // Test code in an edit block is only an illustration: the TESTS list is what the imp works from.
@@ -228,7 +243,8 @@ async function feedRepo(repo) {
     const md = file(repo, 'TASKS.md') ?? file(repo, 'docs/TASKS.md') ?? '';
     const fresh = (key) => {
         const r = state.rejected[`${repo}:${key}`];
-        return !r || Date.now() - Date.parse(r.at) > limits.retryDays * 86400_000;
+        // What only 9router refused is worth another look while Claude is planning.
+        return !r || Date.now() - Date.parse(r.at) > limits.retryDays * 86400_000 || (!/claude/.test(r.by || '') && plannerReady(config, state.planner) !== null);
     };
     const all = parseTasks(md);
     const items = all.filter((i) => !taskSkipReason(i) && fresh(i.key) && !state.fed.some((f) => f.repo === repo && f.key === i.key && !f.rolledBack)
@@ -257,7 +273,7 @@ async function feedRepo(repo) {
         exists: (p) => p === pick.create || treeExists(tree)(p),
     });
     if (!verdict.promote) return reject(verdict.reasons.join('; '));
-    const critic = parseVerdict(await ask(criticPrompt({ item, brief: brief(1), contents, testOnly }), 12_000));
+    const critic = parseVerdict(await ask(criticPrompt({ item, brief: brief(1), contents, testOnly }), 12_000, { claude: !testOnly }));
     if (!critic.ok) return reject(`critic: ${critic.why}`);
     if (dry) return { filed: `${repo} (dry run)`, task: item.title.slice(0, 80), brief: `${draft.title}\n${brief(1)}` };
 
@@ -272,7 +288,7 @@ async function feedRepo(repo) {
         const url = gh(['issue', 'create', '-R', `${owner}/${repo}`, '--title', draft.title, '--body-file', body(`${draft.why}\n\n${testOnly ? item.title : item.parent ? `Part of #${item.parent}.` : `${slice ? 'One slice of a TASKS.md item' : 'From TASKS.md'}: ${item.title}`}\n\nFiled by the imps feeder.`)]).trim();
         issue = Number(url.split('/').pop());
         // Recorded before anything else can fail, so the task is never filed twice (and the daily cap counts it).
-        rec = { repo, issue, key: item.key, title: draft.title, command: recipe.test, at: new Date().toISOString(), outcome: '', filing: true };
+        rec = { repo, issue, key: item.key, title: draft.title, command: recipe.test, planner: [...planned].join('+'), at: new Date().toISOString(), outcome: '', filing: true };
         state.fed.push(rec);
         save();
         gh(['issue', 'comment', String(issue), '-R', `${owner}/${repo}`, '--body-file', body(`${BRIEF_MARK}\nFiled by the imps feeder. Remove \`imp:ready\` to stop it.\n\`\`\`markdown\n${brief(issue)}\n\`\`\`\n`)]);
@@ -296,9 +312,10 @@ for (const repo of repos) {
     if (state.fed.filter((f) => f.at.startsWith(today)).length >= limits.dailyCap) { log({ event: 'hold', reason: 'daily cap reached' }); break; }
     if (repoPaused(state.fed, repo)) { log({ event: 'skip', repo, reason: 'paused: 2 of its last 3 fed issues failed' }); continue; }
     try {
+        planned = new Set();
         const r = await feedRepo(repo);
         if (r.filed) filed++;
-        log(r.filed ? { event: 'filed', issue: r.filed, task: r.task } : { event: 'skip', repo, reason: r.skip, task: r.task });
+        log(r.filed ? { event: 'filed', issue: r.filed, task: r.task, planner: [...planned].join('+') } : { event: 'skip', repo, reason: r.skip, task: r.task });
         if (r.brief) console.log(r.brief);
     } catch (e) { log({ event: 'error', repo, reason: String(e.message).slice(0, 240) }); }
     save();
