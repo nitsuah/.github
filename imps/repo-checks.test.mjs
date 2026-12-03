@@ -105,6 +105,10 @@ test('ruff never edits while linting, and fixes only files the brief may change 
     const both = sh('ruff check --no-fix a.py b.py && ruff format --check a.py b.py');
     assert.equal(ruffFormat(both, ['a.py']), sh('ruff check --fix a.py; ruff format a.py'));
     assert.equal(ruffLint(both, ['a.py']), sh('ruff check --no-fix a.py && ruff format --check a.py'));
+    const edits = sh('ruff check --fix --config r.toml a.py && ruff format a.py');
+    assert.equal(ruffLint(edits, ['a.py']), sh('ruff check --no-fix --config r.toml a.py && ruff format --check a.py'), 'a lint that edits becomes one that does not');
+    assert.equal(ruffFormat(edits, ['a.py']), sh('ruff check --fix --config r.toml a.py; ruff format a.py'));
+    assert.equal(ruffFormat(sh('ruff check a.py && ruff check b.py'), ['a.py']), sh('ruff check --fix a.py && ruff check --help'), 'exits 0 and reads nothing; `ruff check --version` is an error');
 });
 
 test('a check only that repo runs in CI is added once (gcp#127, bb-mcp#226)', () => {
