@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FEED_DEFAULTS, buildBrief, criticPrompt, draftPrompt, draftProblems, pickPrompt, testPrompt, feedHold, fedOutcome, parseVerdict, repoPaused } from './feed-lib.mjs';
+import { FEED_DEFAULTS, buildBrief, criticPrompt, draftPrompt, draftProblems, pickPrompt, testPrompt, feedHold, fedOutcome, parseVerdict, repoPaused, defines, testProblems, unusedAdditions } from './feed-lib.mjs';
 
 test('feedHold stops on a full queue, the cap, an open circuit or a failing router', () => {
     const now = Date.parse('2026-12-02T08:00:00Z');
@@ -49,9 +49,10 @@ test('draftProblems: an exact draft passes; each way a draft is loose is named',
 });
 
 test('draftProblems: a test-only brief has no edits and a test: title', () => {
+    const src = { 'b.js': 'export function half(n) {\n    return n / 2;\n}\n' };
     const t = { title: 'test(math): half covers text and zero input', why: 'half has no tests; these pin its numeric and text behavior.', edits: [], tests: ['- half(4) gives 2', '- half(0) gives 0'] };
-    assert.deepEqual(draftProblems(t, {}, undefined, true), []);
-    assert.deepEqual(draftProblems({ ...t, title: 'fix(math): half covers text and zero input' }, {}, undefined, true), ['a test-only brief must have a test: title']);
+    assert.deepEqual(draftProblems(t, src, undefined, true), []);
+    assert.deepEqual(draftProblems({ ...t, title: 'fix(math): half covers text and zero input' }, src, undefined, true), ['a test-only brief must have a test: title']);
     assert.ok(draftProblems({ ...t, edits: [{ file: 'a.js', find: 'a', replace: 'b' }] }, { 'a.js': 'a' }, undefined, true).includes('a test-only brief must not edit code'));
 });
 
@@ -95,4 +96,40 @@ test('the repo pause runs from when the failures became known, not when the issu
     assert.equal(repoPaused([old('2026-12-06T07:00:00Z'), old('2026-12-06T07:00:00Z')], 'fire', now), true);
     assert.equal(repoPaused([old(undefined), old(undefined)], 'fire', now), false, 'without outcomeAt the filing time is used');
     assert.equal(repoPaused([old('2026-12-06T07:00:00Z'), { repo: 'fire', outcome: 'rolled-back', at: '2026-12-06T07:00:00Z' }], 'fire', now), false, 'a rolled-back filing is not a failure');
+});
+
+test('defines finds JS, TS and Python definitions, never a use, an import or an export list', () => {
+    const yes = ['export function half(n) {', 'export async function half(n) {', 'def half(n):', 'class half {', 'const half = (n) => n / 2;', 'export const half = async (n) => n;', 'class A {\n  async half(n) {\n  }\n}', 'export default {\n  half: (n) => n,\n};'];
+    const no = ['import { half } from "./b.js";', '__all__ = [\n    "half",\n]', 'const x = half(3);', 'if (half(3)) {\n}', 'a.half = (n) => n;', 'function halfway(n) {', 'return half(n);', '// function half(n) { return n; }', '/*\n * def half(n):\n */', '# def half(n):'];
+    for (const t of yes) assert.equal(defines(t, 'half'), true, t);
+    for (const t of no) assert.equal(defines(t, 'half'), false, t);
+    assert.equal(defines('const $x = () => 1;', '$x'), true);
+});
+
+test('testProblems: tests must call something that exists, and not the same call every time', () => {
+    const src = ['def align(text):\n    return None\n'];
+    assert.deepEqual(testProblems(['- align("A") gives 1', '- align("B") gives 2'], src), []);
+    assert.deepEqual(testProblems(['- align("A") gives 1', '- mask("B") gives 2', '- mask("C") gives 2'], src), ['the tests call mask, which no file here defines']);
+    assert.deepEqual(testProblems(['- align("A") gives "x"', '- align("A") starts with "x" gives true'], src), ['every test makes the same call']);
+    assert.deepEqual(testProblems(['- api.mask(1) gives 1', '- api.mask(1) gives 1'], src), ['the tests call mask, which no file here defines', 'every test makes the same call']);
+    assert.deepEqual(testProblems(['- align(a) with a mock returning [] gives 0', '- align(a) with a mock returning [1] gives 1'], src), []);
+    assert.deepEqual(testProblems(['- Math.max(1, 2) gives 2', '- align("A") gives 1'], src), []);
+    assert.deepEqual(testProblems(['- an empty list gives 0', '- one row gives 1'], src), [], 'prose cases are left to the reviewer');
+    assert.deepEqual(testProblems(['- align(shuffle("A")) gives 1', '- align("B").length gives 2'], src), [], 'only the call under test counts');
+});
+
+test('unusedAdditions names what an edit adds to an existing file and nothing uses', () => {
+    const before = { 'a.js': 'export function a() {\n    return 1;\n}\n' };
+    const add = (tail, rest = {}) => unusedAdditions({ ...before, ...rest }, { 'a.js': `${before['a.js']}${tail}` });
+    assert.deepEqual(add('export function b() {\n    return 2;\n}\n'), ['b']);
+    assert.deepEqual(add('function b() {\n    return 2;\n}\nexport { a, b };\n'), ['b']);
+    assert.deepEqual(add('const b = () => 2;\nexport const c = b();\n'), ['c']);
+    assert.deepEqual(unusedAdditions(before, { 'a.js': 'export function a() {\n    return b();\n}\nfunction b() {\n    return 2;\n}\n' }), []);
+    assert.deepEqual(unusedAdditions({ ...before, 'use.js': 'a();\n' }, { 'a.js': `${before['a.js']}export function b() {}\n`, 'use.js': "import { b } from './a.js';\nb();\n" }), []);
+    const py = { 'm.py': '__all__ = [\n    "a",\n]\n\ndef a():\n    return 1\n' };
+    assert.deepEqual(unusedAdditions(py, { 'm.py': '__all__ = [\n    "a",\n    "b",\n]\n\ndef a():\n    return 1\n\ndef b():\n    return 2\n' }), ['b']);
+    assert.deepEqual(unusedAdditions({ 'new.js': null }, { 'new.js': 'export function b() {}\n' }), [], 'a new file is for a later slice to use');
+    assert.deepEqual(unusedAdditions(before, {}), []);
+    assert.deepEqual(add('export async function GET() {\n    return a();\n}\n'), [], 'the framework calls it');
+    assert.deepEqual(unusedAdditions(py, { 'm.py': `${py['m.py']}\n@app.get("/b")\ndef b():\n    return a()\n` }), [], 'a decorator registers it');
 });
