@@ -36,6 +36,8 @@ test('recipeFrom takes commands only from a sandboxed brief that ran named test 
     assert.equal(recipeFrom(merged.replace('vitest run tests/unit/a.test.mjs', 'vitest run'), 'fire'), null);
     assert.equal(bestRecipe(['junk', merged], 'fire').test, recipe.test);
     assert.equal(bestRecipe([], 'fire'), null);
+    assert.equal(bestRecipe([merged], 'fire', [recipe.test]), null, 'a command the gate found broken is never copied again');
+    for (const filter of ['-k bearing', '--grep half', '--testNamePattern=half', '-t half']) assert.equal(recipeFrom(merged.replace(/(npx vitest run [^"]*)"/, `$1 ${filter}"`), 'fire'), null, filter);
 });
 
 test('parsePick and pickProblem accept only real, editable files', () => {

@@ -67,21 +67,24 @@ function slotIn(cmd, files, slot) {
     return runs.length === 1 ? cmd.replace(runs[0], () => slot) : null;
 }
 
+// A name filter belongs to the tests of the brief it came from: with it, a new test file would run nothing (kryptos#386, `-k bearing`).
+const NAME_FILTER = /\s-k[\s=]|\s--(?:grep|testNamePattern)\b|\b(?:vitest|jest)\b.*\s-t\s/;
+
 /** Command templates from a brief that merged: { test, lint, ext }, or null when it has no single-file shape. */
 export function recipeFrom(briefText, repo) {
     const { meta } = parseBrief(String(briefText));
     const allow = String(meta.allow || '').split(',').map((s) => s.trim()).filter(Boolean);
     const tests = allow.filter((f) => TEST_FILE.test(f));
     const test = tests.length && meta.test ? slotIn(meta.test, tests, '{tests}') : null;
-    if (!test || unsafeCommand(meta.test, repo)) return null;
+    if (!test || NAME_FILTER.test(meta.test) || unsafeCommand(meta.test, repo)) return null;
     let lint = '';
     if (meta.lint && !unsafeCommand(meta.lint, repo)) lint = slotIn(meta.lint, allow, '{files}') || (/\b(?:typecheck|tsc)\b/.test(meta.lint) ? meta.lint : '');
     return { test, lint, ext: tests[0].match(/\.\w+$/)[0] };
 }
 
-/** A recipe that also lints wins; otherwise the newest. `briefs` are newest first. */
-export function bestRecipe(briefs, repo) {
-    const all = briefs.map((b) => recipeFrom(b, repo)).filter(Boolean);
+/** A recipe that also lints wins; otherwise the newest. `briefs` are newest first; `broken` are test templates that no longer run. */
+export function bestRecipe(briefs, repo, broken = []) {
+    const all = briefs.map((b) => recipeFrom(b, repo)).filter((r) => r && !broken.includes(r.test));
     return all.find((r) => r.lint) || all[0] || null;
 }
 
