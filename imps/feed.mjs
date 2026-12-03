@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Feeder: when the imp queue runs low, file narrow issues with exact briefs, from TASKS.md or for untested modules.
 //   node feed.mjs [--dry-run] [--repo name]
-// Opt-in: ~/.imps/config.json { "feed": true } (a --dry-run works without it and files nothing). groom.mjs runs it
-// after each pass, so it needs no task of its own. Config: feedBelow, feedPerRun, feedDailyCap, feedRepos: [...].
+// Opt-in: ~/.imps/config.json { "feed": true } (a --dry-run works without it and files nothing). The dispatcher starts it
+// when the queue is low (feed-trigger.mjs), so it needs no task of its own.
+// Config: feedBelow, feedPerRun, feedDailyCap, feedEveryMinutes, feedRepos: [...].
 // State: ~/.imps/feed.json. Every filed issue and skip reason: ~/.imps/feed.jsonl. Contract: STANDARD.md § Feeder.
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -10,7 +11,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { DEFAULTS } from './defaults.mjs';
-import { BRIEF_MARK, configNumber, isPidAlive, parseBriefAuthors } from './lib.mjs';
+import { BRIEF_MARK, configNumber, isPidAlive, normalizeRepoExclusions, parseBriefAuthors } from './lib.mjs';
+import { discoverQueueCandidates } from './queue-discovery.mjs';
 import { acquireLock, releaseLock } from './locks.mjs';
 import { HOME, chat, rows } from './runner.mjs';
 import { groomEligible, fetchRepoTree, treeContext, treeExists } from './groom-select.mjs';
@@ -56,7 +58,7 @@ process.on('exit', () => { if (!dry) releaseLock(LOCK, me); });
 for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(130)); // so 'exit' runs and frees the lock
 
 const STATE = join(HOME, 'feed.json');
-const state = { fed: [], rejected: {}, ...readJson(STATE, {}) };
+const state = { fed: [], rejected: {}, ...readJson(STATE, {}), triedAt: new Date().toISOString() };
 const save = () => { if (!dry) writeFileSync(STATE, `${JSON.stringify(state, null, 2)}\n`); };
 const today = new Date().toISOString().slice(0, 10);
 
@@ -81,7 +83,9 @@ save();
 const ledger = rows();
 let ready;
 try {
-    ready = JSON.parse(gh(['search', 'issues', '--owner', owner, '--state', 'open', '--label', 'imp:ready', '--limit', '100', '--json', 'number'])).length;
+    // Only what an imp could run: three ready issues in an excluded repo used to count as half a queue.
+    const rowsReady = JSON.parse(gh(['search', 'issues', '--owner', owner, '--state', 'open', '--label', 'imp:ready', '--limit', '100', '--json', 'number,repository,labels'])).map((i) => ({ ...i, searchedOwner: owner }));
+    ready = discoverQueueCandidates(rowsReady, normalizeRepoExclusions(config.excludeRepos)).length;
 } catch (e) {
     log({ event: 'hold', reason: `queue unreadable: ${e.message}` });
     process.exit(0);
@@ -108,7 +112,9 @@ let poster = null;
 try { poster = gh(['api', 'user', '--jq', '.login']).trim(); } catch { /* the promotion check holds an unknown poster */ }
 
 const ask = async (prompt, maxTokens) => {
-    const r = await chat({ prompt, maxTokens, minutes: 8, stream: true });
+    // The limit includes the model's thinking, so an answer can be cut off: once more with double the room and less thinking.
+    let r = await chat({ prompt, maxTokens, minutes: 8, stream: true });
+    if (r.end === 'length') r = await chat({ prompt, maxTokens: maxTokens * 2, minutes: 8, stream: true, effort: 'low' });
     if (r.end !== 'success' || !r.finalText) throw new Error(`model call ended ${r.end}${r.finalText ? '' : ' with no text'}`);
     return r.finalText;
 };
@@ -119,7 +125,7 @@ const setAside = (repo, key, why) => { state.rejected[`${repo}:${key}`] = { at: 
 async function draftFor(prompt, pick, contents, testOnly) {
     let problems = [];
     for (let n = 0; n < 2; n++) {
-        const text = await ask(problems.length ? `${prompt}\n\nYour last answer was refused: ${problems.join('; ')}. Answer again in full.` : prompt, 8000);
+        const text = await ask(problems.length ? `${prompt}\n\nYour last answer was refused: ${problems.join('; ')}. Answer again in full.` : prompt, 16_000);
         if (/^\W*NONE\W*:/m.test(text)) return { why: `drafter: ${text.trim().slice(0, 160)}` };
         const draft = parseDraft(text);
         // Test code in an edit block is only an illustration: the TESTS list is what the imp works from.
@@ -132,7 +138,7 @@ async function draftFor(prompt, pick, contents, testOnly) {
 
 /** Source 1: an imp-sized TASKS.md item. Null (with the reason pushed to `why`) when none works out. */
 async function fromTask({ repo, recipe, tree, items, why }) {
-    const pick = parsePick(await ask(pickPrompt({ repo, items, tree: treeContext(tree, { max: 600 }), recipe }), 3000), items.length);
+    const pick = parsePick(await ask(pickPrompt({ repo, items, tree: treeContext(tree, { max: 600 }), recipe }), 8000), items.length);
     if (pick.none) {
         for (const i of items) setAside(repo, i.key, 'not picked');
         why.push(`nothing picked from ${items.length}: ${pick.none.slice(0, 100)}`);
@@ -204,7 +210,7 @@ async function feedRepo(repo) {
         briefText: brief(1), owner, poster, briefAuthors: parseBriefAuthors(process.env.IMPS_BRIEF_AUTHORS), ownerKeywordHold: true, exists: treeExists(tree),
     });
     if (!verdict.promote) return reject(verdict.reasons.join('; '));
-    const critic = parseVerdict(await ask(criticPrompt({ item, brief: brief(1), contents, testOnly }), 3000));
+    const critic = parseVerdict(await ask(criticPrompt({ item, brief: brief(1), contents, testOnly }), 12_000));
     if (!critic.ok) return reject(`critic: ${critic.why}`);
     if (dry) return { filed: `${repo} (dry run)`, task: item.title.slice(0, 80), brief: `${draft.title}\n${brief(1)}` };
 

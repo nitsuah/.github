@@ -120,9 +120,4 @@ else {
 }
 
 if (o['dry-run']) process.exit(0);
-// The feeder refills a low queue (opt-in: config "feed": true). Its failure never fails the groom run.
-if (config.feed === true && !o.repo) {
-    const f = spawnSync(process.execPath, [join(import.meta.dirname, 'feed.mjs')], { encoding: 'utf8', windowsHide: true, timeout: 60 * 60_000 });
-    console.log(`${f.stdout || ''}${f.stderr || ''}`.trim() || `feed: ended ${f.status ?? f.signal} with no output`);
-}
 if (results.errors.length && results.drafted === 0) process.exit(1);

@@ -109,6 +109,9 @@ const HEDGE = /\((?:or|maybe|possibly) (?:similar|wherever|whichever|equivalent|
 // Allow entries that exist in nearly every repo and so prove nothing about the target.
 const GENERIC = /^(?:package\.json|CHANGELOG\.md|docs\/CHANGELOG\.md|README\.md|docs\/?|tests?\/?|TASKS\.md|ROADMAP\.md)$/i;
 
+// A new test file is never on the default branch, wherever the repo keeps its tests.
+const TEST_OR_DOC = /^(?:docs|tests?)\/|(?:^|\/)__tests__\/|\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)test_[\w-]+\.py$|_test\.(?:py|go)$/i;
+
 /**
  * Reasons a brief's paths look guessed rather than read. `exists` (path => boolean on the default
  * branch) is optional; without it only the hedge check runs.
@@ -121,7 +124,7 @@ export function guessedPathReasons(briefText, exists) {
     if (typeof exists === 'function') {
         const allow = String(meta.allow || '').split(',').map((s) => s.trim()).filter(Boolean);
         // Docs and tests (and anything under them) prove nothing about where the fix goes.
-        const specific = allow.filter((p) => !GENERIC.test(p) && !/^(?:docs|tests?)\//i.test(p));
+        const specific = allow.filter((p) => !GENERIC.test(p) && !TEST_OR_DOC.test(p));
         if (specific.length && !specific.some((p) => exists(p))) reasons.push(`no allow: path is on the default branch (${specific.join(', ')})`);
         for (const dir of npmDirsWithoutPackageJson(String(meta.test || ''), exists)) {
             if (dir === OUTSIDE_APP) reasons.push('test runs npm outside the /app worktree (a cd leaves it)');

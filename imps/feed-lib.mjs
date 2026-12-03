@@ -2,7 +2,7 @@
 // A draft that fails any check is dropped with its reason, never filed "held".
 // Pure (no network, no disk). Tested in feed-lib.test.mjs; the loop is feed.mjs (.github#535).
 
-export const FEED_DEFAULTS = { below: 6, perRun: 2, dailyCap: 8, retryDays: 7, maxFileLines: 1000, maxEditLines: 60, pauseDays: 3 };
+export const FEED_DEFAULTS = { below: 6, perRun: 4, dailyCap: 16, everyMinutes: 60, retryDays: 7, maxFileLines: 1000, maxEditLines: 60, pauseDays: 3 };
 // Lines of text, a trailing newline not counting as one more: '' is 0, 'a' and 'a\n' are 1, '\n' is 1.
 const lines = (s) => (s ? s.split('\n').length - (s.endsWith('\n') ? 1 : 0) : 0);
 
@@ -148,5 +148,5 @@ ${shown(contents)}`;
 /** Fail closed: only an explicit ok passes. */
 export function parseVerdict(text = '') {
     const m = String(text).match(/^\W*VERDICT\W*:\W*(ok|reject)\b/im);
-    return { ok: m?.[1].toLowerCase() === 'ok', why: String(text).replace(/^\W*VERDICT.*$/im, '').trim().slice(0, 200) || 'no verdict' };
+    return { ok: m?.[1].toLowerCase() === 'ok', why: String(text).replace(/^\W*VERDICT\W*:\W*(?:ok|reject)\b[^\w\n]*/im, '').trim().slice(0, 200) || 'no verdict' };
 }
