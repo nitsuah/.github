@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { autoCommitScoped, failedHooks, RUNNER_COMMIT_TRAILER } from './runner.mjs';
 
 const run = (wt, ...args) => spawnSync('git', ['-C', wt, ...args], { encoding: 'utf8' });
@@ -67,7 +67,7 @@ function hook(wt, body) {
     const dir = join(wt, '.git', 'hooks');
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'pre-commit'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-    run(wt, 'config', 'core.hooksPath', dir.replaceAll('\', '/'));
+    run(wt, 'config', 'core.hooksPath', dir.split(sep).join('/'));
 }
 
 test('a hook that tidies the files and aborts gets the second commit it expects', () => {
