@@ -1,0 +1,345 @@
+// dispatch.mjs's per-issue run: claim the issue, then imp run -> gate -> PR, retry, salvage or fail.
+import { isFreeRun, noopRetryOk, feedbackEligible, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraKind, isTransientNetworkError, outputSection, claimBody, prGuard, issueFailures, normalizeModelStrategy, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_FAILED_MARK, salvageEligible, repoSlug } from './lib.mjs';
+import { MODEL_MISMATCH_MARK, expectedFamilies, modelSwitched } from './served-model.mjs';
+import { switchScoredInfra } from './switch-recover.mjs';
+import { retryModel, allowedRequestModels } from './model-pin.mjs';
+import { lookupIssueGuard, update as updateRun } from './runner.mjs';
+import { DEFAULTS } from './defaults.mjs';
+import { HOME_CONFIG, loadHomeConfig, dry, MACHINE, lastIssueEvent, log, gh, ghJson } from './dispatch-ctx.mjs';
+import { relabel, comment, note, giveUpInfra } from './dispatch-github.mjs';
+import { node, readLedger, ledgerRow } from './dispatch-proc.mjs';
+import { CLAIM_BEAT_MS } from './dispatch-claims.mjs';
+
+// ── an imp, end to end ────────────────────────────────────────────────────
+export async function work(issue) {
+    const { repo, number } = issue;
+    const slug = repoSlug(repo);
+    // One PR per issue: look again right before claiming. The issue may have been
+    // fixed, or a PR opened, since the cycle picked it.
+    let guard;
+    try {
+        guard = prGuard({ branch: null, issue: number, slug, ...lookupIssueGuard(slug, number) });
+    } catch (e) {
+        return log({ event: 'guard-error', repo, number, error: e.message });
+    }
+    if (!guard.ok) {
+        log({ event: 'skip-handled', repo, number, reason: guard.reason });
+        if (/already fixed/.test(guard.reason)) {
+            // Relabel first: once off imp:ready the issue is not picked again, so a
+            // failing comment cannot repeat hourly.
+            try {
+                relabel(repo, number, 'imp:needs-human', ['imp:ready']);
+                comment(repo, number, `Not running an imp: ${guard.reason}. Taking it off \`imp:ready\`; close the issue if it is done.`);
+            } catch (e) {
+                log({ event: 'issue-note-error', repo, number, error: e.message });
+            }
+        }
+        return;
+    }
+    const claim = { machine: MACHINE, pid: process.pid, startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString(), pr: null };
+    let cid = null;
+    if (!dry) {
+        try {
+            cid = gh(['api', `repos/${slug}/issues/${number}/comments`, '-f', `body=${claimBody(claim)}`, '--jq', '.id']);
+        } catch (e) {
+            log({ event: 'claim-comment-error', repo, number });
+        }
+    }
+    const beat = (pr) => {
+        if (!cid) return;
+        claim.heartbeatAt = new Date().toISOString();
+        if (pr) claim.pr = pr;
+        try {
+            gh(['api', '-X', 'PATCH', `repos/${slug}/issues/comments/${cid}`, '-f', `body=${claimBody(claim)}`]);
+        } catch {}
+    };
+    const hb = setInterval(beat, CLAIM_BEAT_MS);
+    hb.unref?.();
+    const key = `${repo}#${number}`;
+    const closeClaim = (outcome) => {
+        if (!cid || claim.endedAt) return;
+        const ended = String(outcome || lastIssueEvent.get(key) || 'ended').slice(0, 60);
+        lastIssueEvent.delete(key);
+        if (ended === 'commit-recovery-in-progress') return;
+        claim.endedAt = new Date().toISOString();
+        claim.outcome = ended;
+        try {
+            gh(['api', '-X', 'PATCH', `repos/${slug}/issues/comments/${cid}`, '-f', `body=${claimBody(claim)}`]);
+        } catch (e) {
+            log({ event: 'claim-close-error', repo, number, error: String(e.message).slice(0, 200) });
+        }
+    };
+    // Post the claim comment BEFORE relabeling to imp:working, so another dispatcher
+    // sees the claim and does not reclaim it while this run is starting.
+    try {
+        relabel(repo, number, 'imp:working', ['imp:ready']);
+    } catch (e) {
+        clearInterval(hb);
+        closeClaim('claim-relabel-failed');
+        throw e;
+    }
+    try {
+        return await workClaimed(issue, { repo, number, slug, beat });
+    } catch (e) {
+        const error = String(e?.message || e).replace(/\s+/g, ' ').slice(0, 200);
+        log({ event: 'run-crash', repo, number, error });
+        if (!dry) {
+            try { relabel(repo, number, 'imp:ready', ['imp:working']); } catch (e2) { log({ event: 'run-crash-relabel-error', repo, number, error: String(e2.message).slice(0, 200) }); }
+            note(repo, number, `<!-- imp-run-crashed -->\nThe dispatcher hit an error while running this issue (\`${error}\`). It is back on \`imp:ready\`; a failed gate this run already recorded may count as an attempt.`);
+        }
+    } finally {
+        clearInterval(hb);
+        closeClaim();
+    }
+}
+async function workClaimed(issue, { repo, number, slug, beat }) {
+    {
+        const cfg = loadHomeConfig();
+        const modelStrategy = normalizeModelStrategy(cfg);
+        const run = await node(['run', '--brief', issue.briefPath, '--model', 'MAX', '--modelStrategy', modelStrategy]);
+        let id = (run.out.match(/^(imp_\S+)/m) || [])[1];
+        if (!id && /claude binary not found/.test(run.out)) {
+            relabel(repo, number, 'imp:ready', ['imp:working']);
+            return log({ event: 'infra-fail', repo, number, reason: 'claude binary not found (set IMPS_CLAUDE_BIN or install Claude Code)' });
+        }
+        if (!id && run.out.includes(MODEL_MISMATCH_MARK)) {
+            // The router served a different model family than expected (#258). The run stopped before
+            // quota, worktree or ledger row, so no attempt was consumed: put the issue back.
+            relabel(repo, number, 'imp:ready', ['imp:working']);
+            return log({ event: 'infra-fail', repo, number, reason: 'model-mismatch', out: run.out.slice(-300) });
+        }
+        if (!id && isTransientNetworkError(run.out)) {
+            // GitHub or the network was unreachable before the imp started: nothing was tried on the issue.
+            // Record first: if the network is still down the relabel below throws, and the issue (left on
+            // imp:working) is released by the stale-claim sweep, with this event explaining why.
+            log({ event: 'infra-fail', repo, number, reason: 'network', out: run.out.slice(-300) });
+            relabel(repo, number, 'imp:ready', ['imp:working']);
+            return;
+        }
+        if (!id) {
+            relabel(repo, number, 'imp:failed', ['imp:working']);
+            note(repo, number, `Imp run didn't start:\n\n\`\`\`\n${run.out.slice(-1500)}\n\`\`\``);
+            return log({ event: 'run-error', repo, number, out: run.out.slice(-500) });
+        }
+        // Which brief this run was given, so a later re-brief retires its failure from the repo cooldown.
+        try {
+            updateRun(id, { sourceBriefHash: issue.sourceBriefHash });
+        } catch (e) {
+            log({ event: 'ledger-note-error', repo, number, id, error: String(e.message).slice(0, 200) });
+        }
+        const runResultLine = (run.out.match(/^imp-result: (\{.*\})$/m) || [])[1];
+        let runResult = null;
+        try { runResult = runResultLine ? JSON.parse(runResultLine) : null; } catch { /* fall back to ledger */ }
+        if ((runResult?.end || ledgerRow(id)?.metrics?.end) === 'spawn-failed') {
+            // No claude binary here: nothing was tried on the issue, so put it back
+            // and say nothing on it. `doctor.ps1` reports the missing binary.
+            relabel(repo, number, 'imp:ready', ['imp:working']);
+            return log({ event: 'infra-fail', repo, number, id, reason: 'claude binary not found (set IMPS_CLAUDE_BIN or install Claude Code)' });
+        }
+        if ((runResult?.end || ledgerRow(id)?.metrics?.end) === 'model-switched') {
+            const switched = runResult?.modelSwitch?.length ? runResult.modelSwitch : (ledgerRow(id)?.metrics?.modelSwitch || ledgerRow(id)?.metrics?.served || []);
+            updateRun(id, { infra: 'model-switch' });
+            const recent = infraRuns(readLedger(), repo, number, Date.now() - INFRA_COOLDOWN_MS);
+            if (recent >= INFRA_RETRY_CAP) {
+                giveUpInfra(repo, number, '', recent, '', { routerSwitch: switched });
+                return log({ event: 'infra-giveup', repo, number, id, runs: recent, reason: `model switch: ${switched.join(' -> ')}` });
+            }
+            relabel(repo, number, 'imp:ready', ['imp:working']);
+            note(repo, number, `Router switched models mid-run (${switched.join(' → ')}); the run was aborted and does not count against this brief.`);
+            return log({ event: 'infra-fail', repo, number, id, reason: `model switch: ${switched.join(' -> ')}` });
+        }
+        const infraWhy = infraKind(ledgerRow(id)?.metrics);
+        if (infraWhy) {
+            // The router or its upstream failed before the imp did anything (API error, a watchdog stall, a silent
+            // 15-minute timeout with no served model): put the issue back and don't count an attempt.
+            const im = ledgerRow(id)?.metrics || {};
+            const why = String(im.finalText || im.end || '').slice(0, 120);
+            updateRun(id, { infra: infraWhy });
+            const recent = infraRuns(readLedger(), repo, number, Date.now() - INFRA_COOLDOWN_MS);
+            if (recent >= INFRA_RETRY_CAP) {
+                giveUpInfra(repo, number, String(im.finalText || im.stderrTail || ''), recent,
+                    `Stopped retrying: ${recent} runs in 6 hours ended on a router failure (${infraWhy}) before the imp did anything (\`${why}\`). Re-queue it with imp:ready once the router is healthy.`);
+                return log({ event: 'infra-giveup', repo, number, id, runs: recent, reason: `${infraWhy}: ${why}` });
+            }
+            log({ event: 'infra-fail', repo, number, id, reason: `${infraWhy}: ${why}` });
+            relabel(repo, number, 'imp:ready', ['imp:working']);
+            return;
+        }
+        if (ledgerRow(id)?.metrics?.end === 'brief-broken') {
+            // The brief's own test command could not run on the unchanged base (see imp.mjs base preflight):
+            // no model ran, and rerunning the same brief cannot help, so it goes straight back to its author.
+            // finalText is a fixed category (brokenCommandSignature never returns raw output, which can carry
+            // arguments); the output itself stays in the local ledger as baseTest.tail.
+            const why = String(ledgerRow(id)?.metrics?.finalText || 'test command broken').slice(0, 300);
+            relabel(repo, number, 'imp:failed', ['imp:working']);
+            note(repo, number, `<!-- imp-brief-broken -->\nNo model ran: the brief's \`test:\` command fails on the unchanged base before any change (run \`${id}\`).\n\n- ${why}\n\nThe command's output is kept in the runner's local ledger, not posted here. Fix the command in the \`<!-- imp-brief -->\` comment (try it on main first) and re-add \`imp:ready\`.`);
+            return log({ event: 'brief-broken', repo, number, id, reason: why });
+        }
+        const sm = ledgerRow(id)?.metrics;
+        if (sm && (sm.end === 'script-failed' || (sm.end === 'script' && sm.isError))) {
+            // A `mode: script` run that failed or committed nothing: the gate would only say "no commits", so
+            // the author gets the runner's reason instead. It is a fixed phrase (exit code, timeout, "changed no
+            // allowed file", "git commit failed"); raw output stays in the local ledger. A rerun of the same
+            // script brief cannot change the result, so it goes back to its author like a broken brief.
+            const why = String(sm.finalText || 'script run failed').slice(0, 300);
+            relabel(repo, number, 'imp:failed', ['imp:working']);
+            note(repo, number, `<!-- imp-script-failed -->\nThe \`mode: script\` run made no commit (run \`${id}\`).\n\n- ${why}\n\nThe command's output is kept in the runner's local ledger, not posted here. Check the brief's \`test:\` command and \`allow:\` list on main, then re-add \`imp:ready\`.`);
+            return log({ event: 'script-failed', repo, number, id, reason: why });
+        }
+        const gateRun = await node(['gate', id]);
+        let row = ledgerRow(id);
+        if (row?.outcome === COMMIT_RECOVERY_FAILED || gateRun.code === 75) {
+            const reason = row?.commitRecovery?.reason || 'new commit and clean status were not verified';
+            if (!dry) {
+                let labelRemoved = false;
+                for (let attempt = 1; attempt <= 3; attempt++) {
+                    try {
+                        gh(['issue', 'edit', String(number), '-R', slug, '--remove-label', 'imp:working']);
+                        labelRemoved = true;
+                        break;
+                    } catch (e) {
+                        log({ event: 'commit-recovery-label-error', repo, number, id, attempt, error: String(e.message).slice(0, 200) });
+                        if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, 2000 * attempt));
+                    }
+                }
+                const labelState = labelRemoved
+                    ? 'The imp:working label was removed; the issue is left unlabelled.'
+                    : 'Removal of imp:working was not confirmed after three attempts; the label may remain, but the failure marker prevents automatic requeue until a newer claim is posted.';
+                try {
+                    note(repo, number, COMMIT_RECOVERY_FAILED_MARK + String.fromCharCode(10) + 'Commit recovery for run `' + id + '` failed: ' + reason + '. No normal gate ran. This is the distinct `commit-recovery-failed` outcome and does not consume the issue attempt or repo cooldown. ' + labelState + ' Inspect the worktree and requeue only after a corrected brief/manual recovery.');
+                } catch (e) {
+                    log({ event: 'commit-recovery-note-error', repo, number, id, error: String(e.message).slice(0, 200) });
+                }
+            }
+            return log({ event: 'commit-recovery-failed', repo, number, id, reason });
+        }
+        if (row?.commitRecovery?.publishFailed) {
+            relabel(repo, number, 'imp:ready', ['imp:working']);
+            return log({ event: 'commit-recovery-publish-failed', repo, number, id });
+        }
+        if (row?.commitRecovery?.inProgress || gateRun.code === 76) {
+            return log({ event: 'commit-recovery-in-progress', repo, number, id });
+        }
+        // One retry, inside the same claim, for a run that drowned in tool errors (#388). The first row
+        // keeps its diagnostics and is marked `retriedBy`, so the pair counts as one attempt.
+        const next = retryModel({
+            row, rows: readLedger(),
+            allowed: cfg.pinModels === false ? [] : allowedRequestModels({ pinned: cfg.pinnedModels ?? DEFAULTS.pinnedModels, expected: expectedFamilies(cfg, process.env) }),
+        });
+        if (next) {
+            log({ event: 'tool-error-retry', repo, number, id, toolErrors: row.metrics.toolErrors, model: next });
+            const again = await node(['run', '--brief', issue.briefPath, '--model', next, '--modelStrategy', modelStrategy]);
+            const retryId = (again.out.match(/^(imp_\S+)/m) || [])[1];
+            if (retryId) {
+                updateRun(retryId, { retryOf: id, sourceBriefHash: issue.sourceBriefHash });
+                await node(['gate', retryId]);
+            }
+            const retried = retryId ? ledgerRow(retryId) : null;
+            // A retry that never reached a gate verdict changes nothing: the first failure stands.
+            if (retried?.gate) {
+                updateRun(id, { retriedBy: retryId });
+                id = retryId;
+                row = retried;
+            } else {
+                log({ event: 'tool-error-retry-void', repo, number, id, retryId: retryId || null });
+            }
+        }
+        const switched = !row.gate?.pass && modelSwitched(row.metrics?.served);
+        if (switched && switchScoredInfra(row)) {
+            // The router changed model part-way through (paid route -> :free twin, or a <synthetic> API-error
+            // turn). Such runs almost never pass, and the failure is the provider's, not the brief's: retry it
+            // like an api error instead of marking the issue imp:failed.
+            updateRun(id, { infra: 'model-switch' });
+            const recent = infraRuns(readLedger(), repo, number, Date.now() - INFRA_COOLDOWN_MS);
+            if (recent >= INFRA_RETRY_CAP) {
+                giveUpInfra(repo, number, String(row.metrics?.finalText || ''), recent,
+                    `Stopped retrying: ${recent} runs in 6 hours were cut short by the router (the last one switched model mid-run: ${switched.join(' → ')}).`, { routerSwitch: switched });
+                return log({ event: 'infra-giveup', repo, number, id, runs: recent, reason: `model switch: ${switched.join(' -> ')}` });
+            }
+            log({ event: 'infra-fail', repo, number, id, reason: `model switch: ${switched.join(' -> ')}` });
+            relabel(repo, number, 'imp:ready', ['imp:working']);
+            return;
+        }
+        const m = row.metrics || {};
+        const stats = `${m.turns ?? '?'} turns, ${m.toolErrors ?? '?'} tool errors, served ${(m.served || []).join(', ') || '?'}`;
+        if (row.gate?.pass) {
+            const prUrl = (out) => (out.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) || [])[0];
+            let pr = await node(['pr', id]);
+            let url = prUrl(pr.out);
+            // The work already passed the gate: a GitHub blip while opening the PR (stash#344, "see githubstatus.com")
+            // is retried instead of failing the issue. The PR may exist even though its URL never came back (response
+            // lost after creation), and a retry then fails the "already has an open imp PR" guard, which is not a
+            // transient error. So remember that a transient failure happened and look the branch up before retrying
+            // and again at the end; an adopted PR skips imp.mjs's review/merge step (a fix-sweep and the owner cover it).
+            let adopted = false;
+            let transientSeen = !url && isTransientNetworkError(pr.out);
+            const adoptByBranch = () => {
+                try {
+                    const branch = ledgerRow(id)?.branch;
+                    const found = branch ? ghJson(['pr', 'list', '-R', slug, '--head', branch, '--state', 'open', '--json', 'url']) : [];
+                    if (found?.[0]?.url) {
+                        updateRun(id, { pr: found[0].url });
+                        adopted = true;
+                        return found[0].url;
+                    }
+                } catch (e) {
+                    log({ event: 'pr-lookup-error', repo, number, id, error: String(e.message).slice(0, 200) });
+                }
+                return undefined;
+            };
+            for (const waitMs of [20_000, 60_000]) {
+                if (url || !transientSeen) break;
+                url = adoptByBranch();
+                if (url) break;
+                log({ event: 'pr-retry', repo, number, id, waitMs });
+                await new Promise((r) => setTimeout(r, waitMs));
+                pr = await node(['pr', id]);
+                url = prUrl(pr.out);
+                if (!url && isTransientNetworkError(pr.out)) transientSeen = true;
+            }
+            if (!url && transientSeen) url = adoptByBranch();
+            if (url) {
+                beat(url);
+                relabel(repo, number, 'imp:pr', ['imp:working']);
+                note(repo, number, `An imp opened a PR: ${url} (run \`${id}\`: ${stats}). Auto-merge runs only after review approve, every check green, and earned trust.`);
+                // The review + merge decision live inside `imp.mjs pr`.
+                return log({ event: 'pr', repo, number, id, url, review: adopted ? 'skipped (adopted after a lost response)' : (pr.out.match(/posted (\w+)/) || [])[1] || 'failed' });
+            }
+            relabel(repo, number, 'imp:failed', ['imp:working']);
+            note(repo, number, `The imp passed the gate but the PR couldn't be opened (run \`${id}\`).`);
+            return log({ event: 'pr-error', repo, number, id, out: pr.out.slice(-500) });
+        }
+        // A run that ended without committing anything (a no-op run on any model, or a free-model stall; see isFreeRun) is the router's fault:
+        // put the issue straight back on imp:ready, at most NOOP_FREE times (see noopRetryOk), without spending an attempt.
+        if (isFreeRun(row) && noopRetryOk(readLedger(), repo, number, issue.briefAt || 0)) {
+            relabel(repo, number, 'imp:ready', ['imp:working']);
+            note(repo, number, `The model ended the run without committing anything (run ${id}: ${stats}). That is not counted against this issue; retrying automatically.` + failurePointBlock(row));
+            return log({ event: 'retry-noop', repo, number, id });
+        }
+        const diagSummary = failureDiagnosticSummary(row.gate);
+        // One automatic second attempt, with the failing output in the brief, when a second try can plausibly fix it.
+        // The same safe summary is included on retry and terminal failure comments.
+        // Kill switch: IMPS_RETRY_FEEDBACK=0.
+        if (process.env.IMPS_RETRY_FEEDBACK !== '0' && feedbackEligible(row.gate) && issueFailures(readLedger(), repo, number) <= 1) {
+            relabel(repo, number, 'imp:ready', ['imp:working']);
+            note(repo, number, "The imp didn't pass the gate (run " + id + ": " + stats + "): " + row.gate.reasons.join('; ') + "." + diagSummary + failurePointBlock(row) + "\n\nRetrying once with the failing output.");
+            return log({ event: 'retry-feedback', repo, number, id, reasons: row.gate.reasons });
+        }
+        // Salvage (IMPS_SALVAGE=0 / config salvage:false turns it off): committed, in-scope work that only fails its
+        // tests or lint becomes a draft PR the fix sweep finishes, instead of being thrown away (lib salvageEligible).
+        if (process.env.IMPS_SALVAGE !== '0' && HOME_CONFIG.salvage !== false && salvageEligible(row.gate)) {
+            const sv = await node(['salvage', id]);
+            const url = (sv.out.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) || [])[0];
+            if (url) {
+                beat(url);
+                relabel(repo, number, 'imp:pr', ['imp:working']);
+                note(repo, number, "The imp didn't pass the gate (run " + id + ": " + stats + "): " + row.gate.reasons.join('; ') + "." + diagSummary + "\n\nKept the committed work as draft PR " + url + ": the fix sweep finishes it from the gate output and CI, then marks it ready for review.");
+                return log({ event: 'salvaged', repo, number, id, url, reasons: row.gate.reasons });
+            }
+            log({ event: 'salvage-error', repo, number, id, out: String(sv.out || '').slice(-300) });
+        }
+        relabel(repo, number, 'imp:failed', ['imp:working']);
+        note(repo, number, "The imp didn't pass the gate (run " + id + ": " + stats + ").\n\n" + (row.gate?.reasons || ['no gate result']).map((x) => "- " + x).join('\n') + diagSummary + (process.env.IMPS_COMMENT_OUTPUT === '1' ? outputSection('Test', 1, row.gate?.testTail) + outputSection('Lint', 1, row.gate?.lintTail) : '') + failurePointBlock(row) + "\n\nNeeds a new brief or a human.");
+        log({ event: 'gate-fail', repo, number, id, reasons: row.gate?.reasons });
+    }
+}

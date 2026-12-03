@@ -10,6 +10,8 @@ import { DEFAULTS } from './defaults.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const src = (f) => readFileSync(join(HERE, f), 'utf8');
+// The dispatcher: the script and the modules split from it (dispatch-ctx.mjs holds the shared state).
+const DISPATCH = ['dispatch.mjs', 'dispatch-router.mjs', 'dispatch-github.mjs', 'dispatch-proc.mjs', 'dispatch-claims.mjs', 'dispatch-sweeps.mjs', 'dispatch-work.mjs'];
 // Follows `export * from './x.mjs'` and `export { a, b as c } from './x.mjs'`, so a module split into
 // siblings (pure moves + re-exports, e.g. lib.mjs -> claims.mjs) still satisfies every importer.
 const exported = (f, seen = new Set()) => {
@@ -45,15 +47,14 @@ test('re-exports count as exports, and a split module is reachable through lib.m
 
 test('dispatch.mjs has MACHINE, which the claim heartbeat and stranded-claim sweep use (declared in dispatch-ctx.mjs)', () => {
     assert.match(src('dispatch-ctx.mjs'), /^export const MACHINE\b/m);
-    assert.match(src('dispatch.mjs'), /^import \{[^}]*\bMACHINE\b[^}]*\} from '\.\/dispatch-ctx\.mjs';$/m);
+    for (const f of ['dispatch.mjs', 'dispatch-claims.mjs']) assert.match(src(f), /^import \{[^}]*\bMACHINE\b[^}]*\} from '\.\/dispatch-ctx\.mjs';\r?$/m, f);
 });
 
-test('dispatch-ctx.mjs holds the moved state, and dispatch.mjs no longer declares it', () => {
+test('dispatch-ctx.mjs holds the moved state, and the dispatcher no longer declares it', () => {
     const ctx = src('dispatch-ctx.mjs');
-    const d = src('dispatch.mjs');
     for (const name of ['HOME', 'HOME_CONFIG', 'MACHINE', 'PROVENANCE', 'LOG', 'dry', 'perRepo', 'queueOwners', 'excludedRepos', 'lastIssueEvent', 'log', 'gh', 'ghJson']) {
         assert.match(ctx, new RegExp(`^export (?:const|let) ${name}\\b`, 'm'), name);
-        assert.doesNotMatch(d, new RegExp(`^(?:const|let) ${name}\\b`, 'm'), name);
+        for (const f of DISPATCH) assert.doesNotMatch(src(f), new RegExp(`^(?:export\\s+)?(?:const|let) ${name}\\b`, 'm'), `${f}: ${name}`);
     }
     assert.match(ctx, /^export const \{ values: o \} = parseArgs\(/m);
     assert.ok(exported('dispatch-ctx.mjs').has('o'));

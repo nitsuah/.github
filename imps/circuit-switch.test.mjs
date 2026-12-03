@@ -75,6 +75,7 @@ test('routerHealth reports the served model id from the probe, never the body', 
 });
 
 test('dispatch feeds the probe and the switch-aware kinds into the breaker', () => {
-    const d = readFileSync(new URL('./dispatch.mjs', import.meta.url), 'utf8');
-    assert.match(d, /confirmSwitch\(nextCircuit\(\{ rows: readLedger\(\), prev, machine: MACHINE, kinds: circuitKinds\(\) \}\), lastRouterHealth\)/);
+    const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
+    assert.match(src('./dispatch-router.mjs'), /confirmSwitch\(nextCircuit\(\{ rows: readLedger\(\), prev, machine: MACHINE, kinds: circuitKinds\(\) \}\), lastRouterHealth\)/);
+    assert.match(src('./dispatch.mjs'), /^refreshCircuit\(\);\r?$/m);
 });

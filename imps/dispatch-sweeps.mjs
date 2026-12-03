@@ -1,0 +1,109 @@
+// dispatch.mjs's issue-label sweeps: re-queue router-switch parks and clear imp:* labels off closed issues.
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { staleImpLabels, repoSlug } from './lib.mjs';
+import { routerSwitchRequeueAt, ROUTER_SWITCH_REQUEUED_MARK } from './router-switch-park.mjs';
+import { requeueCap } from './circuit.mjs';
+import { labelCleanupDue } from './search-pace.mjs';
+import { HOME, HOME_CONFIG, dry, log, gh, ghJson } from './dispatch-ctx.mjs';
+import { circuit } from './dispatch-router.mjs';
+import { searchOwners, relabel, note } from './dispatch-github.mjs';
+
+// Router-switch failures are infrastructure, not brief failures. Park them briefly, then
+// automatically return them to the queue even if no human rewrites the brief.
+export async function requeueRouterSwitchParks() {
+    const candidates = new Map();
+    for (const label of ['imp:failed', 'imp:working']) {
+        try {
+            for (const issue of searchOwners('issues', ['--state', 'open', '--label', label, '--limit', '100', '--json', 'repository,number,labels'])) {
+                candidates.set(String(issue.repo) + '#' + String(issue.number), issue);
+            }
+        } catch (e) {
+            log({ event: 'router-requeue-scan-error', label, error: e.message });
+        }
+    }
+    const requeued = [];
+    // Pace releases (.github#499): six parks released at once into a degraded route made the 10:30 cliff.
+    // None while the circuit is open; at most requeueCap per cycle otherwise.
+    const cap = circuit.open ? 0 : requeueCap(process.env, HOME_CONFIG);
+    for (const issue of candidates.values()) {
+        if (requeued.length >= cap) {
+            log({ event: 'router-requeue-capped', cap, circuitOpen: Boolean(circuit.open) });
+            break;
+        }
+        const slug = repoSlug(issue.repo);
+        try {
+            const comments = ghJson(['issue', 'view', String(issue.number), '-R', slug, '--json', 'comments']).comments || [];
+            const dueAt = routerSwitchRequeueAt(comments);
+            if (!dueAt) continue;
+            const labels = new Set((issue.labels || []).map((x) => typeof x === 'string' ? x : x.name));
+            if (dueAt > Date.now()) {
+                // A park note was saved but the state-label edit failed; repair it on a later sweep.
+                if (labels.has('imp:working') && !labels.has('imp:failed')) {
+                    relabel(issue.repo, issue.number, 'imp:failed', ['imp:working']);
+                    log({ event: 'router-park-state-repaired', repo: issue.repo, number: issue.number });
+                }
+                continue;
+            }
+            if (dry) {
+                log({ event: 'router-requeue-dry', repo: issue.repo, number: issue.number, dueAt: new Date(dueAt).toISOString() });
+                continue;
+            }
+            // Catch failures per issue so one GitHub edit cannot stop the rest of the sweep.
+            relabel(issue.repo, issue.number, 'imp:ready', ['imp:failed', 'imp:working']);
+            const requeueComment = ROUTER_SWITCH_REQUEUED_MARK + '\nRouter cooldown elapsed; returning this unchanged brief to imp:ready. The previous model-switch failure did not count against the brief.';
+            if (!note(issue.repo, issue.number, requeueComment)) {
+                // Keep the old deadline retryable; do not let a future brief failure reuse it.
+                relabel(issue.repo, issue.number, 'imp:failed', ['imp:ready']);
+                log({ event: 'router-requeue-marker-failed', repo: issue.repo, number: issue.number });
+                continue;
+            }
+            log({ event: 'router-requeued', repo: issue.repo, number: issue.number, dueAt: new Date(dueAt).toISOString() });
+            requeued.push(String(issue.repo) + '#' + String(issue.number));
+        } catch (e) {
+            log({ event: 'router-requeue-issue-error', repo: issue.repo, number: issue.number, error: String(e.message).slice(0, 250) });
+            continue;
+        }
+    }
+    return requeued;
+}
+
+// ── closed issues keep imp:* state labels forever ─────────────────────────
+// A closed issue still carrying imp:working or imp:failed reads as live queue
+// state to every machine's search, and a human triaging the list sees work
+// that is not real. imp:pr stays: it is the "an imp shipped this" marker (#58).
+export async function clearStaleLabels() {
+    const cleared = [];
+    // Hourly, not every 5-minute tick: these 8 searches were the biggest part of the burst GitHub blocks (search-pace.mjs).
+    const stamp = join(HOME, 'label-cleanup-at');
+    let lastAt = '';
+    try { lastAt = readFileSync(stamp, 'utf8').trim(); } catch { /* never ran */ }
+    if (!dry && !labelCleanupDue(lastAt)) return cleared;
+    if (!dry) writeFileSync(stamp, new Date().toISOString());
+    const seen = new Map();
+    for (const label of ['imp:ready', 'imp:working', 'imp:failed', 'imp:needs-human']) {
+        let hits = [];
+        try {
+            hits = searchOwners('issues', ['--state', 'closed', '--label', label, '--limit', '100', '--json', 'repository,number,labels']);
+        } catch (e) {
+            log({ event: 'label-cleanup-error', error: e.message });
+            continue;
+        }
+        for (const i of hits) seen.set(`${i.repo}#${i.number}`, i);
+    }
+    for (const issue of seen.values()) {
+        const repo = issue.repo;
+        const stale = staleImpLabels(issue.labels);
+        if (!stale.length) continue;
+        // Log only what happened: a dry run names what it would remove, and a failed edit is not logged as a removal (friction #8).
+        if (dry) { log({ event: 'label-cleanup', dry: true, repo, number: issue.number, removed: stale }); continue; }
+        try {
+            gh(['issue', 'edit', String(issue.number), '-R', repoSlug(repo), ...stale.flatMap((l) => ['--remove-label', l])]);
+            log({ event: 'label-cleanup', dry: false, repo, number: issue.number, removed: stale });
+            cleared.push(`${repo}#${issue.number}`);
+        } catch (e) {
+            log({ event: 'label-cleanup-error', repo, number: issue.number, out: String(e.message).slice(-300) });
+        }
+    }
+    return cleared;
+}
