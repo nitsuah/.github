@@ -14,7 +14,7 @@ const { values: o } = parseArgs({ options: { range: { type: 'string', default: '
 if (!['all', '30d', '7d'].includes(o.range)) throw new Error('--range must be all, 30d or 7d');
 
 const QUERY = `query($q:String!,$c:String){search(query:$q,type:ISSUE,first:50,after:$c){issueCount pageInfo{hasNextPage endCursor} nodes{... on PullRequest{
-number createdAt mergedAt repository{name} closingIssuesReferences(first:3){nodes{number timelineItems(itemTypes:[LABELED_EVENT],first:100){nodes{... on LabeledEvent{createdAt label{name}}}}}}}}}}`;
+number createdAt mergedAt repository{name} closingIssuesReferences(first:10){nodes{number timelineItems(itemTypes:[LABELED_EVENT],first:100){nodes{... on LabeledEvent{createdAt label{name}}}}}}}}}}`;
 
 /** GitHub search returns at most 1,000 results, so fetch month by month. */
 function mergedPrs(owner, since = '2026-10-01') {

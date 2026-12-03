@@ -10,7 +10,7 @@ const ms = (t) => (t ? Date.parse(t) : NaN);
 /**
  * One merged imp PR with the times that bound each stage. `queued` is the issue's first `imp:ready` label before the PR opened,
  * so a rebrief or a retry counts as part of the wait, not as a fresh start. `started` is the first imp run after that, from this
- * machine's ledger: null for work another machine did. A time that is not known stays null and is left out of that stage.
+ * machine's ledger (a minute of clock difference with GitHub is allowed): null for work another machine did. A time that is not known stays null and is left out of that stage.
  */
 export function prRow(pr, ledger = []) {
     const opened = pr.createdAt;
@@ -57,6 +57,8 @@ export function busyMs(runs, from, to) {
 /** One entry per local day from the first merge to `now`, empty days included: merges, runs, and hours with an imp working. */
 export function daily(rows, ledger, now = Date.now()) {
     if (!rows.length) return [];
+    // A run with no end is still going if it began within the hour (the longest run is well under that); older ones were cut off.
+    const runs = ledger.map((r) => (r.endedAt || now - ms(r.startedAt) > HOUR ? r : { ...r, endedAt: new Date(now).toISOString() }));
     const out = [];
     const d = new Date(Math.min(...rows.map((r) => ms(r.merged))));
     d.setHours(0, 0, 0, 0);
@@ -67,7 +69,7 @@ export function daily(rows, ledger, now = Date.now()) {
         const inDay = (t) => ms(t) >= from && ms(t) < to;
         out.push({
             day: localDay(from), merged: rows.filter((r) => inDay(r.merged)).length, runs: ledger.filter((r) => inDay(r.startedAt)).length,
-            busyHours: Math.round((busyMs(ledger, from, Math.min(to, now)) / HOUR) * 10) / 10, partial: to > now,
+            busyHours: Math.round((busyMs(runs, from, Math.min(to, now)) / HOUR) * 10) / 10, partial: to > now,
         });
     }
     return out;

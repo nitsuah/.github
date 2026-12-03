@@ -44,6 +44,9 @@ test('daily: every day from the first merge is there, empty ones too, and the co
     const d = daily(rows, ledger, now);
     assert.deepEqual(d.map((x) => [x.day, x.merged, x.runs, x.busyHours, x.partial]), [['2026-12-01', 1, 0, 0, false], ['2026-12-02', 2, 0, 0, false], ['2026-12-03', 0, 1, 1, false], ['2026-12-04', 1, 0, 1, true]]);
     assert.deepEqual(daily([], ledger, now), []);
+    const open = (h) => [{ startedAt: new Date(2026, 11, 4, h, 30).toISOString(), endedAt: null }];
+    assert.equal(daily(rows, open(11), now).at(-1).busyHours, 0.5, 'still running');
+    assert.equal(daily(rows, open(6), now).at(-1).busyHours, 0, 'cut off hours ago');
 });
 
 test('weekly: full weeks back from now, each merge in exactly one', () => {
