@@ -101,3 +101,14 @@ test('a malformed edit block is dropped without swallowing the valid one after i
     const good = ['FILE: app/b.js', '<<<<<<< FIND', '    return n / 2;', '=======', '    return 0;', '>>>>>>> REPLACE'];
     assert.deepEqual(parseDraft(['TITLE: t', ...bad, ...good, 'TESTS:', '- a'].join('\n')).edits, [{ file: 'app/b.js', find: '    return n / 2;', replace: '    return 0;' }]);
 });
+
+test('pickProblem takes a .tsx test on a .ts command only where the repo has .tsx tests', () => {
+    const ts = { ext: '.ts' };
+    const files = ['lib/a.ts', 'tests/a.test.ts', 'tests/b.test.tsx'];
+    const why = (test, tree = files, recipe = ts) => pickProblem({ sources: ['lib/a.ts'], test }, tree, recipe);
+    assert.equal(why('tests/theme.test.tsx'), null);
+    assert.equal(why('tests/theme.test.ts'), null);
+    assert.match(why('tests/theme.test.tsx', files.slice(0, 2)), /does not match the repo's \.ts test command/);
+    assert.match(why('tests/theme.test.js'), /does not match/);
+    assert.match(why('tests/theme.test.ts', files, { ext: '.tsx' }), /does not match/);
+});

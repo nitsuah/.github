@@ -97,6 +97,9 @@ export function parsePick(text, count) {
     return { item: n - 1, sources: field(text, 'SOURCE').split(/[,\s]+/).filter(Boolean), test: field(text, 'TEST') };
 }
 
+/** A command that ran a .ts test also runs a .tsx one where such tests exist (vigil, 2026-12-03: three slices refused for it); same for .js and .jsx. */
+const fitsCommand = (test, ext, tree) => test.endsWith(ext) || (/^\.[jt]s$/.test(ext) && test.endsWith(`${ext}x`) && tree.some((f) => TEST_FILE.test(f) && f.endsWith(`${ext}x`)));
+
 /** Why the picked files cannot carry a fed brief, or null. `tree` is the repo's file list. */
 export function pickProblem(pick, tree, recipe) {
     const files = new Set(tree);
@@ -106,7 +109,7 @@ export function pickProblem(pick, tree, recipe) {
         if (!files.has(f)) return `${f} does not exist`;
     }
     if (!/^[\w./@-]+$/.test(pick.test) || pick.test.includes('..') || DENIED.test(pick.test) || !TEST_FILE.test(pick.test)) return `${pick.test || '(none)'} is not a test file path`;
-    if (!pick.test.endsWith(recipe.ext)) return `${pick.test} does not match the repo's ${recipe.ext} test command`;
+    if (!fitsCommand(pick.test, recipe.ext, tree)) return `${pick.test} does not match the repo's ${recipe.ext} test command`;
     const dir = pick.test.slice(0, pick.test.lastIndexOf('/') + 1);
     if (!files.has(pick.test) && !tree.some((f) => f.startsWith(dir) && !f.slice(dir.length).includes('/') && TEST_FILE.test(f))) return `no tests live in ${dir || 'the repo root'}`;
     return null;
