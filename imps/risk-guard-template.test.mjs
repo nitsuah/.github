@@ -34,7 +34,7 @@ describe('App-backed risk-guard caller template', () => {
         assert.match(reusable, /workflow_call:/);
         assert.match(reusable, /RISK_GUARD_APP_PRIVATE_KEY/);
         assert.doesNotMatch(reusable, /issues: read/);
-        assert.ok(reusable.includes('actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1'));
+        assert.match(reusable, /actions\/create-github-app-token@[0-9a-f]{40} # v\d/, 'pinned to a full commit; Dependabot moves the version');
         assert.match(reusable, /permission-checks: write/);
         assert.match(reusable, /GUARD_OWNERS: nitsuah/);
         assert.match(reusable, /CHECK_MODE: start/);

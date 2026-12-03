@@ -18,6 +18,7 @@ test('splitItem takes only the owner\'s imp:split issues that no imp or person h
     assert.deepEqual(splitItem(issue(['imp:split', 'bug']), 'nitsuah'), { title: 'Big one', text: 'Big one\nLots', key: 'issue-4', parent: 4 });
     assert.equal(splitItem(issue(['bug']), 'nitsuah'), null);
     assert.equal(splitItem(issue(['imp:split'], 'stranger'), 'nitsuah'), null, 'the text goes into a prompt');
+    assert.equal(splitItem({ ...issue(['imp:split']), body: 'Why.\r\n\r\nPart of #3.\r\n\r\nFiled by the imps feeder.' }, 'nitsuah'), null, 'a slice is never sliced again');
     for (const l of ['security', 'ux-review', 'parked', 'imp:ready', 'imp:working', 'imp:pr']) assert.equal(splitItem(issue(['imp:split', l]), 'nitsuah'), null, l);
 });
 
@@ -27,6 +28,7 @@ test('sliceHold: one slice at a time, none after a failure, and a cap', () => {
     assert.equal(sliceHold([f('done')], 'fire', 'k'), null);
     assert.match(sliceHold([f('done'), f('')], 'fire', 'k'), /still open/);
     assert.match(sliceHold([f('done'), f('failed')], 'fire', 'k'), /last slice failed/);
+    assert.equal(sliceHold([f('failed', { broken: true })], 'fire', 'k'), null, 'the command failed, not the slice');
     assert.match(sliceHold(Array(6).fill(f('done')), 'fire', 'k'), /6 slices/);
     assert.equal(sliceHold([f('', { repo: 'vhs' }), f('', { key: 'z' }), f('rolled-back', { rolledBack: true })], 'fire', 'k'), null);
     assert.deepEqual(doneSlices([f('done'), f('failed'), f('done', { title: undefined })], 'fire', 'k'), ['tdone']);

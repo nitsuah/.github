@@ -23,6 +23,8 @@ test('a repo pauses after 2 of its last 3 fed issues fail, and outcomes come fro
     assert.equal(fedOutcome({ state: 'CLOSED', stateReason: 'COMPLETED' }), 'done');
     assert.equal(fedOutcome({ state: 'CLOSED', stateReason: 'NOT_PLANNED' }), 'failed');
     assert.equal(fedOutcome({ state: 'OPEN', labels: ['imp:ready'] }), '');
+    assert.equal(fedOutcome({ state: 'OPEN', labels: ['imp:split'] }), 'failed', 'felguard gave up on it');
+    assert.equal(fedOutcome({ state: 'CLOSED', stateReason: 'COMPLETED', labels: ['imp:split'] }), 'done');
 });
 
 test('parseVerdict fails closed', () => {
