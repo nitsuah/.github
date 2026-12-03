@@ -25,5 +25,5 @@ test('a prompt names one test command, and it is the real one', () => {
 
 test('no worker-facing text hard-codes the path', () => {
     const files = ['PREAMBLE.md', 'FIX.md', ...readdirSync(join(HERE, 'memory')).map((f) => join('memory', f))];
-    for (const f of files) assert.ok(!readFileSync(join(HERE, f), 'utf8').includes('.github/imps/runtest'), f);
+    for (const f of files) assert.doesNotMatch(readFileSync(join(HERE, f), 'utf8'), /runtest\.mjs/, f);
 });

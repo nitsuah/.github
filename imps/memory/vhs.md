@@ -1,4 +1,4 @@
-- Never run `docker`, `npm`, `npx`, `vitest`, `eslint`, `prettier`, or `playwright` directly — only use `RUNTEST` (or `node imps/runtest.mjs`) for tests and lint (Rule 4, 10).
+- Never run `docker`, `npm`, `npx`, `vitest`, `eslint`, `prettier`, or `playwright` directly — only use `RUNTEST` (or `{runtest}`) for tests and lint (Rule 4, 10).
 - Only edit files in the brief's allow-scope — the gate fails on any path outside it (allow: scope).
 - Commit immediately after RUNTEST passes with three plain `-m` flags including `Fixes #<issue>` and `Co-Authored-By: 9router imp <noreply@anthropic.com>` (Rule 5).
 - Use forward-slash repo-relative paths in Bash (e.g., `imps/memory/vhs.md`), never Windows backslash paths (lost 5 tool calls to missing paths).
