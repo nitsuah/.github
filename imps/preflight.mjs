@@ -16,7 +16,9 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REQUIRED = ['dispatch.mjs', 'imp.mjs', 'runner.mjs', 'lib.mjs', 'defaults.mjs', 'precheck.mjs', 'runtest.mjs', 'fix.mjs', 'PREAMBLE.md', 'STANDARD.md',
     // The modules lib.mjs re-exports: a checkout missing one of them is as unusable as one missing lib.mjs.
     'attempts.mjs', 'brief-comments.mjs', 'brief.mjs', 'checkout.mjs', 'diagnostics.mjs', 'feedback.mjs', 'gate.mjs', 'git-paths.mjs',
-    'infra.mjs', 'pr-guard.mjs', 'queue.mjs', 'report.mjs', 'review-parse.mjs', 'router-config.mjs', 'run-summary.mjs', 'sweep.mjs'];
+    'infra.mjs', 'pr-guard.mjs', 'queue.mjs', 'report.mjs', 'review-parse.mjs', 'router-config.mjs', 'run-summary.mjs', 'sweep.mjs',
+    // The modules dispatch.mjs is split into.
+    'dispatch-ctx.mjs', 'dispatch-router.mjs', 'dispatch-github.mjs', 'dispatch-proc.mjs', 'dispatch-claims.mjs', 'dispatch-sweeps.mjs', 'dispatch-work.mjs'];
 
 const missing = REQUIRED.filter((f) => !existsSync(join(HERE, f)));
 

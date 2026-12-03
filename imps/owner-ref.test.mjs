@@ -43,6 +43,8 @@ test('a qualified PR only closes duplicates in its own owner', () => {
 });
 
 test('the dispatcher never rebuilds a slug or a search from the default owner', () => {
-    const src = readFileSync(new URL('./dispatch.mjs', import.meta.url), 'utf8');
-    assert.doesNotMatch(src, /\$\{o\.owner\}|'--owner', o\.owner/);
+    for (const f of ['dispatch.mjs', 'dispatch-router.mjs', 'dispatch-github.mjs', 'dispatch-proc.mjs', 'dispatch-claims.mjs', 'dispatch-sweeps.mjs', 'dispatch-work.mjs']) {
+        const src = readFileSync(new URL(`./${f}`, import.meta.url), 'utf8');
+        assert.doesNotMatch(src, /\$\{o\.owner\}|'--owner', o\.owner/, f);
+    }
 });

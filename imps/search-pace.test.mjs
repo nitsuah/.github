@@ -63,5 +63,6 @@ test('label cleanup runs at most hourly, and when the last time is unknown', () 
 test('the dispatcher uses both', () => {
     const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
     assert.match(src('./dispatch-ctx.mjs'), /pacedGh\(/);
-    assert.match(src('./dispatch.mjs'), /labelCleanupDue\(/);
+    assert.match(src('./dispatch-sweeps.mjs'), /labelCleanupDue\(/);
+    assert.match(src('./dispatch.mjs'), /await clearStaleLabels\(\)/);
 });

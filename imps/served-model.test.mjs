@@ -106,8 +106,9 @@ test('imp.mjs stops before quota and dispatch puts a mismatch back on imp:ready'
     const { readFileSync } = await import('node:fs');
     const imp = readFileSync(new URL('./imp.mjs', import.meta.url), 'utf8');
     assert.ok(imp.indexOf('probeCandidates(pinned') < imp.indexOf('reserveQuota(quotaPool(o.model'), 'probe runs before quota is reserved');
-    const dispatch = readFileSync(new URL('./dispatch.mjs', import.meta.url), 'utf8');
-    assert.match(dispatch, /run\.out\.includes\(MODEL_MISMATCH_MARK\)[\s\S]{0,400}relabel\(repo, number, 'imp:ready', \['imp:working'\]\)/);
+    const work = readFileSync(new URL('./dispatch-work.mjs', import.meta.url), 'utf8');
+    assert.match(work, /run\.out\.includes\(MODEL_MISMATCH_MARK\)[\s\S]{0,400}relabel\(repo, number, 'imp:ready', \['imp:working'\]\)/);
+    assert.match(readFileSync(new URL('./dispatch.mjs', import.meta.url), 'utf8'), /await work\(i\);/);
 });
 
 test('auditServed: records every served model and flags families outside the expectation (#256)', () => {

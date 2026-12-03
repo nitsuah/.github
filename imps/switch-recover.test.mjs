@@ -59,7 +59,8 @@ test('heartbeat shows what the router served on the newest run, and a recovered 
 test('wiring: imp.mjs runs through the recovery, dispatch scores with it, the heartbeat shows it', () => {
     const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
     assert.match(src('./imp.mjs'), /await runWithSwitchRecovery\(\(p, n\) => runClaude\(\{ cwd: wt, prompt: p,/);
-    assert.match(src('./dispatch.mjs'), /if \(switched && switchScoredInfra\(row\)\)/);
+    assert.match(src('./dispatch-work.mjs'), /if \(switched && switchScoredInfra\(row\)\)/);
+    assert.match(src('./dispatch.mjs'), /await work\(i\);/);
     assert.match(src('./heartbeat.mjs'), /\| served \(last run\) \| \$\{servedLine\(rows\(\)\)\} \|/);
 });
 
