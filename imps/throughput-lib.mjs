@@ -2,7 +2,7 @@
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
 export const BINS = [
-    ['under 30m', 0], ['30-60m', 0.5], ['1-2h', 1], ['2-4h', 2], ['4-8h', 4], ['8-24h', 8], ['1-3d', 24], ['3-7d', 72], ['over 7d', 168],
+    ['0-30m', 0], ['30-60m', 0.5], ['1-2h', 1], ['2-4h', 2], ['4-8h', 4], ['8-24h', 8], ['1-3d', 24], ['3-7d', 72], ['7d+', 168],
 ].map(([label, h]) => ({ label, from: h * HOUR }));
 
 const ms = (t) => (t ? Date.parse(t) : NaN);
@@ -91,6 +91,13 @@ export function weekly(rows, now = Date.now()) {
 export function summarize(rows, ledger, now = Date.now()) {
     const since = (days) => stageHistograms(rows.filter((r) => ms(r.merged) > now - days * DAY));
     return { generatedAt: new Date(now).toISOString(), merged: rows.length, ranges: { all: stageHistograms(rows), '30d': since(30), '7d': since(7) }, daily: daily(rows, ledger, now), weekly: weekly(rows, now) };
+}
+
+/** The chart page with the numbers in it. `<` is escaped so no text in the data can end the script block. */
+export function pageWith(template, summary) {
+    const parts = template.split('/*DATA*/null');
+    if (parts.length !== 2) throw new Error('throughput.html needs exactly one /*DATA*/null');
+    return `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">\n${parts.join(JSON.stringify(summary).replaceAll('<', '\\u003c'))}`;
 }
 
 export const fmt = (x) => (x === null ? '-' : x < HOUR ? `${Math.round(x / 60_000)}m` : x < 2 * DAY ? `${(x / HOUR).toFixed(1)}h` : `${(x / DAY).toFixed(1)}d`);

@@ -308,7 +308,7 @@ First live round (vigil#320, 2026-10-22): one CodeRabbit finding (the priority r
 
 ## Token savers and measuring them
 
-`node imps/throughput.mjs` prints cycle-time histograms (queued, first run, PR open, merged) for every merged imp PR and saves them with daily and weekly numbers in `~/.imps/metrics/throughput.json`.
+`node imps/throughput.mjs` prints cycle-time histograms (queued, first run, PR open, merged) for every merged imp PR and saves them with daily and weekly numbers in `~/.imps/metrics/throughput.json`. The same run writes the charts to `~/.imps/metrics/throughput.html`. The dispatcher reruns it once a day (`IMPS_METRICS=0` stops that).
 
 `node imps/stats.mjs` prints the two tables on demand: open issues / bugs / PRs / imp labels per repo, and per-run token use (`--repos`, `--tokens`, `--since 24h|7d|all`, `--json`). Runs killed before a usage report show an estimated input (`~`: tool calls x median input per turn).  First baseline (18 runs, 2026-10-22/23): 10.3M input, median 30k per turn, 36% of it in runs that never passed the gate, 0 cache reads, and reviews averaging 501k input each.
 
