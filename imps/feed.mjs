@@ -74,9 +74,11 @@ const byChecked = (a, b) => ((a.checkedAt || '') < (b.checkedAt || '') ? -1 : 1)
 for (const f of state.fed.filter((x) => !x.outcome).sort(byChecked).slice(0, 20)) {
     f.checkedAt = new Date().toISOString();
     try {
-        const i = JSON.parse(gh(['issue', 'view', String(f.issue), '-R', `${owner}/${f.repo}`, '--json', 'state,stateReason,labels']));
+        const i = JSON.parse(gh(['issue', 'view', String(f.issue), '-R', `${owner}/${f.repo}`, '--json', 'state,stateReason,labels,comments']));
         f.outcome = fedOutcome({ ...i, labels: i.labels.map((l) => l.name) });
         if (f.outcome) f.outcomeAt = f.checkedAt;
+        // The gate found the copied command failing before any change: never copy that one again.
+        if (f.outcome === 'failed' && i.comments.some((c) => c.body.startsWith('<!-- imp-brief-broken -->'))) f.broken = true;
     } catch { /* decided next time */ }
 }
 save();
@@ -102,7 +104,7 @@ const merged = ledger.filter((r) => r.outcome === 'merged').sort((a, b) => (a.st
 const recipes = new Map();
 for (const repo of new Set(merged.map((r) => r.repo))) {
     const briefs = merged.filter((r) => r.repo === repo).slice(0, 12).map((r) => join(HOME, 'briefs', `${repo}-${r.issue}.md`)).filter(existsSync).map((p) => readFileSync(p, 'utf8'));
-    const recipe = bestRecipe(briefs, repo);
+    const recipe = bestRecipe(briefs, repo, state.fed.filter((f) => f.repo === repo && f.broken).map((f) => f.command));
     if (recipe) recipes.set(repo, recipe);
 }
 // Least recently fed first, so one repo cannot take every slot.
@@ -265,7 +267,7 @@ async function feedRepo(repo) {
         const url = gh(['issue', 'create', '-R', `${owner}/${repo}`, '--title', draft.title, '--body-file', body(`${draft.why}\n\n${testOnly ? item.title : item.parent ? `Part of #${item.parent}.` : `${slice ? 'One slice of a TASKS.md item' : 'From TASKS.md'}: ${item.title}`}\n\nFiled by the imps feeder.`)]).trim();
         issue = Number(url.split('/').pop());
         // Recorded before anything else can fail, so the task is never filed twice (and the daily cap counts it).
-        rec = { repo, issue, key: item.key, title: draft.title, at: new Date().toISOString(), outcome: '', filing: true };
+        rec = { repo, issue, key: item.key, title: draft.title, command: recipe.test, at: new Date().toISOString(), outcome: '', filing: true };
         state.fed.push(rec);
         save();
         gh(['issue', 'comment', String(issue), '-R', `${owner}/${repo}`, '--body-file', body(`${BRIEF_MARK}\nFiled by the imps feeder. Remove \`imp:ready\` to stop it.\n\`\`\`markdown\n${brief(issue)}\n\`\`\`\n`)]);
