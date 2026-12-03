@@ -1,0 +1,6 @@
+- gcp#78: 2 runs lost work by not committing after RUNTEST passes. Commit immediately: `git add <files>` then `git commit -m ...` (rule 5).
+- gcp#78: 3 runs failed tests at gate. Run RUNTEST before committing; read full output to the end.
+- gcp#78: lint failed at gate once. RUNTEST runs lint too; clear every lint error before committing.
+- gcp#122: edits to `tests/test_pr59_review_fixes.py` outside `allow:` were discarded. Touch only files the brief lists.
+- gcp#125: 68 denied commands from chained calls and non-RUNTEST tests. One allowed command per Bash call; tests only via RUNTEST.
+- gcp#126: 3 tool calls hit missing paths. Use repo-relative forward-slash paths; Glob before Read when unsure.
