@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { appendInside, applyRepoChecks, lintAllowed, withRepoChecks } from './repo-checks.mjs';
+import { appendInside, applyRepoChecks, lintAllowed, ruffFormat, ruffLint, withRepoChecks } from './repo-checks.mjs';
 
 const sh = (inner) => `docker run --rm -v "/w:/app" -w /app node:22 sh -c "${inner}"`;
 const meta = {
@@ -86,10 +86,25 @@ test('ruff fixes what it can before the gate, in a repo without package.json', (
     const py = { allow: 'a.py', lint: sh('pip install -q ruff && ruff check --no-cache a.py') };
     const out = withRepoChecks(py, {});
     assert.equal(out.format, sh('pip install -q ruff && ruff check --fix --no-cache a.py'));
-    assert.equal(out.lint, py.lint);
+    assert.equal(out.lint, sh('pip install -q ruff && ruff check --no-fix --no-cache a.py'));
     const kryptos = { ...py, lint: sh('pip install ruff && ruff check --no-fix a.py && ruff format --check a.py') };
     assert.equal(withRepoChecks(kryptos, {}).format, sh('pip install ruff && ruff check --fix a.py; ruff format a.py'));
     assert.equal(withRepoChecks({ ...py, format: 'mine' }, {}).format, 'mine');
+});
+
+test('ruff never edits while linting, and fixes only files the brief may change (osrs#86)', () => {
+    const cmd = sh('pip install ruff && ruff check bot/checkpoint.py tests/test_checkpoint.py');
+    const allow = ['tests/test_checkpoint.py'];
+    assert.equal(ruffLint(cmd, allow), sh('pip install ruff && ruff check --no-fix tests/test_checkpoint.py'));
+    assert.equal(ruffFormat(cmd, allow), sh('pip install ruff && ruff check --fix tests/test_checkpoint.py'));
+    assert.equal(ruffLint(cmd, ['bot/', 'tests/']), sh('pip install ruff && ruff check --no-fix bot/checkpoint.py tests/test_checkpoint.py'));
+    const tree = sh('pip install ruff && ruff check src tests');
+    assert.equal(ruffLint(tree, allow), sh('pip install ruff && ruff check --no-fix src tests'));
+    assert.equal(ruffFormat(tree, allow), null, 'a folder can hold files the brief may not change');
+    assert.equal(ruffLint(cmd, ['README.md']), sh('pip install ruff && ruff check --no-fix bot/checkpoint.py tests/test_checkpoint.py'), 'never an empty path list, which means the whole tree');
+    const both = sh('ruff check --no-fix a.py b.py && ruff format --check a.py b.py');
+    assert.equal(ruffFormat(both, ['a.py']), sh('ruff check --fix a.py; ruff format a.py'));
+    assert.equal(ruffLint(both, ['a.py']), sh('ruff check --no-fix a.py && ruff format --check a.py'));
 });
 
 test('a check only that repo runs in CI is added once (gcp#127, bb-mcp#226)', () => {
