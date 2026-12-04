@@ -1,0 +1,5 @@
+- Imps make edits but never commit after RUNTEST passes; Rule 5: git add then git commit with three -m flags immediately after tests pass.
+- Imps skip RUNTEST and commit untested code; Rule 4/10: always run the brief's RUNTEST command before committing.
+- Imps edit files outside the brief's allow list (e.g. bot/checkpoint.py); the runner discards those edits — change only files under the brief's `allow:`.
+- Imps chain commands or use denied tools; one allowed command per Bash call, tests only via RUNTEST.
+- Lint fails at the gate; clear every lint error (run RUNTEST which includes lint) before committing.
