@@ -1,6 +1,7 @@
 // felguard: the pure half. Classifies why an imp:failed / imp:needs-human item is stuck and picks a remedy
 // from a ladder, learning from past outcomes. Default is to RESOLVE; a human is the last resort, only for a
 // missing secret/credential, paid or billing actions, destructive actions, or YOKAI/GHASTLY machine access.
+import { REBRIEF_MAX } from './rebrief.mjs';
 import { createHash } from 'node:crypto';
 import { isDeniedPath } from './lib.mjs';
 
@@ -9,13 +10,14 @@ export const FELGUARD_MARK = '<!-- felguard';
 export const LADDERS = {
     infra: ['requeue', 'rebrief-focus', 'kit-proposal'],
     'gate-artifact': ['requeue', 'kit-proposal'],
-    'slow-explore': ['rebrief-focus', 'split', 'kit-proposal'],
-    'missing-path': ['rebrief-focus', 'split', 'kit-proposal'],
+    // rebrief-agent (rebrief.mjs) may run up to REBRIEF_MAX times; a ladder that still has not landed the issue ends with the owner.
+    'slow-explore': ['rebrief-focus', 'rebrief-agent', 'split', 'kit-proposal', 'digest'],
+    'missing-path': ['rebrief-focus', 'rebrief-agent', 'split', 'kit-proposal', 'digest'],
     'brief-broken': ['rebrief-focus', 'split', 'kit-proposal'],
-    'test-fail': ['requeue', 'rebrief-focus', 'split'],
-    'too-big': ['split', 'kit-proposal'],
+    'test-fail': ['requeue', 'rebrief-focus', 'rebrief-agent', 'split', 'digest'],
+    'too-big': ['rebrief-agent', 'split', 'kit-proposal', 'digest'],
     // The imp needed one more file than allow: listed (merman#54: a parser test that had to touch the parser).
-    scope: ['widen-allow', 'rebrief-focus', 'split'],
+    scope: ['widen-allow', 'rebrief-focus', 'rebrief-agent', 'split', 'digest'],
     // Imps have no web access (WebFetch/WebSearch denied): source research only burns runs (kryptos#383/#384: 0 of 12).
     research: ['route-verify'],
     lockfile: ['lockfile-lane', 'kit-proposal'],
@@ -24,8 +26,8 @@ export const LADDERS = {
     'pr-review': ['unblock-fix', 'kit-proposal'],
     visual: ['route-visual'],
     verify: ['route-verify'],
-    kit: ['kit-link', 'rebrief-focus', 'kit-proposal'],
-    unknown: ['rebrief-focus', 'split', 'kit-proposal'],
+    kit: ['kit-link', 'rebrief-focus', 'rebrief-agent', 'kit-proposal'],
+    unknown: ['rebrief-focus', 'rebrief-agent', 'split', 'kit-proposal', 'digest'],
     human: ['digest'],
 };
 
@@ -124,7 +126,7 @@ export const isPoor = (st, minTries = 5, minRate = 0.2) => Boolean(st && st.trie
 /** Pick the next remedy for an item: skip rungs already tried on it and rungs that keep failing (unless it's the last). */
 export function chooseRemedy(cls, triedOnItem = [], stats = {}) {
     const ladder = LADDERS[cls] || LADDERS.unknown;
-    const open = ladder.filter((r) => !triedOnItem.includes(r));
+    const open = ladder.filter((r) => (r === 'rebrief-agent' ? triedOnItem.filter((t) => t === r).length < REBRIEF_MAX : !triedOnItem.includes(r)));
     const good = open.filter((r) => !isPoor(stats[`${cls}:${r}`]));
     return good[0] || open.at(-1) || ladder.at(-1);
 }

@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { outcomeWindow, isStalled, noticeOwed, lastNotice, circuitLine, STALLED_MARK, RECOVERED_MARK } from './outcomes.mjs';
 
 const now = Date.parse('2026-12-01T20:00:00Z');
@@ -50,7 +51,7 @@ test('heartbeat --dry-run shows outcomes and the circuit', () => {
         const rows = [0.5, 1, 2].map((h, i) => ({ id: `r${i}`, startedAt: new Date(t - h * 3600_000).toISOString(), infra: 'silent-timeout', endedAt: new Date(t - h * 3600_000 + 60_000).toISOString() }));
         writeFileSync(join(home, 'runs.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
         writeFileSync(join(home, 'circuit.json'), JSON.stringify({ open: true, openUntil: '2099-01-01T00:00:00.000Z', reason: '3 consecutive router stalls' }));
-        const out = execFileSync(process.execPath, [new URL('./heartbeat.mjs', import.meta.url).pathname, '--dry-run'], { env: { ...process.env, IMPS_HOME: home, IMPS_HEARTBEAT: '1', IMPS_MACHINE: 'TEST' }, encoding: 'utf8' });
+        const out = execFileSync(process.execPath, [fileURLToPath(new URL('./heartbeat.mjs', import.meta.url)), '--dry-run'], { env: { ...process.env, IMPS_HOME: home, IMPS_HEARTBEAT: '1', IMPS_MACHINE: 'TEST' }, encoding: 'utf8' });
         assert.match(out, /\| runs \(last 6 h\) \| 3 tried, 0 produced, 3 infra \|/);
         assert.match(out, /\| outcome \| \*\*stalled\*\* \|/);
         assert.match(out, /\| circuit \| \*\*open\*\* until 2099/);

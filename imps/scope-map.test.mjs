@@ -38,14 +38,15 @@ test('scopeMap stars brief-named symbols even past the cap, lists dirs, and flag
     } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
-test('scopeMap never maps outside the worktree and is empty with no allow', () => {
+test('scopeMap never maps outside the worktree and is empty with no allow', (t) => {
     const d = tree();
     try {
         assert.match(scopeMap(d, '../etc/passwd, /etc/hosts', '').text, /outside the repo, not mapped[\s\S]*outside the repo, not mapped/);
         assert.equal(scopeMap(d, '', 'x').text, '');
         const outside = mkdtempSync(join(tmpdir(), 'secret-'));
         writeFileSync(join(outside, 's.mjs'), 'export function secretThing() {}\n');
-        symlinkSync(join(outside, 's.mjs'), join(d, 'link.mjs'));
+        // Windows without developer mode may not make symlinks; the imps gate runs this suite there.
+        try { symlinkSync(join(outside, 's.mjs'), join(d, 'link.mjs')); } catch (e) { if (e.code === 'EPERM') return t.skip('no symlink permission'); throw e; }
         const viaLink = scopeMap(d, 'link.mjs', 'secretThing').text;
         assert.match(viaLink, /`link\.mjs`: outside the repo, not mapped/);
         assert.doesNotMatch(viaLink, /secretThing/);
