@@ -86,17 +86,10 @@ export function templateBrief({ repo, number, title = '', body = '', tree = [], 
         for (const t of exTests.slice(1)) test = test.replace(` ${t}`, '');
     }
     const allow = isTest ? tests : [...src, ...tests];
-    // Copy lint: only if every repo file it names is also in this issue's files or tests
-    let lintLine = '';
-    if (ex.lint) {
-        const lintFiles = ex.lint.match(/\b\S+\.\w+\b/g) || [];
-        // Validate ALL named lint files against issue files/tests, not just those in tree
-        // A missing tree entry must not make an argument eligible
-        const allInIssue = lintFiles.every((f) => files.includes(f) || tests.includes(f));
-        if (allInIssue) {
-            lintLine = `lint: ${ex.lint}`;
-        }
-    }
+    // The example's lint is copied only if every source file it names is one of this issue's files or tests, in the tree or not.
+    // Tools (node_modules/.bin/eslint) are not targets.
+    const lintFiles = (String(ex.lint || '').match(/[\w@./-]+\.(?:[cm]?[jt]sx?|py|go|rs|vue|svelte)\b/g) || []).filter((f) => !f.includes('node_modules/'));
+    const lintLine = ex.lint && lintFiles.every((f) => files.includes(f) || tests.includes(f)) ? `lint: ${ex.lint}` : '';
     const clip = String(body).replace(/```/g, '~~~').split('\n').filter((l) => !l.trim().startsWith('<!--')).join('\n').replace(/[<>]/g, '').trim().slice(0, 1200);
     const briefLines = ['---', `repo: ${repo}`, `issue: ${number}`, `maxLines: ${isTest ? 120 : 80}`, `allow: ${allow.join(',')}`, `test: ${test}`];
     if (lintLine) briefLines.push(lintLine);

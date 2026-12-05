@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { skipReason, issueFiles, templateBrief, decide, runGroomDet, briefHash, GROOM_MARK, groomCap } from './groom-det.mjs';
-import { BRIEF_MARK } from './lib.mjs';
+import { BRIEF_MARK, parseBrief } from './lib.mjs';
 
 const TEST = 'docker run --rm -v {wt}:/app -v imp-nm-merman:/app/node_modules -w /app node:22 sh -c "npm ci --no-audit --no-fund && npx tsx --test tests/unit/parse-helpers.test.ts"';
 const LINT = 'docker run --rm -v {wt}:/app -v imp-nm-merman:/app/node_modules -w /app node:22 sh -c "npm ci --no-audit --no-fund && npm run typecheck"';
@@ -65,12 +65,18 @@ test('templateBrief: issue naming src/pkg/__init__.py never puts tests/__init__.
     assert.equal(result.brief.includes('tests/__init__.py'), false);
 });
 
-test('templateBrief: conftest.py in tree is filtered out of tests', () => {
-    const treeWithConftest = [...tree, 'tests/conftest.py', 'tests/unit/parse-helpers.test.ts'];
-    const issueWithConftest = issue({ body: 'Change src/app/utils/routeEdge.ts' });
-    const result = templateBrief({ ...issueWithConftest, tree: treeWithConftest, example });
+test('templateBrief: a conftest.py the issue names stays out of allow and the test command', () => {
+    const result = templateBrief({ ...issue({ body: 'Change src/app/utils/routeEdge.ts; fixtures live in tests/conftest.py' }), tree: [...tree, 'tests/conftest.py'], example });
     assert.ok(result.brief);
-    assert.equal(result.brief.includes('conftest.py'), false);
+    const { meta } = parseBrief(result.brief);
+    assert.equal(meta.allow.includes('conftest'), false, meta.allow);
+    assert.equal(meta.test.includes('conftest'), false, meta.test);
+});
+
+test('templateBrief: a lint tool path is not a target, so a lint naming only the issue file is kept', () => {
+    const ex = example.replace(/^lint: .*$/m, 'lint: docker run --rm node_modules/.bin/eslint src/app/utils/routeEdge.ts');
+    const result = templateBrief({ ...issue({ body: 'Change src/app/utils/routeEdge.ts' }), tree, example: ex });
+    assert.match(result.brief, /^lint: .*node_modules\/\.bin\/eslint src\/app\/utils\/routeEdge\.ts$/m);
 });
 
 test('decide: a clear brief-less issue is promoted with a brief that passes the groomer checks', () => {
