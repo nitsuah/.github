@@ -57,13 +57,24 @@ export function issueFiles(text = '', tree = []) {
 export function templateBrief({ repo, number, title = '', body = '', tree = [], example = null }) {
     if (!example) return { reason: 'no earlier brief in this repo to copy the test and lint commands from' };
     const ex = parseBrief(example).meta;
-    const files = issueFiles(`${title}\n${body}`, tree), src = files.filter((p) => !TEST_FILE.test(p));
+    const files = issueFiles(`${title}\n${body}`, tree);
+    const src = files.filter((p) => !TEST_FILE.test(p));
     if (!files.length) return { reason: 'the issue names no file that exists on the default branch (name the file and function to change)' };
     const isTest = TEST_ISSUE.test(`${title}\n${body}`);
     const exTests = [...String(ex.test || '').matchAll(/\S+\.(?:test|spec)\.\w+|\S*test_[\w-]+\.py/g)].map((m) => m[0]);
+    // 3. If the example test: command contains __init__.py, return reason
+    if (String(ex.test || '').includes('__init__.py')) {
+        return { reason: 'the earlier brief test command selects no test file; write this brief by hand' };
+    }
     let tests = files.filter((p) => TEST_FILE.test(p));
     const stem = (f) => f.split('/').pop().replace(/\.\w+$/, '');
-    for (const s of src) tests.push(...tree.filter((p) => TEST_FILE.test(p) && new RegExp(`(?:^|/)(?:test_)?${stem(s).replace(/[^\w-]/g, '')}(?:[._-](?:test|spec))?\\.\\w+$`, 'i').test(p)));
+    // 1. In the loop, skip any source whose stem is __init__
+    for (const s of src) {
+        if (stem(s) === '__init__') continue;
+        tests.push(...tree.filter((p) => TEST_FILE.test(p) && new RegExp(`(?:^|/)(?:test_)?${stem(s).replace(/[^\w-]/g, '')}(?:[._-](?:test|spec))?\\.\\w+$`, 'i').test(p)));
+    }
+    // 2. Remove from tests every path ending in /__init__.py or /conftest.py
+    tests = tests.filter((p) => !/\/__init__\.py$/.test(p) && !/\/conftest\.py$/.test(p));
     tests = [...new Set(tests)];
     // A test issue for code with no test file yet: a new file beside the repo's last tested file, same naming.
     const exT = exTests[0] || '', suffix = exT.match(/\.(?:test|spec)\.\w+$/)?.[0];
@@ -77,12 +88,24 @@ export function templateBrief({ repo, number, title = '', body = '', tree = [], 
         for (const t of exTests.slice(1)) test = test.replace(` ${t}`, '');
     }
     const allow = isTest ? tests : [...src, ...tests];
+    // 4. Copy lint: only if every repo file it names is also in this issue's files or tests
+    let lintLine = '';
+    if (ex.lint) {
+        const lintFiles = ex.lint.match(/\b\S+\.\w+\b/g) || [];
+        const lintFilesInTree = lintFiles.filter((f) => tree.includes(f));
+        const allInIssue = lintFilesInTree.every((f) => files.includes(f) || tests.includes(f));
+        if (allInIssue) {
+            lintLine = `lint: ${ex.lint}`;
+        }
+    }
     const clip = String(body).replace(/```/g, '~~~').split('\n').filter((l) => !l.trim().startsWith('<!--')).join('\n').replace(/[<>]/g, '').trim().slice(0, 1200);
-    const brief = ['---', `repo: ${repo}`, `issue: ${number}`, `maxLines: ${isTest ? 120 : 80}`, `allow: ${allow.join(',')}`, `test: ${test}`, ...(ex.lint ? [`lint: ${ex.lint}`] : []), '---',
-        '## Goal', String(title).trim(), '', '## From the issue', clip || '(no body)', '', '## Likely files',
+    const briefLines = ['---', `repo: ${repo}`, `issue: ${number}`, `maxLines: ${isTest ? 120 : 80}`, `allow: ${allow.join(',')}`, `test: ${test}`];
+    if (lintLine) briefLines.push(lintLine);
+    briefLines.push('---', '## Goal', String(title).trim(), '', '## From the issue', clip || '(no body)', '', '## Likely files',
         ...files.map((f) => `- \`${f}\``), ...(newTest ? [`- \`${newTest}\` (new file)`] : []), '', '## Acceptance',
         `- The test command passes${isTest ? ' with the new test(s) added' : ''}.`, '- Changes stay inside `allow:`; no unrelated refactors.',
-        ...(isTest ? ['- Test-only: no runtime behaviour changes.'] : [])].join('\n');
+        ...(isTest ? ['- Test-only: no runtime behaviour changes.'] : []));
+    const brief = briefLines.join('\n');
     return { brief };
 }
 
