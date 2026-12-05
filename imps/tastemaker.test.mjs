@@ -43,9 +43,10 @@ test('tasteCandidates skips what was tasted, refused lately, or refused as a who
     assert.deepEqual(keys({}), ['[2027-Q1] UI', 'Add a dark a', 'Campaign mod']);
     assert.deepEqual(keys({ taste: [tasteRecord('fire', items[1], 9, 'x')] }), ['[2027-Q1] UI', 'Campaign mod']);
     assert.deepEqual(keys({ taste: [tasteRecord('vhs', items[1], 9, 'x')] }), ['[2027-Q1] UI', 'Add a dark a', 'Campaign mod']);
-    assert.deepEqual(keys({ rejected: { [`fire:taste:${items[5].key}`]: { at: '2026-12-01T00:00:00Z' } } }), ['[2027-Q1] UI', 'Add a dark a']);
-    assert.equal(keys({ rejected: { [`fire:taste:${items[5].key}`]: { at: '2026-11-01T00:00:00Z' } } }).length, 3, 'tried again after 14 days');
-    assert.deepEqual(keys({ rejected: { 'fire:taste': { at: '2026-12-04T00:00:00Z' } } }), []);
+    assert.equal(keys({ rejected: { [`fire:taste:${items[5].key}`]: { at: '2026-12-01T00:00:00Z', n: 1 } } }).length, 3, 'one refusal: tried again next pass');
+    assert.deepEqual(keys({ rejected: { [`fire:taste:${items[5].key}`]: { at: '2026-12-01T00:00:00Z', n: 3 } } }), ['[2027-Q1] UI', 'Add a dark a']);
+    assert.equal(keys({ rejected: { [`fire:taste:${items[5].key}`]: { at: '2026-11-01T00:00:00Z', n: 3 } } }).length, 3, 'tried again after 14 days');
+    assert.deepEqual(keys({ rejected: { 'fire:taste': { at: '2026-12-04T00:00:00Z', n: 3 } } }), []);
 });
 
 test('parseTaste reads a full spec, and a bad item number or NONE as no spec', () => {
