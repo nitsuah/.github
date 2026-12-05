@@ -20,6 +20,7 @@ import { PLANNER_RULES, PLANNER_RUN, closeCheckout, evidence, openCheckout, plai
 import { groomEligible, fetchRepoTree, treeContext, treeExists } from './groom-select.mjs';
 import { promotionVerdict, sensitiveTerm } from './groom-promote.mjs';
 import { FEED_DEFAULTS, buildBrief, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
+import { TASTE_DEFAULTS, TASTE_LABEL, parseTaste, tasteBody, tasteCandidates, tasteCriticPrompt, tasteProblem, tastePrompt, tasteRecord } from './tastemaker.mjs';
 import { SPLIT_LABEL, doneSlices, parseSlice, sliceHold, slicePrompt, sliceProblem, splitItem } from './feed-slice.mjs';
 import { TEST_FILE, bestRecipe, moduleProblem, parseDraft, parsePick, parseTasks, pickProblem, taskKey, taskSkipReason, untestedModules } from './feed-tasks.mjs';
 
@@ -142,6 +143,42 @@ const ask = async (prompt, maxTokens, { repo = null, look = false } = {}) => {
     return plainAnswer(chat, { prompt, maxTokens, looked: Boolean(repo && found) });
 };
 
+/** Nothing an imp can do here: make the product call for one waiting TASKS.md item and file it to be sliced (tastemaker.mjs). One per pass. */
+const tasteOn = config.tastemaker === true || dry;
+let tasted = false;
+async function taste({ repo, all, tree, why }) {
+    const tastedToday = (state.taste || []).filter((t) => t.at.startsWith(today)).length;
+    if (!tasteOn || tasted || tastedToday >= configNumber(config, 'tasteDailyCap', TASTE_DEFAULTS.dailyCap)) return null;
+    const items = tasteCandidates(all, { repo, state });
+    if (!items.length) return null;
+    tasted = true;
+    const about = [file(repo, 'docs/FEATURES.md') ?? file(repo, 'FEATURES.md'), file(repo, 'README.md')].filter(Boolean).join('\n\n');
+    const prompt = tastePrompt({ repo, items, about, tree: treeContext(tree, { max: 400 }) });
+    let t;
+    let bad = '';
+    for (let n = 0; n < 2 && (n === 0 || !t.none); n++) {
+        t = parseTaste(await ask(bad ? `${prompt}\n\nYour last answer was refused: ${bad}. Answer again in full.` : prompt, 12_000, { repo, look: n === 0 }), items.length);
+        bad = tasteProblem(t);
+        if (!bad) break;
+    }
+    const item = items[t.item];
+    if (bad) { setAside(repo, item ? `taste:${item.key}` : 'taste', bad); why.push(`taste: ${bad}`); return null; }
+    const body = tasteBody(t, item, today);
+    const critic = parseVerdict(await ask(tasteCriticPrompt({ item, spec: `${t.title}\n${body}` }), 8000, { repo }));
+    if (!critic.ok) { setAside(repo, `taste:${item.key}`, `critic: ${critic.why}`); why.push(`taste critic: ${critic.why}`); return null; }
+    if (dry) return { tasted: `${repo} (dry run)`, task: item.title.slice(0, 80), brief: `${t.title}\n${body}` };
+    for (const [l, c] of [[TASTE_LABEL, 'c5def5'], [SPLIT_LABEL, 'fbca04']]) {
+        try { gh(['label', 'create', l, '-R', `${owner}/${repo}`, '-c', c]); } catch { /* exists */ }
+    }
+    const dir = mkdtempSync(join(tmpdir(), 'imp-taste-'));
+    try {
+        writeFileSync(join(dir, 'body.md'), body);
+        const url = gh(['issue', 'create', '-R', `${owner}/${repo}`, '--title', t.title, '--body-file', join(dir, 'body.md'), '--label', `${TASTE_LABEL},${SPLIT_LABEL}`]).trim();
+        (state.taste ||= []).push(tasteRecord(repo, item, Number(url.split('/').pop()), new Date().toISOString()));
+        return { tasted: `${repo}#${url.split('/').pop()}`, task: item.title.slice(0, 80) };
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+
 const setAside = (repo, key, why) => { state.rejected[`${repo}:${key}`] = { at: new Date().toISOString(), why, by: [...planned].join('+') }; };
 
 /** Two tries at a draft: the second one sees exactly which checks the first one failed. */
@@ -259,6 +296,7 @@ async function feedRepo(repo) {
     if (!work && items.length) work = await fromTask({ repo, recipe, tree, items, why });
     for (const big of sliceable(all.filter((i) => !taskSkipReason(i))).slice(0, 2)) work ||= await fromSlice({ repo, recipe, tree, item: big, why });
     if (!work) work = await fromModule({ repo, recipe, tree, fresh, why });
+    if (!work) { const t = await taste({ repo, all, tree, why }); if (t) return t; }
     if (!work) return { skip: why.join(' | ') || `no imp-sized task (${all.length} open) and no untested module` };
     const { item, pick, contents, draft, testExists, testOnly, slice } = work;
     const reject = (reason) => { setAside(repo, slice ? `slice:${item.key}` : item.key, reason); return { skip: [...why, reason].join(' | '), task: item.title.slice(0, 80) }; };
@@ -317,7 +355,7 @@ for (const repo of repos) {
         found = '';
         const r = await feedRepo(repo);
         if (r.filed) filed++;
-        log(r.filed ? { event: 'filed', issue: r.filed, task: r.task, planner: [...planned].join('+') } : { event: 'skip', repo, reason: r.skip, task: r.task });
+        log(r.filed ? { event: 'filed', issue: r.filed, task: r.task, planner: [...planned].join('+') } : r.tasted ? { event: 'tasted', issue: r.tasted, task: r.task, planner: [...planned].join('+') } : { event: 'skip', repo, reason: r.skip, task: r.task });
         if (r.brief) console.log(r.brief);
     } catch (e) { log({ event: 'error', repo, reason: String(e.message).slice(0, 240) }); } finally {
         if (checkout) closeCheckout(checkout.repoDir, join(HOME, 'plan', repo), git);

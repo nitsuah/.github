@@ -53,7 +53,7 @@ export async function plainAnswer(chat, { prompt, maxTokens, looked = false }) {
     let r = await chat({ prompt, maxTokens, minutes: looked ? 4 : 8, stream: true, effort: looked ? 'low' : null });
     const empty = r.end === 'success' && !r.finalText;
     if (r.end === 'length' || empty) r = await chat({ prompt, maxTokens: maxTokens * 2, minutes: 8, stream: true, effort: empty ? null : 'low' });
-    if (r.end !== 'success' || !r.finalText) throw new Error(`model call ended ${r.end}${r.finalText ? '' : ' with no text'}`);
+    if (r.end !== 'success' || !r.finalText) throw new Error(`model call ended ${r.end}${r.finalText ? "" : " with no text"}${r.error ? `: ${String(r.error).slice(0, 160)}` : ""}`);
     return r.finalText;
 }
 

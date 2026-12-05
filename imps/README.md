@@ -156,6 +156,7 @@ node imps/rsi.mjs --dry-run
 `feed.mjs` refills a low queue: first from each repo's TASKS.md, then with test-only briefs for small modules no test covers. Turn it on with `"feed": true` in `~/.imps/config.json`; the dispatcher then starts it, at most once an hour, when fewer than `feedBelow` issues are ready (`IMPS_FEED=0` stops that). Try it first with `node imps/feed.mjs --dry-run [--repo name]`, which files nothing and prints the brief it would file. The rules are in [STANDARD.md](./STANDARD.md) under Feeder.
 
 - Config: `feedBelow` (6: feed only when fewer issues are `imp:ready`), `feedPerRun` (4), `feedDailyCap` (16), `feedEveryMinutes` (60), `feedRepos` (default: every public repo with a merged imp brief it can copy commands from).
+- Tastemaker (`"tastemaker": true`): when nothing in a repo is imp-sized, it decides one waiting product or design item and files it to be sliced, labelled `taste`; veto with `taste:veto`. Rules: STANDARD.md, Feeder 11.
 - `~/.imps/feed.jsonl` has one line per filed issue and per skip, with the reason. `~/.imps/feed.json` remembers what was filed or refused (a refused task or module is tried again after 7 days).
 
 ## Groomer (opt-in)
