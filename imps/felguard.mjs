@@ -16,17 +16,19 @@ import { repoRef, repoSlug, resolveQueueOwners, briefFromComments, BRIEF_MARK } 
 import { lintBrief } from './brieflint.mjs';
 import { dueProposals, PROPOSAL_MARK } from './felguard-rsi.mjs';
 import { SPLIT_LABEL } from './feed-slice.mjs';
+import { REBRIEF_MAX, REBRIEF_RUNG } from './rebrief.mjs';
 import { classify, chooseRemedy, remedyStats, signature, judgeOutcome, focusBrief, widenAllow, digestBody, FELGUARD_MARK } from './felguard-lib.mjs';
 
 export const DIGEST_TITLE = 'Felguard: needs Austin';
 const LABELS = { 'felguard:triaged': '5319e7', 'felguard:requeued': '0e8a16', 'felguard:needs-austin': 'b60205', 'felguard:lane-visual': 'c5def5', 'felguard:lane-verify': 'c5def5', 'felguard:lockfile': 'fbca04', 'imp:needs-brief': 'fbca04', [SPLIT_LABEL]: 'fbca04' };
-const OUTCOME_REMEDIES = new Set(['requeue', 'rebrief-focus', 'widen-allow', 'rerun-ci', 'update-branch', 'unblock-fix']);
+const OUTCOME_REMEDIES = new Set(['requeue', 'rebrief-focus', 'rebrief-agent', 'widen-allow', 'rerun-ci', 'update-branch', 'unblock-fix']);
 
 const readJsonl = (file) => { try { return readFileSync(file, 'utf8').split(/\r?\n/).filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean); } catch { return []; } };
 const parse = (s, d) => { try { return JSON.parse(s || ''); } catch { return d; } };
 
 /** One felguard cycle. gh(args) -> { code, out }. Returns { triaged, resolved, human, deferred }. */
-export async function runFelguard({ gh, home, config = {}, now = Date.now(), max = 6, dry = false, requeueCap = 3, log = () => {} }) {
+export async function runFelguard({ gh, home, config = {}, now = Date.now(), max = 6, dry = false, requeueCap = 3, log = () => {}, rebrief = null }) {
+    let agentRuns = 0; // one model re-brief per cycle keeps a cycle short
     const logFile = join(home, 'felguard.jsonl');
     const write = (row) => { const r = { at: new Date(now).toISOString(), ...row }; log(r); if (!dry) appendFileSync(logFile, JSON.stringify(r) + '\n'); return r; };
     const history = readJsonl(logFile);
@@ -79,7 +81,8 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
         const sig = signature(ev);
         if (lastSig.get(ref) === sig) { if (human.get(ref)?.cls !== 'human') human.delete(ref); continue; }
         const c = classify(ev);
-        const tried = history.filter((e) => e.event === 'remedy' && e.ref === ref).map((e) => e.remedy);
+        // With the agent re-brief off, its rung counts as used up so the ladder goes on.
+        const tried = [...history.filter((e) => e.event === 'remedy' && e.ref === ref).map((e) => e.remedy), ...(rebrief ? [] : Array(REBRIEF_MAX).fill(REBRIEF_RUNG))];
         const remedy = c.cls === 'human' ? 'digest' : chooseRemedy(c.cls, tried, stats);
         triaged++;
         const mark = `${FELGUARD_MARK} ${JSON.stringify({ cls: c.cls, remedy, sig })} -->`;
@@ -103,6 +106,17 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
             if (!next || lint.problems.length) status = 'skipped';
             else if (circuitOpen || requeued >= requeueCap) { deferred.push(ref); status = 'deferred'; }
             else status = (dry || gh(['issue', 'comment', String(it.number), '-R', slug, '--body', `${BRIEF_MARK}\n\`\`\`markdown\n${next.trim()}\n\`\`\`\n${mark}`]).code === 0) ? requeue('Posted a sharper brief (a new brief resets the attempt count).') : 'error';
+        } else if (remedy === 'rebrief-agent') {
+            const brief = briefFromComments(comments);
+            if (!brief) status = 'skipped';
+            else if (agentRuns >= 1) { deferred.push(ref); status = 'deferred'; } else {
+                agentRuns++;
+                const n = tried.filter((t) => t === 'rebrief-agent').length;
+                const r = await rebrief({ repo: it.repo, slug, number: it.number, title: j.title, brief, comments: ev.comments, tries: n });
+                if (!r.brief) { status = 'skipped'; log({ event: 'rebrief-refused', ref, why: r.why }); }
+                else status = (dry || gh(['issue', 'comment', String(it.number), '-R', slug, '--body', `${BRIEF_MARK}\n\`\`\`markdown\n${r.brief}\n\`\`\`\n${mark}`]).code === 0)
+                    ? requeue(`An agent rewrote the brief from the gate failures and reviews (re-brief ${n + 1} of 3; a new brief resets the attempt count).`) : 'error';
+            }
         } else if (remedy === 'rerun-ci') {
             const runs = parse(gh(['run', 'list', '-R', slug, '--branch', String(j.headRefName || ''), '--status', 'failure', '--limit', '1', '--json', 'databaseId']).out, []);
             status = runs[0] && (dry || gh(['run', 'rerun', String(runs[0].databaseId), '-R', slug, '--failed']).code === 0) ? 'applied' : 'skipped';
@@ -114,7 +128,7 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
         } else if (remedy === 'kit-link') {
             const prs = parse(gh(['pr', 'list', '-R', kitRepo, '--state', 'all', '--search', `${it.number} in:body`, '--limit', '10', '--json', 'number,state']).out, []).filter((p) => p.state !== 'CLOSED');
             status = prs.length && label(['felguard:triaged'], ['imp:needs-human']) && note(`**Felguard:** kit work in progress: ${prs.map((p) => `#${p.number} (${p.state.toLowerCase()})`).join(', ')}.`) ? 'applied' : 'skipped';
-        } else if (remedy === 'digest') status = label(['felguard:needs-austin', 'felguard:triaged']) ? 'applied' : 'error';
+        } else if (remedy === 'digest') status = label(['felguard:needs-austin', 'felguard:triaged'], c.cls === 'human' ? [] : ['imp:ready']) ? 'applied' : 'error';
         else if (remedy === 'lockfile-lane') status = label(['felguard:lockfile', 'felguard:triaged'], ['imp:needs-human']) && note(`**Felguard:** ${c.why}. Queued for the lockfile lane (deterministic npm update/override, no model).`) ? 'applied' : 'error';
         // The feeder takes `imp:split` issues first, one slice at a time (feed-slice.mjs). This used to be imp:needs-brief, which nothing read.
         else if (remedy === 'split') status = label(['felguard:triaged', SPLIT_LABEL], ['imp:failed', 'imp:needs-human', 'imp:ready']) && note(`**Felguard:** ${c.why}, and a sharper brief didn't land it. Marked \`${SPLIT_LABEL}\`: the feeder splits off one small slice at a time and queues it.`) ? 'applied' : 'error';
@@ -124,6 +138,7 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
         write({ event: 'triage', ref, repo: it.repo, number: it.number, kind: it.kind, title: String(j.title || '').slice(0, 120), cls: c.cls, why: c.why, ask: c.ask || null, exact: c.exact || null, remedy, sig: ['applied', 'proposal-due'].includes(status) ? sig : null, status });
         write({ event: 'remedy', id: `${ref}@${now}`, ref, repo: it.repo, number: it.number, kind: it.kind, cls: c.cls, remedy, ...(status === 'applied' ? {} : { status }) });
         if (c.cls === 'human') human.set(ref, { ref, cls: 'human', ask: c.ask, exact: c.exact, title: j.title });
+        else if (remedy === 'digest') human.set(ref, { ref, cls: 'human', ask: `review it: ${c.why}, and 3 agent re-briefs and a split did not land it`, exact: 're-scope the issue, write the brief yourself, or close it', title: j.title });
         else { human.delete(ref); if (status === 'applied') resolved++; }
     }
 
@@ -163,6 +178,12 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     if (config.felguard === false) process.exit(0);
     const gh = (args) => { const r = sh('gh', args); return { code: r.code, out: r.out }; };
     const max = Number(o.max ?? process.env.IMPS_FELGUARD_MAX ?? config.felguardMax ?? 6) || 6;
-    const r = await runFelguard({ gh, home: HOME, config, max, dry: Boolean(o['dry-run']), log: (row) => console.log(JSON.stringify(row)) });
+    // The agent re-brief (rebrief.mjs) asks 9router; "felguardRebrief": false or IMPS_FELGUARD_REBRIEF=0 turns it off.
+    const { chat } = await import('./runner.mjs');
+    const { plainAnswer } = await import('./planner.mjs');
+    const { makeRebrief } = await import('./rebrief.mjs');
+    const readMemory = (name) => { try { return readFileSync(new URL(`./memory/${name}.md`, import.meta.url), 'utf8'); } catch { return ''; } };
+    const rebrief = config.felguardRebrief === false || process.env.IMPS_FELGUARD_REBRIEF === '0' ? null : makeRebrief({ gh, chat, plainAnswer, readMemory });
+    const r = await runFelguard({ gh, home: HOME, config, max, dry: Boolean(o['dry-run']), log: (row) => console.log(JSON.stringify(row)), rebrief });
     console.log(`felguard: triaged ${r.triaged}, resolved ${r.resolved}, needs Austin ${r.human}, deferred ${r.deferred.length}`);
 }
