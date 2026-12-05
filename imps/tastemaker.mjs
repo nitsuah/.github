@@ -16,7 +16,7 @@ const OWNER_ONLY = /\b(?:owner|decide whether|blocked|waiting|once\b.*\b(?:ships
 // Product words that only look sensitive: a design spec's colour and size "tokens", and a game's play "session".
 const DESIGN_TOKENS = /\b(?:design|colou?r|css|theme|style|size|spacing|existing)\s+tokens?\b|--[\w-]+(?:\s+and\s+--[\w-]+)?\s+tokens?\b|\b(?:game|play|lobby|match|multiplayer|practice|training)\s+sessions?\b/gi;
 // A decision that is not one.
-const HEDGE = /\b(?:either|whether|or (?:maybe|perhaps|alternatively)|could (?:also )?(?:be|use)|might|maybe|perhaps|consider\w*|tbd|to be decided|ask the owner|up to the owner|depending on|option [ab12])\b/i;
+const HEDGE = /\b(?:either|whether (?:to|or)|or (?:maybe|perhaps|alternatively)|could (?:also )?(?:be|use)|might|maybe|perhaps|consider\w*|tbd|to be decided|ask the owner|up to the owner|depending on|option [ab12])\b/i;
 
 /** Why this TASKS.md item is not for the tastemaker, or null. */
 export function tasteSkipReason(item) {

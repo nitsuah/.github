@@ -72,6 +72,9 @@ test('tasteProblem refuses a thin, hedging or oversized spec, and one on the own
     has({ slices: Array(9).fill("x") }, /9 slices/);
     has({ decision: `${t.decision} We could also use a dropdown, depending on feedback.` }, /hedges/);
     has({ decision: `${t.decision} Either way works.` }, /hedges \("Either"\)/);
+    has({ decision: `${t.decision} Later we can see whether to add a menu.` }, /hedges \("whether to"\)/);
+    assert.equal(tasteProblem({ ...t, decision: `${t.decision} The stored value decides whether the dark theme loads.` }), null);
+    assert.equal(parseTaste(answer.replace('ITEM: 2', 'ITEM: #2.'), 3).item, 1);
     has({ slices: [...t.slices, 'Deploy it to production.'] }, /owner's ground \("Deploy"\)/);
     has({ decision: `${t.decision} Remember the theme in the session cookie.` }, /owner's ground \("session"\)/);
     has({ title: 'x'.repeat(91) }, /title/);
