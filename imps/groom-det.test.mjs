@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { skipReason, issueFiles, templateBrief, decide, runGroomDet, briefHash, GROOM_MARK, groomCap } from './groom-det.mjs';
-import { BRIEF_MARK } from './lib.mjs';
+import { BRIEF_MARK, parseBrief } from './lib.mjs';
 
 const TEST = 'docker run --rm -v {wt}:/app -v imp-nm-merman:/app/node_modules -w /app node:22 sh -c "npm ci --no-audit --no-fund && npx tsx --test tests/unit/parse-helpers.test.ts"';
 const LINT = 'docker run --rm -v {wt}:/app -v imp-nm-merman:/app/node_modules -w /app node:22 sh -c "npm ci --no-audit --no-fund && npm run typecheck"';
@@ -41,6 +41,42 @@ test('templateBrief: a test issue gets a new test file beside the repo test nami
 test('templateBrief holds issues that name no real file or have no example', () => {
     assert.match(templateBrief({ ...issue({ body: 'make it faster' }), tree, example }).reason, /names no file/);
     assert.match(templateBrief({ ...issue(), tree, example: null }).reason, /no earlier brief/);
+});
+
+test('templateBrief: example whose test command ends in tests/__init__.py gives a reason', () => {
+    const exWithInit = `---\nrepo: merman\nissue: 54\nmaxLines: 30\nallow: tests/unit/parse-helpers.test.ts\ntest: docker run --rm npx tsx --test tests/__init__.py\nlint: docker run --rm npm run typecheck\n---\n## Goal\nx in \`tests/unit/parse-helpers.test.ts\`\n`;
+    const result = templateBrief({ ...issue(), tree, example: exWithInit });
+    assert.ok(result.reason);
+    assert.match(result.reason, /earlier brief test command selects no test file/);
+});
+
+test('templateBrief: example whose lint command names a file in tree that the issue does not name gives a brief with no lint line', () => {
+    const exWithExtraLint = `---\nrepo: merman\nissue: 54\nmaxLines: 30\nallow: tests/unit/parse-helpers.test.ts\ntest: ${TEST}\nlint: docker run --rm eslint src/app/utils/routeEdge.ts src/app/utils/parseMermaid.ts\n---\n## Goal\nx in \`tests/unit/parse-helpers.test.ts\`\n`;
+    const result = templateBrief({ ...issue(), tree, example: exWithExtraLint });
+    assert.ok(result.brief);
+    assert.equal(result.brief.includes('lint:'), false);
+});
+
+test('templateBrief: issue naming src/pkg/__init__.py never puts tests/__init__.py in allow', () => {
+    const treeWithPkg = [...tree, 'src/pkg/__init__.py', 'tests/__init__.py'];
+    const issueWithInit = issue({ body: 'Change src/pkg/__init__.py' });
+    const result = templateBrief({ ...issueWithInit, tree: treeWithPkg, example });
+    assert.ok(result.brief);
+    assert.equal(result.brief.includes('tests/__init__.py'), false);
+});
+
+test('templateBrief: a conftest.py the issue names stays out of allow and the test command', () => {
+    const result = templateBrief({ ...issue({ body: 'Change src/app/utils/routeEdge.ts; fixtures live in tests/conftest.py' }), tree: [...tree, 'tests/conftest.py'], example });
+    assert.ok(result.brief);
+    const { meta } = parseBrief(result.brief);
+    assert.equal(meta.allow.includes('conftest'), false, meta.allow);
+    assert.equal(meta.test.includes('conftest'), false, meta.test);
+});
+
+test('templateBrief: a lint tool path is not a target, so a lint naming only the issue file is kept', () => {
+    const ex = example.replace(/^lint: .*$/m, 'lint: docker run --rm node_modules/.bin/eslint src/app/utils/routeEdge.ts');
+    const result = templateBrief({ ...issue({ body: 'Change src/app/utils/routeEdge.ts' }), tree, example: ex });
+    assert.match(result.brief, /^lint: .*node_modules\/\.bin\/eslint src\/app\/utils\/routeEdge\.ts$/m);
 });
 
 test('decide: a clear brief-less issue is promoted with a brief that passes the groomer checks', () => {
