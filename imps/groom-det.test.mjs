@@ -65,6 +65,14 @@ test('templateBrief: issue naming src/pkg/__init__.py never puts tests/__init__.
     assert.equal(result.brief.includes('tests/__init__.py'), false);
 });
 
+test('templateBrief: conftest.py in tree is filtered out of tests', () => {
+    const treeWithConftest = [...tree, 'tests/conftest.py', 'tests/unit/parse-helpers.test.ts'];
+    const issueWithConftest = issue({ body: 'Change src/app/utils/routeEdge.ts' });
+    const result = templateBrief({ ...issueWithConftest, tree: treeWithConftest, example });
+    assert.ok(result.brief);
+    assert.equal(result.brief.includes('conftest.py'), false);
+});
+
 test('decide: a clear brief-less issue is promoted with a brief that passes the groomer checks', () => {
     const d = decide({ issue: issue(), tree, example });
     assert.equal(d.action, 'promote', JSON.stringify(d));
