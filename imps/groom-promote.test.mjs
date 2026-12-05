@@ -51,6 +51,8 @@ test('sensitiveTerm catches security words and spares "author"', () => {
     assert.equal(sensitiveTerm('OAuth login flow'), 'OAuth');
     assert.equal(sensitiveTerm('show the commit author in the list'), null);
     assert.equal(sensitiveTerm('list issues authored by me, sorted by authors'), null);
+    assert.equal(sensitiveTerm('score cryptanalytic candidates against the K4 cryptogram'), null, 'kryptos is a cryptanalysis repo');
+    assert.equal(sensitiveTerm('move the crypto helpers'), 'crypto');
     for (const w of ['Fix authorization checks', 'authorize the relay', 'only authorized users', 'authentication flow']) assert.ok(sensitiveTerm(w), w);
     assert.equal(sensitiveTerm('round the stats chip'), null);
 });

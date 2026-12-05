@@ -13,7 +13,7 @@ export const PROMOTE_INTRO = 'Groomed brief, auto-promoted to `imp:ready` (trust
 
 // Words that mean a person should read the brief before an imp runs it.
 // Matched on the issue title, body and labels, and on the brief itself.
-export const SENSITIVE = /\b(?:security|vuln\w*|cve|auth(?!or(?:s|ed|ing|ship)?\b)\w*|oauth|login|logout|passw\w*|secret\w*|tokens?|credential\w*|api[ _-]?keys?|webhooks?|signatures?|signing|stripe|payments?|billing|checkout|crypt\w*|encrypt\w*|decrypt\w*|sessions?|cookies?|csrf|cors|permissions?|rbac|acl|sandbox\w*|injection|sql|xss|ssrf|deserializ\w*|privacy|pii|gdpr)\b/i;
+export const SENSITIVE = /\b(?:security|vuln\w*|cve|auth(?!or(?:s|ed|ing|ship)?\b)\w*|oauth|login|logout|passw\w*|secret\w*|tokens?|credential\w*|api[ _-]?keys?|webhooks?|signatures?|signing|stripe|payments?|billing|checkout|crypt(?!analy|ogram)\w*|encrypt\w*|decrypt\w*|sessions?|cookies?|csrf|cors|permissions?|rbac|acl|sandbox\w*|injection|sql|xss|ssrf|deserializ\w*|privacy|pii|gdpr)\b/i;
 
 const SENSITIVE_LABELS = new Set(['security', 'audit', 'investigate', 'needs-human', 'imp:needs-human']);
 
