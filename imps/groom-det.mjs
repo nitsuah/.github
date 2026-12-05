@@ -62,19 +62,17 @@ export function templateBrief({ repo, number, title = '', body = '', tree = [], 
     if (!files.length) return { reason: 'the issue names no file that exists on the default branch (name the file and function to change)' };
     const isTest = TEST_ISSUE.test(`${title}\n${body}`);
     const exTests = [...String(ex.test || '').matchAll(/\S+\.(?:test|spec)\.\w+|\S*test_[\w-]+\.py/g)].map((m) => m[0]);
-    // 3. If the example test: command contains __init__.py, return reason
-    if (String(ex.test || '').includes('__init__.py')) {
+    // A package marker as a test argument collects nothing (pytest exit 5).
+    if (/(?:^|[\s/])__init__\.py(?=$|[\s"':])/.test(String(ex.test || ''))) {
         return { reason: 'the earlier brief test command selects no test file; write this brief by hand' };
     }
     let tests = files.filter((p) => TEST_FILE.test(p));
     const stem = (f) => f.split('/').pop().replace(/\.\w+$/, '');
-    // 1. In the loop, skip any source whose stem is __init__
     for (const s of src) {
         if (stem(s) === '__init__') continue;
         tests.push(...tree.filter((p) => TEST_FILE.test(p) && new RegExp(`(?:^|/)(?:test_)?${stem(s).replace(/[^\w-]/g, '')}(?:[._-](?:test|spec))?\\.\\w+$`, 'i').test(p)));
     }
-    // 2. Remove from tests every path ending in /__init__.py or /conftest.py
-    tests = tests.filter((p) => !/\/__init__\.py$/.test(p) && !/\/conftest\.py$/.test(p));
+    tests = tests.filter((p) => !/\/(?:__init__|conftest)\.py$/.test(p));
     tests = [...new Set(tests)];
     // A test issue for code with no test file yet: a new file beside the repo's last tested file, same naming.
     const exT = exTests[0] || '', suffix = exT.match(/\.(?:test|spec)\.\w+$/)?.[0];
@@ -88,7 +86,7 @@ export function templateBrief({ repo, number, title = '', body = '', tree = [], 
         for (const t of exTests.slice(1)) test = test.replace(` ${t}`, '');
     }
     const allow = isTest ? tests : [...src, ...tests];
-    // 4. Copy lint: only if every repo file it names is also in this issue's files or tests
+    // Copy lint: only if every repo file it names is also in this issue's files or tests
     let lintLine = '';
     if (ex.lint) {
         const lintFiles = ex.lint.match(/\b\S+\.\w+\b/g) || [];
