@@ -17,51 +17,33 @@
 //
 // State lives outside any repo: $IMPS_HOME (default ~/.imps): runs.jsonl
 // (the ledger), runs/<id>.jsonl (transcripts). Kit code lives in the detached
-// imps-runner checkout (see setup.ps1 / STANDARD.md § Install).
+// imps-runner checkout (see setup.ps1 / STANDARD.md § Install). Run support lives in
+// imp-support.mjs, the runner's own worktree work in imp-worktree.mjs.
 import { ratchetOn, ratchetLimits, ratchetReasons, changedSizes } from './size-ratchet.mjs';
 import { spawnSync } from 'node:child_process';
 import { buildImpPrLabels } from './pr-labels.mjs';
-import { readFileSync, appendFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { gateTail } from './failure-excerpt.mjs'; import { movedCheck } from './moved-check.mjs';
-import { isNpmEnotempty, parseBrief, validateBriefMaxLines, summarizeRun, effectiveMaxLines, effectiveMaxTestLines, strayUntracked, outOfScopeTracked, checkRewrites, dirtyBreakdown, gate, humanOnlyPaths, report, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryBody, repoSlug, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, outcomeFromPr, tailOutput, deriveFormat, uniqueImpBranchName, extractFailureDiagnostic, resolveRouter, briefRepoName, brokenCommandSignature, inScopeChanged, riskClass, maxRisk, targetCheckout, refDirName, salvageEligible, SALVAGE_LABEL } from './lib.mjs';
+import { isNpmEnotempty, parseBrief, summarizeRun, effectiveMaxLines, effectiveMaxTestLines, checkRewrites, dirtyBreakdown, gate, humanOnlyPaths, report, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, tailOutput, deriveFormat, uniqueImpBranchName, extractFailureDiagnostic, resolveRouter, briefRepoName, brokenCommandSignature, riskClass, maxRisk, targetCheckout, refDirName, salvageEligible, SALVAGE_LABEL } from './lib.mjs';
 import { mergedByAgentCommitBody } from './merge-attribution.mjs';
 import { expectedFamilies, mismatchLine, auditServed, auditLine, MODEL_MISMATCH_MARK } from './served-model.mjs';
 import { runWithSwitchRecovery } from './switch-recover.mjs';
 import { isComboModel, allowedRequestModels, orderRequestModels, probeCandidates, quotaPool, comboCandidates } from './model-pin.mjs';
 import { DEFAULTS } from './defaults.mjs';
 import { ensureFinalNewlines } from './eol.mjs';
-import { evaluateChecks, checksFingerprint, mayAutoMerge, cleanMergesForRepo, fetchGithubSeedTrust, mergeReady, NEEDS_HUMAN_LABEL } from './checks.mjs';
+import { mayAutoMerge, cleanMergesForRepo, fetchGithubSeedTrust, mergeReady, NEEDS_HUMAN_LABEL } from './checks.mjs';
 import { HOME, LEDGER, CODE, rows, save, update, appendRow, sh, git, runClaude, loadBrief, IMP_TOOLS, pickModel, reserveQuota, MODEL_POOL, resolveVaultPrompt, kitSha, machineName, isGitDirty, resolveNoEditTurns, lookupIssueGuard, gateShell, waitForFreeVolumes, resolveClaudeBin, claudeBinCandidates, claimCommitRecovery, autoCommitScoped, ensureRiskLabel, originUrl } from './runner.mjs';
-import { writeTelemetry, runOutcome, gateFailureSignatures } from './telemetry.mjs';
+import { writeTelemetry, gateFailureSignatures } from './telemetry.mjs';
 import { lockPush, pushUnlocked } from './push-lock.mjs';
+import { loadHomeConfig, assertCodeRepoBase, validateBrief, finishRun, noteCommitRecovery, waitForChecks, outcome } from './imp-support.mjs';
+import { NL, briefShell, scriptRun, removeStrayUntracked, porcelainStatus, revertOutOfScope } from './imp-worktree.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const COMMIT_RECOVERY_TOOLS = ['Read', 'Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git add:*)', 'Bash(git commit:*)', 'Bash(git log:*)'];
-function loadHomeConfig() {
-    try {
-        const p = join(HOME, 'config.json');
-        return existsSync(p) ? JSON.parse(readFileSync(p, 'utf8')) : {};
-    } catch { return {}; }
-}
-
-/** Kit self-work and product work both use IMPS_CODE/<repo>, never the detached runner. */
-function assertCodeRepoBase(repoDir) {
-    const runner = process.env.IMPS_KIT_PATH || process.env.IMPS_RUNNER || '';
-    if (!runner) return;
-    const a = resolve(repoDir).replace(/\\/g, '/').replace(/\/$/, '').toLowerCase();
-    const b = resolve(runner).replace(/\\/g, '/').replace(/\/$/, '').toLowerCase();
-    if (a === b || a.startsWith(`${b}/`)) {
-        throw new Error(
-            `refusing to use the imps-runner checkout as a worktree base (${repoDir}). ` +
-            `Clone ${DEFAULTS.kitRepo} under IMPS_CODE/${DEFAULTS.kitFolder} and work in a separate worktree.`,
-        );
-    }
-}
-
 
 const [cmd, ...rest] = process.argv.slice(2);
 const { values: o, positionals: pos } = parseArgs({
@@ -79,17 +61,6 @@ const { values: o, positionals: pos } = parseArgs({
 });
 
 // ── commands ──────────────────────────────────────────────────────────────
-/**
- * Validate brief front‑matter.
- * Ensures required `repo` and `issue` fields exist and that optional `maxLines` is finite.
- * Throws on validation errors.
- */
-function validateBrief(meta) {
-    if (!meta.repo) throw new Error('Brief must specify repo');
-    if (!meta.issue) throw new Error('Brief must specify issue');
-    validateBriefMaxLines(meta.maxLines);
-    // add more checks as needed
-}
 
 // ── run command ─────────────────────────────────────────────────────────────
 async function run() {
@@ -234,82 +205,8 @@ async function run() {
     finishRun(id, meta, metrics);
 }
 
-function finishRun(id, meta, metrics) {
-    // Record which models actually served the run and whether they match the expected tier (#256).
-    const servedCheck = auditServed({ served: metrics.served, expected: expectedFamilies(loadHomeConfig(), process.env) });
-    if (!servedCheck.ok) console.error(auditLine(servedCheck));
-    update(id, { endedAt: new Date().toISOString(), metrics, servedCheck });
-    writeTelemetry({ home: HOME, runId: id, repo: meta.repo, event: 'run-end', outcome: runOutcome(metrics), failureSignatures: metrics.errorKinds });
-    console.log(`${id} ended: ${metrics.end} · ${metrics.turns} turns · ${metrics.toolErrors} tool errors · served ${(metrics.served || []).join(', ') || 'none'}`);
-    console.log(`imp-result: ${JSON.stringify({ end: metrics.end, modelSwitch: metrics.modelSwitch || [], continuedAfterSwitch: Boolean(metrics.continuedAfterSwitch) })}`);
-    console.log(metrics.finalText || '');
-    console.log(`next: node imp.mjs gate ${id}`);
-}
-
-const NL = String.fromCharCode(10);
-
-/** Run a brief command in the worktree the same way the gate does. */
-function briefShell(wt, cmd, timeoutMs) {
-    return spawnSync(cmd, { cwd: wt, shell: gateShell(), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true, env: { ...process.env, MSYS_NO_PATHCONV: '1' }, ...(timeoutMs ? { timeout: timeoutMs, killSignal: 'SIGKILL' } : {}) });
-}
-
-/**
- * A `mode: script` run: the brief's test command makes the change, and the
- * runner commits the changed files inside `allow:` (everything else is
- * restored or deleted). No model, no quota. The gate then runs as usual, so a
- * script that changes nothing fails "no commits" and a failing command fails
- * on its exit code. Returns the run's metrics.
- */
-function scriptRun(id, wt, bm) {
-    const t0 = Date.now();
-    console.log(`script mode: ${bm.test}`);
-    const limitMin = DEFAULTS.preflightMinutes;
-    const p = briefShell(wt, bm.test, limitMin * 60_000);
-    const out = [p.stdout, p.stderr].filter(Boolean).join(NL);
-    process.stdout.write(tailOutput(out, 2000) + NL);
-    const ran = p.status === 0 && !p.error;
-    const allow = String(bm.allow || '').split(',').map((s) => s.trim()).filter(Boolean);
-    removeStrayUntracked(wt, bm.allow);
-    revertOutOfScope(wt, bm.allow);
-    const files = inScopeChanged(porcelainStatus(wt, '--untracked-files=all'), allow);
-    let committed = false;
-    let gitFailure = null;
-    let gitError = null;
-    if (ran && files.length) {
-        const failedAdd = files.find((f) => git(wt, 'add', '--', f).code);
-        if (failedAdd) gitFailure = `git add failed for ${failedAdd}`;
-        else {
-            const subject = String(bm.commit || '').trim() || `chore: scripted update for #${bm.issue}`;
-            const c = git(wt, 'commit', '-q', '-m', [subject, '', `Refs #${bm.issue}`, '', 'Co-Authored-By: 9router imp <noreply@anthropic.com>'].join(NL));
-            committed = !c.code;
-            // The reason is posted on the issue, so it stays a fixed phrase; git's own message (hooks can print
-            // anything) is kept only in the ledger as gitError.
-            if (!committed) { gitFailure = 'git commit failed'; gitError = String(c.err || '').split(NL)[0].slice(0, 160); }
-        }
-    }
-    // Leave nothing behind for the gate's dirty check: the commit holds the only change.
-    git(wt, 'reset', '-q', '--hard');
-    git(wt, 'clean', '-qfd');
-    const why = p.error?.code === 'ETIMEDOUT' ? `script command did not finish within ${limitMin} min`
-        : p.error ? `script command could not start: ${p.error.code || 'spawn error'}`
-        : p.status !== 0 ? `script command exited ${p.status}`
-        : gitFailure ? `${gitFailure}; nothing committed`
-        : committed ? `committed ${files.length} file(s)` : 'script changed no allowed file';
-    console.log(`script mode: ${why}`);
-    return {
-        end: ran ? 'script' : 'script-failed', isError: !ran || !committed, turns: 0, toolTurns: 0, toolErrors: 0, tools: {},
-        served: [], durationMs: Date.now() - t0, finalText: why, scriptFiles: files.length, ...(gitError ? { gitError } : {}), outputTail: tailOutput(out, 1200), unmetered: true,
-    };
-}
-
 const ENOTEMPTY_WAIT_MS = Number(process.env.IMPS_ENOTEMPTY_WAIT_MS) >= 0 ? Number(process.env.IMPS_ENOTEMPTY_WAIT_MS) : 45_000;
 
-function noteCommitRecovery(r, fields) {
-    if (!r?.issue || !r?.repo) return false;
-    const posted = sh('gh', ['issue', 'comment', String(r.issue), '-R', repoSlug(r.repo), '-b', commitRecoveryBody({ machine: machineName(), pid: process.pid, run: r.id, ...fields })]);
-    if (posted.code !== 0) console.error('commit-recovery note failed:', String(posted.err || posted.out || '').slice(0, 200));
-    return posted.code === 0;
-}
 async function runGate(id) {
     const r = rows().find((x) => x.id === id);
     const { meta } = loadBrief(r.brief, r.worktree);
@@ -638,74 +535,6 @@ async function runGate(id) {
     console.log(g.pass ? `gate passed: ${g.lines} lines in ${g.files.join(', ')}${commitRecovered ? ' (one-shot commit recovery verified)' : ''}` : `gate failed: ${g.reasons.join('; ')}`);
 }
 
-/** Delete untracked files outside the brief's allow list; returns what was removed. */
-function removeStrayUntracked(wt, allowCsv) {
-    const allow = String(allowCsv || '').split(',').map((s) => s.trim()).filter(Boolean);
-    const strays = strayUntracked(porcelainStatus(wt, '--untracked-files=all'), allow);
-    const removed = [];
-    for (const p of strays) {
-        const full = resolve(wt, p);
-        // Never follow a path out of the worktree.
-        if (!full.startsWith(resolve(wt))) continue;
-        try { rmSync(full, { force: true }); removed.push(p); } catch { /* left for the dirty check */ }
-    }
-    return removed;
-}
-
-/**
- * `git status --porcelain` with its leading status columns intact. The shared
- * `git()` helper trims stdout, which turns a first entry of ` M a.js` into
- * `M a.js` and makes the path parser drop a character.
- */
-function porcelainStatus(wt, ...args) {
-    const r = spawnSync('git', ['-C', wt, 'status', '--porcelain', ...args], { encoding: 'utf8', windowsHide: true });
-    return r.status === 0 ? String(r.stdout || '').replace(/\r?\n$/, '') : '';
-}
-
-/** Restore tracked out-of-scope files to HEAD (unstaging first); returns what was restored. */
-function revertOutOfScope(wt, allowCsv) {
-    const allow = String(allowCsv || '').split(',').map((s) => s.trim()).filter(Boolean);
-    const paths = outOfScopeTracked(porcelainStatus(wt), allow);
-    const done = [];
-    for (const p of paths) {
-        git(wt, 'reset', '-q', '--', p);
-        if (!git(wt, 'checkout', 'HEAD', '--', p).code) done.push(p);
-    }
-    return done;
-}
-
-// Poll `gh pr checks --json` until every check (required *and* optional) is
-// finished and green for `DEFAULTS.checkStablePolls` consecutive identical
-// polls. Never returns green on pending, red, or an empty list. Returns
-// { green, reason }. Does not use --required: that was the stash#305 failure mode.
-function waitForChecks(url, tries = DEFAULTS.checkTries) {
-    let lastFp = null;
-    let stable = 0;
-    for (let i = 0; i < tries; i++) {
-        const r = sh('gh', ['pr', 'checks', url, '--json', 'name,state']);
-        if (r.code && !r.out) return { green: false, reason: `unreadable (${r.err})` };
-        let checks = [];
-        try { checks = JSON.parse(r.out || '[]'); } catch { return { green: false, reason: 'unreadable' }; }
-        const ev = evaluateChecks(checks);
-        if (!ev.green) {
-            stable = 0;
-            lastFp = null;
-            if (i === tries - 1) return { green: false, reason: ev.reason };
-            Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, DEFAULTS.checkPollMs);
-            continue;
-        }
-        const fp = checksFingerprint(checks);
-        if (fp === lastFp) stable++;
-        else {
-            lastFp = fp;
-            stable = 1;
-        }
-        if (stable >= DEFAULTS.checkStablePolls) return { green: true };
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, DEFAULTS.checkPollMs);
-    }
-    return { green: false, reason: 'timed out' };
-}
-
 function openPr(id, { salvage = false } = {}) {
     const r = rows().find((x) => x.id === id);
     // salvage: keep a failed run's committed work as a draft PR the fix sweep finishes from its gate output and CI.
@@ -814,15 +643,6 @@ function openPr(id, { salvage = false } = {}) {
     if (merge.code) return console.log(`merge refused: ${merge.err}`);
     update(id, { outcome: 'merged', mergedAt: new Date().toISOString(), autoMerged: true });
     console.log('merged (squash); every check was green');
-}
-
-function outcome(id) {
-    const r = rows().find((x) => x.id === id);
-    if (!r.pr) return console.log('no PR');
-    const s = sh('gh', ['pr', 'view', r.pr, '--json', 'state,mergedAt,reviews,comments', '--jq', '{state, mergedAt, reviews: (.reviews|length), comments: (.comments|length)}']);
-    const v = JSON.parse(s.out);
-    update(id, { outcome: r.outcome === 'closed-duplicate' ? r.outcome : outcomeFromPr(v), prActivity: { reviews: v.reviews, comments: v.comments } });
-    console.log(`${id}: ${v.state} · ${v.reviews} reviews · ${v.comments} comments`);
 }
 
 function ingest(transcript) {

@@ -10,7 +10,7 @@ export const proposalTitle = (cls) => `imps felguard: recurring "${cls}" failure
 // Where each class is fixed in the kit, and what kind of change to try first.
 const TARGETS = {
     infra: ['imps/stall.mjs, imps/circuit.mjs, imps/lib.mjs', 'a scaffolding fix: detect or ride out this router failure (watchdog, probe, backoff) so it stops costing runs'],
-    'gate-artifact': ['imps/imp.mjs, imps/lib.mjs', 'a gate fix: the work was committed and green, so make the gate stop failing it'],
+    'gate-artifact': ['imps/imp.mjs, imps/imp-worktree.mjs, imps/lib.mjs', 'a gate fix: the work was committed and green, so make the gate stop failing it'],
     'slow-explore': ['imps/PREAMBLE.md', 'a prompt tweak: one PREAMBLE rule that gets the imp to its first edit sooner'],
     'missing-path': ['imps/brieflint.mjs, imps/PREAMBLE.md', 'a brieflint check (or PREAMBLE rule) that catches briefs naming paths that do not exist'],
     'brief-broken': ['imps/brieflint.mjs', 'a brieflint check that catches this broken test command before a brief is posted'],
