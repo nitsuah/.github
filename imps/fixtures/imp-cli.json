@@ -1,0 +1,171 @@
+{
+ "help": {
+  "help": {
+   "code": 0,
+   "out": [
+    "// imps: headless `claude -p` workers that take one GitHub issue to one PR.",
+    "// The imp edits in its own worktree; if it leaves dirty changes, the gate offers",
+    "// one commit-only recovery prompt before the normal gate. This runner then gates,",
+    "// pushes and opens the PR. Every run lands in a ledger for the RSI loop.",
+    "// Contract: imps/STANDARD.md. Defaults: imps/defaults.mjs.",
+    "//",
+    "//   node imp.mjs run     --brief <brief.md> [--model MAX] [--minutes 15] [--budget 15]",
+    "//   node imp.mjs gate    <run-id>          tests in Docker + diff/scope/trailer checks",
+    "//   node imp.mjs pr      <run-id>          gate must have passed; opens an `imp` PR (auto-merge when trusted)",
+    "//   node imp.mjs outcome <run-id>          records merged / closed / open from GitHub",
+    "//   node imp.mjs note    <run-id> \"<text>\" an observation for the next RSI pass",
+    "//   node imp.mjs verdict <run-id> pass|fail \"<reason>\"   a gate decided by hand",
+    "//   node imp.mjs report                    RSI table over every run",
+    "//   node imp.mjs ingest  <transcript.jsonl> --brief <brief.md> [--worktree <dir>]   backfill a run made by hand",
+    "//   (hourly queue: dispatch.mjs; PR review: review.mjs; RSI: rsi.mjs)",
+    "//",
+    "// State lives outside any repo: $IMPS_HOME (default ~/.imps): runs.jsonl"
+   ],
+   "err": []
+  },
+  "outcome": {
+   "code": 0,
+   "out": [
+    "run1: MERGED · 2 reviews · 1 comments"
+   ],
+   "err": []
+  },
+  "row": {
+   "id": "run1",
+   "pr": "https://github.com/o/r/pull/7",
+   "outcome": "merged",
+   "prActivity": {
+    "reviews": 2,
+    "comments": 1
+   }
+  },
+  "gh": [
+   [
+    "pr",
+    "view",
+    "https://github.com/o/r/pull/7",
+    "--json",
+    "state,mergedAt,reviews,comments",
+    "--jq",
+    "{state, mergedAt, reviews: (.reviews|length), comments: (.comments|length)}"
+   ]
+  ]
+ },
+ "gate": {
+  "run": {
+   "code": 0,
+   "out": [
+    "removed 1 stray untracked file(s) outside allow: junk.txt",
+    "restored 1 out-of-scope file(s) to HEAD: other.txt",
+    "tests: true",
+    "lint: true",
+    "gate passed: 1 lines in src/a.js"
+   ],
+   "err": []
+  },
+  "row": {
+   "gate": {
+    "pass": true,
+    "reasons": [],
+    "lines": 1,
+    "codeLines": 1,
+    "testLines": 0,
+    "files": [
+     "src/a.js"
+    ],
+    "risk": "medium",
+    "formatted": false,
+    "commitRecovered": false,
+    "testExit": 0,
+    "lintExit": 0
+   },
+   "strayRemoved": [
+    "junk.txt"
+   ],
+   "outOfScopeReverted": [
+    "other.txt"
+   ],
+   "risk": "medium"
+  },
+  "junk": false,
+  "other": "keep\n"
+ },
+ "recovery": {
+  "run": {
+   "code": 0,
+   "out": [
+    ""
+   ],
+   "err": [
+    "commit-recovery note failed: boom"
+   ]
+  },
+  "row": {
+   "commitRecovery": {
+    "attempted": false,
+    "inProgress": false,
+    "publishFailed": true
+   },
+   "outcome": null
+  },
+  "gh": [
+   [
+    "issue",
+    "comment",
+    "5",
+    "-R",
+    "nitsuah/r",
+    "-b",
+    "<!-- imp-commit-recovery -->\n<!-- {\"machine\":\"box\",\"pid\":<pid>,\"run\":\"run1\",\"claimedAt\":\"<at>\"} -->\nCommit recovery in progress on **box**."
+   ]
+  ]
+ },
+ "script": {
+  "noIssue": {
+   "code": 1,
+   "message": "Error: Brief must specify issue"
+  },
+  "runner": {
+   "code": 1,
+   "message": "Error: refusing to use the imps-runner checkout as a worktree base (<dir>/code/r). Clone nitsuah/.github under IMPS_CODE/.github and work in a separate worktree."
+  },
+  "run": {
+   "code": 0,
+   "out": [
+    "imp_<t>_5_r  <dir>/code/r-imp_<t>_5_r",
+    "script mode: echo two >> src/a.js; echo j > junk.txt; echo k > other.txt; echo done",
+    "done",
+    "script mode: committed 1 file(s)",
+    "imp_<t>_5_r ended: script · 0 turns · 0 tool errors · served none",
+    "imp-result: {\"end\":\"script\",\"modelSwitch\":[],\"continuedAfterSwitch\":false}",
+    "committed 1 file(s)",
+    "next: node imp.mjs gate imp_<t>_5_r"
+   ],
+   "err": []
+  },
+  "metrics": {
+   "end": "script",
+   "isError": false,
+   "turns": 0,
+   "toolTurns": 0,
+   "toolErrors": 0,
+   "tools": {},
+   "served": [],
+   "finalText": "committed 1 file(s)",
+   "scriptFiles": 1,
+   "outputTail": "done",
+   "unmetered": true
+  },
+  "servedCheck": {
+   "ok": true,
+   "verdict": "unknown-served",
+   "models": [],
+   "expected": [
+    "nemotron"
+   ]
+  },
+  "log": "9router imp\nchore - regen\n\nRefs #5\n\nCo-Authored-By: 9router imp <noreply@anthropic.com>",
+  "files": "src/a.js",
+  "status": ""
+ }
+}

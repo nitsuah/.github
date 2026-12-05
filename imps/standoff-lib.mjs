@@ -44,7 +44,7 @@ const recordOf = (comments, sha) => {
 export const followupOf = (t) => Number((t.comments || []).map((c) => String(c.body || '').match(/<!-- bugbot-standoff-followup #(\d+) -->/)?.[1]).find(Boolean)) || null;
 
 /**
- * What the standoff lane should do on one PR this cycle. pr = bugbot.mjs loadPr() shape; bugbot = bugbotVerdictFor();
+ * What the standoff lane should do on one PR this cycle. pr = bugbot-pr.mjs loadPr() shape; bugbot = bugbotVerdictFor();
  * dismissedHeads = heads already standoff-dismissed (from bugbot-standoff events).
  * Returns { stage, reason, threads: [{ t, cls }], followups: [t], resolve: [t] }. stage is one of
  *   none | route-fix | need-bugbot | file-followups | record | wait | dismiss.

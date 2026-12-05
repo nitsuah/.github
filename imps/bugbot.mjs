@@ -17,65 +17,34 @@
 //      stale CHANGES_REQUESTED. A fresh CodeRabbit review is never dismissed.
 //   4. On blocker/major findings: one auto-fix (≤30 lines, PR branch only) or a hand-back comment.
 // Kill switch: IMPS_BUGBOT=0. Events go to ~/.imps/bugbot.jsonl. Contract: imps/STANDARD.md § Bugbot.
+// Arguments, config and gh are in bugbot-ctx.mjs, the PR snapshot in bugbot-pr.mjs, thread replies in bugbot-threads.mjs.
 import { REVIEW_ATTEMPTS } from './review-attempts.mjs';
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
-import { parseReview, maxRisk, highRiskReason } from './lib.mjs';
-import { evaluateChecks, prRisk, fetchPrPaths, fetchAckEvents, ownerAcknowledged, riskMergeGate, rollupCheck, dropSupersededRuns } from './checks.mjs';
-import { DEFAULTS } from './defaults.mjs';
+import { parseReview, maxRisk } from './lib.mjs';
+import { prRisk, fetchPrPaths, fetchAckEvents, ownerAcknowledged, riskMergeGate } from './checks.mjs';
 import { HOME, sh, git, chat, rows, machineName } from './runner.mjs';
 import { mergedByAgentCommitBody } from './merge-attribution.mjs';
 import { editBlocksEnabled, extractEdits, applyEdits } from './edit-blocks.mjs';
 import {
-    BUGBOT_DEFAULTS, STATUS_CONTEXT, codeRabbitStatus, bugbotVerdictFor, buildBugbotReview, parseBugbotMarker, shouldDismissCodeRabbit,
-    reviewGate, sweepCandidates, prioritizeCandidates, shouldReviewHead, alwaysEnabled, shouldApproveInPlace, isDependabot, isLockfileOnly,
+    STATUS_CONTEXT, codeRabbitStatus, bugbotVerdictFor, buildBugbotReview, shouldDismissCodeRabbit,
+    reviewGate, sweepCandidates, prioritizeCandidates, shouldReviewHead, shouldApproveInPlace, isDependabot, isLockfileOnly,
     canAutoFix, extractPatch, autofixAttempts, buildHandoffComment, alreadyHandedBack, findingsFromThreads, isImpPr, patchStats,
-    reviewsInLastDay, isCodeRabbit, THREAD_MARK, threadsAwaitingBugbot, parseThreadJudgement,
-    ACCEPTED_MARK, acceptedButOpen, settledFindings, withoutSettled, requireEvidence, headArrival, canClearVerdict, APPROVE_ASK_MARK, shouldAskCodeRabbitApproval,
-    latestPassedVerdict, ownChanges, sameOwnChanges, excerptLines, citedLocations, diffPaths, decodeContents,
+    reviewsInLastDay, isCodeRabbit, THREAD_MARK,
+    settledFindings, withoutSettled, requireEvidence, canClearVerdict, APPROVE_ASK_MARK, shouldAskCodeRabbitApproval,
+    latestPassedVerdict, ownChanges, sameOwnChanges, diffPaths,
     canRerollVerdict, REFUSED_ANCHORS_HEADING, splitDiff, mergeReviews, shouldSupersedePartial,
-    planUnjam, unjamRecord, unjamHeads, checksBesidesRiskGuard, UNJAM_HOLD_REASONS, staleWriteReason,
+    planUnjam, unjamRecord, unjamHeads, staleWriteReason,
 } from './bugbot-lib.mjs';
 import { standoffPlan, standoffRecord, plainText, STANDOFF_MARK, FOLLOWUP_MARK } from './standoff-lib.mjs';
+import { o, positionals, C, always, owner, log, events, gh, ghJson } from './bugbot-ctx.mjs';
+import { loadPr, riskFacts, ackAddedAfter } from './bugbot-pr.mjs';
+import { answerThreads, resolveThread } from './bugbot-threads.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const LOG = join(HOME, 'bugbot.jsonl');
-const { values: o, positionals: [cmd = 'sweep', target] } = parseArgs({
-    allowPositionals: true,
-    options: {
-        'dry-run': { type: 'boolean', default: false },
-        force: { type: 'boolean', default: false },
-        max: { type: 'string' },
-        model: { type: 'string', default: 'MAX' },
-    },
-});
+const [cmd = 'sweep', target] = positionals;
 
-const cfg = (() => {
-    try {
-        return JSON.parse(readFileSync(join(HOME, 'config.json'), 'utf8')).bugbot || {};
-    } catch {
-        return {};
-    }
-})();
-const C = { ...BUGBOT_DEFAULTS, ...cfg };
-const always = alwaysEnabled(C);
-const owner = (() => {
-    try {
-        return JSON.parse(readFileSync(join(HOME, 'config.json'), 'utf8')).owner || DEFAULTS.owner || 'nitsuah';
-    } catch {
-        return DEFAULTS.owner || 'nitsuah';
-    }
-})();
-
-const log = (e) => {
-    const line = { at: new Date().toISOString(), ...e };
-    try {
-        appendFileSync(LOG, JSON.stringify(line) + '\n');
-    } catch { /* logging is best effort */ }
-    console.log(JSON.stringify(line));
-};
 /**
  * gh for a write tied to one head: re-read the PR first and refuse (bugbot-skip-stale) when it closed, merged or
  * moved on since the snapshot. Returns gh's { code, out, err }; a refused write is { code: 1, err: 'stale: …' }.
@@ -90,101 +59,6 @@ function ghOnHead(pr, sha, args, opts) {
         return { code: 1, out: '', err: `stale: ${why}` };
     }
     return gh(args, opts);
-}
-
-const events = () => {
-    if (!existsSync(LOG)) return [];
-    return readFileSync(LOG, 'utf8').split('\n').filter(Boolean).map((l) => {
-        try {
-            return JSON.parse(l);
-        } catch {
-            return null;
-        }
-    }).filter(Boolean);
-};
-const gh = (args, opts) => sh('gh', args, opts);
-const ghJson = (args) => {
-    const r = gh(args);
-    if (r.code) throw new Error(`gh ${args.slice(0, 3).join(' ')} failed: ${r.err.slice(0, 200)}`);
-    return JSON.parse(r.out || 'null');
-};
-
-const PR_QUERY = `query($owner:String!,$repo:String!,$n:Int!){repository(owner:$owner,name:$repo){pullRequest(number:$n){
-  url number title body state isDraft reviewDecision baseRefName baseRepository{defaultBranchRef{name}} headRefName isCrossRepository mergeable author{login} labels(first:20){nodes{name}}
-  closingIssuesReferences(first:3){nodes{number title body}}
-  commits(last:1){nodes{commit{oid committedDate statusCheckRollup{contexts(first:100){pageInfo{hasNextPage} nodes{
-    __typename ... on CheckRun{name status conclusion databaseId checkSuite{workflowRun{databaseId event workflow{id}}}}
-    ... on StatusContext{context state}}}}}}}
-  reviews(last:100){pageInfo{hasPreviousPage} nodes{databaseId author{login} state submittedAt body url commit{oid}}}
-  comments(last:100){pageInfo{hasPreviousPage} nodes{author{login} createdAt body}}
-  reviewThreads(first:100){pageInfo{hasNextPage} nodes{id isResolved isOutdated path line originalLine
-    first: comments(first:1){nodes{id author{login} body createdAt originalCommit{oid} pullRequestReview{databaseId}}}
-    latest: comments(last:30){nodes{id author{login} body createdAt originalCommit{oid}}}}}
-}}}`;
-
-/** When bugbot first saw each PR head (GitHub has no push time). Kept in ~/.imps/bugbot-heads.json. */
-const HEADS = join(HOME, 'bugbot-heads.json');
-function firstSeen(prUrl, sha) {
-    let seen = {};
-    try {
-        seen = JSON.parse(readFileSync(HEADS, 'utf8'));
-    } catch { /* first run */ }
-    const key = `${prUrl}@${sha}`;
-    if (!seen[key]) {
-        seen[key] = new Date().toISOString();
-        // Keep the file small: drop sightings older than two weeks.
-        const cutoff = Date.now() - 14 * 24 * 3600_000;
-        for (const [k, v] of Object.entries(seen)) if (Date.parse(v) < cutoff) delete seen[k];
-        try {
-            writeFileSync(HEADS, JSON.stringify(seen));
-        } catch { /* best effort; the commit date is the fallback */ }
-    }
-    return seen[key];
-}
-
-/** Everything bugbot decides on, for one PR. */
-function loadPr(slug, number) {
-    const [own, repo] = slug.split('/');
-    const d = ghJson(['api', 'graphql', '-f', `query=${PR_QUERY}`, '-F', `owner=${own}`, '-F', `repo=${repo}`, '-F', `n=${number}`]).data.repository.pullRequest;
-    const head = d.commits.nodes[0]?.commit || {};
-    const checks = dropSupersededRuns((head.statusCheckRollup?.contexts?.nodes || []).map(rollupCheck));
-    const reviews = d.reviews.nodes.map((r) => ({ id: r.databaseId, author: r.author?.login || '', state: r.state, submittedAt: r.submittedAt, body: r.body, url: r.url, commit: r.commit?.oid }));
-    // Fail closed: a response without pageInfo cannot prove the history is complete.
-    const commentsComplete = d.comments.pageInfo ? !d.comments.pageInfo.hasPreviousPage : false;
-    const comments = d.comments.nodes.map((c) => ({ author: c.author?.login || '', createdAt: c.createdAt, body: c.body }));
-    // The original finding plus the latest replies (a long thread's newest word is what bugbot must read).
-    const toComment = (c) => ({ id: c.id, author: c.author?.login || '', body: c.body, createdAt: c.createdAt, originalCommit: c.originalCommit?.oid, reviewId: c.pullRequestReview?.databaseId });
-    const threads = d.reviewThreads.nodes.map(({ first, latest, ...t }) => {
-        const head0 = first.nodes[0];
-        const rest = latest.nodes.filter((c) => !head0 || c.id !== head0.id);
-        return { ...t, comments: [...(head0 ? [head0] : []), ...rest].map(toComment) };
-    });
-    // Fail closed past one page: an unseen check could be red and an unseen thread could be open.
-    const moreThreads = Boolean(d.reviewThreads.pageInfo?.hasNextPage);
-    const moreChecks = Boolean(head.statusCheckRollup?.contexts?.pageInfo?.hasNextPage);
-    // Outdated is not resolved: a thread on changed lines still needs an answer.
-    const openThreads = threads.filter((t) => !t.isResolved).length + (moreThreads ? 1 : 0);
-    // Our own status and CodeRabbit's check do not decide "green": a stalled CodeRabbit must not hold the gate.
-    const gateChecks = checks.filter((c) => c.name !== STATUS_CONTEXT && !/coderabbit/i.test(c.name || ''));
-    let crLatestState = null;
-    for (const r of [...reviews].sort((a, b) => Date.parse(a.submittedAt) - Date.parse(b.submittedAt)))
-        if (isCodeRabbit(r.author) && ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)) crLatestState = r.state;
-    return {
-        slug, number, url: d.url, title: d.title, body: d.body || '', state: d.state, baseRef: d.baseRefName, defaultBranch: d.baseRepository?.defaultBranchRef?.name || '', headRef: d.headRefName, isDraft: d.isDraft, labels: d.labels.nodes,
-        issues: d.closingIssuesReferences.nodes, headSha: head.oid, headAt: headArrival({ committedAt: head.committedDate, firstSeenAt: firstSeen(d.url, head.oid) }), checks, reviews, comments, threads, openThreads,
-        commentsComplete,
-        author: d.author?.login || '', crossRepository: d.isCrossRepository !== false, conflicting: d.mergeable === 'CONFLICTING',
-        otherChecksGreen: !moreChecks && evaluateChecks(checksBesidesRiskGuard(gateChecks)).green,
-        // A person's latest decisive review that still requests changes.
-        humanBlocks: [...new Map(reviews.filter((r) => !isCodeRabbit(r.author) && ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state))
-            .sort((a, b) => Date.parse(a.submittedAt) - Date.parse(b.submittedAt)).map((r) => [r.author, r.state])).values()].includes('CHANGES_REQUESTED'),
-        // Same rule for reviews and threads: needed before a head may be reviewed a second time.
-        reviewHistoryComplete: !moreThreads && Boolean(d.reviews.pageInfo) && !d.reviews.pageInfo.hasPreviousPage,
-        checksGreen: !moreChecks && evaluateChecks(gateChecks).green, crLatestState, hasBugbotStatus: checks.some((c) => c.name === STATUS_CONTEXT),
-        crApprovedHead: reviews.some((r) => isCodeRabbit(r.author) && r.state === 'APPROVED' && r.commit === head.oid),
-        crBlocksHead: reviews.some((r) => isCodeRabbit(r.author) && r.state === 'CHANGES_REQUESTED' && r.commit === head.oid),
-        bugbotApprovedHead: reviews.some((r) => r.state === 'APPROVED' && r.commit === head.oid && parseBugbotMarker(r.body)),
-    };
 }
 
 const standoffOn = () => process.env.IMPS_STANDOFF !== '0';
@@ -301,145 +175,6 @@ async function runReview(pr, reason, { reroll = false } = {}) {
     return { verdict: rv.verdict, url, findings: rv.findings || [] };
 }
 
-const JUDGE = `You are bugbot. Earlier you raised the review finding below on a pull request. Someone has since replied: a fix ("Fixed in <sha>"), a pushback with evidence, or a "not in this PR". Decide whether the thread can be resolved.
-
-- **accept**: the reply shows the finding was wrong, or the current diff (below) shows it is fixed, or it is reasonably out of scope and the reply says where it will be handled.
-- **keep**: the reply does not answer the finding, the claimed fix is not in the current diff, or the evidence does not hold.
-
-The excerpts of files at the PR head show the code as it is now, including lines outside the diff. Code that already existed before this PR counts as evidence: do not keep a thread only because a cited line is not in the diff.
-
-A fix can land in a different file from the thread's (a new test, a helper, a config). Check the list of changed files and the excerpts of the files the reply names before saying a fix is missing or not in the PR.
-
-Be fair: you were wrong sometimes, and a correct pushback should be accepted. Do not keep a thread just to be safe. Reply in one or two sentences.
-
-Finish with exactly one fenced json block: {"decision":"accept|keep","reply":"..."}`;
-
-/** A file's text at a commit, or null (missing, binary, too large or unreadable). Cached per run. */
-const fileCache = new Map();
-function fileAt(slug, path, sha) {
-    const key = `${slug}@${sha}:${path}`;
-    if (fileCache.has(key)) return fileCache.get(key);
-    const encoded = path.split('/').map(encodeURIComponent).join('/');
-    // JSON (base64) rather than raw: gh's captured stdout is trimmed, which would drop leading
-    // blank lines and shift every line number in the excerpt.
-    const res = gh(['api', `repos/${slug}/contents/${encoded}?ref=${sha}`]);
-    const text = res.code ? null : decodeContents(res.out);
-    fileCache.set(key, text);
-    return text;
-}
-
-/**
- * Head-file context for the judge: the thread's own file around its line, plus up to three files the
- * replies name (`path:line` around that line; a bare path, or a `known` changed file, from the top).
- */
-function headContext(pr, t, replies, known = []) {
-    const fence = '```';
-    const at = t.line ?? t.originalLine ?? null;
-    const parts = [];
-    const own = fileAt(pr.slug, t.path, pr.headSha);
-    if (own !== null) parts.push(`### ${t.path} at the PR head (around line ${at ?? 1})\n\n${fence}\n${excerptLines(own, at, 60)}\n${fence}`);
-    let cited = 0;
-    // Ask for more than three: a backticked name may not be a file at the head.
-    for (const loc of citedLocations(replies, 6, { known })) {
-        if (cited >= 3) break;
-        if (loc.path === t.path && (loc.line === null || (at && Math.abs(loc.line - at) <= 60))) continue;
-        const text = fileAt(pr.slug, loc.path, pr.headSha);
-        if (text === null) continue;
-        cited++;
-        const where = loc.line === null ? 'top of the file, no line cited' : `cited line ${loc.line}`;
-        parts.push(`### ${loc.path} at the PR head (${where})\n\n${fence}\n${excerptLines(text, loc.line, loc.line === null ? 40 : 25)}\n${fence}`);
-    }
-    return parts.length ? parts.join('\n\n').slice(0, 40_000) : '(no head-file context available)';
-}
-
-/** Answer replies on bugbot's own threads: resolve the ones whose reply holds, keep the rest open. */
-const resolveThread = (id) => !gh(['api', 'graphql', '-f', 'query=mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}', '-f', `t=${id}`]).code;
-
-async function answerThreads(pr, budget) {
-    let answered = 0;
-    // Accepted earlier but the resolve failed: just resolve again, no new judgement.
-    if (!o['dry-run']) {
-        for (const t of acceptedButOpen(pr.threads)) {
-            if (resolveThread(t.id)) {
-                log({ event: 'bugbot-thread-resolved', pr: pr.url, thread: t.id, retry: true });
-                answered++;
-            }
-        }
-    }
-    const waiting = threadsAwaitingBugbot(pr.threads);
-    if (!waiting.length) return answered;
-    const fullDiff = gh(['pr', 'diff', String(pr.number), '-R', pr.slug]).out;
-    for (const t of waiting) {
-        if (budget.left <= 0) break;
-        budget.left--;
-        // Only the current diff of the thread's file: the judge checks "Fixed in …" against the code as it is now.
-        const fileDiff = (fullDiff.split(/^(?=diff --git )/m).find((part) => part.includes(` b/${t.path}\n`)) || '(this file is no longer in the diff)').slice(0, 20_000);
-        // What changed in this file since the finding was posted: where a claimed fix has to be.
-        const since = t.comments[0]?.originalCommit;
-        let delta = '(could not compute the change since the finding)';
-        // A fix can land in another file: list every file changed since the finding (else the PR's files).
-        let changed = null;
-        if (since && since !== pr.headSha) {
-            // Filter in JS: a path with quotes or backslashes must never become part of a jq program.
-            const cmp = gh(['api', `repos/${pr.slug}/compare/${since}...${pr.headSha}`]);
-            if (!cmp.code) {
-                let patch = '';
-                try {
-                    const files = JSON.parse(cmp.out).files || [];
-                    changed = files.map((f) => f.filename);
-                    patch = files.find((f) => f.filename === t.path)?.patch || '';
-                } catch { /* unreadable compare: keep the fallback text */ }
-                delta = patch.trim() ? patch.slice(0, 30_000) : '(no change to this file since the finding)';
-            }
-        } else if (since === pr.headSha) delta = '(no new commit since the finding)';
-        const changedList = (changed ?? diffPaths(fullDiff)).slice(0, 150);
-        const changedText = `## ${changed ? 'Files changed since the finding was posted' : 'Files in the PR'} (a fix may be in any of them)\n\n${changedList.map((f) => `- ${f}`).join('\n') || '(none)'}`;
-        const conversation = t.comments.map((c) => `**${c.author}:** ${stripComments(c.body)}`).join('\n\n');
-        const ask = `${JUDGE}\n\n## The thread (${t.path}:${t.line ?? '?'})\n\n${conversation}\n\n## Changes to ${t.path} since the finding was posted\n\n\`\`\`diff\n${delta}\n\`\`\`\n\n## The PR's current diff of ${t.path} (context, may be cut)\n\n\`\`\`diff\n${fileDiff}\n\`\`\`\n\n${changedText}\n\n## Files at the PR head (the code as it is now, including lines outside the diff)\n\n${headContext(pr, t, t.comments.slice(1).map((c) => c.body || '').join('\n'), changedList)}`;
-        // A reasoning model can spend the budget before the block: one retry with more room and a terser ask.
-        let metrics;
-        let j;
-        for (const [maxTokens, extra] of [[3000, ''], [8000, '\n\n**Output only the json block, nothing before it.**']]) {
-            metrics = await chat({ model: o.model, maxTokens, minutes: 6, stream: true, prompt: ask + extra });
-            j = parseThreadJudgement(metrics.finalText);
-            if (!j.error) break;
-        }
-        if (j.error) {
-            log({ event: 'bugbot-error', pr: pr.url, thread: t.id, error: `judgement: ${j.error}`, end: metrics.end, detail: metrics.error ? String(metrics.error).slice(0, 200) : String(metrics.finalText || '').slice(0, 200) });
-            continue;
-        }
-        let resolved = false;
-        if (!o['dry-run']) {
-            const mark = j.decision === 'accept' ? `${THREAD_MARK}${ACCEPTED_MARK}` : THREAD_MARK;
-            const body = `${mark}\n${j.decision === 'accept' ? '**Resolved:**' : '**Still open:**'} ${j.reply}\n\n<sub>bugbot</sub>`;
-            const reply = gh(['api', 'graphql', '-f', 'query=mutation($t:ID!,$b:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$t,body:$b}){comment{id}}}', '-f', `t=${t.id}`, '-f', `b=${body}`]);
-            if (reply.code) {
-                // Nothing written: the thread is still waiting and the next sweep judges it again.
-                log({ event: 'bugbot-error', pr: pr.url, thread: t.id, error: `reply failed: ${reply.err.slice(0, 200)}` });
-                continue;
-            }
-            // A failed resolve is retried next sweep (acceptedButOpen), without another judgement.
-            if (j.decision === 'accept') resolved = resolveThread(t.id);
-        }
-        log({ event: 'bugbot-thread', pr: pr.url, thread: t.id, path: t.path, decision: j.decision, resolved: j.decision === 'accept' ? resolved : undefined, served: metrics.served, tokens: metrics.tokens, dryRun: o['dry-run'] || undefined });
-        answered++;
-    }
-    return answered;
-}
-
-/** HTML comments out (repeated until stable, then any stray opener or closer), for prompt text. */
-/**
- * Thread text for the judge prompt. It only goes to the model, never to HTML, so instead of parsing HTML
- * comments (CodeQL flags every regex attempt as incomplete) it drops the markers bugbot and the imps add
- * and then every remaining angle bracket.
- */
-function stripComments(text = '') {
-    return String(text)
-        .split(THREAD_MARK).join('')
-        .replace(/[<>]/g, '')
-        .trim();
-}
-
 /**
  * Dismiss only the CodeRabbit reviews the assessment saw: CHANGES_REQUESTED on an older commit. Each one is
  * re-read first, so a review CodeRabbit submits after the snapshot (it came back) is never touched.
@@ -458,24 +193,6 @@ function dismissCodeRabbit(pr, why, { before = null } = {}) {
             '-f', `message=${before ? `Review standoff: ${why}. Bugbot approved the head, checks are green, concerns kept as follow-up issues; see the bugbot-standoff record.` : `CodeRabbit could not review the head (${why}). Bugbot reviewed it instead, every thread is resolved and checks are green.`}`]);
         log({ event: res.code ? 'bugbot-dismiss-error' : 'bugbot-dismiss', pr: pr.url, sha: pr.headSha, review: r.id, error: res.code ? res.err.slice(0, 200) : undefined });
     }
-}
-
-/** The risk class of the assessed head, any reason the kit must not acknowledge it, and the owner ack. */
-function riskFacts(pr) {
-    const files = fetchPrPaths(pr.slug, pr.number, { run: gh, base: pr.baseRef, head: pr.headSha });
-    const recorded = maxRisk(...rows().filter((x) => x.pr === pr.url).map((x) => x.risk));
-    const risk = prRisk({ ...files, recorded, labels: pr.labels });
-    const holdReason = files.error ? 'unreadable file list' : files.paths.map(highRiskReason).find((why) => UNJAM_HOLD_REASONS.includes(why)) || null;
-    const ownerAcked = ownerAcknowledged({ labels: pr.labels, events: fetchAckEvents(pr.slug, pr.number, { run: gh }), owners: [owner] });
-    return { risk, holdReason, ownerAcked };
-}
-
-/** Was `risk-ack` last added after this head arrived? False when the timeline can't be read. */
-function ackAddedAfter(pr) {
-    const r = gh(['api', `repos/${pr.slug}/issues/${pr.number}/timeline`, '--paginate', '--jq',
-        '.[] | select(.event == "labeled" and .label.name == "risk-ack") | .created_at']);
-    const last = r.code ? null : r.out.split('\n').filter(Boolean).at(-1);
-    return Boolean(last && Date.parse(last) > Date.parse(pr.headAt));
 }
 
 const unjamEnabled = () => process.env.IMPS_UNJAM !== '0' && C.unjam !== false;
@@ -522,8 +239,6 @@ function unjam(pr, a) {
     if (!mergeBody) return done({ code: 1, err: 'no machine name for the Merged-by-agent trailer' }, 'merge');
     return done(ghOnHead(pr, pr.headSha, ['pr', 'merge', String(pr.number), '-R', pr.slug, '--squash', '--match-head-commit', pr.headSha, '--body', mergeBody]), 'merge');
 }
-
-
 
 function cheapTests(dir, files) {
     return [...new Set((files || []).flatMap((f) => { const s = f.replace(/\.[^.]+$/, ''); return [`${s}.test.mjs`, `${s}.test.js`]; }))].filter((rel) => existsSync(join(dir, rel)));

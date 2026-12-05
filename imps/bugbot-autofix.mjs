@@ -1,0 +1,79 @@
+// bugbot: may a finding be auto-fixed, and the hand-back comment when it may not.
+// Moved out of bugbot-lib.mjs unchanged; bugbot-lib.mjs re-exports everything here. Pure, no I/O.
+
+import { parseJsonLenient } from './lib.mjs';
+import { THREAD_MARK, ts } from './bugbot-marks.mjs';
+
+export const HANDOFF_MARK = '<!-- bugbot-handoff';
+export const AUTOFIX_MAX_LINES = 30;
+export function patchStats(patch = '') {
+    const files = [];
+    let lines = 0;
+    for (const raw of String(patch).split('\n')) {
+        const file = (raw.match(/^diff --git a\/.+ b\/(.+)$/) || raw.match(/^\+\+\+ b\/(.+)$/) || [])[1];
+        if (file && file !== '/dev/null' && !files.includes(file)) files.push(file);
+        if (/^[+-]/.test(raw) && !/^[+-]{3} /.test(raw)) lines++;
+    }
+    return { files, lines };
+}
+export function extractPatch(text = '') {
+    const blocks = [...String(text).matchAll(/```(?:diff)?\s*\n([\s\S]*?)\n```/g)].map((m) => m[1]);
+    return blocks.reverse().find((b) => /^diff --git /m.test(b) || /^\+\+\+ /m.test(b)) || '';
+}
+export function canAutoFix({ fork = false, isDefaultBranch = false, findings = [], prPaths = [], patch = null, attemptsThisHead = 0, attemptsToday = 0, maxLines = AUTOFIX_MAX_LINES, perHead = 1, perPrPerDay = 2 } = {}) {
+    const no = (reason) => ({ ok: false, reason });
+    if (fork) return no('fork');
+    if (isDefaultBranch) return no('default branch');
+    if (attemptsThisHead >= perHead) return no('already tried this head');
+    if (attemptsToday >= perPrPerDay) return no(`daily auto-fix cap (${perPrPerDay})`);
+    const blocking = (findings || []).filter((f) => f.severity === 'blocker' || f.severity === 'major');
+    if (!blocking.length) return no('no blocking findings');
+    const named = [...new Set(blocking.map((f) => f.file).filter(Boolean))];
+    if (!named.length) return no('findings name no file');
+    const allowed = new Set(prPaths || []);
+    if (named.some((f) => !allowed.has(f))) return no('finding is outside the PR diff');
+    if (patch != null) {
+        const { files, lines } = patchStats(patch);
+        if (!files.length || !lines) return no('empty patch');
+        if (files.some((f) => !allowed.has(f))) return no('patch touches a file outside the PR');
+        if (lines > maxLines) return no(`patch is ${lines} lines (max ${maxLines})`);
+    }
+    return { ok: true, reason: 'eligible' };
+}
+export function autofixAttempts(events = [], prUrl, sha, now = Date.now()) {
+    const day = events.filter((e) => e && e.event === 'bugbot-autofix-attempt' && !e.dryRun && e.pr === prUrl && now - ts(e.at) < 24 * 3600_000);
+    return { today: day.length, thisHead: day.filter((e) => e.sha === sha).length };
+}
+export function findingsFromThreads(threads = []) {
+    return (threads || []).flatMap((t) => {
+        const body = String(t.comments?.[0]?.body || '');
+        if (t.isResolved || !body.includes(THREAD_MARK)) return [];
+        const m = body.match(/\*\*(blocker|major)\*\* · ([^\n]+)/);
+        if (!m) return [];
+        return [{ severity: m[1], title: m[2].trim(), detail: body, file: t.path, line: t.line, quote: '' }];
+    });
+}
+export function alreadyHandedBack(comments = [], sha) {
+    const needle = `${HANDOFF_MARK} sha=${sha}`;
+    return (comments || []).some((c) => String(c.body || '').includes(needle));
+}
+export function buildHandoffComment({ sha, findings = [], autoFixReason = '', isImp = false } = {}) {
+    const rows = (findings || []).filter((f) => f.severity === 'blocker' || f.severity === 'major').map((f) => ({
+        severity: f.severity, file: f.file || '', line: f.line || null, title: f.title || '',
+        quote: f.quote || '', detail: String(f.detail || '').slice(0, 1000), fix: String(f.fix || f.detail || '').slice(0, 1000),
+    }));
+    const who = isImp ? 'The imp fix round should take these next.' : 'A human needs to take these next.';
+    const why = autoFixReason ? ` Auto-fix was not applied (${autoFixReason}).` : '';
+    return `${HANDOFF_MARK} sha=${sha} -->\n### Bugbot hand-back\n\n${who}${why}\n\n\`\`\`json\n${JSON.stringify({ sha, findings: rows }, null, 2)}\n\`\`\``;
+}
+export function parseHandoffComment(body = '') {
+    if (!String(body).includes(HANDOFF_MARK)) return null;
+    const block = String(body).match(/```(?:json)?\s*\n([\s\S]*?)\n```/);
+    if (!block) return null;
+    try {
+        const raw = parseJsonLenient(block[1]);
+        return { sha: raw.sha || '', findings: Array.isArray(raw.findings) ? raw.findings : [] };
+    } catch {
+        return null;
+    }
+}

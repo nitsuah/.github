@@ -7,17 +7,25 @@
 // review every head. A fresh CodeRabbit review is never dismissed. When bugbot
 // approves a stalled head, it can post a GitHub APPROVE and dismiss a stale
 // CodeRabbit CHANGES_REQUESTED. Contract: imps/STANDARD.md § Bugbot.
+//
+// This file holds the review decisions and is the public surface: diff reading, findings, auto-fix, unjam and
+// the shared markers live in the sibling bugbot-*.mjs modules and are re-exported here.
 
 import { parseJsonLenient, lastJsonObject } from './lib.mjs';
-import { stackedOnBranch } from './stack.mjs';
 // CodeRabbit comment readers live in coderabbit.mjs; re-exported so `import … from './bugbot-lib.mjs'` keeps working.
 export * from './coderabbit.mjs';
 import { CR_STALL_TEXT, crCleanCommit, crSkippedCommit, isCodeRabbit } from './coderabbit.mjs';
+export * from './bugbot-diff.mjs';
+export * from './bugbot-findings.mjs';
+export * from './bugbot-autofix.mjs';
+export * from './bugbot-unjam.mjs';
+// bugbot-marks.mjs also exports helpers the siblings share; those stay out of this surface.
+export { THREAD_MARK, ACCEPTED_MARK, REFUSED_ANCHORS_HEADING, REROLL_MARK, bugbotPassed } from './bugbot-marks.mjs';
+import { rightSideLines } from './bugbot-diff.mjs';
+import { THREAD_MARK, ACCEPTED_MARK, OUTSIDE_HEADING, REFUSED_ANCHORS_HEADING, REROLL_MARK, bugbotPassed, ts } from './bugbot-marks.mjs';
 
 export const BUGBOT_MARK = '<!-- bugbot';
 export const STATUS_CONTEXT = 'bugbot';
-// On every inline comment and thread reply bugbot writes, so it can find its own threads and its own last word.
-export const THREAD_MARK = '<!-- bugbot-thread -->';
 
 export const BUGBOT_DEFAULTS = {
     always: false, // opt-in: review every head, not only when CodeRabbit is stalled
@@ -44,11 +52,6 @@ export function shouldReviewHead({ bugbot = null, crStatus = null, always = BUGB
 
 // Its reply when the head commit was in fact already reviewed.
 const CR_ALREADY_REVIEWED = /already reviewed the last commit/i;
-
-const ts = (s) => {
-    const t = Date.parse(s || '');
-    return Number.isFinite(t) ? t : 0;
-};
 
 /**
  * Where does CodeRabbit stand on the PR's current head commit?
@@ -92,97 +95,6 @@ export function codeRabbitStatus({ headSha, headAt, reviews = [], comments = [],
 }
 
 /**
- * One hunk cut at line boundaries into hunks of at most `room` characters, each with its own header,
- * so line numbers stay right. A line too long to fit by itself stays in an over-limit piece.
- */
-function splitHunk(hunk, room) {
-    const head = hunk.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@[^\n]*\n/);
-    if (hunk.length <= room || !head) return [hunk];
-    let oldAt = Number(head[1]);
-    let newAt = Number(head[2]);
-    const out = [];
-    let body = '';
-    let olds = 0;
-    let news = 0;
-    const flush = () => {
-        if (!body) return;
-        out.push(`@@ -${oldAt},${olds} +${newAt},${news} @@\n${body}`);
-        oldAt += olds;
-        newAt += news;
-        body = '';
-        olds = 0;
-        news = 0;
-    };
-    for (const line of hunk.slice(head[0].length).split(/(?<=\n)/)) {
-        // 60 covers the rewritten header.
-        if (body && body.length + line.length + 60 > room) flush();
-        body += line;
-        if (line[0] === '-') olds++;
-        else if (line[0] === '+') news++;
-        else if (line[0] !== '\\') {
-            olds++;
-            news++;
-        }
-    }
-    flush();
-    return out;
-}
-
-/**
- * Split a unified diff into prompt-sized parts: whole files together where they fit, a big file
- * split between hunks (then between lines) with its header repeated. `truncated` is true only when one
- * line alone is over twice the limit and had to be cut, or there would be more than `maxParts` parts.
- */
-export function splitDiff(diff = '', maxChars = 60_000, maxParts = 8) {
-    let truncated = false;
-    const pieces = [];
-    for (const file of String(diff).split(/^(?=diff --git )/m).filter(Boolean)) {
-        if (file.length <= maxChars) {
-            pieces.push(file);
-            continue;
-        }
-        const [header, ...hunks] = file.split(/^(?=@@ )/m);
-        let cur = header;
-        for (const hunk of hunks.length ? hunks.flatMap((h) => splitHunk(h, maxChars - header.length)) : ['']) {
-            if (cur !== header && cur.length + hunk.length > maxChars) {
-                pieces.push(cur);
-                cur = header;
-            }
-            cur += hunk;
-            // One indivisible line may take a part of its own at up to twice the size, read in full.
-            if (cur.length > maxChars * 2) {
-                truncated = true;
-                pieces.push(`${cur.slice(0, maxChars * 2)}\n… (diff truncated)\n`);
-                cur = header;
-            }
-        }
-        if (cur !== header || !hunks.length) pieces.push(cur);
-    }
-    const parts = [];
-    for (const piece of pieces) {
-        const last = parts.length - 1;
-        if (last >= 0 && parts[last].length + piece.length <= maxChars) parts[last] += piece;
-        else parts.push(piece);
-    }
-    return { parts: parts.slice(0, maxParts), truncated: truncated || parts.length > maxParts };
-}
-
-/** One review from the per-part reviews: every finding once at its worst severity, and the verdict recomputed. */
-export function mergeReviews(reviews = []) {
-    const rank = ['blocker', 'major', 'minor', 'nit'];
-    const worst = new Map();
-    for (const f of reviews.flatMap((r) => r.findings || [])) {
-        const key = `${f.file}:${f.line}:${f.title}`;
-        const kept = worst.get(key);
-        if (!kept || rank.indexOf(f.severity) < rank.indexOf(kept.severity)) worst.set(key, f);
-    }
-    const findings = [...worst.values()];
-    const counts = Object.fromEntries(['blocker', 'major', 'minor', 'nit'].map((s) => [s, findings.filter((f) => f.severity === s).length]));
-    const verdict = counts.blocker || counts.major ? 'request_changes' : counts.minor ? 'comment' : 'approve';
-    return { verdict, summary: reviews.map((r) => r.summary).filter(Boolean).join(' '), findings, counts };
-}
-
-/**
  * A partial verdict stops mattering once CodeRabbit itself reviewed the head and left nothing open.
  * Not when bugbot's own findings could be lost: a request_changes with findings listed only in the
  * summary has no thread anyone had to answer.
@@ -216,64 +128,6 @@ export function bugbotVerdictFor(reviews = [], headSha, { trustedAuthors = [] } 
     }
     return found;
 }
-
-/** A bugbot result the gate may count as a pass: not request_changes, and the whole diff was reviewed. */
-export const bugbotPassed = (b) => Boolean(b) && b.verdict !== 'request_changes' && b.scope !== 'partial';
-
-/**
- * New-side line numbers each file shows in a unified diff (added and context
- * lines). GitHub only accepts an inline review comment on one of these lines.
- * @returns {Map<string, Set<number>>}
- */
-export function rightSideLines(diff = '') {
-    const files = new Map();
-    let file = null;
-    let line = 0;
-    let oldLeft = 0; // lines of the current hunk still to read, per side (from the @@ header),
-    let newLeft = 0; // so hunk content such as "+++ heading" is never mistaken for a file header
-    for (const raw of String(diff).split('\n')) {
-        if (oldLeft > 0 || newLeft > 0) {
-            if (raw.startsWith('\\')) continue; // "\ No newline at end of file"
-            const tag = raw[0];
-            if (tag === '+') {
-                if (file) files.get(file).add(line);
-                line++;
-                newLeft--;
-            } else if (tag === '-') {
-                oldLeft--;
-            } else {
-                if (file) files.get(file).add(line);
-                line++;
-                oldLeft--;
-                newLeft--;
-            }
-            continue;
-        }
-        if (raw.startsWith('diff --git ')) {
-            file = null;
-            continue;
-        }
-        if (raw.startsWith('+++ ')) {
-            const p = raw.slice(4).trim();
-            file = p === '/dev/null' ? null : p.replace(/^b\//, '');
-            if (file && !files.has(file)) files.set(file, new Set());
-            continue;
-        }
-        const h = raw.match(/^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/);
-        if (h) {
-            oldLeft = h[1] === undefined ? 1 : Number(h[1]);
-            line = Number(h[2]);
-            newLeft = h[3] === undefined ? 1 : Number(h[3]);
-        }
-    }
-    return files;
-}
-
-// Findings that got no thread are listed in the summary under one of these headings.
-const OUTSIDE_HEADING = '**Findings outside the diff lines:**';
-export const REFUSED_ANCHORS_HEADING = '**Inline findings (GitHub refused the line anchors):**';
-// On the one forced re-review a head may get, so a second is refused from the PR itself, on any machine.
-export const REROLL_MARK = (sha) => `<!-- bugbot-reroll sha=${sha} -->`;
 
 const escapeCell = (s) => String(s).replace(/\\/g, '\\\\').replace(/\|/g, '\\|');
 const VERDICT_LABEL = { approve: '✅ No blocking issues', comment: '💬 Minor findings', request_changes: '⛔ Changes needed' };
@@ -397,9 +251,6 @@ export function threadsAwaitingBugbot(threads = []) {
     });
 }
 
-// On a reply where bugbot accepted the answer, so a resolve that failed is retried without another judgement.
-export const ACCEPTED_MARK = '<!-- bugbot-accepted -->';
-
 /** Bugbot threads it already accepted (its own last reply says so) that are still unresolved. */
 export function acceptedButOpen(threads = []) {
     return threads.filter((t) => {
@@ -504,80 +355,6 @@ export function reviewsInLastDay(events = [], prUrl, now = Date.now()) {
     return events.filter((e) => e && e.event === 'bugbot-review' && !e.dryRun && e.pr === prUrl && now - ts(e.at) < 24 * 3600_000).length;
 }
 
-export const HANDOFF_MARK = '<!-- bugbot-handoff';
-export const AUTOFIX_MAX_LINES = 30;
-export function patchStats(patch = '') {
-    const files = [];
-    let lines = 0;
-    for (const raw of String(patch).split('\n')) {
-        const file = (raw.match(/^diff --git a\/.+ b\/(.+)$/) || raw.match(/^\+\+\+ b\/(.+)$/) || [])[1];
-        if (file && file !== '/dev/null' && !files.includes(file)) files.push(file);
-        if (/^[+-]/.test(raw) && !/^[+-]{3} /.test(raw)) lines++;
-    }
-    return { files, lines };
-}
-export function extractPatch(text = '') {
-    const blocks = [...String(text).matchAll(/```(?:diff)?\s*\n([\s\S]*?)\n```/g)].map((m) => m[1]);
-    return blocks.reverse().find((b) => /^diff --git /m.test(b) || /^\+\+\+ /m.test(b)) || '';
-}
-export function canAutoFix({ fork = false, isDefaultBranch = false, findings = [], prPaths = [], patch = null, attemptsThisHead = 0, attemptsToday = 0, maxLines = AUTOFIX_MAX_LINES, perHead = 1, perPrPerDay = 2 } = {}) {
-    const no = (reason) => ({ ok: false, reason });
-    if (fork) return no('fork');
-    if (isDefaultBranch) return no('default branch');
-    if (attemptsThisHead >= perHead) return no('already tried this head');
-    if (attemptsToday >= perPrPerDay) return no(`daily auto-fix cap (${perPrPerDay})`);
-    const blocking = (findings || []).filter((f) => f.severity === 'blocker' || f.severity === 'major');
-    if (!blocking.length) return no('no blocking findings');
-    const named = [...new Set(blocking.map((f) => f.file).filter(Boolean))];
-    if (!named.length) return no('findings name no file');
-    const allowed = new Set(prPaths || []);
-    if (named.some((f) => !allowed.has(f))) return no('finding is outside the PR diff');
-    if (patch != null) {
-        const { files, lines } = patchStats(patch);
-        if (!files.length || !lines) return no('empty patch');
-        if (files.some((f) => !allowed.has(f))) return no('patch touches a file outside the PR');
-        if (lines > maxLines) return no(`patch is ${lines} lines (max ${maxLines})`);
-    }
-    return { ok: true, reason: 'eligible' };
-}
-export function autofixAttempts(events = [], prUrl, sha, now = Date.now()) {
-    const day = events.filter((e) => e && e.event === 'bugbot-autofix-attempt' && !e.dryRun && e.pr === prUrl && now - ts(e.at) < 24 * 3600_000);
-    return { today: day.length, thisHead: day.filter((e) => e.sha === sha).length };
-}
-export function findingsFromThreads(threads = []) {
-    return (threads || []).flatMap((t) => {
-        const body = String(t.comments?.[0]?.body || '');
-        if (t.isResolved || !body.includes(THREAD_MARK)) return [];
-        const m = body.match(/\*\*(blocker|major)\*\* · ([^\n]+)/);
-        if (!m) return [];
-        return [{ severity: m[1], title: m[2].trim(), detail: body, file: t.path, line: t.line, quote: '' }];
-    });
-}
-export function alreadyHandedBack(comments = [], sha) {
-    const needle = `${HANDOFF_MARK} sha=${sha}`;
-    return (comments || []).some((c) => String(c.body || '').includes(needle));
-}
-export function buildHandoffComment({ sha, findings = [], autoFixReason = '', isImp = false } = {}) {
-    const rows = (findings || []).filter((f) => f.severity === 'blocker' || f.severity === 'major').map((f) => ({
-        severity: f.severity, file: f.file || '', line: f.line || null, title: f.title || '',
-        quote: f.quote || '', detail: String(f.detail || '').slice(0, 1000), fix: String(f.fix || f.detail || '').slice(0, 1000),
-    }));
-    const who = isImp ? 'The imp fix round should take these next.' : 'A human needs to take these next.';
-    const why = autoFixReason ? ` Auto-fix was not applied (${autoFixReason}).` : '';
-    return `${HANDOFF_MARK} sha=${sha} -->\n### Bugbot hand-back\n\n${who}${why}\n\n\`\`\`json\n${JSON.stringify({ sha, findings: rows }, null, 2)}\n\`\`\``;
-}
-export function parseHandoffComment(body = '') {
-    if (!String(body).includes(HANDOFF_MARK)) return null;
-    const block = String(body).match(/```(?:json)?\s*\n([\s\S]*?)\n```/);
-    if (!block) return null;
-    try {
-        const raw = parseJsonLenient(block[1]);
-        return { sha: raw.sha || '', findings: Array.isArray(raw.findings) ? raw.findings : [] };
-    } catch {
-        return null;
-    }
-}
-
 const prName = (url = '') => {
     const m = String(url).match(/github\.com\/[^/]+\/([^/]+)\/pull\/(\d+)/);
     return m ? `${m[1]}#${m[2]}` : String(url);
@@ -657,322 +434,4 @@ export function latestPassedVerdict(reviews = [], { trustedAuthors = [] } = {}) 
         found = { ...m, sha: r.commit, url: r.url || null };
     }
     return bugbotPassed(found) ? found : null;
-}
-
-/**
- * A PR's own changes, as compare-API files: per file, only the added and removed
- * lines (no context, no hunk headers), so the same change measured against an
- * older and a newer base compares equal. Returns null (fail closed) when the
- * file list may be truncated or a changed file has no patch to compare.
- */
-export function ownChanges(files = [], { maxFiles = 300 } = {}) {
-    if (!Array.isArray(files) || files.length >= maxFiles) return null;
-    const out = new Map();
-    for (const f of files) {
-        if (typeof f.patch !== 'string') {
-            // No patch: a binary or oversized change whose content we cannot compare. Only a
-            // deletion is safe to compare by status alone; anything else forces a full review.
-            if (f.status !== 'removed') return null;
-            out.set(f.filename, 'removed');
-            continue;
-        }
-        // A per-file compare patch has no file headers, so every +/- line is content
-        // (a source line "++i;" appears as "+++i;" and must be kept).
-        const lines = f.patch.split('\n').filter((l) => l.startsWith('+') || l.startsWith('-'));
-        out.set(f.filename, `${f.status}${f.previous_filename ? `<${f.previous_filename}` : ''}\n${lines.join('\n')}`);
-    }
-    return out;
-}
-
-/** True only when both change sets are known and identical file by file. */
-export function sameOwnChanges(a, b) {
-    if (!a || !b || a.size !== b.size) return false;
-    for (const [file, change] of a) if (b.get(file) !== change) return false;
-    return true;
-}
-
-/**
- * Numbered lines around `line` (1-based) for the thread judge, so it can check
- * evidence that sits outside the diff. With no line, the start of the file.
- */
-export function excerptLines(text = '', line = null, radius = 60) {
-    const all = String(text).split('\n');
-    const center = Number.isInteger(line) && line > 0 ? line : 1;
-    const from = Math.max(1, center - radius);
-    const to = Math.min(all.length, center + radius);
-    const width = String(to).length;
-    return all.slice(from - 1, to).map((l, i) => `${String(from + i).padStart(width)}  ${l}`).join('\n');
-}
-
-/**
- * `path:line` locations cited in reply text (e.g. "app/lib/db.js:140"), deduped,
- * at most `max`. URLs are ignored; only repo-relative paths with an extension.
- * After those, paths named without a line (line: null, read from the top): backticked
- * ones, then any `known` path (e.g. the files changed since the finding) the text names.
- */
-export function citedLocations(text = '', max = 3, { known = [] } = {}) {
-    const out = [];
-    const seen = new Set();
-    const cleaned = String(text).replace(/https?:\/\/\S+/g, ' ');
-    for (const m of cleaned.matchAll(/(?<![\w/.-])((?:\.\/)?(?:[\w@-]+\/)*[\w@.-]+\.[A-Za-z0-9]{1,8}):(\d{1,6})\b/g)) {
-        const path = m[1].replace(/^\.\//, '');
-        if (path.startsWith('/') || path.includes('..')) continue;
-        const key = `${path}:${m[2]}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-        out.push({ path, line: Number(m[2]) });
-        if (out.length >= max) break;
-    }
-    const bare = [...cleaned.matchAll(/`((?:\.\/)?(?:[\w@-]+\/)*[\w@.-]+\.[A-Za-z0-9]{1,8})`/g)].map((m) => m[1].replace(/^\.\//, ''));
-    const named = (p) => {
-        for (let i = cleaned.indexOf(p); i >= 0; i = cleaned.indexOf(p, i + 1))
-            // A sentence's full stop may follow; `.bak` or `/more` may not.
-            if (!/[\w/.-]/.test(cleaned[i - 1] || '') && !/^(?:[\w/-]|\.\w)/.test(cleaned.slice(i + p.length, i + p.length + 2))) return true;
-        return false;
-    };
-    bare.push(...known.filter((p) => p && named(p)));
-    for (const path of bare) {
-        if (out.length >= max) break;
-        if (path.startsWith('/') || path.includes('..') || out.some((l) => l.path === path)) continue;
-        out.push({ path, line: null });
-    }
-    return out;
-}
-
-/** Paths in a unified diff (`diff --git a/x b/x` headers), in order. */
-export function diffPaths(diff = '') {
-    return [...String(diff).matchAll(/^diff --git a\/.+? b\/(.+)$/gm)].map((m) => m[1]);
-}
-
-/**
- * Text of a contents-API JSON response (base64), untrimmed so line numbers stay
- * exact; null for anything that is not a readable text file.
- */
-export function decodeContents(json = '') {
-    let d;
-    try {
-        d = typeof json === 'string' ? JSON.parse(json) : json;
-    } catch {
-        return null;
-    }
-    if (!d || d.type !== 'file' || d.encoding !== 'base64' || typeof d.content !== 'string') return null;
-    const text = Buffer.from(d.content, 'base64').toString('utf8');
-    return text.includes('\u0000') ? null : text;
-}
-
-// ── settled findings ──────────────────────────────────────────────────────
-// A finding bugbot raised, someone pushed back on with evidence, and bugbot
-// accepted, is settled for the PR. A later review of a new head must not raise
-// it again (vhs#208 got the same false blocker twice). Threads accepted as
-// "Fixed in …" are not settled: a regression there must still be caught.
-const FIX_REPLY = /^\s*(<!--[^>]*-->\s*)*\**\s*fixed\b/i;
-// "Not in this PR" (and an unlabelled skip): the finding was accepted as deferred, not shown to be wrong.
-const DEFER_REPLY = /^\s*(<!--[^>]*-->\s*)*\**\s*(not in this pr|skipped)\b/i;
-const titleWords = (s = '') => new Set(String(s).toLowerCase().replace(/[`'"*_]/g, '').split(/[^a-z0-9.:-]+/).filter((w) => w.length > 2));
-
-/** Findings bugbot accepted a pushback on: [{ path, title, reply }]. Pure. */
-export function settledFindings(threads = []) {
-    const out = [];
-    for (const t of threads) {
-        const cs = t.comments || [];
-        const first = String(cs[0]?.body || '');
-        if (!first.includes(THREAD_MARK)) continue;
-        const at = cs.findIndex((c, i) => i > 0 && String(c.body || '').includes(ACCEPTED_MARK));
-        if (at < 0) continue;
-        const answer = [...cs.slice(1, at)].reverse().find((c) => !String(c.body || '').includes(THREAD_MARK));
-        if (!answer || FIX_REPLY.test(String(answer.body || ''))) continue;
-        const m = first.match(/\*\*(?:blocker|major|minor|nit)\*\*\s*·\s*(.+)/);
-        if (!m) continue;
-        out.push({ path: t.path || '', title: m[1].trim(), reply: String(answer.body || '').split('\n').filter((l) => !l.trim().startsWith('<!--')).join('\n').replace(/[<>]/g, '').trim().slice(0, 500) });
-    }
-    return out;
-}
-
-/** Same file and most title words shared (Jaccard ≥ 0.5). */
-export function matchesSettled(f, settled = []) {
-    const a = titleWords(f.title);
-    return settled.find((s) => {
-        if (!s.path || s.path !== f.file) return false;
-        const b = titleWords(s.title);
-        const inter = [...a].filter((w) => b.has(w)).length;
-        const union = new Set([...a, ...b]).size;
-        return union > 0 && inter / union >= 0.5;
-    }) || null;
-}
-
-/** The review without settled findings, counts and verdict recomputed. Pure. */
-export function withoutSettled(rv, settled = []) {
-    if (!settled.length || !rv?.findings) return { rv, dropped: [] };
-    const dropped = [];
-    const findings = rv.findings.filter((f) => (matchesSettled(f, settled) ? (dropped.push(f), false) : true));
-    if (!dropped.length) return { rv, dropped };
-    return { rv: recount(rv, findings), dropped };
-}
-
-function recount(rv, findings) {
-    const sev = ['blocker', 'major', 'minor', 'nit'];
-    const counts = Object.fromEntries(sev.map((s) => [s, findings.filter((f) => f.severity === s).length]));
-    const verdict = counts.blocker || counts.major ? 'request_changes' : findings.some((f) => f.severity !== 'nit') ? 'comment' : 'approve';
-    return { ...rv, findings, counts, verdict };
-}
-
-// ── evidence rule ─────────────────────────────────────────────────────────
-// A blocker or major blocks the merge, so it must quote a line that is really
-// in the diff. "X is not a valid key / does not exist" claims come from the
-// model's possibly stale knowledge (vhs#208: a documented key called invalid
-// twice) and never block on their own.
-const EXISTENCE_CLAIM = /\b(invalid|not (a )?valid|unsupported|not supported|does not exist|doesn't exist|unknown (key|option|flag|property|field)|no such (key|option|flag|api|method)|not a recognized)\b/i;
-const squash = (s = '') => String(s).replace(/\s+/g, ' ').trim();
-
-/** Added and context lines of a unified diff, whitespace-squashed. Pure. */
-export function diffLineSet(diff = '') {
-    const out = new Set();
-    for (const l of String(diff).split('\n')) {
-        if (l.startsWith('+++') || l.startsWith('---')) continue;
-        if (l.startsWith('+') || l.startsWith(' ')) {
-            const t = squash(l.slice(1));
-            if (t) out.add(t);
-        }
-    }
-    return out;
-}
-
-/** Downgrade unproven blockers/majors to minor and recompute the verdict. Pure. */
-export function requireEvidence(rv, diff = '') {
-    if (!rv?.findings) return { rv, downgraded: [] };
-    const lines = diffLineSet(diff);
-    const downgraded = [];
-    const findings = rv.findings.map((f) => {
-        if (f.severity !== 'blocker' && f.severity !== 'major') return f;
-        const q = squash(f.quote).replace(/^[+ ]/, '').trim();
-        const quoted = q.length >= 6 && [...lines].some((l) => l.includes(q));
-        const why = !quoted ? 'no quoted diff line' : EXISTENCE_CLAIM.test(`${f.title} ${f.detail}`) ? 'existence claim without a reproduction' : null;
-        if (!why) return f;
-        downgraded.push({ ...f, why });
-        return { ...f, severity: 'minor', detail: `${f.detail}\n\n_Downgraded from ${f.severity}: ${why}._` };
-    });
-    return { rv: downgraded.length ? recount(rv, findings) : rv, downgraded };
-}
-
-// ── forced re-review of a comment verdict ─────────────────────────────────
-// `risk:medium` needs `approve`, so a `comment` caused only by findings bugbot
-// itself later accepted as wrong could not be cleared without a new commit.
-// `review --force` may then review that head once more; settled findings are
-// dropped from the new review as usual. Everything here fails closed.
-
-/** The line buildBugbotReview writes with its thread count. Only a direct review of a head has it. */
-const INLINE_COUNT = /^CodeRabbit could not review this head \(.*\), so this adversarial review stands in for it\. (\d+) finding\(s\) are inline threads\.\r?$/gm;
-
-/**
- * May `--force` review a head that already has this verdict? Only a full-scope
- * `comment` whose every finding is an inline thread on which bugbot accepted a
- * pushback, with no bugbot thread open and no earlier re-review of the head.
- * Nits never make a verdict `comment`, so the ones in the summary do not count.
- * @returns {{ok:boolean, reason:string}}
- */
-export function canRerollVerdict({ bugbot, headSha, reviews = [], threads = [], trustedAuthors = [], historyComplete = false } = {}) {
-    const no = (reason) => ({ ok: false, reason });
-    if (!headSha || !bugbot || bugbot.sha !== headSha) return no('no bugbot verdict on the head');
-    if (bugbot.verdict !== 'comment') return no(`the head verdict is ${bugbot.verdict}; only a comment verdict can be re-reviewed`);
-    if (bugbot.scope !== 'full') return no('the head verdict covers only part of the diff');
-    if (!historyComplete) return no('review or thread history is incomplete; cannot rule out an earlier re-review or an open thread');
-    const trusted = new Set(trustedAuthors.map((a) => String(a).toLowerCase()));
-    const isTrusted = (author) => trusted.has(String(author || '').toLowerCase());
-    if (reviews.some((r) => isTrusted(r.author) && String(r.body || '').includes(REROLL_MARK(headSha)))) return no('this head already had its one re-review');
-    const review = reviews.find((r) => r.url && r.url === bugbot.url && r.commit === headSha && isTrusted(r.author));
-    if (!review?.id) return no('the review that gave the verdict was not found');
-    const body = String(review.body || '');
-    if (body.includes(OUTSIDE_HEADING) || body.includes(REFUSED_ANCHORS_HEADING)) return no('the verdict lists findings only in its summary, so they were never answered on a thread');
-    const counts = [...body.matchAll(INLINE_COUNT)];
-    if (counts.length !== 1) return no('the verdict is not a direct review of this head (a cleared or carried-over verdict lists no findings of its own)');
-    const isBugbot = (t) => String(t.comments?.[0]?.body || '').includes(THREAD_MARK);
-    const open = threads.filter((t) => !t.isResolved && isBugbot(t)).length;
-    if (open) return no(`${open} bugbot thread(s) still open`);
-    const own = threads.filter((t) => isBugbot(t) && t.comments[0].reviewId === review.id && isTrusted(t.comments[0].author));
-    const expected = Number(counts[0][1]);
-    if (!expected) return no('the verdict has no finding that could have been refuted');
-    if (own.length !== expected) return no(`found ${own.length} of the verdict's ${expected} finding thread(s)`);
-    for (const t of own) {
-        const accepted = t.comments.findIndex((c, i) => i > 0 && String(c.body || '').includes(ACCEPTED_MARK));
-        if (accepted < 0 || !isTrusted(t.comments[accepted].author)) return no(`bugbot did not accept the answer on ${t.path}`);
-        const answer = [...t.comments.slice(1, accepted)].reverse().find((c) => !String(c.body || '').includes(THREAD_MARK));
-        if (!settledFindings([t]).length || DEFER_REPLY.test(String(answer?.body || ''))) return no(`the finding on ${t.path} was not accepted as a pushback (fixed, deferred or unreadable)`);
-    }
-    return { ok: true, reason: `all ${expected} finding(s) of the comment verdict were accepted as pushbacks` };
-}
-
-/** Written on the decision record, so a later sweep knows which head the kit's own `risk-ack` covers. */
-export const UNJAM_MARK = (sha) => `<!-- bugbot-unjam sha=${sha} -->`;
-const UNJAM_ANY = /<!-- bugbot-unjam sha=([0-9a-f]{7,40}) -->/g;
-
-export const UNJAM_HOLD_LABELS = ['hold', 'do-not-merge', 'bugbot:skip'];
-/** High-risk reasons the kit never acknowledges by itself: a change here could widen what the kit may do. */
-export const UNJAM_HOLD_REASONS = ['CI workflow or action', 'CODEOWNERS', 'environment file'];
-const RISK_GUARD_CHECK = /risk[- ]guard/i;
-
-/** Heads the kit has acknowledged on this PR, oldest first, from records its own account wrote. */
-export function unjamHeads(comments = [], trustedAuthors = []) {
-    const trusted = new Set(trustedAuthors.map((a) => String(a).toLowerCase()));
-    return comments
-        .filter((c) => trusted.has(String(c.author || '').toLowerCase()))
-        .flatMap((c) => [...String(c.body || '').matchAll(UNJAM_ANY)].map((m) => m[1]));
-}
-
-/** The checks that must pass before the kit acknowledges: all but the guard that is waiting for the ack. */
-export const checksBesidesRiskGuard = (checks = []) => checks.filter((c) => !RISK_GUARD_CHECK.test(c.name || ''));
-
-/**
- * The way out when only CodeRabbit stands between a PR and its merge.
- *   drop-ack  the kit's `risk-ack` was given to an older commit
- *   ack       high risk, everything else done: record the decision, then add `risk-ack`
- *   merge     every check green: dismiss CodeRabbit's stale block and merge this exact head
- *   none      with the reason
- * It never acts while CodeRabbit is working, on a failing or partial bugbot verdict, with a thread
- * open, over a person's change request, or on someone else's PR.
- */
-export function planUnjam({
-    enabled = true, headSha, crStatus, bugbot, openThreads = 0, checksGreen = false, otherChecksGreen = false,
-    risk = 'high', holdReason = null, labels = [], ackedHeads = [], ownerAcked = false,
-    trustedAuthor = false, crossRepository = true, humanBlocks = false, historyComplete = false, conflicting = false, ackAddedAfterHead = false,
-    baseRef = '', defaultBranch = '', env = process.env,
-} = {}) {
-    const no = (reason) => ({ action: 'none', reason });
-    const names = labels.map((l) => (typeof l === 'string' ? l : l?.name));
-    if (!enabled) return no('unjam disabled');
-    const last = ackedHeads.at(-1);
-    // A label added after this head arrived was meant for it (a person acking by hand): keep it.
-    if (last && last !== headSha && names.includes('risk-ack') && !ackAddedAfterHead) return { action: 'drop-ack', reason: `risk-ack was given to ${last.slice(0, 7)}` };
-    if (!crStatus?.stalled) return no(`CodeRabbit is ${crStatus?.state || 'unknown'} on the head`);
-    if (crossRepository || !trustedAuthor) return no('not a same-repository PR by the owner');
-    const held = UNJAM_HOLD_LABELS.find((l) => names.includes(l));
-    if (held) return no(`held by the ${held} label`);
-    if (humanBlocks) return no('a person requested changes');
-    if (!historyComplete) return no('review history is incomplete');
-    if (!bugbot || bugbot.sha !== headSha) return no('no bugbot verdict on the head');
-    if (!bugbotPassed(bugbot)) return no(bugbot.scope === 'partial' ? 'bugbot only reviewed part of the diff' : 'bugbot requests changes on the head');
-    if (openThreads > 0) return no(`${openThreads} review thread(s) still open`);
-    if (conflicting) return no('merge conflict');
-    if (stackedOnBranch({ baseRef, defaultBranch, env })) return no(`stacked on ${baseRef}: unjam merges only into ${defaultBranch}`);
-    if (risk === 'high' && !ownerAcked) {
-        if (holdReason) return no(`high risk (${holdReason}) is left for the owner`);
-        if (!otherChecksGreen) return no('checks other than the risk guard are not green');
-        return { action: 'ack', reason: 'only risk-ack is missing' };
-    }
-    if (!checksGreen) return no('checks are not green');
-    return { action: 'merge', reason: `CodeRabbit ${crStatus.state}; bugbot passed the head, no open thread, checks green` };
-}
-
-/** The decision record posted before the kit acknowledges. */
-export function unjamRecord({ headSha, risk, crStatus, bugbot }) {
-    return [
-        UNJAM_MARK(headSha),
-        '### risk-ack decision record (bugbot unjam)',
-        '',
-        '**Who:** the imps kit sweep, using the owner account. No person reviewed this commit.',
-        '**Authority:** the owner, 2026-11-29: "merge pr\'s when ci is green and comments are fixed if we are blocked by coderabbit reviews do urown assessment and push past coderabbits review as needed".',
-        `**Commit:** \`${headSha}\` (risk:${risk}).`,
-        `**Why:** CodeRabbit is ${crStatus.state} on this commit. bugbot's full review of it (${bugbot.url || 'no link'}) ended \`${bugbot.verdict}\`, no thread is open, and every check besides the risk guard is green.`,
-        '**Limits:** one automated model review stands in for CodeRabbit. Nothing was checked in production.',
-        '**Undo:** before the merge, remove `risk-ack` and add `hold`; after it, revert the squash commit. Turn this path off with `IMPS_UNJAM=0`.',
-    ].join('\n');
 }

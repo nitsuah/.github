@@ -394,7 +394,7 @@ CodeRabbit is the primary reviewer on every PR, but its free tier runs out often
 
 **It reviews, and unjams.** It never edits code or pushes. It merges only through **Unjam** below. Fixing stays with the PR's owner: on an imp PR the fix-sweep takes the threads one by one (fix, pushback or skip, `FIX.md`); on any other PR the hypervisor answers them the same way it answers CodeRabbit.
 
-Per PR, each tick, decided by the pure functions in `bugbot-lib.mjs`:
+Per PR, each tick, decided by the pure functions in `bugbot-lib.mjs` and the modules it re-exports:
 
 | CodeRabbit on the head commit (`codeRabbitStatus`) | Bugbot |
 | --- | --- |

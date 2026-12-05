@@ -1,0 +1,590 @@
+{
+ "review": {
+  "result": {
+   "code": 0,
+   "err": "",
+   "out": {
+    "pr": "https://github.com/o/r/pull/7",
+    "action": "unjam-drop-ack",
+    "gate": {
+     "ok": false,
+     "reason": "2 review thread(s) still open"
+    }
+   }
+  },
+  "events": [
+   {
+    "event": "bugbot-thread-resolved",
+    "pr": "https://github.com/o/r/pull/7",
+    "thread": "T1",
+    "retry": true
+   },
+   {
+    "event": "bugbot-thread",
+    "pr": "https://github.com/o/r/pull/7",
+    "thread": "T2",
+    "path": "src/a.js",
+    "decision": "accept",
+    "resolved": true,
+    "served": [
+     "m1"
+    ],
+    "tokens": {
+     "input": 3,
+     "output": 2,
+     "cacheRead": 0,
+     "cacheWrite": 0
+    }
+   },
+   {
+    "event": "bugbot-status-restored",
+    "pr": "https://github.com/o/r/pull/7",
+    "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   },
+   {
+    "event": "bugbot-unjam-drop-ack",
+    "pr": "https://github.com/o/r/pull/7",
+    "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "reason": "risk-ack was given to bbbbbbb"
+   }
+  ],
+  "calls": [
+   [
+    "api",
+    "user",
+    "--jq",
+    ".login"
+   ],
+   [
+    "api",
+    "graphql",
+    "-f",
+    "query=PR_QUERY",
+    "-F",
+    "owner=o",
+    "-F",
+    "repo=r",
+    "-F",
+    "n=7"
+   ],
+   [
+    "api",
+    "graphql",
+    "-f",
+    "query=mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}",
+    "-f",
+    "t=T1"
+   ],
+   [
+    "pr",
+    "diff",
+    "7",
+    "-R",
+    "o/r"
+   ],
+   [
+    "api",
+    "repos/o/r/compare/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb...aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   ],
+   [
+    "api",
+    "repos/o/r/contents/src/a.js?ref=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   ],
+   [
+    "api",
+    "repos/o/r/contents/src/c.js?ref=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   ],
+   [
+    "api",
+    "repos/o/r/contents/src/b.js?ref=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   ],
+   [
+    "api",
+    "graphql",
+    "-f",
+    "query=mutation($t:ID!,$b:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$t,body:$b}){comment{id}}}",
+    "-f",
+    "t=T2",
+    "-f",
+    "b=<!-- bugbot-thread --><!-- bugbot-accepted -->\n**Resolved:** Holds.\n\n<sub>bugbot</sub>"
+   ],
+   [
+    "api",
+    "graphql",
+    "-f",
+    "query=mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}",
+    "-f",
+    "t=T2"
+   ],
+   [
+    "api",
+    "graphql",
+    "-f",
+    "query=PR_QUERY",
+    "-F",
+    "owner=o",
+    "-F",
+    "repo=r",
+    "-F",
+    "n=7"
+   ],
+   [
+    "api",
+    "repos/o/r/statuses/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "-X",
+    "POST",
+    "-f",
+    "state=success",
+    "-f",
+    "context=bugbot",
+    "-f",
+    "description=Passed fallback review",
+    "-f",
+    "target_url=https://github.com/o/r/pull/7#r1"
+   ],
+   [
+    "api",
+    "repos/o/r/compare/main...aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "--jq",
+    ".files[] | [.filename, .previous_filename // \"\", .status] | @tsv"
+   ],
+   [
+    "api",
+    "repos/o/r/issues/7/timeline",
+    "--paginate",
+    "--jq",
+    ".[] | select((.event == \"labeled\" or .event == \"unlabeled\") and .label.name == \"risk-ack\") | [.event, .actor.login] | @tsv"
+   ],
+   [
+    "api",
+    "repos/o/r/issues/7/timeline",
+    "--paginate",
+    "--jq",
+    ".[] | select(.event == \"labeled\" and .label.name == \"risk-ack\") | .created_at"
+   ],
+   [
+    "pr",
+    "edit",
+    "7",
+    "-R",
+    "o/r",
+    "--remove-label",
+    "risk-ack"
+   ]
+  ],
+  "prompts": [
+   [
+    "You are bugbot. Earlier you raised the review finding below on a pull request. Someone has since replied: a fix (\"Fixed in <sha>\"), a pushback with evidence, or a \"not in this PR\". Decide whether the thread can be resolved.",
+    "",
+    "- **accept**: the reply shows the finding was wrong, or the current diff (below) shows it is fixed, or it is reasonably out of scope and the reply says where it will be handled.",
+    "- **keep**: the reply does not answer the finding, the claimed fix is not in the current diff, or the evidence does not hold.",
+    "",
+    "The excerpts of files at the PR head show the code as it is now, including lines outside the diff. Code that already existed before this PR counts as evidence: do not keep a thread only because a cited line is not in the diff.",
+    "",
+    "A fix can land in a different file from the thread's (a new test, a helper, a config). Check the list of changed files and the excerpts of the files the reply names before saying a fix is missing or not in the PR.",
+    "",
+    "Be fair: you were wrong sometimes, and a correct pushback should be accepted. Do not keep a thread just to be safe. Reply in one or two sentences.",
+    "",
+    "Finish with exactly one fenced json block: {\"decision\":\"accept|keep\",\"reply\":\"...\"}",
+    "",
+    "## The thread (src/a.js:3)",
+    "",
+    "**kit:** **major** · broken",
+    "",
+    "**dev:** Pushing back: see `src/b.js` and src/c.js:2 b",
+    "",
+    "## Changes to src/a.js since the finding was posted",
+    "",
+    "```diff",
+    "@@ -3 +3 @@",
+    "-three",
+    "+3",
+    "```",
+    "",
+    "## The PR's current diff of src/a.js (context, may be cut)",
+    "",
+    "```diff",
+    "diff --git a/src/a.js b/src/a.js",
+    "--- a/src/a.js",
+    "+++ b/src/a.js",
+    "@@ -3 +3 @@",
+    "-three",
+    "+3",
+    "",
+    "```",
+    "",
+    "## Files changed since the finding was posted (a fix may be in any of them)",
+    "",
+    "- src/a.js",
+    "- src/c.js",
+    "",
+    "## Files at the PR head (the code as it is now, including lines outside the diff)",
+    "",
+    "### src/a.js at the PR head (around line 3)",
+    "",
+    "```",
+    "1  one",
+    "2  two",
+    "3  3",
+    "4  four",
+    "5  ",
+    "```",
+    "",
+    "### src/c.js at the PR head (cited line 2)",
+    "",
+    "```",
+    "1  ",
+    "2  sea",
+    "3  ",
+    "```",
+    "",
+    "### src/b.js at the PR head (top of the file, no line cited)",
+    "",
+    "```",
+    "1  bee",
+    "2  ",
+    "```"
+   ]
+  ]
+ },
+ "dry": {
+  "result": {
+   "code": 0,
+   "err": "",
+   "out": [
+    "would unjam https://github.com/o/r/pull/7: drop-ack (risk-ack was given to bbbbbbb)",
+    "{\"pr\":\"https://github.com/o/r/pull/7\",\"action\":\"would-drop-ack\",\"gate\":{\"ok\":false,\"reason\":\"2 review thread(s) still open\"}}",
+    ""
+   ]
+  },
+  "events": [
+   {
+    "event": "bugbot-error",
+    "pr": "https://github.com/o/r/pull/7",
+    "thread": "T2",
+    "error": "judgement: no json block",
+    "end": "success",
+    "detail": "no block"
+   }
+  ],
+  "calls": [
+   [
+    "api",
+    "user",
+    "--jq",
+    ".login"
+   ],
+   [
+    "api",
+    "graphql",
+    "-f",
+    "query=PR_QUERY",
+    "-F",
+    "owner=o",
+    "-F",
+    "repo=r",
+    "-F",
+    "n=7"
+   ],
+   [
+    "pr",
+    "diff",
+    "7",
+    "-R",
+    "o/r"
+   ],
+   [
+    "api",
+    "repos/o/r/contents/src/a.js?ref=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   ],
+   [
+    "api",
+    "repos/o/r/contents/src/c.js?ref=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   ],
+   [
+    "api",
+    "repos/o/r/contents/src/b.js?ref=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   ],
+   [
+    "api",
+    "repos/o/r/compare/main...aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "--jq",
+    ".files[] | [.filename, .previous_filename // \"\", .status] | @tsv"
+   ],
+   [
+    "api",
+    "repos/o/r/issues/7/timeline",
+    "--paginate",
+    "--jq",
+    ".[] | select((.event == \"labeled\" or .event == \"unlabeled\") and .label.name == \"risk-ack\") | [.event, .actor.login] | @tsv"
+   ],
+   [
+    "api",
+    "repos/o/r/issues/7/timeline",
+    "--paginate",
+    "--jq",
+    ".[] | select(.event == \"labeled\" and .label.name == \"risk-ack\") | .created_at"
+   ]
+  ],
+  "prompts": [
+   [
+    "## The thread (src/a.js:3)",
+    "",
+    "**kit:** **major** · broken",
+    "",
+    "**dev:** Pushing back: see `src/b.js` and src/c.js:2 b",
+    "",
+    "## Changes to src/a.js since the finding was posted",
+    "",
+    "```diff",
+    "(no new commit since the finding)",
+    "```",
+    "",
+    "## The PR's current diff of src/a.js (context, may be cut)",
+    "",
+    "```diff",
+    "diff --git a/src/a.js b/src/a.js",
+    "--- a/src/a.js",
+    "+++ b/src/a.js",
+    "@@ -3 +3 @@",
+    "-three",
+    "+3",
+    "",
+    "```",
+    "",
+    "## Files in the PR (a fix may be in any of them)",
+    "",
+    "- src/a.js",
+    "- src/b.js",
+    "",
+    "## Files at the PR head (the code as it is now, including lines outside the diff)",
+    "",
+    "### src/a.js at the PR head (around line 3)",
+    "",
+    "```",
+    "1  one",
+    "2  two",
+    "3  3",
+    "4  four",
+    "5  ",
+    "```",
+    "",
+    "### src/c.js at the PR head (cited line 2)",
+    "",
+    "```",
+    "1  ",
+    "2  sea",
+    "3  ",
+    "```",
+    "",
+    "### src/b.js at the PR head (top of the file, no line cited)",
+    "",
+    "```",
+    "1  bee",
+    "2  ",
+    "```"
+   ],
+   [
+    "## The thread (src/a.js:3)",
+    "",
+    "**kit:** **major** · broken",
+    "",
+    "**dev:** Pushing back: see `src/b.js` and src/c.js:2 b",
+    "",
+    "## Changes to src/a.js since the finding was posted",
+    "",
+    "```diff",
+    "(no new commit since the finding)",
+    "```",
+    "",
+    "## The PR's current diff of src/a.js (context, may be cut)",
+    "",
+    "```diff",
+    "diff --git a/src/a.js b/src/a.js",
+    "--- a/src/a.js",
+    "+++ b/src/a.js",
+    "@@ -3 +3 @@",
+    "-three",
+    "+3",
+    "",
+    "```",
+    "",
+    "## Files in the PR (a fix may be in any of them)",
+    "",
+    "- src/a.js",
+    "- src/b.js",
+    "",
+    "## Files at the PR head (the code as it is now, including lines outside the diff)",
+    "",
+    "### src/a.js at the PR head (around line 3)",
+    "",
+    "```",
+    "1  one",
+    "2  two",
+    "3  3",
+    "4  four",
+    "5  ",
+    "```",
+    "",
+    "### src/c.js at the PR head (cited line 2)",
+    "",
+    "```",
+    "1  ",
+    "2  sea",
+    "3  ",
+    "```",
+    "",
+    "### src/b.js at the PR head (top of the file, no line cited)",
+    "",
+    "```",
+    "1  bee",
+    "2  ",
+    "```",
+    "",
+    "**Output only the json block, nothing before it.**"
+   ]
+  ]
+ },
+ "other": {
+  "status": {
+   "code": 3,
+   "out": {
+    "pr": "https://github.com/o/r/pull/7",
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "coderabbit": {
+     "state": "absent",
+     "stalled": true,
+     "reason": "CodeRabbit has not touched this PR"
+    },
+    "bugbot": {
+     "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "verdict": "approve",
+     "scope": "full",
+     "url": "https://github.com/o/r/pull/7#r1"
+    },
+    "openThreads": 2,
+    "checksGreen": true,
+    "gate": {
+     "ok": false,
+     "reason": "2 review thread(s) still open"
+    },
+    "dismissCodeRabbit": {
+     "ok": false,
+     "reason": "CodeRabbit is not blocking"
+    },
+    "standoff": {
+     "stage": "none",
+     "reason": "CodeRabbit is not blocking",
+     "classes": []
+    }
+   },
+   "calls": [
+    [
+     "api",
+     "graphql",
+     "-f",
+     "query=PR_QUERY",
+     "-F",
+     "owner=o",
+     "-F",
+     "repo=r",
+     "-F",
+     "n=7"
+    ],
+    [
+     "api",
+     "user",
+     "--jq",
+     ".login"
+    ]
+   ]
+  },
+  "merge": {
+   "code": 3,
+   "out": {
+    "pr": "https://github.com/o/r/pull/7",
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "ok": false,
+    "risk": "low",
+    "reviewGate": {
+     "ok": false,
+     "reason": "2 review thread(s) still open"
+    },
+    "riskGate": {
+     "ok": false,
+     "needsHuman": false,
+     "reason": "risk:low: 2 review thread(s) still open"
+    }
+   },
+   "calls": [
+    [
+     "api",
+     "graphql",
+     "-f",
+     "query=PR_QUERY",
+     "-F",
+     "owner=o",
+     "-F",
+     "repo=r",
+     "-F",
+     "n=7"
+    ],
+    [
+     "api",
+     "user",
+     "--jq",
+     ".login"
+    ],
+    [
+     "api",
+     "repos/o/r/compare/main...aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "--jq",
+     ".files[] | [.filename, .previous_filename // \"\", .status] | @tsv"
+    ],
+    [
+     "api",
+     "repos/o/r/issues/7/timeline",
+     "--paginate",
+     "--jq",
+     ".[] | select((.event == \"labeled\" or .event == \"unlabeled\") and .label.name == \"risk-ack\") | [.event, .actor.login] | @tsv"
+    ]
+   ]
+  },
+  "sweep": {
+   "code": 0,
+   "out": "bugbot sweep: 0 PR(s), 0 acted",
+   "calls": [
+    [
+     "api",
+     "user",
+     "--jq",
+     ".login"
+    ],
+    [
+     "search",
+     "prs",
+     "--owner",
+     "someone",
+     "--state",
+     "open",
+     "--limit",
+     "100",
+     "--json",
+     "number,repository,author,labels,isDraft,url"
+    ]
+   ],
+   "events": [
+    {
+     "event": "bugbot-sweep",
+     "prs": 0,
+     "acted": 0,
+     "always": true
+    }
+   ]
+  },
+  "broken": {
+   "code": 1,
+   "err": "gh api graphql -f failed: boom"
+  }
+ }
+}
