@@ -29,7 +29,7 @@ test('sliceHold: one slice at a time, none after a failure, and a cap', () => {
     assert.match(sliceHold([f('done'), f('')], 'fire', 'k'), /still open/);
     assert.match(sliceHold([f('done'), f('failed')], 'fire', 'k'), /last slice failed/);
     assert.equal(sliceHold([f('failed', { broken: true })], 'fire', 'k'), null, 'the command failed, not the slice');
-    assert.match(sliceHold(Array(6).fill(f('done')), 'fire', 'k'), /6 slices/);
+    assert.match(sliceHold(Array(8).fill(f('done')), 'fire', 'k'), /8 slices/);
     assert.equal(sliceHold([f('', { repo: 'vhs' }), f('', { key: 'z' }), f('rolled-back', { rolledBack: true })], 'fire', 'k'), null);
     assert.deepEqual(doneSlices([f('done'), f('failed'), f('done', { title: undefined })], 'fire', 'k'), ['tdone']);
 });
