@@ -15,7 +15,14 @@ export function failureNotes(comments = [], briefMark = '<!-- imp-brief -->') {
     let from = 0;
     comments.forEach((c, i) => { if (String(c).startsWith(briefMark)) from = i + 1; });
     return comments.slice(from).filter((c) => NOTE.test(String(c)))
-        .map((c) => String(c).replace(/<!--[\s\S]*?-->/g, '').replace(/<sub>[\s\S]*?<\/sub>/g, '').trim().slice(0, 1500)).filter(Boolean).slice(-6);
+        .map((c) => plain(c).trim().slice(0, 1500)).filter(Boolean).slice(-6);
+}
+
+/** Comments, run JSON and <sub> notes removed until none is left, and any stray marker opener or closer too. */
+function plain(c) {
+    let s = String(c);
+    for (let prev = ''; prev !== s;) { prev = s; s = s.replace(/<!--[\s\S]*?-->/g, '').replace(/<sub>[\s\S]*?<\/sub>/g, ''); }
+    return s.replace(/<!--|-->/g, '');
 }
 
 const shown = (files) => Object.entries(files).map(([p, t]) => `=== ${p}\n${String(t).split('\n').slice(0, 400).join('\n')}`).join('\n\n');
@@ -49,6 +56,8 @@ const sameCommand = (a = '', b = '') => String(a).replace(TEST_NAME, 'T').trim()
 export function checkRebrief(answer, oldBrief, { repo, number }) {
     const text = String(answer).replace(/^[\s\S]*?(?=^---\s*$)/m, '').replace(/\n```\s*$/, '').trim();
     if (!text.startsWith('---')) return { why: 'no front matter' };
+    // A kit marker inside the brief could pass for a brief, run record or felguard note when the comments are read back.
+    if (text.includes('<!--')) return { why: 'contains an HTML comment' };
     const was = parseBrief(oldBrief).meta;
     const { meta } = parseBrief(text);
     if (String(meta.repo).split('/').pop() !== String(repo).split('/').pop() || Number(meta.issue) !== Number(number)) return { why: 'repo or issue changed' };

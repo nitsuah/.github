@@ -18,6 +18,8 @@ test('failureNotes keeps what went wrong since the last brief, without markup or
         '<!-- felguard {"cls":"scope"} -->\n**Felguard:** edited outside allow.',
     ]);
     assert.deepEqual(notes, ["The imp didn't pass the gate.\n- outside scope app/b.js", '**Felguard:** edited outside allow.']);
+    const nested = failureNotes(['<!-- imp-claim -->\nThe imp didn\'t pass the gate. <!--<!-- x -->--> tests exit 1 <!-- imp-brief']);
+    assert.equal(nested.some((n) => n.includes('<!--') || n.includes('-->')), false, nested.join());
 });
 
 test('checkRebrief takes a new brief that keeps the commands, and only test file names may change', () => {
@@ -38,6 +40,7 @@ test('checkRebrief refuses changed commands, another issue, a broken brief, or t
     assert.match(why(brief({ repo: 'vhs' })), /repo or issue/);
     assert.match(why('no front matter here'), /no front matter/);
     assert.match(why(old), /same brief/);
+    assert.match(why(`${brief({ maxLines: 90 })}\n<!-- imp-brief -->`), /HTML comment/);
     assert.match(why(brief({ maxLines: '' })), /brief check/);
 });
 
