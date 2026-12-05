@@ -92,8 +92,9 @@ export function templateBrief({ repo, number, title = '', body = '', tree = [], 
     let lintLine = '';
     if (ex.lint) {
         const lintFiles = ex.lint.match(/\b\S+\.\w+\b/g) || [];
-        const lintFilesInTree = lintFiles.filter((f) => tree.includes(f));
-        const allInIssue = lintFilesInTree.every((f) => files.includes(f) || tests.includes(f));
+        // Validate ALL named lint files against issue files/tests, not just those in tree
+        // A missing tree entry must not make an argument eligible
+        const allInIssue = lintFiles.every((f) => files.includes(f) || tests.includes(f));
         if (allInIssue) {
             lintLine = `lint: ${ex.lint}`;
         }
