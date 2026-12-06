@@ -29,7 +29,7 @@ export function tasteSkipReason(item) {
 
 /** Items the tastemaker may take: not owner-only, not tasted or refused lately, with no open taste issue. */
 export function tasteCandidates(items, { repo, state = {}, now = Date.now(), retryDays = TASTE_DEFAULTS.retryDays }) {
-    const recent = (k) => !retryDue(state.rejected?.[`${repo}:${k}`], k, { now, retryDays }); // refused 3 times lately
+    const recent = (k) => !retryDue(state.rejected?.[`${repo}:${k}`], k, { now, retryDays }); // refused in this pass, or refused 3 times within retryDays
     if (recent('taste')) return [];
     return items.filter((i) => !tasteSkipReason(i) && !recent(`taste:${i.key}`) && !(state.taste || []).some((t) => t.repo === repo && t.key === i.key)).slice(0, 10);
 }

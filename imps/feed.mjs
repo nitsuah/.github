@@ -19,7 +19,7 @@ import { targetCheckout } from './checkout.mjs';
 import { PLANNER_RULES, PLANNER_RUN, closeCheckout, evidence, openCheckout, plainAnswer, plannerAnswer, plannerOn, withEvidence } from './planner.mjs';
 import { groomEligible, fetchRepoTree, treeContext, treeExists } from './groom-select.mjs';
 import { promotionVerdict, sensitiveTerm } from './groom-promote.mjs';
-import { FEED_DEFAULTS, RETRY_TRIES, buildBrief, refusal, refusedBefore, retryDue, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
+import { FEED_DEFAULTS, RETRY_TRIES, buildBrief, handOff, refusal, refusedBefore, retryDue, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
 import { TASTE_DEFAULTS, TASTE_LABEL, parseTaste, tasteBody, tasteCandidates, tasteCriticPrompt, tasteProblem, tastePrompt, tasteRecord } from './tastemaker.mjs';
 import { SPLIT_LABEL, doneSlices, parseSlice, sliceHold, slicePrompt, sliceProblem, splitItem } from './feed-slice.mjs';
 import { TEST_FILE, bestRecipe, moduleProblem, parseDraft, parsePick, parseTasks, pickProblem, taskKey, taskSkipReason, untestedModules } from './feed-tasks.mjs';
@@ -229,10 +229,9 @@ async function fromSlice({ repo, recipe, tree, item, why }) {
         why.push(`slice of "${item.title.slice(0, 50)}": ${reason}`);
         const r = state.rejected[`${repo}:slice:${item.key}`];
         // Three plans refused, each told why the last ones were: the owner reviews it (felguard's digest label).
-        if (item.parent && r.n >= RETRY_TRIES && !dry) {
-            try { gh(['label', 'create', 'felguard:needs-austin', '-R', `${owner}/${repo}`, '-c', 'b60205']); } catch { /* exists */ }
-            gh(['issue', 'edit', String(item.parent), '-R', `${owner}/${repo}`, '--add-label', 'felguard:needs-austin', '--remove-label', SPLIT_LABEL]);
-            gh(['issue', 'comment', String(item.parent), '-R', `${owner}/${repo}`, '--body', `<!-- imp-split -->\nThe feeder planned a slice of this ${RETRY_TRIES} times, each told why the last was refused, and none passed:\n${r.whys.map((w) => `- ${w}`).join('\n')}\n\nNeeds a person: narrow the issue or write the first brief by hand, then add \`${SPLIT_LABEL}\` again.`]);
+        for (const [i, args] of handOff({ r, parent: item.parent, slug: `${owner}/${repo}`, splitLabel: SPLIT_LABEL }).entries()) {
+            if (dry) break;
+            try { gh(args); } catch (e) { if (i) throw e; } // the label may exist already
         }
         return null;
     };
