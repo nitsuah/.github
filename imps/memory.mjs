@@ -182,37 +182,37 @@ export function vaultDigest(vaultDir, repo, {
     read = readFileSync, exists = existsSync, now = Date.now(), maxAgeDays = VAULT_MAX_AGE_DAYS,
 } = {}) {
     if (!vaultDir || !/^[A-Za-z0-9._-]+$/.test(String(repo || '')) || repo === '.' || repo === '..') return '';
-    const p = join(vaultDir, 'repos', \`\${repo}.md\`);
+    const p = join(vaultDir, 'repos', `${repo}.md`);
     if (!exists(p)) return '';
     const raw = stripComments(String(read(p, 'utf8')));
-    const reviewed = raw.match(/^>\\s*Reviewed:\\s*(\\d{4}-\\d{2}-\\d{2})\\s*$/m)?.[1];
+    const reviewed = raw.match(/^>\s*Reviewed:\s*(\d{4}-\d{2}-\d{2})\s*$/m)?.[1];
     if (!reviewed) return '';
-    const reviewedAt = Date.parse(\`\${reviewed}T00:00:00Z\`);
+    const reviewedAt = Date.parse(`${reviewed}T00:00:00Z`);
     const ageDays = Math.floor((now - reviewedAt) / 86400_000);
     if (!Number.isFinite(reviewedAt) || ageDays < -1 || ageDays > maxAgeDays) return '';
 
-    const lines = raw.replace(/^---\\r?\\n[\\s\\S]*?\\r?\\n---\\r?\\n?/, '').split(/\\r?\\n/);
+    const lines = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').split(/\r?\n/);
     const picked = [];
     let section = '';
     let size = 0;
     for (const line of lines) {
-        const heading = line.match(/^##\\s+(.+?)\\s*$/);
+        const heading = line.match(/^##\s+(.+?)\s*$/);
         if (heading) { section = heading[1]; continue; }
         if (!VAULT_SECTIONS.has(section) || !line.trim()) continue;
         const clean = line
-            .replace(/!\\[[^\\]]*\\]\\([^)]*\\)/g, '')
-            .replace(/\\[\\[([^|\\]]+)\\|([^\\]]+)\\]\\]/g, '$2')
-            .replace(/\\[\\[([^\\]]+)\\]\\]/g, '$1')
-            .replace(/\`{3,}.*$/g, '')
+            .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+            .replace(/\[\[([^|\]]+)\|([^\]]+)\]\]/g, '$2')
+            .replace(/\[\[([^\]]+)\]\]/g, '$1')
+            .replace(/`{3,}.*$/g, '')
             .trim();
         if (!clean) continue;
-        const item = clean.length > 280 ? \`\${clean.slice(0, 279)}…\` : clean;
+        const item = clean.length > 280 ? `${clean.slice(0, 279)}…` : clean;
         if (size + item.length + 1 > VAULT_CAP) break;
         picked.push(item);
         size += item.length + 1;
     }
     return picked.length
-        ? \`Vault hub reviewed \${reviewed} (age \${Math.max(0, ageDays)}d):\\n\${picked.join('\\n')}\`
+        ? `Vault hub reviewed ${reviewed} (age ${Math.max(0, ageDays)}d):\n${picked.join('\n')}`
         : '';
 }
 
