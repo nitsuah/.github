@@ -188,44 +188,47 @@ export function resolveVaultRoot({ vaultDir = process.env.IMPS_VAULT_DIR, prompt
 /** Read only the reviewed, public-safe sections of one repo hub. */
 export function vaultDigest(root, repo, { read = readFileSync, exists = existsSync, now = Date.now() } = {}) {
     if (!root || !/^[A-Za-z0-9._-]+$/.test(String(repo || '')) || repo === '.' || repo === '..') return '';
-    const path = join(root, 'repos', `${repo}.md`);
+    const path = join(root, 'repos', repo + '.md');
     if (!exists(path)) return '';
     let source;
     try { source = String(read(path, 'utf8')); } catch { return ''; }
-    const reviewed = source.match(/^>\\s*Reviewed:\\s*(\\d{4}-\\d{2}-\\d{2})\\s*$/mi)?.[1];
+    const reviewed = source.match(/^>\s*Reviewed:\s*(\d{4}-\d{2}-\d{2})\s*$/mi)?.[1];
     if (!reviewed) return '';
-    const reviewedAt = Date.parse(`${reviewed}T00:00:00Z`);
+    const reviewedAt = Date.parse(reviewed + 'T00:00:00Z');
     if (!Number.isFinite(reviewedAt) || reviewedAt > now + 24 * 60 * 60 * 1000 || now - reviewedAt > VAULT_MAX_AGE_MS) return '';
     const sections = [];
     let heading = '';
     let lines = [];
     const flush = () => {
-        if (VAULT_SECTIONS.has(heading) && lines.length) sections.push(`## ${heading}\\n${lines.join('\\n').trim()}`);
+        if (VAULT_SECTIONS.has(heading) && lines.length) sections.push('## ' + heading + '\n' + lines.join('\n').trim());
     };
-    for (const line of source.split(/\\r?\\n/)) {
-        const h = line.match(/^##\\s+(.+)\\s*$/);
+    for (const line of source.split(/\r?\n/)) {
+        const h = line.match(/^##\s+(.+)\s*$/);
         if (h) { flush(); heading = h[1].trim(); lines = []; }
-        else if (heading && !/^---\\s*$/.test(line)) lines.push(line);
+        else if (heading && !/^---\s*$/.test(line)) lines.push(line);
     }
     flush();
     if (!sections.length) return '';
-    const clean = sections.join('\\n\\n')
-        .replace(/\\[\\[([^\\]|]+)\\|([^\\]]+)\\]\\]/g, '$2')
-        .replace(/\\[\\[([^\\]]+)\\]\\]/g, '$1')
+    const clean = sections.join('\n\n')
+        .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
+        .replace(/\[\[([^\]]+)\]\]/g, '$1')
         .trim();
-    const result = `Vault hub reviewed ${reviewed}\\n${clean}`;
-    return result.length > VAULT_CAP ? `${result.slice(0, VAULT_CAP - 1)}…` : result;
+    const result = 'Vault hub reviewed ' + reviewed + '\n' + clean;
+    return result.length > VAULT_CAP ? result.slice(0, VAULT_CAP - 1) + '…' : result;
 }
 
 /** The prompt section, or '' when there is nothing to say. */
 export function memorySection({ rows = [], repo, kitDir, wt, read, exists, vaultDir, promptPath, now = Date.now() } = {}) {
     const notes = repo ? repoNotes(rows, repo) : [];
     const curated = repo && kitDir ? curatedMemory(kitDir, repo, read, exists) : '';
-    const docs = wt ? docsDigest(wt, read, exists) : '';\n    const vaultRoot = resolveVaultRoot({ vaultDir, promptPath, exists });\n    const vault = vaultRoot && repo ? vaultDigest(vaultRoot, repo, { read, exists, now }) : '';
+    const docs = wt ? docsDigest(wt, read, exists) : '';
+    const vaultRoot = resolveVaultRoot({ vaultDir, promptPath, exists });
+    const vault = vaultRoot && repo ? vaultDigest(vaultRoot, repo, { read, exists, now }) : '';
     const parts = [
-        notes.length && `### From earlier imp runs in ${repo}\n${notes.map((n) => `- ${n}`).join('\n')}`,
-        curated && `### Lessons kept for ${repo}\n${curated}`,
-        docs && `### The repo's own docs\n${docs}`,
+        notes.length && '### From earlier imp runs in ' + repo + '\n' + notes.map((n) => '- ' + n).join('\n'),
+        curated && '### Lessons kept for ' + repo + '\n' + curated,
+        docs && "### The repo's own docs\n" + docs,
+        vault && '### Obsidian vault context\n' + vault,
     ].filter(Boolean);
-    return parts.length ? `## What we know about this repo\n\n${parts.join('\n\n')}` : '';
+    return parts.length ? '## What we know about this repo\n\n' + parts.join('\n\n') : '';
 }
