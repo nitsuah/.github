@@ -49,6 +49,20 @@ export function resolveVaultPrompt(config = {}, env = process.env) {
     return null;
 }
 
+/**
+ * Resolve the optional Stash Obsidian vault root. Prefer an explicit agent/
+ * directory; otherwise derive it from the configured IMPS_VAULT_PROMPT path.
+ * Only the public-safe repos/<repo>.md hubs are read by memory.mjs.
+ */
+export function resolveVaultRoot(config = {}, env = process.env) {
+    const explicit = (env.IMPS_VAULT_DIR || config.vaultDir || config.vault_dir || '').trim();
+    if (explicit && existsSync(join(explicit, 'repos'))) return explicit;
+    const prompt = resolveVaultPrompt(config, env);
+    if (!prompt) return null;
+    const root = dirname(dirname(prompt));
+    return existsSync(join(root, 'repos')) ? root : null;
+}
+
 export const originUrl = (dir) => git(dir, 'remote', 'get-url', 'origin').out;
 
 // ── ledger ────────────────────────────────────────────────────────────────
@@ -671,7 +685,7 @@ export function loadBrief(path, wt) {
     // Never fatal: a broken ledger line or unreadable doc just drops the section.
     let memory = '';
     try {
-        memory = memorySection({ rows: rows(), repo: briefRepoName(meta.repo), kitDir: HERE, wt });
+        memory = memorySection({ rows: rows(), repo: briefRepoName(meta.repo), kitDir: HERE, wt, vaultDir: resolveVaultRoot() });
     } catch { memory = ''; }
     // Scope map (scope-map.mjs): each allow: file's size and symbol outline, brief-named symbols starred. Never fatal.
     let map = '';
