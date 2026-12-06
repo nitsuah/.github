@@ -21,6 +21,8 @@ import { groomEligible, fetchRepoTree, treeContext, treeExists } from './groom-s
 import { promotionVerdict, sensitiveTerm } from './groom-promote.mjs';
 import { FEED_DEFAULTS, RETRY_TRIES, buildBrief, handOff, refusal, refusedBefore, retryDue, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
 import { TASTE_DEFAULTS, TASTE_LABEL, parseTaste, tasteBody, tasteCandidates, tasteCriticPrompt, tasteProblem, tastePrompt, tasteRecord } from './tastemaker.mjs';
+import { epicFiles, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
+import { SIZE_DEFAULTS, countLines } from './size-ratchet.mjs';
 import { SPLIT_LABEL, doneSlices, parseSlice, sliceHold, slicePrompt, sliceProblem, splitItem } from './feed-slice.mjs';
 import { TEST_FILE, bestRecipe, moduleProblem, parseDraft, parsePick, parseTasks, pickProblem, taskKey, taskSkipReason, untestedModules } from './feed-tasks.mjs';
 
@@ -263,6 +265,33 @@ async function fromSlice({ repo, recipe, tree, item, why }) {
     return r.draft ? { item: work, pick, contents, draft: r.draft, testExists, testOnly: false, slice: s.slice } : no(r.why);
 }
 
+/** The next verbatim move off a file-split epic (feed-epic.mjs). Its brief is a `move: true` brief the imp follows; no drafter. */
+async function fromEpic({ repo, recipe, tree, open, fresh, why }) {
+    const [epic] = open.map((i) => epicItem(i, owner)).filter((i) => i && fresh(`slice:${i.key}`) && !sliceHold(state.fed, repo, i.key));
+    if (!epic) return null;
+    const no = (reason) => { setAside(repo, `slice:${epic.key}`, reason); why.push(`epic #${epic.parent}: ${reason}`); return null; };
+    let src = null;
+    let text = '';
+    for (const f of epicFiles(epic.text, tree)) {
+        const t = file(repo, f);
+        if (t && countLines(t) > SIZE_DEFAULTS.threshold) { src = f; text = t; break; }
+    }
+    if (!src) return no('no listed code file is still over the size threshold');
+    const prompt = epicPrompt({ repo, file: src, text, epic: epic.text, recipe }) + refusedBefore(state.rejected[`${repo}:slice:${epic.key}`]);
+    let m;
+    let bad = '';
+    for (let n = 0; n < 2 && !m?.none; n++) {
+        m = parseMove(await ask(bad ? `${prompt}\n\nYour last answer was refused: ${bad}. Choose again.` : prompt, 12_000, { repo, look: n === 0 }));
+        bad = moveProblem(m, tree, src, recipe, text);
+        if (!bad) break;
+    }
+    if (bad) return no(bad);
+    const title = `refactor: move ${m.names.length > 2 ? `${m.names.length} declarations` : m.names.join(' and ')} out of ${src.split('/').pop()}`.slice(0, 100);
+    const why2 = `\`${src}\` is over ${SIZE_DEFAULTS.threshold} lines (epic #${epic.parent}). This moves ${m.names.join(', ')} into \`${m.create}\` verbatim, with re-exports, so no caller changes.`;
+    return { item: epic, pick: { sources: [src], create: m.create, test: m.test }, contents: {}, testExists: tree.includes(m.test), testOnly: false, slice: true,
+        draft: { title, why: why2, edits: [], tests: [] }, move: (issue) => moveBrief({ repo, issue, src, m, recipe }) };
+}
+
 /** Source 2: a small module no test is named after. Test only, so production code cannot change. */
 async function fromModule({ repo, recipe, tree, fresh, why }) {
     const example = file(repo, tree.find((f) => TEST_FILE.test(f) && f.endsWith(recipe.ext)) || '') || '';
@@ -306,6 +335,7 @@ async function feedRepo(repo) {
     const sliceable = (list) => list.filter((i) => fresh(`slice:${i.key}`) && !sliceHold(state.fed, repo, i.key));
     const [split] = sliceable(open.map((i) => splitItem(i, owner)).filter((i) => i && !sensitiveTerm(i.text)));
     let work = split ? await fromSlice({ repo, recipe, tree, item: split, why }) : null;
+    if (!work) work = await fromEpic({ repo, recipe, tree, open, fresh, why });
     if (!work && items.length) work = await fromTask({ repo, recipe, tree, items, why });
     for (const big of sliceable(all.filter((i) => !taskSkipReason(i))).slice(0, 2)) work ||= await fromSlice({ repo, recipe, tree, item: big, why });
     if (!work) work = await fromModule({ repo, recipe, tree, fresh, why });
@@ -315,7 +345,7 @@ async function feedRepo(repo) {
     const reject = (reason) => { setAside(repo, slice ? `slice:${item.key}` : item.key, reason); return { skip: [...why, reason].join(' | '), task: item.title.slice(0, 80) }; };
     if (open.some((i) => i.title.toLowerCase() === draft.title.toLowerCase())) return reject('an open issue has the same title');
 
-    const brief = (issue) => buildBrief({ repo, issue, draft, pick, recipe, testExists });
+    const brief = (issue) => (work.move ? work.move(issue) : buildBrief({ repo, issue, draft, pick, recipe, testExists }));
     // ownerKeywordHold: a model wrote this, so the owner's exemption from the sensitive-word hold does not apply.
     const verdict = promotionVerdict({
         issue: { repo, number: 1, title: draft.title, body: item.text, labels: [], author: owner },
@@ -324,7 +354,8 @@ async function feedRepo(repo) {
         exists: (p) => p === pick.create || treeExists(tree)(p),
     });
     if (!verdict.promote) return reject(verdict.reasons.join('; '));
-    const critic = parseVerdict(await ask(criticPrompt({ item, brief: brief(1), contents, testOnly }), 12_000, { repo: testOnly ? null : repo }));
+    // A move brief has no drafted code to review: moveProblem checked the names, the paths and the test.
+    const critic = work.move ? { ok: true } : parseVerdict(await ask(criticPrompt({ item, brief: brief(1), contents, testOnly }), 12_000, { repo: testOnly ? null : repo }));
     if (!critic.ok) return reject(`critic: ${critic.why}`);
     if (dry) return { filed: `${repo} (dry run)`, task: item.title.slice(0, 80), brief: `${draft.title}\n${brief(1)}` };
 
