@@ -181,7 +181,7 @@ export function humanOnlyPaths(pushedLog, localPaths = [], impAuthor = '9router 
 
 // humanOnlyPaths (optional, see above) are skipped by the scope check only.
 // Deny paths still apply to the whole diff.
-export function gate({ numstat, commits, testExit, dirty = false, diff, maxLines = DEFAULTS.maxLines, maxTestLines = null, allow = [], bugfix = false, humanOnlyPaths: humanOnly = [], briefRisk = null }) {
+export function gate({ numstat, commits, testExit, dirty = false, diff, maxLines = DEFAULTS.maxLines, maxTestLines = null, allow = [], bugfix = false, humanOnlyPaths: humanOnly = [], briefRisk = null, move = false, maxMovedLines = 800 }) {
     const parse = (s) => s
         .split('\n')
         .filter(Boolean)
