@@ -14,7 +14,7 @@ import { homedir, hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { memorySection, resolveVaultRoot } from './memory.mjs';
+import { memorySection } from './memory.mjs';
 import { scopeMap, scopeMapEnabled } from './scope-map.mjs';
 import { summarizeRun, effectiveMaxLines, effectiveMaxTestLines, parseBrief, briefRepoName, closesIssue, resolveRouter, errorKind, repeatFailureGuard, REPEAT_GUARD_KINDS, progressNudge, nmVolumes, inScopeChanged, isDeniedPath, writeStreamJsonMessage, isPidAlive, foldChatStream } from './lib.mjs';
 import { DEFAULTS } from './defaults.mjs';
@@ -666,12 +666,11 @@ export function loadBrief(path, wt) {
     ].filter(Boolean).join('\n');
     // Vault playbook (IMPS_VAULT_PROMPT) is for humans / RSI logging — never
     // injected into the worker prompt (token cost). See resolveVaultPrompt().
-    // Per-repo memory (memory.mjs): this machine's recent failures in the repo,
-    // the kit's curated lessons for it, and a digest of the repo's agent docs.
-    // Never fatal: a broken ledger line or unreadable doc just drops the section.
+    // Per-repo memory (memory.mjs): recent outcomes, kit lessons and repo-local docs.
+    // Never fatal: unreadable docs simply drop the section.
     let memory = '';
     try {
-        memory = memorySection({ rows: rows(), repo: briefRepoName(meta.repo), kitDir: HERE, wt, vaultDir: resolveVaultRoot() });
+        memory = memorySection({ rows: rows(), repo: briefRepoName(meta.repo), kitDir: HERE, wt });
     } catch { memory = ''; }
     // Scope map (scope-map.mjs): each allow: file's size and symbol outline, brief-named symbols starred. Never fatal.
     let map = '';
