@@ -1,7 +1,7 @@
 // node --test imps/*.test.mjs
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -9,12 +9,26 @@ import { execFileSync } from 'node:child_process';
 const tempHome = mkdtempSync(join(tmpdir(), 'imps-runner-stream-'));
 const previousHome = process.env.IMPS_HOME;
 process.env.IMPS_HOME = tempHome;
-const { runClaude, resolveMaxTurns, appendRow, claimCommitRecovery, update, resolveMachine, COMMIT_RECOVERY_CLAIM_TTL_MS, autoCommitScoped } = await import('./runner.mjs');
+const { runClaude, resolveMaxTurns, appendRow, claimCommitRecovery, update, resolveMachine, resolveVaultRoot, COMMIT_RECOVERY_CLAIM_TTL_MS, autoCommitScoped } = await import('./runner.mjs');
 
 after(() => {
     if (previousHome === undefined) delete process.env.IMPS_HOME;
     else process.env.IMPS_HOME = previousHome;
     rmSync(tempHome, { recursive: true, force: true });
+});
+
+
+
+test('resolveVaultRoot accepts an explicit agent directory or derives it from the Stash playbook', () => {
+    const vault = join(tempHome, 'stash', 'agent');
+    mkdirSync(join(vault, 'repos'), { recursive: true });
+    mkdirSync(join(vault, 'prompts'), { recursive: true });
+    const prompt = join(vault, 'prompts', 'IMPS.md');
+    writeFileSync(prompt, '# playbook');
+    assert.equal(resolveVaultRoot({}, { IMPS_VAULT_DIR: vault }), vault);
+    assert.equal(resolveVaultRoot({}, { IMPS_VAULT_PROMPT: prompt }), vault);
+    assert.equal(resolveVaultRoot({}, { IMPS_VAULT_DIR: join(tempHome, 'missing') }), null);
+    assert.equal(resolveVaultRoot({}, {}), null);
 });
 
 test('resolveMachine trims blank and padded environment overrides', () => {
