@@ -1,7 +1,8 @@
 // Per-repo memory for imps. Three deterministic sources, no model calls:
 //   1. notes computed from this machine's ledger (what went wrong in this repo lately),
 //   2. an optional curated `imps/memory/<repo>.md` in the kit (lessons a human or RSI wrote down),
-//   3. a short digest of the target repo's own agent docs (AGENTS.md, CLAUDE.md, ...).
+//   3. a short digest of the target repo's own agent docs (AGENTS.md, CLAUDE.md, ...),
+//   4. an optional, fresh public-safe repo hub from the Stash Obsidian vault.
 // loadBrief (runner.mjs) puts the result after the gate limits in every imp prompt.
 // Each source is capped so the prompt stays cheap: it is resent on every turn.
 import { existsSync, readFileSync } from 'node:fs';
