@@ -109,7 +109,8 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
         } else if (remedy === 'rebrief-agent') {
             const brief = briefFromComments(comments);
             if (!brief) status = 'skipped';
-            else if (agentRuns >= 1) { deferred.push(ref); status = 'deferred'; } else {
+            // Deferred before the model call: a brief posted now could not be requeued, and the next cycle would post another.
+            else if (agentRuns >= 1 || circuitOpen || requeued >= requeueCap) { deferred.push(ref); status = 'deferred'; } else {
                 agentRuns++;
                 const n = tried.filter((t) => t === 'rebrief-agent').length;
                 const r = await rebrief({ repo: it.repo, slug, number: it.number, title: j.title, brief, comments: ev.comments, tries: n });
@@ -138,7 +139,7 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
         write({ event: 'triage', ref, repo: it.repo, number: it.number, kind: it.kind, title: String(j.title || '').slice(0, 120), cls: c.cls, why: c.why, ask: c.ask || null, exact: c.exact || null, remedy, sig: ['applied', 'proposal-due'].includes(status) ? sig : null, status });
         write({ event: 'remedy', id: `${ref}@${now}`, ref, repo: it.repo, number: it.number, kind: it.kind, cls: c.cls, remedy, ...(status === 'applied' ? {} : { status }) });
         if (c.cls === 'human') human.set(ref, { ref, cls: 'human', ask: c.ask, exact: c.exact, title: j.title });
-        else if (remedy === 'digest') human.set(ref, { ref, cls: 'human', ask: `review it: ${c.why}, and 3 agent re-briefs and a split did not land it`, exact: 're-scope the issue, write the brief yourself, or close it', title: j.title });
+        else if (remedy === 'digest') human.set(ref, { ref, cls: 'human', ask: `review it: ${c.why}, and ${history.filter((e) => e.event === 'remedy' && e.ref === ref && e.remedy === REBRIEF_RUNG && !e.status).length} agent re-briefs and a split did not land it`, exact: 're-scope the issue, write the brief yourself, or close it', title: j.title });
         else { human.delete(ref); if (status === 'applied') resolved++; }
     }
 

@@ -38,6 +38,7 @@ test('checkRebrief refuses changed commands, another issue, a broken brief, or t
     assert.match(why(brief({ lint: 'npx eslint .' })), /command changed/);
     assert.match(why(brief({ issue: 8 })), /issue changed/);
     assert.match(why(brief({ repo: 'vhs' })), /repo or issue/);
+    assert.match(why(brief({ repo: 'someone/fire' })), /repo or issue/, 'another owner');
     assert.match(why('no front matter here'), /no front matter/);
     assert.match(why(old), /same brief/);
     assert.match(why(`${brief({ maxLines: 90 })}\n<!-- imp-brief -->`), /HTML comment/);

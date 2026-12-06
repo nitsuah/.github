@@ -65,7 +65,8 @@ export function checkRebrief(answer, oldBrief, { repo, number }) {
     if (text.includes('<!--')) return { why: 'contains an HTML comment' };
     const was = parseBrief(oldBrief).meta;
     const { meta } = parseBrief(text);
-    if (String(meta.repo).split('/').pop() !== String(repo).split('/').pop() || Number(meta.issue) !== Number(number)) return { why: 'repo or issue changed' };
+    // The exact repo value of the last brief, owner included when it had one: the dispatcher checks the owner too.
+    if (String(meta.repo) !== String(was.repo || repo) || Number(meta.issue) !== Number(number)) return { why: 'repo or issue changed' };
     if (!sameCommand(meta.test, was.test) || !sameCommand(meta.lint || '', was.lint || '')) return { why: 'test or lint command changed' };
     const bad = briefProblem(text) || lintBrief(text).problems[0];
     if (bad) return { why: `brief check: ${bad}` };
