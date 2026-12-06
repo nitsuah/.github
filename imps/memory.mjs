@@ -6,7 +6,7 @@
 // loadBrief (runner.mjs) puts the result after the gate limits in every imp prompt.
 // Each source is capped so the prompt stays cheap: it is resent on every turn.
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { gateSignature } from './rsi-lib.mjs';
 
 export const MAX_NOTES = 8;
@@ -162,6 +162,22 @@ export function docsDigest(wt, read = readFileSync, exists = existsSync) {
 }
 
 
+
+
+
+/** Resolve the Stash agent/ vault root from the existing wrapper variables. */
+export function resolveVaultRoot({
+    vaultDir = process.env.IMPS_VAULT_DIR,
+    promptPath = process.env.IMPS_VAULT_PROMPT,
+    exists = existsSync,
+} = {}) {
+    const explicit = String(vaultDir || '').trim();
+    if (explicit && exists(join(explicit, 'repos'))) return explicit;
+    const prompt = String(promptPath || '').trim();
+    if (!prompt || !exists(prompt)) return null;
+    const root = dirname(dirname(prompt));
+    return exists(join(root, 'repos')) ? root : null;
+}
 
 export const VAULT_CAP = 1600;
 export const VAULT_MAX_AGE_DAYS = 45;
