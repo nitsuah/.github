@@ -24,7 +24,7 @@ Pin callers to a full commit SHA. Update the pin when the reusable workflow chan
 
 ## Required checks
 
-After the caller has run successfully, configure the default branch's ruleset/branch protection to require both `SAST / Semgrep` and `SAST / Gitleaks`. The repository automation cannot safely change required-check settings through a code PR; verify the exact check names after the first run.
+After the caller has run successfully, configure the default branch's ruleset/branch protection to require both `sast / Semgrep` and `sast / Gitleaks`. The repository automation cannot safely change required-check settings through a code PR; verify the exact check names after the first run.
 
 ## Triage
 
