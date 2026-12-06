@@ -203,7 +203,7 @@ AQE is the independent verifier/eval role, scaffolded in aqe-lib.mjs and specifi
 
 ### MCP-FS — optional artifact/context adapter
 
-[MCP-FS.md](./MCP-FS.md) proposes optional storage for large redacted artifacts, distilled repo lessons and AQE evidence packets. It is not a shared queue or lock service. GitHub remains the fleet coordination protocol and IMPS_HOME remains local. Do not add a client or credentials until a specific server, authentication model, atomicity guarantees and offline behavior have been reviewed.
+[MCP-FS.md](./MCP-FS.md) records the decision to reuse Stash/Obsidian, Smart Connections and Nexus instead of adding a second memory service. GitHub remains the fleet coordination protocol and IMPS_HOME remains local. Revisit a separate MCP-FS adapter only if a concrete gap remains.
 
 ## Changing this contract
 
