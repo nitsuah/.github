@@ -170,6 +170,7 @@ const VAULT_SECTIONS = new Set([
     'Open P0/P1 Tasks',
     'Blockers',
     'Recent Changes (Unreleased)',
+    'Recent Changes',
 ]);
 
 /**
