@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseBrief, validateBriefMeta, withKind, deriveFormat, parseDepends, unmetDepends, validateBriefMaxLines } from './lib.mjs';
+import { lintBaseProblem } from './brief.mjs';
 
 test('parseBrief reads front matter and leaves the body', () => {
     const { meta, body } = parseBrief('---\nrepo: fire\nissue: 166\nallow: app/lib/, docs/CHANGELOG.md\n---\n## Issue\nfix it');
@@ -154,4 +155,24 @@ test('briefProblem: allow with only directories and no file named anywhere is re
     assert.match(briefProblem(fm('./TASKS.md,src/') + '## Goal\nTidy.\n'), /names no exact file/, './ is normalized before the tracking-doc check');
     assert.equal(briefProblem(fm('./src/loader.ts') + '## Goal\nTidy.\n'), null, './ on a real file is still a file');
     for (const dot of ['.gitignore', '.dockerignore', 'web/.prettierrc']) assert.equal(briefProblem(fm(dot) + '## Goal\nTidy.\n'), null, dot);
+});
+
+test('lintBaseProblem: a passing lint is never a problem', () => {
+    assert.equal(lintBaseProblem({ status: 0, allow: ['imps/brief.mjs'], output: 'src/a.py:1:1: E501' }), null);
+});
+
+test('lintBaseProblem: a failing file outside allow: is named', () => {
+    assert.equal(lintBaseProblem({ status: 1, allow: ['src/k4/beaufort.py'], output: 'src/k4/frontier_checks.py:12:5: UP017 Use datetime.UTC alias\n' }), 'lint fails on the unchanged base in src/k4/frontier_checks.py, which is not in allow:');
+});
+
+test('lintBaseProblem: a failing file inside allow: is not a problem', () => {
+    assert.equal(lintBaseProblem({ status: 1, allow: ['imps/brief.mjs'], output: 'imps/brief.mjs:3:1: F401 unused import\n' }), null);
+});
+
+test('lintBaseProblem: output that names no file is not a problem', () => {
+    assert.equal(lintBaseProblem({ status: 1, allow: ['imps/brief.mjs'], output: 'Found 1 error.\n' }), null);
+});
+
+test('lintBaseProblem: skips allowed files and names the first unchanged one', () => {
+    assert.equal(lintBaseProblem({ status: 1, allow: ['imps/brief.mjs'], output: 'imps/brief.mjs:3: error: x\nsrc/a.py:9:1: E1\n' }), 'lint fails on the unchanged base in src/a.py, which is not in allow:');
 });
