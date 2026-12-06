@@ -21,7 +21,7 @@ PR #620 adds the missing low-risk bridge: a bounded, freshness-checked digest fr
 | Distributed queue, claims, PRs, reviews and merge authority | GitHub |
 | Machine-local locks, quota, run ledger and process state | \`IMPS_HOME\` |
 
-Obsidian MCP is loopback-only and machine-local. It must not become a hidden dependency of cloud routines or remote warlocks. GitHub remains the only cross-machine coordination protocol.
+Obsidian MCP is loopback-only and machine-local. Every agent may use the MCP tools available in its own runtime, but must detect capability rather than assume it. Lookup failure is non-fatal: fall back to repo docs, kit memory and GitHub. Never try to tunnel into another machine's MCP endpoint. GitHub remains the cross-machine coordination protocol.
 
 ## When to revisit MCP-FS
 
