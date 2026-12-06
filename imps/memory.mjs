@@ -211,8 +211,9 @@ export function vaultDigest(vaultDir, repo, {
 
     const lines = raw.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, '').split(/\r?\n/);
     const picked = [];
+    const header = `Vault hub reviewed ${reviewed} (age ${Math.max(0, ageDays)}d):\n`;
     let section = '';
-    let size = 0;
+    let size = header.length;
     for (const line of lines) {
         const heading = line.match(/^##\s+(.+?)\s*$/);
         if (heading) { section = heading[1]; continue; }
@@ -229,9 +230,7 @@ export function vaultDigest(vaultDir, repo, {
         picked.push(item);
         size += item.length + 1;
     }
-    return picked.length
-        ? `Vault hub reviewed ${reviewed} (age ${Math.max(0, ageDays)}d):\n${picked.join('\n')}`
-        : '';
+    return picked.length ? `${header}${picked.join('\n')}` : '';
 }
 
 /** The prompt section, or '' when there is nothing to say. */
