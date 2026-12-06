@@ -176,6 +176,22 @@ export function brokenCommandSignature(status, output = '') {
 }
 
 /**
+ * A lint command that fails on the unchanged base in a file the brief may not
+ * change: no imp can pass that lint, so the brief cannot pass (.github#560).
+ * Reads `path:line` at the start of each output line; the first such file that
+ * is not in `allow` decides. `allow` is an array of paths. Returns a reason, or null.
+ */
+export function lintBaseProblem({ status, allow = [], output = '' } = {}) {
+    if (status === 0) return null;
+    const allowed = new Set(allow);
+    for (const line of String(output || '').split(/\r?\n/)) {
+        const m = line.match(/^([\w./-]+\.(?:py|mjs|cjs|js|ts|tsx|jsx)):\d+/);
+        if (m && !allowed.has(m[1])) return `lint fails on the unchanged base in ${m[1]}, which is not in allow:`;
+    }
+    return null;
+}
+
+/**
  * A `git` command inside a brief's `docker run` always fails in an imp
  * worktree: the worktree's `.git` file points at a host path the container
  * cannot see, so git exits 128 (fire#483's lint, 2026-11-19). Run git checks
