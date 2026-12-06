@@ -241,7 +241,7 @@ Live view of the imps without a second window. `watch.mjs` is read-only (no writ
 
 The AQE scaffold defines an independent evidence contract for acceptance criteria, focused tests, CI artifacts, reviewer independence and risk acknowledgement. It is advisory until calibrated; it has no merge authority. See [AQE.md](./AQE.md) and run `node --test imps/aqe-lib.test.mjs`.
 
-MCP-FS is only an architecture proposal for optional artifact/context storage. GitHub remains the fleet-wide queue and source of truth; local IMPS_HOME remains machine-local. Do not configure a shared filesystem as a lock or queue. See [MCP-FS.md](./MCP-FS.md).
+MCP-FS is deferred: Stash already provides Obsidian, Smart Connections and Nexus for local knowledge. GitHub remains the distributed queue/source of truth and IMPS_HOME remains machine-local. See [MCP-FS.md](./MCP-FS.md) for the decision and revisit criteria.
 
 ## Tests
 
