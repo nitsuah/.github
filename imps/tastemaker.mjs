@@ -5,6 +5,7 @@
 // deploys, accounts, secrets, legal, personal data) are never taken. Pure parts are tested in tastemaker.test.mjs; feed.mjs runs it.
 import { sensitiveTerm } from './groom-promote.mjs';
 import { taskKey } from './feed-tasks.mjs';
+import { retryDue } from './feed-lib.mjs';
 
 export const TASTE_LABEL = 'taste';
 export const VETO_LABEL = 'taste:veto';
@@ -28,8 +29,8 @@ export function tasteSkipReason(item) {
 
 /** Items the tastemaker may take: not owner-only, not tasted or refused lately, with no open taste issue. */
 export function tasteCandidates(items, { repo, state = {}, now = Date.now(), retryDays = TASTE_DEFAULTS.retryDays }) {
-    const recent = (k) => { const r = state.rejected?.[`${repo}:${k}`]; return r && now - Date.parse(r.at) < retryDays * 86400_000; };
-    if (recent('taste')) return []; // the whole list was refused lately
+    const recent = (k) => !retryDue(state.rejected?.[`${repo}:${k}`], k, { now, retryDays }); // refused in this pass, or refused 3 times within retryDays
+    if (recent('taste')) return [];
     return items.filter((i) => !tasteSkipReason(i) && !recent(`taste:${i.key}`) && !(state.taste || []).some((t) => t.repo === repo && t.key === i.key)).slice(0, 10);
 }
 

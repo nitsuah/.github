@@ -19,7 +19,7 @@ import { targetCheckout } from './checkout.mjs';
 import { PLANNER_RULES, PLANNER_RUN, closeCheckout, evidence, openCheckout, plainAnswer, plannerAnswer, plannerOn, withEvidence } from './planner.mjs';
 import { groomEligible, fetchRepoTree, treeContext, treeExists } from './groom-select.mjs';
 import { promotionVerdict, sensitiveTerm } from './groom-promote.mjs';
-import { FEED_DEFAULTS, buildBrief, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
+import { FEED_DEFAULTS, RETRY_TRIES, buildBrief, handOff, refusal, refusedBefore, retryDue, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
 import { TASTE_DEFAULTS, TASTE_LABEL, parseTaste, tasteBody, tasteCandidates, tasteCriticPrompt, tasteProblem, tastePrompt, tasteRecord } from './tastemaker.mjs';
 import { SPLIT_LABEL, doneSlices, parseSlice, sliceHold, slicePrompt, sliceProblem, splitItem } from './feed-slice.mjs';
 import { TEST_FILE, bestRecipe, moduleProblem, parseDraft, parsePick, parseTasks, pickProblem, taskKey, taskSkipReason, untestedModules } from './feed-tasks.mjs';
@@ -145,15 +145,17 @@ const ask = async (prompt, maxTokens, { repo = null, look = false } = {}) => {
 
 /** Nothing an imp can do here: make the product call for one waiting TASKS.md item and file it to be sliced (tastemaker.mjs). One per pass. */
 const tasteOn = config.tastemaker === true || dry;
+let tasteTries = 0; // up to RETRY_TRIES repos a pass, until one spec is filed
 let tasted = false;
 async function taste({ repo, all, tree, why }) {
     const tastedToday = (state.taste || []).filter((t) => t.at.startsWith(today)).length;
-    if (!tasteOn || tasted || tastedToday >= configNumber(config, 'tasteDailyCap', TASTE_DEFAULTS.dailyCap)) return null;
+    if (!tasteOn || tasted || tasteTries >= RETRY_TRIES || tastedToday >= configNumber(config, 'tasteDailyCap', TASTE_DEFAULTS.dailyCap)) return null;
     const items = tasteCandidates(all, { repo, state });
     if (!items.length) return null;
-    tasted = true;
+    tasteTries++;
     const about = [file(repo, 'docs/FEATURES.md') ?? file(repo, 'FEATURES.md'), file(repo, 'README.md')].filter(Boolean).join('\n\n');
-    const prompt = tastePrompt({ repo, items, about, tree: treeContext(tree, { max: 400 }) });
+    const before = items.map((i, n) => refusedBefore(state.rejected[`${repo}:taste:${i.key}`]).replace(/^\s*Earlier/, `Item ${n + 1}: earlier`)).filter(Boolean);
+    const prompt = tastePrompt({ repo, items, about, tree: treeContext(tree, { max: 400 }) }) + (before.length ? `\n\n# Refused before\n${before.join('\n')}` : '');
     let t;
     let bad = '';
     for (let n = 0; n < 2 && (n === 0 || !t.none); n++) {
@@ -175,11 +177,12 @@ async function taste({ repo, all, tree, why }) {
         writeFileSync(join(dir, 'body.md'), body);
         const url = gh(['issue', 'create', '-R', `${owner}/${repo}`, '--title', t.title, '--body-file', join(dir, 'body.md'), '--label', `${TASTE_LABEL},${SPLIT_LABEL}`]).trim();
         (state.taste ||= []).push(tasteRecord(repo, item, Number(url.split('/').pop()), new Date().toISOString()));
+        tasted = true;
         return { tasted: `${repo}#${url.split('/').pop()}`, task: item.title.slice(0, 80) };
     } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-const setAside = (repo, key, why) => { state.rejected[`${repo}:${key}`] = { at: new Date().toISOString(), why, by: [...planned].join('+') }; };
+const setAside = (repo, key, why) => { state.rejected[`${repo}:${key}`] = refusal(state.rejected[`${repo}:${key}`], why, [...planned].join('+'), new Date().toISOString()); };
 
 /** Two tries at a draft: the second one sees exactly which checks the first one failed. */
 async function draftFor(repo, prompt, pick, contents, testOnly) {
@@ -221,8 +224,18 @@ async function fromTask({ repo, recipe, tree, items, why }) {
 
 /** The next slice of work that is too big for one imp: an `imp:split` issue or a TASKS.md item. Null when there is none. */
 async function fromSlice({ repo, recipe, tree, item, why }) {
-    const no = (reason) => { setAside(repo, `slice:${item.key}`, reason); why.push(`slice of "${item.title.slice(0, 50)}": ${reason}`); return null; };
-    const prompt = slicePrompt({ repo, item, recipe, tree: treeContext(tree, { max: 600 }), done: doneSlices(state.fed, repo, item.key) });
+    const no = (reason) => {
+        setAside(repo, `slice:${item.key}`, reason);
+        why.push(`slice of "${item.title.slice(0, 50)}": ${reason}`);
+        const r = state.rejected[`${repo}:slice:${item.key}`];
+        // Three plans refused, each told why the last ones were: the owner reviews it (felguard's digest label).
+        for (const [i, args] of handOff({ r, parent: item.parent, slug: `${owner}/${repo}`, splitLabel: SPLIT_LABEL }).entries()) {
+            if (dry) break;
+            try { gh(args); } catch (e) { if (i) throw e; } // the label may exist already
+        }
+        return null;
+    };
+    const prompt = slicePrompt({ repo, item, recipe, tree: treeContext(tree, { max: 600 }), done: doneSlices(state.fed, repo, item.key) }) + refusedBefore(state.rejected[`${repo}:slice:${item.key}`]);
     let s;
     let bad = '';
     for (let n = 0; n < 2; n++) {
@@ -281,7 +294,7 @@ async function feedRepo(repo) {
     const fresh = (key) => {
         const r = state.rejected[`${repo}:${key}`];
         // What the one-shot planner refused is worth another look now that the planner can read the repo.
-        return !r || Date.now() - Date.parse(r.at) > limits.retryDays * 86400_000 || (!/runner/.test(r.by || '') && plannerOn(config));
+        return retryDue(r, key, { retryDays: limits.retryDays }) || (!/runner/.test(r.by || '') && plannerOn(config));
     };
     const all = parseTasks(md);
     const items = all.filter((i) => !taskSkipReason(i) && fresh(i.key) && !state.fed.some((f) => f.repo === repo && f.key === i.key && !f.rolledBack)

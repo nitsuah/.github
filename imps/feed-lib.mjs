@@ -2,6 +2,25 @@
 // A draft that fails any check is dropped with its reason, never filed "held".
 // Pure (no network, no disk). Tested in feed-lib.test.mjs; the loop is feed.mjs (.github#535).
 
+export const RETRY_TRIES = 3;
+/** A refusal record after one more refusal: the count and the last reasons, so the next try is told what went wrong. */
+export const refusal = (prev, why, by, at) => ({ at, why, by, n: (prev?.n || 0) + 1, whys: [...(prev?.whys || []), String(why).slice(0, 200)].slice(-RETRY_TRIES) });
+/** May a refused key be tried again? A slice or a taste spec: next pass (50 min), until it is refused RETRY_TRIES times; then, and anything else, after retryDays. */
+export function retryDue(r, key, { now = Date.now(), retryDays = 7 } = {}) {
+    if (!r) return true;
+    const age = now - Date.parse(r.at);
+    if (/^(?:slice|taste)(?::|$)/.test(key) && (r.n || 1) < RETRY_TRIES) return age > 50 * 60_000;
+    return age > retryDays * 86400_000;
+}
+/** gh calls that hand a split issue to the owner once its slice plans were refused RETRY_TRIES times; [] before that. */
+export function handOff({ r, parent, slug, splitLabel }) {
+    if (!parent || !r || (r.n || 0) < RETRY_TRIES) return [];
+    const body = `<!-- imp-split -->\nThe feeder planned a slice of this ${RETRY_TRIES} times, each told why the last was refused, and none passed:\n${(r.whys || []).map((w) => `- ${w}`).join('\n')}\n\nNeeds a person: narrow the issue or write the first brief by hand, then add \`${splitLabel}\` again.`;
+    return [['label', 'create', 'felguard:needs-austin', '-R', slug, '-c', 'b60205'], ['issue', 'edit', String(parent), '-R', slug, '--add-label', 'felguard:needs-austin', '--remove-label', splitLabel],
+        ['issue', 'comment', String(parent), '-R', slug, '--body', body]];
+}
+/** The earlier refusals, for the next prompt. */
+export const refusedBefore = (r) => (r?.whys?.length ? `\n\nEarlier answers for this were refused: ${r.whys.map((w, i) => `(${i + 1}) ${w}`).join(' ')}. Do not repeat those mistakes.` : '');
 export const FEED_DEFAULTS = { below: 6, perRun: 4, dailyCap: 16, everyMinutes: 60, retryDays: 7, maxFileLines: 1000, maxEditLines: 60, maxNewLines: 120, pauseDays: 3 };
 // Lines of text, a trailing newline not counting as one more: '' is 0, 'a' and 'a\n' are 1, '\n' is 1.
 const lines = (s) => (s ? s.split('\n').length - (s.endsWith('\n') ? 1 : 0) : 0);
