@@ -3,6 +3,7 @@
 // Moved out of lib.mjs unchanged (pure move); lib.mjs re-exports the public names.
 import { DEFAULTS } from './defaults.mjs';
 import { decodeGitQuotedPath, findConflictMarkers } from './git-paths.mjs';
+import { movedLines } from './moved-lines.mjs';
 
 // The kit's own defaults and each repo's guardrail config are off limits: an
 // imp that can edit its own limits can widen the gate it is judged by (#57).
@@ -181,7 +182,7 @@ export function humanOnlyPaths(pushedLog, localPaths = [], impAuthor = '9router 
 
 // humanOnlyPaths (optional, see above) are skipped by the scope check only.
 // Deny paths still apply to the whole diff.
-export function gate({ numstat, commits, testExit, dirty = false, diff, maxLines = DEFAULTS.maxLines, maxTestLines = null, allow = [], bugfix = false, humanOnlyPaths: humanOnly = [], briefRisk = null }) {
+export function gate({ numstat, commits, testExit, dirty = false, diff, maxLines = DEFAULTS.maxLines, maxTestLines = null, allow = [], bugfix = false, humanOnlyPaths: humanOnly = [], briefRisk = null, move = false, maxMovedLines = 800 }) {
     const parse = (s) => s
         .split('\n')
         .filter(Boolean)
@@ -200,6 +201,9 @@ export function gate({ numstat, commits, testExit, dirty = false, diff, maxLines
     const split = maxTestLines != null;
     const testLines = split ? files.filter((f) => TEST_PATH.test(f.path)).reduce((n, f) => n + f.lines, 0) : 0;
     const codeLines = lines - testLines;
+    // move: true (a split brief): lines moved verbatim between files have their own cap (moved-lines.mjs, .github#610).
+    const moved = move ? movedLines(diff || '', (p) => TEST_PATH.test(p)) : 0;
+    const newLines = Math.max(0, codeLines - 2 * moved); // numstat counts a moved line twice: deleted here, added there
     const reasons = [];
     if (dirty) reasons.push('edits left uncommitted');
     else if (!commits.length) reasons.push('no commits');
@@ -211,7 +215,8 @@ export function gate({ numstat, commits, testExit, dirty = false, diff, maxLines
     }
     if (bugfix && files.length && files.every((f) => NON_CODE.test(f.path))) reasons.push('no code change (docs/screenshot-only diff) for a bug fix');
     // Written so a non-numeric maxLines (NaN) fails instead of disabling the check.
-    if (!(codeLines <= maxLines)) reasons.push(`diff ${codeLines} lines > ${maxLines}`);
+    if (!(newLines <= maxLines)) reasons.push(`diff ${newLines} lines > ${maxLines}${moved ? ` (${moved} moved lines not counted)` : ''}`);
+    if (move && !(moved <= maxMovedLines)) reasons.push(`moved ${moved} lines > ${maxMovedLines}`);
     if (split && !(testLines <= maxTestLines)) reasons.push(`diff ${testLines} lines > ${maxTestLines} (tests)`);
     if (commits.length && !commits.every((c) => /Co-Authored-By: .*imp/i.test(c))) reasons.push('commit missing imp trailer');
     // "tests not run" is not a second fact when there was nothing to run them
@@ -224,5 +229,5 @@ export function gate({ numstat, commits, testExit, dirty = false, diff, maxLines
         for (const path of markerPaths) reasons.push(`unresolved conflict marker in ${path}`);
     }
     const paths = files.map((f) => f.path);
-    return { pass: reasons.length === 0, reasons, lines, ...(split ? { codeLines, testLines } : {}), files: paths, risk: riskClass(paths, { risk: briefRisk }) };
+    return { pass: reasons.length === 0, reasons, lines, ...(split ? { codeLines, testLines } : {}), files: paths, risk: riskClass(paths, { risk: briefRisk }), ...(move ? { moved } : {}) };
 }

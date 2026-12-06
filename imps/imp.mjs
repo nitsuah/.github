@@ -511,6 +511,8 @@ async function runGate(id) {
         bugfix: meta.kind === 'bug',
         humanOnlyPaths: humanOnly,
         briefRisk: meta.risk,
+        move: /^true$/i.test(String(meta.move || '')),
+        maxMovedLines: Number(meta.maxMovedLines) || undefined,
     });
     // Size ratchet (size-ratchet.mjs): a "split first" fail felguard turns into a split brief. Kill switch: IMPS_SIZE_RATCHET=0.
     if (ratchetOn()) {
