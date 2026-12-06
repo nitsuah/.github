@@ -20,8 +20,16 @@ export function epicItem(issue = {}, owner) {
 export function epicFiles(body = '', tree = []) {
     const rows = [];
     let cols = null;
+    let inIndex = false;
     for (const line of String(body).split('\n')) {
-        const cells = line.trim().startsWith('|') ? line.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim()) : null;
+        const trimmed = line.trim();
+        if (trimmed.startsWith('## ')) {
+            inIndex = trimmed === '## Index';
+            cols = null;
+            continue;
+        }
+        if (!inIndex) continue;
+        const cells = trimmed.startsWith('|') ? trimmed.replace(/^\||\|$/g, '').split('|').map((c) => c.trim()) : null;
         if (!cells) { cols = null; continue; }
         if (!cols) { if (cells.includes('File')) cols = { file: cells.indexOf('File'), pri: cells.indexOf('Priority') }; continue; }
         const file = cells[cols.file]?.replace(/`/g, '');
