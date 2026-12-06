@@ -41,6 +41,12 @@ test('high and unknown risk require explicit owner acknowledgement', () => {
     assert.equal(evaluateAqe({ ...good, risk: 'high', ownerRiskAck: true }).verdict, 'ready');
 });
 
+test('owner acknowledgement must be boolean true for high or unrecognized risk', () => {
+    assert.ok(evaluateAqe({ ...good, risk: 'high', ownerRiskAck: 'false' }).blockers.some((x) => x.includes('owner acknowledgement')));
+    assert.ok(evaluateAqe({ ...good, risk: 'critical', ownerRiskAck: false }).blockers.some((x) => x.includes('owner acknowledgement')));
+    assert.equal(evaluateAqe({ ...good, risk: 'high', ownerRiskAck: true }).verdict, 'ready');
+});
+
 test('manual evidence cannot replace automated tests', () => {
     const result = evaluateAqe({
         ...good,
