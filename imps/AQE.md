@@ -10,7 +10,7 @@ A syntactically valid PR and green CI can still miss the issue's acceptance crit
 
 An AQE packet contains:
 - The brief's acceptance criteria, each with a stable ID.
-- A mapping from every criterion to passing evidence (focused test, CI check, static analysis, or documented manual verification).
+- A mapping from every criterion to passing evidence (focused test, CI check, static analysis, or documented manual verification). By default, a packet also needs at least one passing `test` or `check` evidence item with an inspectable artifact; set `testRequired: false` only when the change genuinely has no meaningful test or CI check.
 - Required CI/check results and inspectable run/artifact references.
 - Scope violations, if any.
 - An independent reviewer identity and verdict.
@@ -50,9 +50,9 @@ Run the policy tests with:
 
     node --test imps/aqe-lib.test.mjs
 
-The evaluator also has a stdin JSON CLI. Exit 0 means ready, 2 means blocked, and 64 means malformed input:
+The evaluator also has a stdin JSON CLI. Exit 0 means either `ready` or `ready_with_warnings`; inspect the JSON `verdict` and `warnings` fields to distinguish them. Exit 2 means blocked, and 64 means malformed input:
 
-    type packet.json | node imps/aqe.mjs
+    node imps/aqe.mjs < packet.json
 
 The CLI is local and deterministic; it performs no network calls or writes.
 
