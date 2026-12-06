@@ -46,8 +46,14 @@ Phase 3 adds mutation testing and targeted property/fuzz tests where the reposit
 
 ## Tests
 
-Run with:
+Run the policy tests with:
 
     node --test imps/aqe-lib.test.mjs
+
+The evaluator also has a stdin JSON CLI. Exit 0 means ready, 2 means blocked, and 64 means malformed input:
+
+    type packet.json | node imps/aqe.mjs
+
+The CLI is local and deterministic; it performs no network calls or writes.
 
 AQE is not wired into dispatch or demonguard in this scaffold. That is intentional: first land and calibrate the evidence contract, then integrate one stage at a time behind a kill switch.
