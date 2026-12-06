@@ -131,6 +131,32 @@ test('vaultDigest reads only fresh public-safe repo hub sections and strips Obsi
     assert.ok(d.length <= VAULT_CAP);
 });
 
+test('vaultDigest stops at private parent headings and ignores fenced fake headings', () => {
+    const source = [
+        '> Reviewed: 2026-12-04',
+        '## Overview',
+        'Public architecture summary.',
+        '',
+        '# Private Raw Notes',
+        'Secret family and credential notes.',
+        '',
+        '~~~markdown',
+        '## Overview',
+        'Fake public heading inside a private code example.',
+        '~~~',
+    ].join('\n');
+    const files = { 'vault/repos/fire.md': source };
+    const read = (p) => files[p.replaceAll('\\', '/')];
+    const exists = (p) => p.replaceAll('\\', '/') in files;
+    const d = vaultDigest('vault', 'fire', {
+        read,
+        exists,
+        now: Date.parse('2026-12-06T12:00:00Z'),
+    });
+    assert.match(d, /Public architecture summary/);
+    assert.doesNotMatch(d, /Private Raw Notes|Secret family|Fake public heading/);
+});
+
 test('vaultDigest refuses stale, unreviewed, missing and unsafe repo names', () => {
     const files = {
         'vault/repos/fire.md': '# fire\n> Reviewed: 2026-10-01\n## Overview\nStale.',
