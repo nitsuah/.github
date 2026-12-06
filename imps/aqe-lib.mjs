@@ -48,8 +48,8 @@ export function evaluateAqe({
     else if (review.verdict === 'request_changes') blockers.push('independent reviewer requested changes');
     else if (review.verdict === 'comment') warnings.push('independent reviewer left non-blocking comments');
 
-    if (risk === 'high' || risk === 'unknown') {
-        if (!ownerRiskAck) blockers.push('high or unknown risk requires explicit owner acknowledgement');
+    if (!['low', 'medium'].includes(risk) && ownerRiskAck !== true) {
+        blockers.push('high, unknown, or unrecognized risk requires explicit owner acknowledgement');
     }
     if (evidence.some((e) => e?.type === 'manual' && e?.status === 'pass')) {
         warnings.push('manual evidence is recorded but does not replace automated evidence');
