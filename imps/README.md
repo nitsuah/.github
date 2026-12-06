@@ -213,6 +213,8 @@ Repos that call the kit through thin wrappers (`scripts/imp-run.ps1`, `.github/i
 
 **Vault playbook.** Stash sets `IMPS_VAULT_PROMPT` from `vault_prompt:` (e.g. `agent/prompts/IMPS.md`). The kit resolves it via `resolveVaultPrompt()` (env → `~/.imps/config.json` `vaultPrompt`) and surfaces it in `imp.mjs report`, `rsi.mjs` issue footers, and `doctor.ps1`. It is **not** injected into worker prompts (token cost). Setup accepts `-VaultPrompt` / `IMPS_VAULT_PROMPT` to persist the path in config for the hourly task.
 
+**Obsidian repo memory.** When the Stash wrapper provides `IMPS_VAULT_PROMPT` (or `IMPS_VAULT_DIR` points at `stash/agent`), the runner derives the vault root and adds a bounded digest of `agent/repos/<repo>.md` to that repo's imp prompt. It reads only the public-safe repo hub sections (overview, current goals, open P0/P1 tasks, blockers, recent changes), requires a `Reviewed:` date no older than 45 days, strips Obsidian link syntax, and caps the digest at 1,600 characters. It never reads raw daily notes, `.obsidian` plugin data, Nexus workspace state, embeddings, or the loopback MCP endpoint. Missing/stale vaults are a no-op; the local ledger, kit lessons and target-repo agent docs continue to work.
+
 No change to wrapper *CLI* contract is required if they already resolve `IMPS_KIT_PATH` → `imps/imp.mjs`. See STANDARD.md § Stash.
 
 ## Watching a run
