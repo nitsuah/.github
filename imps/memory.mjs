@@ -175,12 +175,12 @@ const VAULT_SECTIONS = new Set([
 ]);
 
 /** Resolve an optional vault root without assuming that a local vault exists. */
-export function resolveVaultRoot({ vaultDir = process.env.IMPS_VAULT_DIR, promptPath = process.env.IMPS_VAULT_PROMPT, exists = existsSync } = {}) {
+export function resolveVaultRoot({ vaultDir = process.env.IMPS_VAULT_DIR, promptPath = process.env.IMPS_VAULT_PROMPT, repo, exists = existsSync } = {}) {
     const candidates = [];
     if (vaultDir) candidates.push(vaultDir);
     if (promptPath) candidates.push(dirname(dirname(promptPath)));
     for (const candidate of candidates) {
-        if (exists(join(candidate, 'repos'))) return candidate;
+        if (exists(join(candidate, 'repos')) || (repo && exists(join(candidate, 'repos', repo + '.md')))) return candidate;
     }
     return null;
 }
@@ -222,7 +222,7 @@ export function memorySection({ rows = [], repo, kitDir, wt, read, exists, vault
     const notes = repo ? repoNotes(rows, repo) : [];
     const curated = repo && kitDir ? curatedMemory(kitDir, repo, read, exists) : '';
     const docs = wt ? docsDigest(wt, read, exists) : '';
-    const vaultRoot = resolveVaultRoot({ vaultDir, promptPath, exists });
+    const vaultRoot = resolveVaultRoot({ vaultDir, promptPath, repo, exists });
     const vault = vaultRoot && repo ? vaultDigest(vaultRoot, repo, { read, exists, now }) : '';
     const parts = [
         notes.length && '### From earlier imp runs in ' + repo + '\n' + notes.map((n) => '- ' + n).join('\n'),
