@@ -122,7 +122,7 @@ test('vaultDigest reads only fresh public-safe repo hub sections and strips Obsi
     };
     const read = (p) => files[p.replaceAll('\\', '/')];
     const exists = (p) => p.replaceAll('\\', '/') in files;
-    const d = vaultDigest('vault/agent', 'fire', { read, exists, now: Date.parse('2026-12-06T12:00:00Z') });
+    const d = vaultDigest('vault', 'fire', { read, exists, now: Date.parse('2026-12-06T12:00:00Z') });
     assert.match(d, /Vault hub reviewed 2026-12-04/);
     assert.match(d, /API docs/);
     assert.match(d, /Verify Drive backup round trip/);
