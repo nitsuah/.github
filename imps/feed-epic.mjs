@@ -55,7 +55,7 @@ export function parseMove(text = '') {
 
 const dirOf = (p) => p.slice(0, p.lastIndexOf('/') + 1);
 const extOf = (p) => p.match(/\.[\w]+$/)?.[0] || '';
-const DECL = (n) => new RegExp(`^\\s*(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?(?:function\\*?|class|const|let|var|def)\\s+${n.replace(/[$]/g, '\\$')}\\b`, 'm');
+const DECL = (n) => new RegExp(`^\\s*(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?(?:function\\*?|class|const|let|var|def)\\s+${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w$])`, 'm');
 
 /** Why this move cannot be briefed, or null. `text` is the source file. */
 export function moveProblem(m, tree = [], src, recipe, text = '') {
