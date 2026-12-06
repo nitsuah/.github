@@ -55,6 +55,7 @@ test('moveProblem checks every name is declared, the new file sits beside the ol
     assert.match(why({ create: 'app/side-gig-ebay.js' }), /beside app\/lib\/side-gig\.js/);
     assert.match(why({ create: 'app/lib/side-gig-ebay.ts' }), /same extension/);
     assert.match(why({ names: ['syncEbay', 'makeUp'] }), /not declared at top level in app\/lib\/side-gig\.js: makeUp/);
+    assert.match(moveProblem({ ...m, names: ['inner'] }, tree, src, recipe, `${text}export function outer() {\n    const inner = 1;\n}\n`), /not declared at top level.*: inner/);
     assert.match(why({ test: 'tests/unit/side-gig.test.ts' }), /does not fit/);
     assert.match(why({ test: 'spec/new.test.mjs' }), /no tests live beside/);
     assert.equal(moveProblem({ none: 'one class' }, tree, src, recipe, text), 'one class');
