@@ -201,9 +201,9 @@ It is kept as a per-stage fixture directory owned by each role, not a separate d
 
 AQE is the independent verifier/eval role, scaffolded in aqe-lib.mjs and specified in [AQE.md](./AQE.md). It maps each brief acceptance criterion to inspectable test/CI evidence, checks reviewer independence and risk acknowledgement, and records blockers. It starts advisory; it cannot approve reviews, override Risk Guard, or merge. Its first metric is evidence precision against human review outcomes, not PR volume.
 
-### MCP-FS — optional artifact/context adapter
+### Obsidian MCP — optional agent capability
 
-[MCP-FS.md](./MCP-FS.md) records the decision to reuse Stash/Obsidian, Smart Connections and Nexus instead of adding a second memory service. GitHub remains the fleet coordination protocol and IMPS_HOME remains local. Revisit a separate MCP-FS adapter only if a concrete gap remains.
+Each agent may use the Obsidian MCP tools configured on its own machine/runtime for semantic lookup of cross-repo architecture, decisions and historical incidents. Repo-local docs remain the first source for implementation details; verify MCP-derived claims against the checked-out repo/GitHub. MCP availability is capability-detected and failure is a no-op. No agent may depend on another machine's loopback MCP endpoint. See [MCP-FS.md](./MCP-FS.md). A separate MCP-FS server remains deferred until there is a demonstrated gap.
 
 ## Changing this contract
 
