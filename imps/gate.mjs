@@ -200,18 +200,32 @@ export function gate({ numstat, commits, testExit, dirty = false, diff, maxLines
     const split = maxTestLines != null;
     const testLines = split ? files.filter((f) => TEST_PATH.test(f.path)).reduce((n, f) => n + f.lines, 0) : 0;
     const codeLines = lines - testLines;
+
+    // Move detection: when move=true and diff provided, identify lines that are
+    // deleted from one file and added unchanged in another. Those lines count
+    // toward maxMovedLines instead of maxLines. Everything else (imports,
+    // re-exports, glue, edits) counts toward maxLines.
+    let movedLines = 0;
+    let nonMovedCodeLines = codeLines;
+    if (move && diff) {
+        const moveResult = detectMoves(diff, files, split);
+        movedLines = moveResult.movedLines;
+        nonMovedCodeLines = moveResult.nonMovedCodeLines;
+    }
+
     const reasons = [];
     if (dirty) reasons.push('edits left uncommitted');
     else if (!commits.length) reasons.push('no commits');
     for (const f of files) {
         if (DENY.some((re) => re.test(f.path)) || (!allow.length && KIT.test(f.path))) reasons.push(`denied path ${f.path}`);
-        if (allow.length && !humanOnly.includes(f.path) &&!allow.some((p) => f.path.startsWith(p))) reasons.push(`outside scope ${f.path}`);
+        if (allow.length && !humanOnly.includes(f.path) && !allow.some((p) => f.path.startsWith(p))) reasons.push(`outside scope ${f.path}`);
         if (!humanOnly.includes(f.path) && highRiskReason(f.path) && !namedByAllow(f.path, allow))
             reasons.push(`high-risk path ${f.path} (${highRiskReason(f.path)}) is not named in allow:`);
     }
     if (bugfix && files.length && files.every((f) => NON_CODE.test(f.path))) reasons.push('no code change (docs/screenshot-only diff) for a bug fix');
     // Written so a non-numeric maxLines (NaN) fails instead of disabling the check.
-    if (!(codeLines <= maxLines)) reasons.push(`diff ${codeLines} lines > ${maxLines}`);
+    if (!(nonMovedCodeLines <= maxLines)) reasons.push(`diff ${nonMovedCodeLines} lines > ${maxLines}`);
+    if (move && !(movedLines <= maxMovedLines)) reasons.push(`moved diff ${movedLines} lines > ${maxMovedLines}`);
     if (split && !(testLines <= maxTestLines)) reasons.push(`diff ${testLines} lines > ${maxTestLines} (tests)`);
     if (commits.length && !commits.every((c) => /Co-Authored-By: .*imp/i.test(c))) reasons.push('commit missing imp trailer');
     // "tests not run" is not a second fact when there was nothing to run them
@@ -224,5 +238,139 @@ export function gate({ numstat, commits, testExit, dirty = false, diff, maxLines
         for (const path of markerPaths) reasons.push(`unresolved conflict marker in ${path}`);
     }
     const paths = files.map((f) => f.path);
-    return { pass: reasons.length === 0, reasons, lines, ...(split ? { codeLines, testLines } : {}), files: paths, risk: riskClass(paths, { risk: briefRisk }) };
+    return { pass: reasons.length === 0, reasons, lines, ...(split ? { codeLines: nonMovedCodeLines, testLines, movedLines } : { movedLines }), files: paths, risk: riskClass(paths, { risk: briefRisk }) };
+}
+
+/**
+ * Detect moved lines in a diff.
+ * A move is content deleted from one file and added unchanged in another file.
+ * Returns { movedLines, nonMovedCodeLines }.
+ * Only counts non-test file moves toward movedLines (test files have their own cap).
+ */
+function detectMoves(diff, files, split) {
+    // Parse diff into file hunks
+    const fileHunks = parseDiffByFile(diff);
+
+    // Track deleted content per file and added content per file
+    const deletedByFile = new Map(); // file -> Map<content, count>
+    const addedByFile = new Map();   // file -> Map<content, count>
+
+    for (const [file, hunks] of fileHunks) {
+        const isTestFile = split && TEST_PATH.test(file);
+        if (isTestFile) continue; // test files have their own budget, don't count moves
+
+        const deleted = new Map();
+        const added = new Map();
+
+        for (const hunk of hunks) {
+            for (const line of hunk.lines) {
+                if (line.startsWith('-')) {
+                    const content = line.slice(1);
+                    deleted.set(content, (deleted.get(content) || 0) + 1);
+                } else if (line.startsWith('+')) {
+                    const content = line.slice(1);
+                    added.set(content, (added.get(content) || 0) + 1);
+                }
+            }
+        }
+
+        if (deleted.size) deletedByFile.set(file, deleted);
+        if (added.size) addedByFile.set(file, added);
+    }
+
+    // Match deletions in one file to additions in another
+    let movedLines = 0;
+
+    for (const [delFile, delMap] of deletedByFile) {
+        for (const [content, delCount] of delMap) {
+            // Look for same content added in a different file
+            for (const [addFile, addMap] of addedByFile) {
+                if (addFile === delFile) continue; // same file = edit, not move
+                const addCount = addMap.get(content) || 0;
+                if (addCount > 0) {
+                    const matched = Math.min(delCount, addCount);
+                    movedLines += matched;
+                    // Reduce available counts
+                    delMap.set(content, delCount - matched);
+                    addMap.set(content, addCount - matched);
+                    if (delMap.get(content) === 0) delMap.delete(content);
+                    if (addMap.get(content) === 0) addMap.delete(content);
+                }
+            }
+        }
+    }
+
+    // Total code lines from numstat (non-test)
+    const totalCodeLines = files
+        .filter(f => !(split && TEST_PATH.test(f.path)))
+        .reduce((n, f) => n + f.lines, 0);
+
+    // Non-moved code lines = total - moved (each move counted once in numstat as both add and del)
+    // numstat counts added + deleted, so a pure move of N lines shows as N added + N deleted = 2N in numstat
+    // But we want to count moved lines once toward maxMovedLines, and the rest toward maxLines
+    const nonMovedCodeLines = totalCodeLines - movedLines;
+
+    return { movedLines, nonMovedCodeLines };
+}
+
+/**
+ * Parse a unified diff into a Map of file -> array of hunks,
+ * each hunk having an array of lines (with +/-/ prefix).
+ */
+function parseDiffByFile(diff) {
+    const result = new Map();
+    const lines = diff.split('\n');
+    let currentFile = null;
+    let currentHunk = null;
+    let inHunk = false;
+
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+
+        // File header: --- a/file or +++ b/file
+        if (line.startsWith('--- ') || line.startsWith('+++ ')) {
+            const raw = line.slice(4).trim();
+            const file = normalizeDiffPath(raw);
+            if (file && line.startsWith('+++ ')) {
+                currentFile = file;
+                if (!result.has(currentFile)) result.set(currentFile, []);
+                currentHunk = { lines: [] };
+                result.get(currentFile).push(currentHunk);
+                inHunk = true;
+            }
+            continue;
+        }
+
+        // Hunk header: @@ -start,count +start,count @@
+        if (line.startsWith('@@ ')) {
+            inHunk = true;
+            continue;
+        }
+
+        if (inHunk && currentFile && currentHunk) {
+            if (line.startsWith(' ') || line.startsWith('+') || line.startsWith('-')) {
+                currentHunk.lines.push(line);
+            } else {
+                // End of hunk
+                inHunk = false;
+                currentHunk = null;
+            }
+        }
+    }
+
+    return result;
+}
+
+/**
+ * Normalize a diff path from ---/+++ header.
+ */
+function normalizeDiffPath(raw) {
+    if (!raw || raw === '/dev/null') return null;
+    const withoutPrefix = raw.replace(/^[ab]\//, '');
+    // Simple normalization without posix import to avoid circular deps
+    const normalized = withoutPrefix.replace(/\/+/g, '/').replace(/^\.\//, '');
+    if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../') || normalized.startsWith('/')) {
+        return null;
+    }
+    return normalized;
 }
