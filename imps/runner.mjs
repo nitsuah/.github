@@ -670,7 +670,7 @@ export function loadBrief(path, wt) {
     // Never fatal: unreadable docs simply drop the section.
     let memory = '';
     try {
-        memory = memorySection({ rows: rows(), repo: briefRepoName(meta.repo), kitDir: HERE, wt });
+        memory = memorySection({ rows: rows(), repo: briefRepoName(meta.repo), kitDir: HERE, wt, vaultDir: process.env.IMPS_VAULT_DIR, promptPath: process.env.IMPS_VAULT_PROMPT });
     } catch { memory = ''; }
     // Scope map (scope-map.mjs): each allow: file's size and symbol outline, brief-named symbols starred. Never fatal.
     let map = '';
