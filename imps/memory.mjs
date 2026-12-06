@@ -160,15 +160,73 @@ export function docsDigest(wt, read = readFileSync, exists = existsSync) {
     return picked.length ? `${head}\n${picked.join('\n')}` : head;
 }
 
+
+
+export const VAULT_CAP = 1600;
+export const VAULT_MAX_AGE_DAYS = 45;
+const VAULT_SECTIONS = new Set([
+    'Overview',
+    'Current Goals / Roadmap Focus',
+    'Open P0/P1 Tasks',
+    'Blockers',
+    'Recent Changes (Unreleased)',
+]);
+
+/**
+ * Read a bounded, freshness-checked digest from Stash's public-safe Obsidian
+ * repo hub. vaultDir is the agent directory, not the vault's .obsidian state.
+ * Raw notes, plugin data, embeddings and local MCP endpoints are never read.
+ * A stale or unreviewed hub contributes no context.
+ */
+export function vaultDigest(vaultDir, repo, {
+    read = readFileSync, exists = existsSync, now = Date.now(), maxAgeDays = VAULT_MAX_AGE_DAYS,
+} = {}) {
+    if (!vaultDir || !/^[A-Za-z0-9._-]+$/.test(String(repo || '')) || repo === '.' || repo === '..') return '';
+    const p = join(vaultDir, 'repos', \`\${repo}.md\`);
+    if (!exists(p)) return '';
+    const raw = stripComments(String(read(p, 'utf8')));
+    const reviewed = raw.match(/^>\\s*Reviewed:\\s*(\\d{4}-\\d{2}-\\d{2})\\s*$/m)?.[1];
+    if (!reviewed) return '';
+    const reviewedAt = Date.parse(\`\${reviewed}T00:00:00Z\`);
+    const ageDays = Math.floor((now - reviewedAt) / 86400_000);
+    if (!Number.isFinite(reviewedAt) || ageDays < -1 || ageDays > maxAgeDays) return '';
+
+    const lines = raw.replace(/^---\\r?\\n[\\s\\S]*?\\r?\\n---\\r?\\n?/, '').split(/\\r?\\n/);
+    const picked = [];
+    let section = '';
+    let size = 0;
+    for (const line of lines) {
+        const heading = line.match(/^##\\s+(.+?)\\s*$/);
+        if (heading) { section = heading[1]; continue; }
+        if (!VAULT_SECTIONS.has(section) || !line.trim()) continue;
+        const clean = line
+            .replace(/!\\[[^\\]]*\\]\\([^)]*\\)/g, '')
+            .replace(/\\[\\[([^|\\]]+)\\|([^\\]]+)\\]\\]/g, '$2')
+            .replace(/\\[\\[([^\\]]+)\\]\\]/g, '$1')
+            .replace(/\`{3,}.*$/g, '')
+            .trim();
+        if (!clean) continue;
+        const item = clean.length > 280 ? \`\${clean.slice(0, 279)}…\` : clean;
+        if (size + item.length + 1 > VAULT_CAP) break;
+        picked.push(item);
+        size += item.length + 1;
+    }
+    return picked.length
+        ? \`Vault hub reviewed \${reviewed} (age \${Math.max(0, ageDays)}d):\\n\${picked.join('\\n')}\`
+        : '';
+}
+
 /** The prompt section, or '' when there is nothing to say. */
-export function memorySection({ rows = [], repo, kitDir, wt, read, exists } = {}) {
+export function memorySection({ rows = [], repo, kitDir, wt, vaultDir, read, exists, now } = {}) {
     const notes = repo ? repoNotes(rows, repo) : [];
     const curated = repo && kitDir ? curatedMemory(kitDir, repo, read, exists) : '';
     const docs = wt ? docsDigest(wt, read, exists) : '';
+    const vault = repo && vaultDir ? vaultDigest(vaultDir, repo, { read, exists, now }) : '';
     const parts = [
         notes.length && `### From earlier imp runs in ${repo}\n${notes.map((n) => `- ${n}`).join('\n')}`,
         curated && `### Lessons kept for ${repo}\n${curated}`,
         docs && `### The repo's own docs\n${docs}`,
+        vault && `### Obsidian vault context\n${vault}`,
     ].filter(Boolean);
     return parts.length ? `## What we know about this repo\n\n${parts.join('\n\n')}` : '';
 }
