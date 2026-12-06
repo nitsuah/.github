@@ -129,7 +129,7 @@ test('vaultDigest reads only fresh public-safe repo hub sections and strips Obsi
     assert.match(d, /Added tests/);
     assert.doesNotMatch(d, /\[\[/);
     assert.doesNotMatch(d, /Private Raw Notes|Never inject/);
-    assert.ok(d.length <= VAULT_CAP + 80);
+    assert.ok(d.length <= VAULT_CAP);
 });
 
 test('vaultDigest refuses stale, unreviewed, missing and unsafe repo names', () => {
