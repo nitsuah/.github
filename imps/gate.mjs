@@ -282,20 +282,28 @@ function detectMoves(diff, files, split) {
     let movedLines = 0;
 
     for (const [delFile, delMap] of deletedByFile) {
-        for (const [content, delCount] of delMap) {
+        // Snapshot entries to avoid iterator invalidation when deleting
+        const delEntries = [...delMap.entries()];
+        for (const [content, delCount] of delEntries) {
+            let remaining = delCount;
             // Look for same content added in a different file
             for (const [addFile, addMap] of addedByFile) {
                 if (addFile === delFile) continue; // same file = edit, not move
                 const addCount = addMap.get(content) || 0;
                 if (addCount > 0) {
-                    const matched = Math.min(delCount, addCount);
+                    const matched = Math.min(remaining, addCount);
                     movedLines += matched;
-                    // Reduce available counts
-                    delMap.set(content, delCount - matched);
+                    remaining -= matched;
                     addMap.set(content, addCount - matched);
-                    if (delMap.get(content) === 0) delMap.delete(content);
                     if (addMap.get(content) === 0) addMap.delete(content);
+                    if (remaining === 0) break;
                 }
+            }
+            // Update or delete from delMap after inner loop
+            if (remaining === 0) {
+                delMap.delete(content);
+            } else {
+                delMap.set(content, remaining);
             }
         }
     }
