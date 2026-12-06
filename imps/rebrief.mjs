@@ -18,11 +18,16 @@ export function failureNotes(comments = [], briefMark = '<!-- imp-brief -->') {
         .map((c) => plain(c).trim().slice(0, 1500)).filter(Boolean).slice(-6);
 }
 
-/** Comments, run JSON and <sub> notes removed until none is left, and any stray marker opener or closer too. */
+/** Plain text for a prompt: comment blocks (run JSON, marks) and <sub> notes cut out, then no angle brackets at all. */
 function plain(c) {
     let s = String(c);
-    for (let prev = ''; prev !== s;) { prev = s; s = s.replace(/<!--[\s\S]*?-->/g, '').replace(/<sub>[\s\S]*?<\/sub>/g, ''); }
-    return s.replace(/<!--|-->/g, '');
+    for (const [open, close] of [['<!--', '-->'], ['<sub>', '</sub>']]) {
+        for (let a = s.indexOf(open); a >= 0; a = s.indexOf(open)) {
+            const b = s.indexOf(close, a + open.length);
+            s = b < 0 ? s.slice(0, a) : s.slice(0, a) + s.slice(b + close.length);
+        }
+    }
+    return s.replace(/[<>]/g, '');
 }
 
 const shown = (files) => Object.entries(files).map(([p, t]) => `=== ${p}\n${String(t).split('\n').slice(0, 400).join('\n')}`).join('\n\n');
