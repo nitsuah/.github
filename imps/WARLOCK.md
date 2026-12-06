@@ -196,6 +196,15 @@ Today the warlock's fix-sweep, the Imps' fix runs and bugbot's auto-fix each cov
 A verifier or eval role (scoring each stage against fixtures before a kit change merges) is the next candidate.
 It is kept as a per-stage fixture directory owned by each role, not a separate daemon, until a stage needs one.
 
+
+### AQE — independent quality evidence
+
+AQE is the independent verifier/eval role, scaffolded in aqe-lib.mjs and specified in [AQE.md](./AQE.md). It maps each brief acceptance criterion to inspectable test/CI evidence, checks reviewer independence and risk acknowledgement, and records blockers. It starts advisory; it cannot approve reviews, override Risk Guard, or merge. Its first metric is evidence precision against human review outcomes, not PR volume.
+
+### MCP-FS — optional artifact/context adapter
+
+[MCP-FS.md](./MCP-FS.md) proposes optional storage for large redacted artifacts, distilled repo lessons and AQE evidence packets. It is not a shared queue or lock service. GitHub remains the fleet coordination protocol and IMPS_HOME remains local. Do not add a client or credentials until a specific server, authentication model, atomicity guarantees and offline behavior have been reviewed.
+
 ## Changing this contract
 
 `WARLOCK.md` is prose; `warlock.mjs` is the thing that fails. If you add a
