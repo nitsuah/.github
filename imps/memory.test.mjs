@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { repoStats, repoNotes, curatedMemory, docsDigest, memorySection, strugglingRepos, isoWeek, CURATED_CAP, vaultDigest, VAULT_CAP } from './memory.mjs';
+import { repoStats, repoNotes, curatedMemory, docsDigest, memorySection, strugglingRepos, isoWeek, CURATED_CAP, vaultDigest, VAULT_CAP, resolveVaultRoot } from './memory.mjs';
 
 const run = (i, over = {}) => ({ id: `r${i}`, repo: 'fire', issue: 100 + i, startedAt: `2026-11-0${i}T00:00:00Z`, metrics: { turns: 10 + i, end: 'success', errorKinds: {} }, ...over });
 
@@ -157,4 +157,14 @@ test('memorySection includes Obsidian context only when a vault root is configur
     assert.equal(without, '');
     assert.match(withVault, /### Obsidian vault context/);
     assert.match(withVault, /Current architecture summary/);
+});
+
+
+test('resolveVaultRoot accepts an explicit agent directory or derives it from the Stash playbook', () => {
+    const files = new Set(['vault/repos', 'vault/prompts/IMPS.md']);
+    const exists = (p) => files.has(p.replaceAll('\\', '/'));
+    assert.equal(resolveVaultRoot({ vaultDir: 'vault', exists }), 'vault');
+    assert.equal(resolveVaultRoot({ promptPath: 'vault/prompts/IMPS.md', exists }), 'vault');
+    assert.equal(resolveVaultRoot({ vaultDir: 'missing', exists }), null);
+    assert.equal(resolveVaultRoot({ exists }), null);
 });
