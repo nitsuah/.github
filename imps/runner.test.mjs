@@ -205,5 +205,4 @@ test('runner commits only allowed uncommitted edits before the gate (#497)', () 
     assert.match(message, /Co-Authored-By: 9router imp/);
 });
 
--- -->-- -->--').includes('<!--'));
-});
+
