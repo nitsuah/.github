@@ -14,7 +14,7 @@ import { homedir, hostname } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
-import { memorySection } from './memory.mjs';
+import { memorySection, resolveVaultRoot } from './memory.mjs';
 import { scopeMap, scopeMapEnabled } from './scope-map.mjs';
 import { summarizeRun, effectiveMaxLines, effectiveMaxTestLines, parseBrief, briefRepoName, closesIssue, resolveRouter, errorKind, repeatFailureGuard, REPEAT_GUARD_KINDS, progressNudge, nmVolumes, inScopeChanged, isDeniedPath, writeStreamJsonMessage, isPidAlive, foldChatStream } from './lib.mjs';
 import { DEFAULTS } from './defaults.mjs';
@@ -47,20 +47,6 @@ export function resolveVaultPrompt(config = {}, env = process.env) {
         if (p && existsSync(p)) return p;
     }
     return null;
-}
-
-/**
- * Resolve the optional Stash Obsidian vault root. Prefer an explicit agent/
- * directory; otherwise derive it from the configured IMPS_VAULT_PROMPT path.
- * Only the public-safe repos/<repo>.md hubs are read by memory.mjs.
- */
-export function resolveVaultRoot(config = {}, env = process.env) {
-    const explicit = (env.IMPS_VAULT_DIR || config.vaultDir || config.vault_dir || '').trim();
-    if (explicit && existsSync(join(explicit, 'repos'))) return explicit;
-    const prompt = resolveVaultPrompt(config, env);
-    if (!prompt) return null;
-    const root = dirname(dirname(prompt));
-    return existsSync(join(root, 'repos')) ? root : null;
 }
 
 export const originUrl = (dir) => git(dir, 'remote', 'get-url', 'origin').out;
