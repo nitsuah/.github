@@ -305,10 +305,10 @@ function detectMoves(diff, files, split) {
         .filter(f => !(split && TEST_PATH.test(f.path)))
         .reduce((n, f) => n + f.lines, 0);
 
-    // Non-moved code lines = total - moved (each move counted once in numstat as both add and del)
+    // Non-moved code lines = total - 2*moved (each move counted twice in numstat: once as add, once as del)
     // numstat counts added + deleted, so a pure move of N lines shows as N added + N deleted = 2N in numstat
-    // But we want to count moved lines once toward maxMovedLines, and the rest toward maxLines
-    const nonMovedCodeLines = totalCodeLines - movedLines;
+    // Subtract 2*movedLines to get actual new/changed code lines
+    const nonMovedCodeLines = totalCodeLines - 2 * movedLines;
 
     return { movedLines, nonMovedCodeLines };
 }
@@ -343,6 +343,10 @@ function parseDiffByFile(diff) {
 
         // Hunk header: @@ -start,count +start,count @@
         if (line.startsWith('@@ ')) {
+            if (currentFile) {
+                currentHunk = { lines: [] };
+                result.get(currentFile).push(currentHunk);
+            }
             inHunk = true;
             continue;
         }
