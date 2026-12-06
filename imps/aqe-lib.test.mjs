@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { evaluateAqe } from './aqe-lib.mjs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const good = {
     criteria: [{ id: 'behavior', description: 'Preserves expected behavior' }],
@@ -51,4 +53,16 @@ test('manual evidence cannot replace automated tests', () => {
 test('duplicate and empty criterion ids are rejected', () => {
     const result = evaluateAqe({ ...good, criteria: [{ id: 'x' }, { id: 'x' }] });
     assert.ok(result.blockers.includes('acceptance criteria must have unique, non-empty ids'));
+});
+
+
+test('CLI emits JSON and uses exit 2 for blocked packets', () => {
+    const cli = fileURLToPath(new URL('./aqe.mjs', import.meta.url));
+    const ok = spawnSync(process.execPath, [cli], { input: JSON.stringify(good), encoding: 'utf8' });
+    assert.equal(ok.status, 0);
+    assert.equal(JSON.parse(ok.stdout).verdict, 'ready');
+
+    const blocked = spawnSync(process.execPath, [cli], { input: JSON.stringify({}), encoding: 'utf8' });
+    assert.equal(blocked.status, 2);
+    assert.equal(JSON.parse(blocked.stdout).verdict, 'blocked');
 });
