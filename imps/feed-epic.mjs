@@ -23,9 +23,9 @@ export function epicFiles(body = '', tree = []) {
     for (const line of String(body).split('\n')) {
         const cells = line.trim().startsWith('|') ? line.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim()) : null;
         if (!cells) { cols = null; continue; }
-        if (!cols) { if (cells.includes('File') && cells.includes('Priority')) cols = { file: cells.indexOf('File'), pri: cells.indexOf('Priority') }; continue; }
+        if (!cols) { if (cells.includes('File')) cols = { file: cells.indexOf('File'), pri: cells.indexOf('Priority') }; continue; }
         const file = cells[cols.file]?.replace(/`/g, '');
-        const p = Number(cells[cols.pri]?.match(/P([123])/)?.[1]);
+        const p = cols.pri < 0 ? 2 : Number(cells[cols.pri]?.match(/P([123])/)?.[1]);
         if (file && (p === 1 || p === 2) && !/\.(?:html?|css|scss|md)$/i.test(file) && tree.includes(file)) rows.push({ file, p });
     }
     return rows.sort((a, b) => a.p - b.p).map((r) => r.file);

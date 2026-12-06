@@ -37,6 +37,17 @@ test('epicFiles lists code files still in the tree, P1 before P2, without markup
     assert.deepEqual(epicFiles('no table here', tree), []);
 });
 
+test('epicFiles on a table with File but no Priority treats missing as P2', () => {
+    const body2 = `## Index
+| File | Lines | Commits since 2026-10-04 | Plan |
+|---|---:|---:|---|
+| \`imps/a.mjs\` | 100 | 5 | split |
+| \`imps/b.md\` | 200 | 3 | doc |
+| \`imps/c.mjs\` | 300 | 2 | refactor |`;
+    const tree2 = ['imps/a.mjs', 'imps/b.md', 'imps/c.mjs', 'imps/d.mjs'];
+    assert.deepEqual(epicFiles(body2, tree2), ['imps/a.mjs', 'imps/c.mjs']);
+});
+
 test('the prompt asks for MOVE, NEW and TEST about the file, with line numbers', () => {
     const p = epicPrompt({ repo: 'fire', file: src, text, epic: body, recipe });
     for (const s of ['MOVE: <the names', 'NEW: <path', 'TEST: <an existing test file', 'ending in .test.mjs', '`app/lib/side-gig.js` in fire is too big', '3: export function syncEbay(rows) {']) assert.ok(p.includes(s), s);

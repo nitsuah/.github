@@ -348,7 +348,7 @@ async function feedRepo(repo) {
     const brief = (issue) => (work.move ? work.move(issue) : buildBrief({ repo, issue, draft, pick, recipe, testExists }));
     // ownerKeywordHold: a model wrote this, so the owner's exemption from the sensitive-word hold does not apply.
     const verdict = promotionVerdict({
-        issue: { repo, number: 1, title: draft.title, body: item.text, labels: [], author: owner },
+        issue: { repo, number: 1, title: draft.title, body: work.move ? draft.why : item.text, labels: [], author: owner },
         briefText: brief(1), owner, poster, briefAuthors: parseBriefAuthors(process.env.IMPS_BRIEF_AUTHORS), ownerKeywordHold: true,
         // sliceProblem already checked that the file to create sits beside others like it.
         exists: (p) => p === pick.create || treeExists(tree)(p),
