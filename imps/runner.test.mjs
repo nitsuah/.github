@@ -1,5 +1,6 @@
 // node --test imps/*.test.mjs
 import assert from 'node:assert/strict';
+import { resolveVaultRoot, vaultDigest, VAULT_CAP } from './memory.mjs';
 import { after, test } from 'node:test';
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -203,4 +204,85 @@ test('runner commits only allowed uncommitted edits before the gate (#497)', () 
     const message = execFileSync('git', ['-C', repo, 'log', '-1', '--format=%B'], { encoding: 'utf8' });
     assert.match(message, /imp: work for #497 \(runner commit\)/);
     assert.match(message, /Co-Authored-By: 9router imp/);
+});
+
+-- -->-- -->--').includes('<!--'));
+});
+
+
+test('vaultDigest reads only fresh public-safe repo hub sections and strips Obsidian links', () => {
+    const files = {
+        'vault/repos/fire.md': [
+            '---',
+            'kind: repo-hub',
+            'repo: fire',
+            '---',
+            '',
+            '# fire',
+            '',
+            '> Reviewed: 2026-12-04',
+            '',
+            '## Overview',
+            'Self-hosted tracker with [[docs/API|API docs]].',
+            '',
+            '## Current Goals / Roadmap Focus',
+            '- Keep OAuth callbacks session-backed.',
+            '',
+            '## Open P0/P1 Tasks',
+            '- [ ] Verify Drive backup round trip.',
+            '',
+            '## Private Raw Notes',
+            'Never inject this section.',
+            '',
+            '## Recent Changes (Unreleased)',
+            '- Added tests.',
+        ].join('\n'),
+    };
+    const read = (p) => files[p.replaceAll('\\', '/')];
+    const exists = (p) => p.replaceAll('\\', '/') in files;
+    const d = vaultDigest('vault', 'fire', { read, exists, now: Date.parse('2026-12-06T12:00:00Z') });
+    assert.match(d, /Vault hub reviewed 2026-12-04/);
+    assert.match(d, /API docs/);
+    assert.match(d, /Verify Drive backup round trip/);
+    assert.match(d, /Added tests/);
+    assert.doesNotMatch(d, /\[\[/);
+    assert.doesNotMatch(d, /Private Raw Notes|Never inject/);
+    assert.ok(d.length <= VAULT_CAP);
+});
+
+test('vaultDigest refuses stale, unreviewed, missing and unsafe repo names', () => {
+    const files = {
+        'vault/repos/fire.md': '# fire\n> Reviewed: 2026-10-01\n## Overview\nStale.',
+        'vault/repos/vhs.md': '# vhs\n## Overview\nNo review date.',
+    };
+    const read = (p) => files[p.replaceAll('\\', '/')];
+    const exists = (p) => p.replaceAll('\\', '/') in files;
+    const opts = { read, exists, now: Date.parse('2026-12-06T12:00:00Z') };
+    assert.equal(vaultDigest('vault', 'fire', opts), '');
+    assert.equal(vaultDigest('vault', 'vhs', opts), '');
+    assert.equal(vaultDigest('vault', '../fire', opts), '');
+    assert.equal(vaultDigest('vault', 'missing', opts), '');
+});
+
+test('memorySection includes Obsidian context only when a vault root is configured', () => {
+    const files = {
+        'vault/repos/fire.md': '# fire\n> Reviewed: 2026-12-04\n## Overview\nCurrent architecture summary.',
+    };
+    const read = (p) => files[p.replaceAll('\\', '/')];
+    const exists = (p) => p.replaceAll('\\', '/') in files;
+    const without = memorySection({ repo: 'fire', vaultDir: '', read, exists });
+    const withVault = memorySection({ repo: 'fire', vaultDir: 'vault', read, exists, now: Date.parse('2026-12-06T12:00:00Z') });
+    assert.equal(without, '');
+    assert.match(withVault, /### Obsidian vault context/);
+    assert.match(withVault, /Current architecture summary/);
+});
+
+
+test('resolveVaultRoot accepts an explicit agent directory or derives it from the Stash playbook', () => {
+    const files = new Set(['vault/repos', 'vault/prompts/IMPS.md']);
+    const exists = (p) => files.has(p.replaceAll('\\', '/'));
+    assert.equal(resolveVaultRoot({ vaultDir: 'vault', exists }), 'vault');
+    assert.equal(resolveVaultRoot({ promptPath: 'vault/prompts/IMPS.md', exists }), 'vault');
+    assert.equal(resolveVaultRoot({ vaultDir: 'missing', exists }), null);
+    assert.equal(resolveVaultRoot({ exists }), null);
 });
