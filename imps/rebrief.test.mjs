@@ -20,6 +20,8 @@ test('failureNotes keeps what went wrong since the last brief, without markup or
     assert.deepEqual(notes, ["The imp didn't pass the gate.\n- outside scope app/b.js", '**Felguard:** edited outside allow.']);
     const nested = failureNotes(['<!-- imp-claim -->\nThe imp didn\'t pass the gate. <!--<!-- x -->--> tests exit 1 <!-- imp-brief']);
     assert.equal(nested.some((n) => n.includes('<!--') || n.includes('-->')), false, nested.join());
+    const [kept] = failureNotes(['Review: keep x >= 3 and escape the <!-- token in the parser']);
+    assert.equal(kept, 'Review: keep x ›= 3 and escape the  token in the parser');
 });
 
 test('checkRebrief takes a new brief that keeps the commands, and only test file names may change', () => {
