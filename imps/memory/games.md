@@ -1,5 +1,5 @@
-- **Edits left uncommitted** (×2): imps make changes but never `git add` + `git commit`. Rule 5: always commit after RUNTEST passes; uncommitted work is lost.
-- **Turn cap / 20 calls without an edit** (×2): imps read/analyze but don't write. Open the file "The fix" names first and make the edit within the first few turns.
-- **Tests only through RUNTEST**: run exact `{runtest}` (no args). Never run vitest, npm, npx, or docker directly — they're denied.
-- **One allowed command per Bash call**: chained ops (`a && b`, pipes) or non-allowlist tools are denied. Split into separate calls.
-- **Use forward-slash repo-relative paths**: `imps/memory/games.md`, not `C:\...`; Glob before Read when unsure.
+- **Edits left uncommitted** (×2 gate): imps make changes but never `git add` + `git commit`. Rule 5: always commit after RUNTEST passes; uncommitted work is lost.
+- **Turn cap / 20 calls without edit** (×2 ledger): imps read/analyze but don't write. Open "The fix" file first and edit within first few turns.
+- **Edit misses `old_string`** (×5 ledger): exact match fails. Re-Read file and copy `old_string` exactly from `Read` output.
+- **Missing paths in tool calls** (×5 ledger): `C:\...` backslashes fail in Bash. Use forward-slash repo-relative paths; Glob before Read when unsure.
+- **Chained commands denied** (×7 ledger): `a && b` or pipes blocked. One allowed command per Bash call; split operations.
