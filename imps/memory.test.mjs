@@ -193,3 +193,41 @@ test('resolveVaultRoot accepts an explicit agent directory or derives it from th
     assert.equal(resolveVaultRoot({ vaultDir: 'missing', exists }), null);
     assert.equal(resolveVaultRoot({ exists }), null);
 });
+
+
+test('vaultDigest excludes complete backtick and tilde fenced payloads but resumes later public sections', () => {
+    const source = [
+        '# fire',
+        '> Reviewed: 2026-12-06',
+        '## Overview',
+        'Public before fence.',
+        '```text',
+        'AWS_SECRET_ACCESS_KEY=do-not-inject',
+        '## Open P0/P1 Tasks',
+        '```',
+        'Public after backtick fence.',
+        '~~~yaml',
+        'token: do-not-inject-either',
+        '~~~',
+        'Still public after tilde fence.',
+        '# Another Public Group',
+        '## Current Goals / Roadmap Focus',
+        'A later top-level public group remains eligible.',
+        '# Private Raw Notes',
+        '## Overview',
+        'PRIVATE_PARENT_SECRET',
+        '# Public Follow-up',
+        '## Recent Changes (Unreleased)',
+        'Public again only after an explicit new public parent.',
+    ].join('\\n');
+    const files = { 'vault/repos/fire.md': source };
+    const read = (p) => files[p.replaceAll('\\\\', '/')];
+    const exists = (p) => p.replaceAll('\\\\', '/') in files;
+    const d = vaultDigest('vault', 'fire', { read, exists, now: Date.parse('2026-12-07T12:00:00Z') });
+    assert.match(d, /Public before fence/);
+    assert.match(d, /Public after backtick fence/);
+    assert.match(d, /Still public after tilde fence/);
+    assert.match(d, /A later top-level public group/);
+    assert.match(d, /Public again only after an explicit new public parent/);
+    assert.doesNotMatch(d, /AWS_SECRET_ACCESS_KEY|do-not-inject|PRIVATE_PARENT_SECRET|token:/);
+});
