@@ -1,6 +1,6 @@
-- Tests run via compose `test` profile; hand‑run pytest exits 4 – use the brief's test command before committing (avatar#59, #60).
+- Tests run via compose `test` profile; hand‑run pytest exits 4 – use the runner's test command (RUNTEST) before committing (avatar#59, #60).
 - Doc‑only briefs test with grep/`git diff --check`; never install packages or run pytest (avatar#59).
-- Docs live in `docs/`; keep code in `avatar/` and tests in `tests/`, do not edit outside these directories (avatar#60).
-- Ruff and black settings are in `pyproject.toml` (line length 120, quotes preserved); match style and never edit to satisfy lint (avatar#60).
-- Run the brief's test command before committing; 5 runs failed at gate (avatar#66, #74).
+- Docs live in `docs/`; keep code in `avatar/` and tests in `tests/`. Edit other files only when the brief's `allow:` lists them (avatar#60).
+- Ruff and black settings are in `pyproject.toml` (line length 120, quotes preserved); match style and never edit `pyproject.toml` to satisfy lint (avatar#60).
+- Run the runner's test command (RUNTEST) before committing; read its full output through failures (avatar#66, #74, #624).
 - One allowed command per Bash call; all test runs must go through the runner's test command (24 commands denied recently).
