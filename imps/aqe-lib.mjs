@@ -3,7 +3,8 @@
 // tests, call a model, approve GitHub reviews, or merge PRs.
 const VALID_EVIDENCE = new Set(['test', 'check', 'static', 'manual']);
 const VALID_VERDICTS = new Set(['approve', 'comment', 'request_changes']);
-const nonblank = (v) => typeof v === 'string' && v.trim().length > 0;\nconst isRecord = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const nonblank = (v) => typeof v === 'string' && v.trim().length > 0;
+const isRecord = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /**
  * criteria: [{ id, description }]
@@ -27,7 +28,10 @@ export function evaluateAqe({
     if (checks.some((c) => !isRecord(c))) blockers.push('checks contain malformed entries; each check must be an object');
     if (criteria.some((c) => !isRecord(c))) blockers.push('criteria contain malformed entries; each criterion must be an object');
     if (evidence.some((e) => !isRecord(e))) blockers.push('evidence contains malformed entries; each evidence item must be an object');
-    const validCriteria = criteria.filter(isRecord);\n    const validEvidence = evidence.filter(isRecord);\n    const validChecks = checks.filter(isRecord);\n    const criterionIds = new Set(validCriteria.map((c) => c.id).filter(nonblank));
+    const validCriteria = criteria.filter(isRecord);
+    const validEvidence = evidence.filter(isRecord);
+    const validChecks = checks.filter(isRecord);
+    const criterionIds = new Set(validCriteria.map((c) => c.id).filter(nonblank));
 
     if (!criteria.length) blockers.push('no acceptance criteria supplied');
     if (criterionIds.size !== criteria.length) blockers.push('acceptance criteria must have unique, non-empty ids');
@@ -44,7 +48,8 @@ export function evaluateAqe({
     if (testRequired && !automated.some((e) => e.type === 'test' || e.type === 'check')) {
         blockers.push('no passing test or CI evidence');
     }
-    for (const check of validChecks.filter((c) => c.required !== false)) {\n        if (!nonblank(check.name)) { blockers.push('required check has a missing or invalid name'); continue; }
+    for (const check of validChecks.filter((c) => c.required !== false)) {
+        if (!nonblank(check.name)) { blockers.push('required check has a missing or invalid name'); continue; }
         if (check?.status !== 'success') blockers.push('required check ' + String(check?.name || '(unnamed)') + ' is not successful');
     }
 
