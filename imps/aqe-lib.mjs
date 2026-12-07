@@ -33,8 +33,8 @@ export function evaluateAqe({
     if (criterionIds.size !== criteria.length) blockers.push('acceptance criteria must have unique, non-empty ids');
     for (const violation of scopeViolations) blockers.push('scope violation: ' + String(violation));
 
-    for (const c of criteria) {
-        const matches = evidence.filter((e) => e?.criterionId === c?.id
+    for (const c of validCriteria) {
+        const matches = validEvidence.filter((e) => e?.criterionId === c?.id
             && VALID_EVIDENCE.has(e?.type) && e?.status === 'pass' && nonblank(e?.artifact));
         if (!matches.length) blockers.push('criterion ' + String(c?.id) + ' has no passing, inspectable evidence');
     }
