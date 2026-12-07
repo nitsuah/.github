@@ -72,3 +72,23 @@ test('CLI emits JSON and uses exit 2 for blocked packets', () => {
     assert.equal(blocked.status, 2);
     assert.equal(JSON.parse(blocked.stdout).verdict, 'blocked');
 });
+
+
+test('malformed null and primitive required checks are rejected explicitly', () => {
+    const result = evaluateAqe({ ...good, checks: [null, undefined, 'not-a-check'] });
+    assert.equal(result.verdict, 'blocked');
+    assert.ok(result.blockers.includes('checks contain malformed entries; each check must be an object'));
+    assert.ok(!result.blockers.some((x) => x === 'required check (unnamed) is not successful'));
+});
+
+test('required checks need a nonblank name', () => {
+    const result = evaluateAqe({ ...good, checks: [{ name: '  ', status: 'success' }] });
+    assert.ok(result.blockers.includes('required check has a missing or invalid name'));
+});
+
+test('malformed evidence packet arrays fail closed without throwing', () => {
+    const result = evaluateAqe({ ...good, evidence: 'not-an-array', criteria: [null] });
+    assert.equal(result.verdict, 'blocked');
+    assert.ok(result.blockers.includes('evidence must be an array'));
+    assert.ok(result.blockers.includes('criteria contain malformed entries; each criterion must be an object'));
+});
