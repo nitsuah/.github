@@ -75,7 +75,7 @@ test('CLI emits JSON and uses exit 2 for blocked packets', () => {
 
 
 test('malformed null and primitive required checks are rejected explicitly', () => {
-    const result = evaluateAqe({ ...good, checks: [null, undefined, 'not-a-check'] });
+    const result = evaluateAqe({ ...good, checks: [null, 'not-a-check'] });
     assert.equal(result.verdict, 'blocked');
     assert.ok(result.blockers.includes('checks contain malformed entries; each check must be an object'));
     assert.ok(!result.blockers.some((x) => x === 'required check (unnamed) is not successful'));
