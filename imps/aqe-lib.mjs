@@ -36,7 +36,7 @@ export function evaluateAqe({
     if (testRequired && !automated.some((e) => e.type === 'test' || e.type === 'check')) {
         blockers.push('no passing test or CI evidence');
     }
-    for (const check of checks.filter((c) => c?.required !== false)) {
+    for (const check of checks.filter((c) => c && typeof c === 'object' && c.required !== false)) {
         if (check?.status !== 'success') blockers.push('required check ' + String(check?.name || '(unnamed)') + ' is not successful');
     }
 
