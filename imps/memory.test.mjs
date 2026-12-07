@@ -219,10 +219,10 @@ test('vaultDigest excludes complete backtick and tilde fenced payloads but resum
         '# Public Follow-up',
         '## Recent Changes (Unreleased)',
         'Public again only after an explicit new public parent.',
-    ].join('\\n');
+    ].join('\n');
     const files = { 'vault/repos/fire.md': source };
-    const read = (p) => files[p.replaceAll('\\\\', '/')];
-    const exists = (p) => p.replaceAll('\\\\', '/') in files;
+    const read = (p) => files[p];
+    const exists = (p) => p in files;
     const d = vaultDigest('vault', 'fire', { read, exists, now: Date.parse('2026-12-07T12:00:00Z') });
     assert.match(d, /Public before fence/);
     assert.match(d, /Public after backtick fence/);
