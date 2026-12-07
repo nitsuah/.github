@@ -1,5 +1,6 @@
-- Tests run through the compose `test` profile: `docker compose -f config/docker-compose.yml --profile test run --rm test`; hand-run pytest outside it exited 4 (avatar#59, avatar#60).
-- Doc-only briefs (CONTRIBUTING, TASKS, CHANGELOG) have grep/`git diff --check` as their test; never install packages or run pytest for them (avatar#59).
-- Docs live in `docs/` (`docs/TASKS.md`, `docs/CHANGELOG.md`), not the repo root.
-- Ruff and black settings live in `pyproject.toml` (line length 120, quotes preserved, ruff `S` bandit rules on); match that style and never edit it to pass lint.
-- Code is in `avatar/`, tests in `tests/test_utils.py`; do not edit `notebooks/*.ipynb` for a utils change (avatar#60 burned 61 turns).
+- Tests run via compose `test` profile; hand‑run pytest exits 4 – use the brief's test command before committing (avatar#59, #60).
+- Doc‑only briefs test with grep/`git diff --check`; never install packages or run pytest (avatar#59).
+- Docs live in `docs/`; keep code in `avatar/` and tests in `tests/`, do not edit outside these directories (avatar#60).
+- Ruff and black settings are in `pyproject.toml` (line length 120, quotes preserved); match style and never edit to satisfy lint (avatar#60).
+- Run the brief's test command before committing; 5 runs failed at gate (avatar#66, #74).
+- One allowed command per Bash call; all test runs must go through the runner's test command (24 commands denied recently).
