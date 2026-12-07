@@ -200,7 +200,6 @@ export function vaultDigest(root, repo, { read = readFileSync, exists = existsSy
     let heading = '';
     let lines = [];
     let blockedByParentHeading = false;
-    let sawSection = false;
     let fenceChar = null;
     let fenceLength = 0;
     const flush = () => {
@@ -211,7 +210,6 @@ export function vaultDigest(root, repo, { read = readFileSync, exists = existsSy
     for (const line of source.split(/\r?\n/)) {
         if (fenceChar) {
             const close = line.match(/^\s{0,3}(\`{3,}|~{3,})\s*$/);
-            if (VAULT_SECTIONS.has(heading)) lines.push(line);
             if (close && close[1][0] === fenceChar && close[1].length >= fenceLength) {
                 fenceChar = null;
                 fenceLength = 0;
@@ -220,7 +218,6 @@ export function vaultDigest(root, repo, { read = readFileSync, exists = existsSy
         }
         const fence = line.match(/^\s{0,3}(\`{3,}|~{3,})/);
         if (fence) {
-            if (VAULT_SECTIONS.has(heading)) lines.push(line);
             fenceChar = fence[1][0];
             fenceLength = fence[1].length;
             continue;
@@ -228,9 +225,7 @@ export function vaultDigest(root, repo, { read = readFileSync, exists = existsSy
         const parent = line.match(/^#\s+(.+)\s*$/);
         if (parent) {
             flush();
-            if (sawSection || /private|raw|secret|personal/i.test(parent[1])) {
-                blockedByParentHeading = true;
-            }
+            blockedByParentHeading = /private|raw|secret|personal/i.test(parent[1]);
             heading = '';
             lines = [];
             continue;
@@ -240,7 +235,6 @@ export function vaultDigest(root, repo, { read = readFileSync, exists = existsSy
             flush();
             heading = blockedByParentHeading ? '' : h[1].trim();
             lines = [];
-            sawSection = true;
             continue;
         }
         if (heading && !/^---\s*$/.test(line)) lines.push(line);
