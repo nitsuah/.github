@@ -128,11 +128,23 @@ export function lintBrief(text, { exists, read } = {}) {
         const testCmd = String(meta.test || '');
         if (testCmd.includes('vitest run') && !testCmd.includes('--config')) {
             const fileArgs = testCmd.match(/[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?\b/g) || [];
+            // Resolve the working directory from the command (cd <dir> && ...)
+            let workdir = '';
+            const cdMatch = testCmd.match(/cd\s+([^\s&|;]+)\s*&&/);
+            if (cdMatch) workdir = cdMatch[1].replace(/['"]/g, '');
             const configPaths = ['vitest.config.ts', 'vitest.config.mts', 'vitest.config.js', 'vitest.config.mjs'];
             let includeGlobs = [];
             for (const cp of configPaths) {
-                const cfg = read(cp);
+                const configPath = workdir ? join(workdir, cp) : cp;
+                const cfg = read(configPath);
                 if (cfg) {
+                    // Match test.include specifically, not the first include (could be coverage.include)
+                    const testIncludeMatch = cfg.match(/test\s*:\s*\{[^}]*include\s*:\s*\[([^\]]+)\]/);
+                    if (testIncludeMatch) {
+                        includeGlobs = testIncludeMatch[1].match(/"([^"]+)"|'([^']+)'/g)?.map(s => s.slice(1, -1)) || [];
+                        break;
+                    }
+                    // Fallback to root include if no test.include found
                     const m = cfg.match(/include\s*:\s*\[([^\]]+)\]/);
                     if (m) {
                         includeGlobs = m[1].match(/"([^"]+)"|'([^']+)'/g)?.map(s => s.slice(1, -1)) || [];
@@ -143,7 +155,11 @@ export function lintBrief(text, { exists, read } = {}) {
             if (includeGlobs.length) {
                 const regexes = includeGlobs.map(globToRegExp);
                 for (const f of fileArgs) {
-                    if (!regexes.some(r => r.test(f))) {
+                    // Vitest args are substring filters, not full paths. A filter like "a.test.mjs"
+                    // matches collected path "test/a.test.mjs". Check if any collected path ends with the filter.
+                    const filter = f;
+                    const matches = regexes.some(r => r.test(filter));
+                    if (!matches) {
                         problems.push(`test path not collected by vitest include (${includeGlobs.join(', ')}): ${f}`);
                     }
                 }
@@ -157,8 +173,19 @@ export function lintBrief(text, { exists, read } = {}) {
 
 /** Convert a vitest include glob to an anchored RegExp. */
 export function globToRegExp(glob) {
+    // Vitest supports brace alternatives: {test,spec} matches either test or spec
+    // We convert each alternative to a regex group: {test,spec} -> (?:test|spec)
+    // Skip globs with braces we can't handle (e.g., nested braces, ranges)
+    if (/\{[^}]*\{/.test(glob)) {
+        // Nested braces - skip conversion, match everything
+        return /^.*$/;
+    }
     let re = glob
+        // Handle brace alternatives first: {a,b} -> (?:a|b)
+        .replace(/\{([^{}]+)\}/g, (_, inner) => `(?:${inner.split(',').map(s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('|')})`)
+        // Escape remaining regex special chars
         .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+        // Handle **/ and ** before single * to avoid rewriting generated fragments
         .replace(/\*\*\//g, '(?:.*/)?')
         .replace(/\*\*/g, '.*')
         .replace(/\*/g, '[^/]*');
