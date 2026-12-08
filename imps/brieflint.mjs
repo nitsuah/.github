@@ -141,8 +141,8 @@ export function lintBrief(text, { exists, read } = {}) {
                 includeGlobs = testIncludeGlobs(cfg);
                 break;
             }
-            // Extglobs (?(a|b), *(..), +(..), @(..), !(..)) are beyond the hand-rolled matcher: skip rather than misjudge.
-            if (includeGlobs.length && !includeGlobs.some((g) => /[?*+@!]\(/.test(g))) {
+            // Extglobs (?(a|b), *(..), +(..), @(..), !(..)) and backslash escapes are beyond the hand-rolled matcher: skip rather than misjudge.
+            if (includeGlobs.length && !includeGlobs.some((g) => /[?*+@!]\(|\\/.test(g))) {
                 const matchers = includeGlobs.map(globToRegExp);
                 for (const f of fileArgs) {
                     if (matchers.some((m) => m.test(f))) continue;
@@ -164,19 +164,22 @@ export function lintBrief(text, { exists, read } = {}) {
  * Returns [] when there is no `test: { ... include: [...] }` (vitest's defaults then collect everything) or the array holds
  * anything but string literals (spreads, variables), since a partial list would wrongly reject collected paths. */
 export function testIncludeGlobs(cfg) {
-    // Mask string literals first so braces and brackets inside globs ({test,spec}, [a-c]) never count as structure.
+    // One left-to-right pass: drop comments and mask string literals, so commented-out entries vanish and braces or
+    // brackets inside globs ({test,spec}, [a-c]) never count as structure.
     const strs = [];
-    const masked = String(cfg).replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g, (lit) => '"\u0001' + (strs.push(lit.slice(1, -1)) - 1) + '\u0001"');
+    const masked = String(cfg).replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (lit) => (lit[0] === '/' ? ' ' : '"\u0001' + (strs.push(lit.slice(1, -1)) - 1) + '\u0001"'));
     const t = /\btest\s*:\s*\{/.exec(masked);
     if (!t) return [];
     let body = masked.slice(t.index + t[0].length);
     // Drop nested {...} blocks inside test (coverage, typecheck, ...), innermost first, then cut at test's closing brace.
     for (let prev = ''; prev !== body; ) { prev = body; body = body.replace(/\{[^{}]*\}/g, ''); }
     const end = body.indexOf('}');
-    const m = /\binclude\s*:\s*\[([^\]]*)\]/.exec(end < 0 ? body : body.slice(0, end));
-    if (!m) return [];
+    const level = end < 0 ? body : body.slice(0, end);
+    const m = /\binclude\s*:\s*\[([^\]]*)\]/.exec(level);
+    // A spread at test level (...overrides) may replace include, so the literal array isn't authoritative: skip.
+    if (!m || level.includes('...')) return [];
     // Only a plain list of string literals is fully understood; a spread (...unit) or expression means unknown, so skip the check.
-    if (m[1].replace(/"\u0001\d+\u0001"/g, '').replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, '').replace(/[\s,]/g, '')) return [];
+    if (m[1].replace(/"\u0001\d+\u0001"/g, '').replace(/[\s,]/g, '')) return [];
     return [...m[1].matchAll(/"\u0001(\d+)\u0001"/g)].map((x) => strs[Number(x[1])]);
 }
 

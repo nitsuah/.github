@@ -354,3 +354,16 @@ test('review round 5 evidence: ** stays fast, arrays of objects in nested blocks
     lintBrief(b, { read: (p) => { seen.push(p); return null; } });
     assert.ok(seen.includes('app/vitest.config.ts'));
 });
+
+test('review round 6: defineConfig, comments, test-level spreads and escaped globs (#640)', () => {
+    assert.deepEqual(testIncludeGlobs("import { defineConfig } from 'vitest/config';\nexport default defineConfig({ plugins: [], test: { include: ['unit/**'] } });"), ['unit/**']);
+    assert.deepEqual(testIncludeGlobs("export default { test: { include: [/* 'integration/**', */ 'unit/**', // 'e2e/**'\n] } }"), ['unit/**']);
+    assert.deepEqual(testIncludeGlobs("// don't\nexport default { test: { include: ['unit/**'] } }"), ['unit/**']);
+    assert.deepEqual(testIncludeGlobs("export default { test: { include: ['unit/**'], ...overrides } }"), []);
+    const mk = (file) => '---\nrepo: r\nissue: 1\ntest: docker run x sh -c "npx vitest run ' + file + '"\nmaxLines: 100\nallow: a.js\n---\n## Issue o/r#1\nDo the thing in a.js.\n';
+    const esc = (p) => (p === 'vitest.config.ts' ? String.raw`export default { test: { include: ['test/[\\]]x.test.js'] } }` : null);
+    assert.deepEqual(lintBrief(mk('test/]x.test.js'), { read: esc }).problems, []);
+    const cm = (p) => (p === 'vitest.config.ts' ? "export default { test: { include: [/* 'integration/**', */ 'unit/**'] } }" : null);
+    assert.ok(lintBrief(mk('integration/a.test.mjs'), { read: cm }).problems.some((p) => p.includes('test path not collected')));
+    assert.deepEqual(lintBrief(mk('unit/a.test.mjs'), { read: cm }).problems, []);
+});
