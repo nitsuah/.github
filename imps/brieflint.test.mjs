@@ -275,3 +275,12 @@ test('globToRegExp converts globs to anchored regexes', async () => {
     assert.ok(!re.test('dashboard/tests/a.test.mjs'));
     assert.ok(!re.test('test/a.spec.mjs'));
 });
+
+test('globToRegExp handles braces and ? without building a RegExp from input', async () => {
+    const { globToRegExp } = await import('./brieflint.mjs');
+    const re = globToRegExp('src/**/*.{test,spec}.?s');
+    assert.ok(re.test('src/a.test.js'));
+    assert.ok(re.test('src/x/b.spec.ts'));
+    assert.ok(!re.test('src/a.bench.js'));
+    assert.ok(globToRegExp('**/*.test.mjs').test('a.test.mjs'));
+});

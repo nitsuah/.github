@@ -171,25 +171,34 @@ export function lintBrief(text, { exists, read } = {}) {
     return { meta, problems, warnings, advice: scored.warnings, score: scored.score, scoreRate: scored.rate };
 }
 
-/** Convert a vitest include glob to an anchored RegExp. */
+/** Compile a vitest include glob into a matcher with .test(path). Hand-rolled instead of new RegExp(input) so a config glob
+ * can't cause ReDoS (Semgrep detect-non-literal-regexp). Supports **, *, ? and {a,b} alternatives (nested braces expand inside-out). */
 export function globToRegExp(glob) {
-    // Vitest supports brace alternatives: {test,spec} matches either test or spec
-    // We convert each alternative to a regex group: {test,spec} -> (?:test|spec)
-    // Skip globs with braces we can't handle (e.g., nested braces, ranges)
-    if (/\{[^}]*\{/.test(glob)) {
-        // Nested braces - skip conversion, match everything
-        return /^.*$/;
+    const alts = expandBraces(String(glob).replace(/\*{3,}/g, '**'));
+    return { test: (p) => alts.some((g) => globSegs(g.split('/'), String(p).split('/'))) };
+}
+
+function expandBraces(g) {
+    const m = /\{([^{}]*)\}/.exec(g);
+    if (!m) return [g];
+    return m[1].split(',').flatMap((a) => expandBraces(g.slice(0, m.index) + a + g.slice(m.index + m[0].length)));
+}
+
+function globSegs(gs, ps) {
+    if (!gs.length) return !ps.length;
+    if (gs[0] === '**') return globSegs(gs.slice(1), ps) || (ps.length > 0 && globSegs(gs, ps.slice(1)));
+    return ps.length > 0 && segMatch(gs[0], 0, ps[0], 0) && globSegs(gs.slice(1), ps.slice(1));
+}
+
+function segMatch(g, i, s, j) {
+    for (; i < g.length; i++, j++) {
+        if (g[i] === '*') {
+            for (let k = j; k <= s.length; k++) if (segMatch(g, i + 1, s, k)) return true;
+            return false;
+        }
+        if (j >= s.length || (g[i] !== '?' && g[i] !== s[j])) return false;
     }
-    let re = glob
-        // Handle brace alternatives first: {a,b} -> (?:a|b)
-        .replace(/\{([^{}]+)\}/g, (_, inner) => `(?:${inner.split(',').map(s => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('|')})`)
-        // Escape remaining regex special chars
-        .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
-        // Handle **/ and ** before single * to avoid rewriting generated fragments
-        .replace(/\*\*\//g, '(?:.*/)?')
-        .replace(/\*\*/g, '.*')
-        .replace(/\*/g, '[^/]*');
-    return new RegExp(`^${re}$`);
+    return j === s.length;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
