@@ -11,7 +11,9 @@ export const NO_CHANGELOG_LABEL = 'no-changelog';
 // The root CHANGELOG.md, or docs/CHANGELOG.md for repos that keep it there (most of the fleet).
 const CHANGELOG = /^(docs\/)?CHANGELOG\.md$/i;
 // Lockfiles and dependency manifests that Dependabot updates.
-const DEP_FILE = /(^|\/)(package-lock\.json|package\.json|pnpm-lock\.yaml|yarn\.lock|requirements[^/]*\.txt|poetry\.lock|uv\.lock|go\.sum|go\.mod|Cargo\.lock|Cargo\.toml)$/;
+// Must stay in sync with LOCKFILE in imps/gate.mjs so dependabotDepsOnly
+// exempts the same files that riskClass treats as lock-only.
+const DEP_FILE = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|package\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?|cargo\.lock|uv\.lock|poetry\.lock|pipfile\.lock|composer\.lock|gemfile\.lock|go\.sum|go\.mod|Cargo\.lock|Cargo\.toml|mix\.lock|pubspec\.lock|podfile\.lock|gradle\.lockfile|packages\.lock\.json|package\.resolved|flake\.lock|deno\.lock|requirements[^/]*\.txt)$/i;
 
 /**
  * True when a PR is authored by Dependabot and touches only dependency files.
