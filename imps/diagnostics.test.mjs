@@ -244,3 +244,12 @@ test('extractFailureDiagnostic classifies No test files found as brief error', (
     assert.equal(d.kind, 'brief');
     assert.match(d.error, /test path not collected/);
 });
+
+test('No test files found needs the vitest phrase and stays on the test step (#640)', () => {
+    assert.equal(extractFailureDiagnostic(' RUN  v2.1.0 /app\n\nNo test files found, exiting with code 1\n', 'r').kind, 'brief');
+    assert.notEqual(extractFailureDiagnostic('No test files found in fixtures, skipping\n', 'r').kind, 'brief');
+    const brief = { kind: 'brief', error: 'test path not collected' };
+    const s = failureDiagnosticSummary({ lintExit: 127, lintEnd: { exitCode: 127, diagnostic: brief } });
+    assert.match(s, /lint: /);
+    assert.doesNotMatch(s, /unavailable/);
+});

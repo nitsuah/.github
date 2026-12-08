@@ -308,3 +308,26 @@ test('a bare vitest file-name filter outside include is a warning, not a problem
     assert.ok(!r.problems.some((p) => /not collected/.test(p)));
     assert.ok(r.warnings.some((w) => /not collected.*substring filter/.test(w)));
 });
+
+test('vitest config wins over vite config whatever the extension; brace and char-class globs survive extraction (#640)', () => {
+    const mk = (file) => '---\nrepo: r\nissue: 1\ntest: docker run x sh -c "npx vitest run ' + file + '"\nmaxLines: 100\nallow: a.js\n---\n## Issue o/r#1\nDo the thing in a.js.\n';
+    const cfgs = {
+        'vite.config.ts': "export default { test: { include: ['src/**'] } }",
+        'vitest.config.mjs': "export default { test: { include: ['test/**/*.{test,spec}.mjs', 'unit/[a-c].test.js'], coverage: { include: ['src/**'] } } }",
+    };
+    const read = (p) => cfgs[p] ?? null;
+    assert.deepEqual(lintBrief(mk('test/a.test.mjs'), { read }).problems, []);
+    assert.deepEqual(lintBrief(mk('unit/b.test.js'), { read }).problems, []);
+    assert.ok(lintBrief(mk('src/a.test.mjs'), { read }).problems.some((p) => p.includes('test path not collected')));
+    const only = (p) => (p === 'vitest.config.ts' ? "export default { test: { include: ['test/[a-c].test.js'] } }" : null);
+    assert.deepEqual(lintBrief(mk('test/b.test.js'), { read: only }).problems, []);
+    assert.ok(lintBrief(mk('test/z.test.js'), { read: only }).problems.some((p) => p.includes('test path not collected')));
+});
+
+test('cd with a quoted directory resolves the vitest config there (#640)', () => {
+    const b = '---\nrepo: r\nissue: 1\ntest: sh -c \'cd "my app" && npx vitest run lib/a.test.mjs\'\nmaxLines: 100\nallow: a.js\n---\n## Issue o/r#1\nDo the thing in a.js.\n';
+    const seen = [];
+    const read = (p) => { seen.push(p); return p === 'my app/vitest.config.mjs' ? "export default { test: { include: ['test/**'] } }" : null; };
+    assert.ok(lintBrief(b, { read }).problems.some((p) => p.includes('lib/a.test.mjs')));
+    assert.ok(seen.includes('my app/vitest.config.mjs'));
+});

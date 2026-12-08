@@ -130,9 +130,10 @@ export function lintBrief(text, { exists, read } = {}) {
             const fileArgs = testCmd.match(/[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?\b/g) || [];
             // Resolve the working directory from the command (cd <dir> && ... or cd <dir>; ...)
             let workdir = '';
-            const cdMatch = testCmd.match(/cd\s+([^\s&|;]+)\s*(?:&&|;)/);
-            if (cdMatch) workdir = cdMatch[1].replace(/['"]/g, '');
-            const configPaths = ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'].flatMap((ext) => [`vitest.config.${ext}`, `vite.config.${ext}`]);
+            const cdMatch = testCmd.match(/cd\s+("[^"]*"|'[^']*'|[^\s&|;]+)\s*(?:&&|;)/);
+            if (cdMatch) workdir = cdMatch[1].replace(/^(["'])(.*)\1$/, '$2');
+            // Vitest prefers vitest.config.* over vite.config.*, whatever the extension: names first, then extensions.
+            const configPaths = ['vitest.config', 'vite.config'].flatMap((name) => ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'].map((ext) => `${name}.${ext}`));
             let includeGlobs = [];
             for (const cp of configPaths) {
                 const cfg = read(workdir ? join(workdir, cp) : cp);
@@ -161,14 +162,17 @@ export function lintBrief(text, { exists, read } = {}) {
 /** The string globs in a vitest config's `test.include` array, ignoring nested blocks such as `test.coverage.include`.
  * Returns [] when there is no `test: { ... include: [...] }` (vitest's defaults then collect everything). */
 export function testIncludeGlobs(cfg) {
-    const t = /\btest\s*:\s*\{/.exec(String(cfg));
+    // Mask string literals first so braces and brackets inside globs ({test,spec}, [a-c]) never count as structure.
+    const strs = [];
+    const masked = String(cfg).replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g, (lit) => '"\u0001' + (strs.push(lit.slice(1, -1)) - 1) + '\u0001"');
+    const t = /\btest\s*:\s*\{/.exec(masked);
     if (!t) return [];
-    let body = String(cfg).slice(t.index + t[0].length);
+    let body = masked.slice(t.index + t[0].length);
     // Drop nested {...} blocks inside test (coverage, typecheck, ...), innermost first, then cut at test's closing brace.
     for (let prev = ''; prev !== body; ) { prev = body; body = body.replace(/\{[^{}]*\}/g, ''); }
     const end = body.indexOf('}');
     const m = /\binclude\s*:\s*\[([^\]]*)\]/.exec(end < 0 ? body : body.slice(0, end));
-    return m ? [...m[1].matchAll(/"([^"]+)"|'([^']+)'|`([^`]+)`/g)].map((x) => x[1] ?? x[2] ?? x[3]) : [];
+    return m ? [...m[1].matchAll(/"\u0001(\d+)\u0001"/g)].map((x) => strs[Number(x[1])]) : [];
 }
 
 /** Compile a vitest include glob into a matcher with .test(path). Hand-rolled instead of new RegExp(input) so a config glob
