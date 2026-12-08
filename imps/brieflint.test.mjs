@@ -1,7 +1,7 @@
 // node --test imps/brieflint.test.mjs   (no deps)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { codeLines, extractBriefInput, lintBrief } from './brieflint.mjs';
+import { codeLines, extractBriefInput, globToRegExp, lintBrief, testIncludeGlobs } from './brieflint.mjs';
 import { briefFromComments, validateBriefMeta } from './lib.mjs';
 
 const brief = (front, body = '## Issue o/r#1\nDo the thing.\n') => `---\nrepo: r\nissue: 1\ntest: docker run x --config config/v.mjs y\nmaxLines: 100\nallow: a.js, a.test.js\n${front}---\n${body}`;
@@ -340,4 +340,17 @@ test('include arrays with spreads or extglobs skip the check instead of misjudgi
     assert.deepEqual(lintBrief(mk('src/a.test.ts'), { read: ext }).problems, []);
     const commented = (p) => (p === 'vitest.config.ts' ? "export default { test: { include: [\n  // unit\n  'test/**',\n] } }" : null);
     assert.ok(lintBrief(mk('src/a.test.ts'), { read: commented }).problems.some((p) => p.includes('test path not collected')));
+});
+
+test('review round 5 evidence: ** stays fast, arrays of objects in nested blocks, cd dir&& without spaces (#640)', () => {
+    const deep = Array(60).fill('b').join('/');
+    const t0 = Date.now();
+    assert.equal(globToRegExp('**/**/**/**/a').test(deep), false);
+    assert.ok(Date.now() - t0 < 200);
+    assert.deepEqual(testIncludeGlobs("export default { test: { include: ['a/**'], coverage: { include: [ { nested: 1 } ] } } }"), ['a/**']);
+    assert.deepEqual(testIncludeGlobs("export default { test: { coverage: { include: [ { nested: 1 } ] }, include: ['a/**'] } }"), ['a/**']);
+    const b = '---\nrepo: r\nissue: 1\ntest: sh -c "cd app&&npx vitest run lib/a.test.mjs"\nmaxLines: 100\nallow: a.js\n---\n## Issue o/r#1\nDo the thing in a.js.\n';
+    const seen = [];
+    lintBrief(b, { read: (p) => { seen.push(p); return null; } });
+    assert.ok(seen.includes('app/vitest.config.ts'));
 });

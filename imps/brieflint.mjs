@@ -193,10 +193,16 @@ function expandBraces(g) {
     return m[1].split(',').flatMap((a) => expandBraces(g.slice(0, m.index) + a + g.slice(m.index + m[0].length)));
 }
 
-function globSegs(gs, ps) {
-    if (!gs.length) return !ps.length;
-    if (gs[0] === '**') return globSegs(gs.slice(1), ps) || (ps.length > 0 && globSegs(gs, ps.slice(1)));
-    return ps.length > 0 && segMatch(gs[0], 0, ps[0], 0) && globSegs(gs.slice(1), ps.slice(1));
+// Memoized on (glob index, path index) so several ** segments stay O(globs x paths), never exponential.
+function globSegs(gs, ps, gi = 0, pi = 0, memo = new Map()) {
+    const key = gi * (ps.length + 1) + pi;
+    if (memo.has(key)) return memo.get(key);
+    let ok;
+    if (gi === gs.length) ok = pi === ps.length;
+    else if (gs[gi] === '**') ok = globSegs(gs, ps, gi + 1, pi, memo) || (pi < ps.length && globSegs(gs, ps, gi, pi + 1, memo));
+    else ok = pi < ps.length && segMatch(gs[gi], 0, ps[pi], 0) && globSegs(gs, ps, gi + 1, pi + 1, memo);
+    memo.set(key, ok);
+    return ok;
 }
 
 function segMatch(g, i, s, j) {
