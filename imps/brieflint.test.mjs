@@ -407,3 +407,12 @@ test('review round 10: only the vitest invocation args and the inline exported c
     assert.deepEqual(testIncludeGlobs("const overrides = { a: 1 };\nexport default { test: { include: ['unit/**'] }, ...overrides };"), []);
     assert.deepEqual(testIncludeGlobs("export default defineConfig({ test: { include: ['unit/**'] } });"), ['unit/**']);
 });
+
+test('review round 11: escaped wrapper quotes skip; only a top-level test block counts (#640)', () => {
+    const mk = (cmd) => '---\nrepo: r\nissue: 1\ntest: ' + cmd + '\nmaxLines: 100\nallow: a.js\n---\n## Issue o/r#1\nDo the thing in a.js.\n';
+    const read = (p) => (p === 'vitest.config.ts' ? "export default { test: { include: ['test/**'] } }" : null);
+    const notCollected = (r) => r.problems.some((p) => p.includes('not collected'));
+    assert.ok(!notCollected(lintBrief(mk('docker run x sh -c "npx vitest run lib/a.test.mjs \\"-c\\" custom.config.ts"'), { read })), 'escaped quotes skip');
+    assert.deepEqual(testIncludeGlobs("export default { define: { defaults: { test: { include: ['unit/**'] } } } };"), []);
+    assert.deepEqual(testIncludeGlobs("export default { plugins: [], test: { include: ['unit/**'] } };"), ['unit/**']);
+});

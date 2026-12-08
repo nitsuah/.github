@@ -136,7 +136,8 @@ export function lintBrief(text, { exists, read } = {}) {
         let rest = vi < 0 ? '' : testCmd.slice(vi + 10);
         if (wrap && rest.includes(wrap)) rest = rest.slice(0, rest.indexOf(wrap));
         const vitestArgs = rest.split(/&&|\|\||[;|`]/)[0];
-        if (vi >= 0 && !/["']/.test(vitestArgs) && !testCmd.includes('--config') && !/(?:^|\s)-c(?:=|\s)/.test(vitestArgs)) {
+        // A backslash anywhere (escaped wrapper quotes like \"-c\") also makes the argv ambiguous: skip.
+        if (vi >= 0 && !/["']/.test(vitestArgs) && !testCmd.includes('\\') && !testCmd.includes('--config') && !/(?:^|\s)-c(?:=|\s)/.test(vitestArgs)) {
             const fileArgs = vitestArgs.match(/[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?\b/g) || [];
             // Resolve the working directory from the command (cd <dir> && ... or cd <dir>; ...)
             let workdir = '';
@@ -188,12 +189,14 @@ export function testIncludeGlobs(cfg) {
     if (masked.includes('...')) return [];
     const ex = /\b(?:export\s+default|module\.exports\s*=)\s*(?:defineConfig\s*\(\s*)?\{/.exec(masked);
     if (!ex || t.index < ex.index) return [];
-    let depth = 0, close = -1;
+    // test must be a top-level property of that object (depth 1); a nested one (define: { defaults: { test } }) isn't vitest's.
+    let depth = 0, close = -1, tDepth = -1;
     for (let i = ex.index + ex[0].length - 1; i < masked.length; i++) {
+        if (i === t.index) tDepth = depth;
         if (masked[i] === '{') depth++;
         else if (masked[i] === '}' && --depth === 0) { close = i; break; }
     }
-    if (close < 0 || t.index > close) return [];
+    if (close < 0 || t.index > close || tDepth !== 1) return [];
     let body = masked.slice(t.index + t[0].length);
     // Drop nested {...} blocks inside test (coverage, typecheck, ...), innermost first, then cut at test's closing brace.
     for (let prev = ''; prev !== body; ) { prev = body; body = body.replace(/\{[^{}]*\}/g, ''); }
