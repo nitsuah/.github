@@ -141,7 +141,8 @@ export function lintBrief(text, { exists, read } = {}) {
                 includeGlobs = testIncludeGlobs(cfg);
                 break;
             }
-            if (includeGlobs.length) {
+            // Extglobs (?(a|b), *(..), +(..), @(..), !(..)) are beyond the hand-rolled matcher: skip rather than misjudge.
+            if (includeGlobs.length && !includeGlobs.some((g) => /[?*+@!]\(/.test(g))) {
                 const matchers = includeGlobs.map(globToRegExp);
                 for (const f of fileArgs) {
                     if (matchers.some((m) => m.test(f))) continue;
@@ -160,7 +161,8 @@ export function lintBrief(text, { exists, read } = {}) {
 }
 
 /** The string globs in a vitest config's `test.include` array, ignoring nested blocks such as `test.coverage.include`.
- * Returns [] when there is no `test: { ... include: [...] }` (vitest's defaults then collect everything). */
+ * Returns [] when there is no `test: { ... include: [...] }` (vitest's defaults then collect everything) or the array holds
+ * anything but string literals (spreads, variables), since a partial list would wrongly reject collected paths. */
 export function testIncludeGlobs(cfg) {
     // Mask string literals first so braces and brackets inside globs ({test,spec}, [a-c]) never count as structure.
     const strs = [];
@@ -172,7 +174,10 @@ export function testIncludeGlobs(cfg) {
     for (let prev = ''; prev !== body; ) { prev = body; body = body.replace(/\{[^{}]*\}/g, ''); }
     const end = body.indexOf('}');
     const m = /\binclude\s*:\s*\[([^\]]*)\]/.exec(end < 0 ? body : body.slice(0, end));
-    return m ? [...m[1].matchAll(/"\u0001(\d+)\u0001"/g)].map((x) => strs[Number(x[1])]) : [];
+    if (!m) return [];
+    // Only a plain list of string literals is fully understood; a spread (...unit) or expression means unknown, so skip the check.
+    if (m[1].replace(/"\u0001\d+\u0001"/g, '').replace(/\/\/[^\n]*|\/\*[\s\S]*?\*\//g, '').replace(/[\s,]/g, '')) return [];
+    return [...m[1].matchAll(/"\u0001(\d+)\u0001"/g)].map((x) => strs[Number(x[1])]);
 }
 
 /** Compile a vitest include glob into a matcher with .test(path). Hand-rolled instead of new RegExp(input) so a config glob

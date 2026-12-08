@@ -331,3 +331,13 @@ test('cd with a quoted directory resolves the vitest config there (#640)', () =>
     assert.ok(lintBrief(b, { read }).problems.some((p) => p.includes('lib/a.test.mjs')));
     assert.ok(seen.includes('my app/vitest.config.mjs'));
 });
+
+test('include arrays with spreads or extglobs skip the check instead of misjudging (#640)', () => {
+    const mk = (file) => '---\nrepo: r\nissue: 1\ntest: docker run x sh -c "npx vitest run ' + file + '"\nmaxLines: 100\nallow: a.js\n---\n## Issue o/r#1\nDo the thing in a.js.\n';
+    const spread = (p) => (p === 'vitest.config.mjs' ? "const unit = ['test/**/*.test.mjs'];\nexport default { test: { include: [...unit, 'integration/**/*.test.mjs'] } }" : null);
+    assert.deepEqual(lintBrief(mk('test/a.test.mjs'), { read: spread }).problems, []);
+    const ext = (p) => (p === 'vitest.config.ts' ? "export default { test: { include: ['**/*.{test,spec}.?(c|m)[jt]s?(x)'] } }" : null);
+    assert.deepEqual(lintBrief(mk('src/a.test.ts'), { read: ext }).problems, []);
+    const commented = (p) => (p === 'vitest.config.ts' ? "export default { test: { include: [\n  // unit\n  'test/**',\n] } }" : null);
+    assert.ok(lintBrief(mk('src/a.test.ts'), { read: commented }).problems.some((p) => p.includes('test path not collected')));
+});
