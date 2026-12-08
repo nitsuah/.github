@@ -352,6 +352,7 @@ async function feedRepo(repo) {
         briefText: brief(1), owner, poster, briefAuthors: parseBriefAuthors(process.env.IMPS_BRIEF_AUTHORS), ownerKeywordHold: true,
         // sliceProblem already checked that the file to create sits beside others like it.
         exists: (p) => p === pick.create || treeExists(tree)(p),
+        read: (p) => file(repo, p),
     });
     if (!verdict.promote) return reject(verdict.reasons.join('; '));
     // A move brief has no drafted code to review: moveProblem checked the names, the paths and the test.

@@ -55,7 +55,7 @@ export function sensitiveTerm(text) {
  * Decide whether a groomed brief may be promoted to imp:ready.
  * Returns { promote, reasons } where reasons lists every failed check (empty when promoted).
  */
-export function promotionVerdict({ issue = {}, briefText = '', owner = '', trustedAuthors = [], maxLines = 180, enabled = true, poster, briefAuthors = ['nitsuah'], ownerKeywordHold = false, exists } = {}) {
+export function promotionVerdict({ issue = {}, briefText = '', owner = '', trustedAuthors = [], maxLines = 180, enabled = true, poster, briefAuthors = ['nitsuah'], ownerKeywordHold = false, exists, read } = {}) {
     const reasons = [];
     if (!enabled) reasons.push('auto-promote is off (config groomAutoPromote: false)');
     // The dispatcher only reads briefs posted by IMPS_BRIEF_AUTHORS; a brief from any other
@@ -83,7 +83,7 @@ export function promotionVerdict({ issue = {}, briefText = '', owner = '', trust
     }
 
     const posted = `${BRIEF_MARK}\n\`\`\`markdown\n${String(briefText).trim()}\n\`\`\``;
-    const lint = kitLint(posted);
+    const lint = kitLint(posted, { read });
     for (const p of lint.problems) reasons.push(`brieflint: ${p}`);
 
     const { meta } = parseBrief(String(briefText));
