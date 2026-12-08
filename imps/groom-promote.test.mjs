@@ -184,3 +184,15 @@ test('promotionVerdict with exists: holds when no specific allow path is real, o
     // "(or similar)" with nothing after it is still a hedge.
     assert.match(verdict({}, brief().replace('round the count.', 'round the count (or similar).')).reasons.join(), /hedges/);
 });
+
+test('promotionVerdict with read: rejects vitest include glob mismatch', () => {
+    const read = (p) => p === 'vitest.config.ts' ? 'export default { test: { include: [\'unit/**\'] } }' : null;
+    const badTest = 'docker run --rm -v {wt}:/app -v imp-nm-vhs:/app/node_modules -w /app node:22 sh -c "npm ci --no-audit --no-fund && npx vitest run integration/a.test.mjs"';
+    const v = promotionVerdict({ issue: issue(), briefText: brief({ test: badTest }), owner: 'nitsuah', maxLines: 180, poster: 'nitsuah', read });
+    assert.equal(v.promote, false);
+    assert.match(v.reasons.join(), /brieflint:.*not collected/);
+    // with read returning null, the brieflint reason should be absent
+    const v2 = promotionVerdict({ issue: issue(), briefText: brief({ test: badTest }), owner: 'nitsuah', maxLines: 180, poster: 'nitsuah', read: () => null });
+    const hasLint = v2.reasons.some(r => r.startsWith('brieflint:'));
+    assert.equal(hasLint, false, 'brieflint reason should not appear when read returns null');
+});
