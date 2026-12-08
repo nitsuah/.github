@@ -10,6 +10,18 @@ import { prRisk, fetchPrPaths, fetchAckEvents, ownerAcknowledged, RISK_ACK_LABEL
 export const NO_CHANGELOG_LABEL = 'no-changelog';
 // The root CHANGELOG.md, or docs/CHANGELOG.md for repos that keep it there (most of the fleet).
 const CHANGELOG = /^(docs\/)?CHANGELOG\.md$/i;
+// Lockfiles and dependency manifests that Dependabot updates.
+const DEP_FILE = /(^|\/)(package-lock\.json|package\.json|pnpm-lock\.yaml|yarn\.lock|requirements[^/]*\.txt|poetry\.lock|uv\.lock|go\.sum|go\.mod|Cargo\.lock|Cargo\.toml)$/;
+
+/**
+ * True when a PR is authored by Dependabot and touches only dependency files.
+ * @param {string} author - PR author login
+ * @param {string[]} paths - changed file paths
+ * @returns {boolean}
+ */
+export function dependabotDepsOnly(author, paths) {
+    return author === 'dependabot[bot]' && paths.length > 0 && paths.every((p) => DEP_FILE.test(p));
+}
 
 /**
  * Validate that a changelog patch adds or rewrites at least one non-empty Markdown list entry.
@@ -133,7 +145,8 @@ export function guardFailures({
         }
     }
     // Classed from the paths as well as the label, so removing `risk:high` changes nothing.
-    if (prRisk({ paths, error, labels }) === 'high' && !ownerAcknowledged({ labels, events: ackEvents, owners }))
+    // Skip risk:high for Dependabot PRs that only touch dependency files.
+    if (!dependabotDepsOnly(author, paths) && prRisk({ paths, error, labels }) === 'high' && !ownerAcknowledged({ labels, events: ackEvents, owners }))
         failures.push(`risk:high needs the ${RISK_ACK_LABEL} label, added by an owner (${owners.join(', ')}).`);
     return failures;
 }

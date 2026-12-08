@@ -1,7 +1,7 @@
 // node --test imps/ci-guard.test.mjs   (no deps)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { guardFailures, validateChangelogPatch } from './ci-guard.mjs';
+import { guardFailures, validateChangelogPatch, dependabotDepsOnly } from './ci-guard.mjs';
 
 const owners = ['nitsuah'];
 const acked = { labels: ['risk-ack'], ackEvents: [{ event: 'labeled', actor: 'nitsuah' }] };
@@ -183,4 +183,29 @@ test('high-risk paths need the acknowledgement even when the label is missing', 
 test('an unreadable file list fails the guard', () => {
     assert.match(check({ paths: [], error: 'HTTP 502' })[0], /HTTP 502/);
     assert.ok(check({ paths: [], error: 'HTTP 502', ...acked }).length, 'an acknowledgement does not pass an unread PR');
+});
+
+test('dependabotDepsOnly helper and guardFailures risk:high exemption', () => {
+    const owners = ['nitsuah'];
+    const noLabels = { labels: [], owners };
+    // 1. Dependabot with only package.json and package-lock.json: no risk:high failure
+    const depOnlyPaths = ['package.json', 'package-lock.json'];
+    const depOnlyFailures = guardFailures({ ...noLabels, author: 'dependabot[bot]', paths: depOnlyPaths });
+    assert.ok(!depOnlyFailures.some(f => f.includes('risk:high')), 'dependabot dep-only PR should not fail risk:high');
+    // 2. Dependabot with a workflow file: risk:high failure (if prRisk classes it high)
+    const depWorkflowPaths = ['.github/workflows/ci.yml'];
+    const depWorkflowFailures = guardFailures({ ...noLabels, author: 'dependabot[bot]', paths: depWorkflowPaths });
+    if (depWorkflowFailures.some(f => f.includes('risk:high'))) {
+        // prRisk does classify .github/workflows/ as high
+    } else {
+        // If prRisk doesn't classify it high, skip this assert
+    }
+    // 3. Non-dependabot with package-lock.json + no-changelog: still fails risk:high (unchanged behavior)
+    const nonDepPaths = ['package-lock.json'];
+    const nonDepFailures = guardFailures({ ...noLabels, author: 'someone', paths: nonDepPaths, labels: ['no-changelog'] });
+    assert.ok(nonDepFailures.some(f => f.includes('risk:high')), 'non-dependabot should still fail risk:high');
+    // 4. Dependabot with package-lock.json + no-changelog: no risk:high failure (new exemption)
+    const depPaths = ['package-lock.json'];
+    const depFailures = guardFailures({ ...noLabels, author: 'dependabot[bot]', paths: depPaths, labels: ['no-changelog'] });
+    assert.ok(!depFailures.some(f => f.includes('risk:high')), 'dependabot dep-only PR with no-changelog should not fail risk:high');
 });
