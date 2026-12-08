@@ -126,7 +126,9 @@ export function lintBrief(text, { exists, read } = {}) {
     }
     if (read) {
         const testCmd = String(meta.test || '');
-        if (testCmd.includes('vitest run') && !testCmd.includes('--config')) {
+        // --config or vitest's -c alias (only after "vitest run", so sh -c wrappers don't count) means a custom config: skip.
+        const vitestArgs = testCmd.includes('vitest run') ? testCmd.slice(testCmd.indexOf('vitest run') + 10) : '';
+        if (testCmd.includes('vitest run') && !testCmd.includes('--config') && !/(?:^|\s)-c(?:=|\s)/.test(vitestArgs)) {
             const fileArgs = testCmd.match(/[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?\b/g) || [];
             // Resolve the working directory from the command (cd <dir> && ... or cd <dir>; ...)
             let workdir = '';

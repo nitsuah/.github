@@ -367,3 +367,12 @@ test('review round 6: defineConfig, comments, test-level spreads and escaped glo
     assert.ok(lintBrief(mk('integration/a.test.mjs'), { read: cm }).problems.some((p) => p.includes('test path not collected')));
     assert.deepEqual(lintBrief(mk('unit/a.test.mjs'), { read: cm }).problems, []);
 });
+
+test('vitest -c short config flag skips the include check; sh -c wrapper does not (#640)', () => {
+    const read = (p) => (p === 'vitest.config.mjs' ? "export default { test: { include: ['test/**/*.test.mjs'] } }" : null);
+    const mk = (cmd) => brief(`test: ${cmd}\n`, '## Issue o/r#1\nFix it.\n');
+    for (const cmd of ['docker run x sh -c "npx vitest run -c custom.config.ts lib/a.test.mjs"', 'docker run x sh -c "npx vitest run -c=custom.config.ts lib/a.test.mjs"']) {
+        assert.deepEqual(lintBrief(mk(cmd), { read }).problems.filter((p) => p.includes('test path not collected')), []);
+    }
+    assert.ok(lintBrief(mk('docker run x sh -c "npx vitest run lib/a.test.mjs"'), { read }).problems.some((p) => p.includes('test path not collected')));
+});
