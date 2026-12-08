@@ -1,0 +1,4 @@
+- **Trap:** Imps edit files outside the brief (e.g., `src/app/utils/parseMermaid.ts`). **Rule:** Only change files listed in `allow:`; the runner discards out-of-scope edits.
+- **Trap:** `Edit` calls miss `old_string` 7×. **Rule:** Re-Read the file before each edit and copy `old_string` exactly from the Read output.
+- **Trap:** Gate fails "outside scope <path>". **Rule:** Run `git status --short` before committing; stage only paths under an `allow:` entry.
+- **Trap:** Gate fails "tests exit N" with no diagnostic. **Rule:** Always run the brief's test command and verify it passes before committing.
