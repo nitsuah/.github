@@ -284,3 +284,27 @@ test('globToRegExp handles braces and ? without building a RegExp from input', a
     assert.ok(!re.test('src/a.bench.js'));
     assert.ok(globToRegExp('**/*.test.mjs').test('a.test.mjs'));
 });
+
+test('testIncludeGlobs reads test.include, not coverage.include, whatever the order', async () => {
+    const { testIncludeGlobs } = await import('./brieflint.mjs');
+    assert.deepEqual(testIncludeGlobs("export default { test: { coverage: { include: ['src/**'] }, include: ['test/**/*.test.mjs'] } }"), ['test/**/*.test.mjs']);
+    assert.deepEqual(testIncludeGlobs("export default { test: { include: ['a/**'], coverage: { include: ['src/**'] } } }"), ['a/**']);
+    assert.deepEqual(testIncludeGlobs("export default { test: { coverage: { include: ['src/**'] } } }"), []);
+    assert.deepEqual(testIncludeGlobs("export default { include: ['x/**'] }"), []);
+});
+
+test('globToRegExp supports character classes', async () => {
+    const { globToRegExp } = await import('./brieflint.mjs');
+    assert.ok(globToRegExp('test/[abc].test.js').test('test/a.test.js'));
+    assert.ok(!globToRegExp('test/[abc].test.js').test('test/d.test.js'));
+    assert.ok(globToRegExp('test/[!abc].test.js').test('test/d.test.js'));
+    assert.ok(globToRegExp('test/[a-c].test.js').test('test/b.test.js'));
+});
+
+test('a bare vitest file-name filter outside include is a warning, not a problem', () => {
+    const b = '---\nrepo: r\nissue: 1\ntest: docker run x sh -c "npx vitest run a.test.mjs"\nmaxLines: 100\nallow: a.js\n---\n## Issue o/r#1\nDo the thing in a.js.\n';
+    const read = (p) => (p === 'vitest.config.ts' ? "export default { test: { include: ['test/**/*.test.mjs'] } }" : null);
+    const r = lintBrief(b, { read });
+    assert.ok(!r.problems.some((p) => /not collected/.test(p)));
+    assert.ok(r.warnings.some((w) => /not collected.*substring filter/.test(w)));
+});

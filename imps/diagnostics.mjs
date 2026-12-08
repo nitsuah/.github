@@ -52,9 +52,9 @@ export function extractFailureDiagnostic(output = '', runId = '', worktree = '')
     const plain = String(sanitizeDiagnostic({ output: stripped }, worktree).output || '');
     if (!plain.trim()) return { kind: 'unknown', runId, note: 'diagnostic summary unavailable' };
 
-    // Brief error: vitest "No test files found" at the start means the test path wasn't collected.
+    // Brief error: vitest "No test files found" on any line means the test path wasn't collected.
     // Match only the runner's no-collection diagnostic (typically first non-empty line), not arbitrary test output.
-    if (/^No test files found/i.test(plain.trimStart())) return { kind: 'brief', runId, test: '', error: 'test path not collected (No test files found): fix the brief test: command' };
+    if (/^[ \t]*No test files found/im.test(plain)) return { kind: 'brief', runId, test: '', error: 'test path not collected (No test files found): fix the brief test: command' };
 
     // Node TAP / Vitest: strip terminal colors before matching anchored output.
     // Vitest indents its FAIL lines (" FAIL  file > suite > test"), so allow leading whitespace.
