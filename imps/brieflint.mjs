@@ -127,7 +127,8 @@ export function lintBrief(text, { exists, read } = {}) {
     if (read) {
         const testCmd = String(meta.test || '');
         // --config or vitest's -c alias (only after "vitest run", so sh -c wrappers don't count) means a custom config: skip.
-        const vitestArgs = testCmd.includes('vitest run') ? testCmd.slice(testCmd.indexOf('vitest run') + 10) : '';
+        // Cut at the first shell separator or quote so a later "&& sh -c ..." isn't read as a vitest flag.
+        const vitestArgs = testCmd.includes('vitest run') ? testCmd.slice(testCmd.indexOf('vitest run') + 10).split(/&&|\|\||[;|"'`]/)[0] : '';
         if (testCmd.includes('vitest run') && !testCmd.includes('--config') && !/(?:^|\s)-c(?:=|\s)/.test(vitestArgs)) {
             const fileArgs = testCmd.match(/[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?\b/g) || [];
             // Resolve the working directory from the command (cd <dir> && ... or cd <dir>; ...)
@@ -170,6 +171,8 @@ export function testIncludeGlobs(cfg) {
     // brackets inside globs ({test,spec}, [a-c]) never count as structure.
     const strs = [];
     const masked = String(cfg).replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (lit) => (lit[0] === '/' ? ' ' : '"\u0001' + (strs.push(lit.slice(1, -1)) - 1) + '\u0001"'));
+    // More than one test: { ... } block (e.g. shared defaults beside the exported config) can't be told apart safely: skip.
+    if ((masked.match(/\btest\s*:\s*\{/g) || []).length > 1) return [];
     const t = /\btest\s*:\s*\{/.exec(masked);
     if (!t) return [];
     let body = masked.slice(t.index + t[0].length);

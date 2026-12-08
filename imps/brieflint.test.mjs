@@ -376,3 +376,10 @@ test('vitest -c short config flag skips the include check; sh -c wrapper does no
     }
     assert.ok(lintBrief(mk('docker run x sh -c "npx vitest run lib/a.test.mjs"'), { read }).problems.some((p) => p.includes('test path not collected')));
 });
+
+test('a later sh -c after vitest is not a vitest -c flag; several test blocks skip (#640)', () => {
+    const read = (p) => (p === 'vitest.config.mjs' ? "export default { test: { include: ['test/**/*.test.mjs'] } }" : null);
+    const mk = (cmd) => brief(`test: ${cmd}\n`, '## Issue o/r#1\nFix it.\n');
+    assert.ok(lintBrief(mk(`docker run x sh -c "npx vitest run lib/a.test.mjs && sh -c 'echo done'"`), { read }).problems.some((p) => p.includes('test path not collected')));
+    assert.deepEqual(testIncludeGlobs("const defaults = { test: { include: ['unit/**'] } };\nexport default { test: { include: ['integration/**'] } };"), []);
+});
