@@ -81,7 +81,8 @@ export function briefScore(meta = {}, body = '') {
 }
 
 /** @param exists (path) => boolean, whether the path is on origin/main (omit to skip path checks) */
-export function lintBrief(text, { exists } = {}) {
+/** @param read (path) => string|null, file text from origin/main (omit to skip file content checks) */
+export function lintBrief(text, { exists, read } = {}) {
     const problems = [];
     const warnings = [];
     const extracted = extractBriefInput(text);
@@ -123,9 +124,149 @@ export function lintBrief(text, { exists } = {}) {
         for (const p of (meta.allow || '').split(',').map((s) => s.trim()).filter(Boolean)) if (!exists(p)) warnings.push(`allow path not on origin/main (new file?): ${p}`);
         for (const m of (meta.test || '').matchAll(/--config\s+(\S+)/g)) if (!exists(m[1])) problems.push(`test config not on origin/main: ${m[1]}`);
     }
+    if (read) {
+        const testCmd = String(meta.test || '');
+        // --config or vitest's -c alias (only after "vitest run", so sh -c wrappers don't count) means a custom config: skip.
+        // The vitest args end at the closing quote of an sh -c "..." wrapper (if vitest sits inside one) or the first shell
+        // separator, so a later "&& sh -c ..." or "&& node --test x.test.mjs" isn't read as vitest's. Any quote left inside
+        // the args (a quoted path or '-c' flag) makes vitest's argv ambiguous, so the check is skipped.
+        const vi = testCmd.indexOf('vitest run');
+        const before = vi < 0 ? '' : testCmd.slice(0, vi);
+        const wrap = (before.split('"').length - 1) % 2 ? '"' : (before.split("'").length - 1) % 2 ? "'" : '';
+        let rest = vi < 0 ? '' : testCmd.slice(vi + 10);
+        if (wrap && rest.includes(wrap)) rest = rest.slice(0, rest.indexOf(wrap));
+        const vitestArgs = rest.split(/&&|\|\||[;|`]/)[0];
+        // A backslash anywhere (escaped wrapper quotes like \"-c\") also makes the argv ambiguous: skip.
+        if (vi >= 0 && !/["']/.test(vitestArgs) && !testCmd.includes('\\') && !testCmd.includes('--config') && !/(?:^|\s)-c(?:=|\s)/.test(vitestArgs)) {
+            // Only positional args are file filters. A flag without = may take the next token as its value (-t name,
+            // --reporter x), so that token is skipped too: missing a check beats rejecting a test-name pattern.
+            const fileArgs = [];
+            const toks = vitestArgs.trim().split(/\s+/).filter(Boolean);
+            for (let i = 0; i < toks.length; i++) {
+                if (toks[i].startsWith('-')) { if (!toks[i].includes('=') && toks[i + 1] && !toks[i + 1].startsWith('-')) i++; continue; }
+                if (/^[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?$/.test(toks[i])) fileArgs.push(toks[i]);
+            }
+            // Resolve the working directory from the command (cd <dir> && ... or cd <dir>; ...)
+            let workdir = '';
+            const cdMatch = testCmd.match(/cd\s+("[^"]*"|'[^']*'|[^\s&|;]+)\s*(?:&&|;)/);
+            if (cdMatch) workdir = cdMatch[1].replace(/^(["'])(.*)\1$/, '$2');
+            // Vitest prefers vitest.config.* over vite.config.*, whatever the extension: names first, then extensions.
+            const configPaths = ['vitest.config', 'vite.config'].flatMap((name) => ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'].map((ext) => `${name}.${ext}`));
+            let includeGlobs = [];
+            for (const cp of configPaths) {
+                const cfg = read(workdir ? join(workdir, cp) : cp);
+                if (!cfg) continue;
+                includeGlobs = testIncludeGlobs(cfg);
+                break;
+            }
+            // Extglobs (?(a|b), *(..), +(..), @(..), !(..)) and backslash escapes are beyond the hand-rolled matcher: skip rather than misjudge.
+            if (includeGlobs.length && !includeGlobs.some((g) => /[?*+@!]\(|\\/.test(g))) {
+                const matchers = includeGlobs.map(globToRegExp);
+                for (const f of fileArgs) {
+                    if (matchers.some((m) => m.test(f))) continue;
+                    // Vitest args are substring filters: a bare file name (no /) may still select a collected file
+                    // deeper in the tree, so only a path-like arg that no include glob matches is a hard problem.
+                    const msg = `test path not collected by vitest include (${includeGlobs.join(', ')}): ${f}`;
+                    if (f.includes('/')) problems.push(msg);
+                    else warnings.push(`${msg} (bare file name is a substring filter; check it matches a collected path)`);
+                }
+            }
+        }
+    }
     // Measured-risk advice is kept apart from warnings: it never fails a run and callers opt in to showing it.
     const scored = briefScore(meta, body);
     return { meta, problems, warnings, advice: scored.warnings, score: scored.score, scoreRate: scored.rate };
+}
+
+/** The string globs in a vitest config's `test.include` array, ignoring nested blocks such as `test.coverage.include`.
+ * Returns [] when there is no `test: { ... include: [...] }` (vitest's defaults then collect everything) or the array holds
+ * anything but string literals (spreads, variables), since a partial list would wrongly reject collected paths. */
+export function testIncludeGlobs(cfg) {
+    // One left-to-right pass: drop comments and mask string literals, so commented-out entries vanish and braces or
+    // brackets inside globs ({test,spec}, [a-c]) never count as structure.
+    const strs = [];
+    const masked = String(cfg).replace(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (lit) => (lit[0] === '/' ? ' ' : '"\u0001' + (strs.push(lit.slice(1, -1)) - 1) + '\u0001"'));
+    // More than one test: { ... } block (e.g. shared defaults beside the exported config) can't be told apart safely: skip.
+    if ((masked.match(/\btest\s*:\s*\{/g) || []).length > 1) return [];
+    const t = /\btest\s*:\s*\{/.exec(masked);
+    if (!t) return [];
+    // Only a test block inside an inline exported object (export default { ... }, defineConfig({ ... }) or module.exports = { ... })
+    // is trusted. A block declared elsewhere, or any spread in the file (which can replace test), skips the check rather
+    // than reject paths vitest's own defaults would collect.
+    if (masked.includes('...')) return [];
+    const ex = /\b(?:export\s+default|module\.exports\s*=)\s*(?:defineConfig\s*\(\s*)?\{/.exec(masked);
+    if (!ex || t.index < ex.index) return [];
+    // test must be a top-level property of that object (depth 1); a nested one (define: { defaults: { test } }) isn't vitest's.
+    let depth = 0, close = -1, tDepth = -1;
+    for (let i = ex.index + ex[0].length - 1; i < masked.length; i++) {
+        if (i === t.index) tDepth = depth;
+        if (masked[i] === '{') depth++;
+        else if (masked[i] === '}' && --depth === 0) { close = i; break; }
+    }
+    if (close < 0 || t.index > close || tDepth !== 1) return [];
+    let body = masked.slice(t.index + t[0].length);
+    // Drop nested {...} blocks inside test (coverage, typecheck, ...), innermost first, then cut at test's closing brace.
+    for (let prev = ''; prev !== body; ) { prev = body; body = body.replace(/\{[^{}]*\}/g, ''); }
+    const end = body.indexOf('}');
+    const level = end < 0 ? body : body.slice(0, end);
+    const m = /\binclude\s*:\s*\[([^\]]*)\]/.exec(level);
+    // A spread at test level (...overrides) may replace include, so the literal array isn't authoritative: skip.
+    if (!m || level.includes('...')) return [];
+    // Only a plain list of string literals is fully understood; a spread (...unit) or expression means unknown, so skip the check.
+    if (m[1].replace(/"\u0001\d+\u0001"/g, '').replace(/[\s,]/g, '')) return [];
+    return [...m[1].matchAll(/"\u0001(\d+)\u0001"/g)].map((x) => strs[Number(x[1])]);
+}
+
+/** Compile a vitest include glob into a matcher with .test(path). Hand-rolled instead of new RegExp(input) so a config glob
+ * can't cause ReDoS (Semgrep detect-non-literal-regexp). Supports **, *, ? and {a,b} alternatives (nested braces expand inside-out). */
+export function globToRegExp(glob) {
+    const alts = expandBraces(String(glob).replace(/\*{3,}/g, '**'));
+    return { test: (p) => alts.some((g) => globSegs(g.split('/'), String(p).split('/'))) };
+}
+
+function expandBraces(g) {
+    const m = /\{([^{}]*)\}/.exec(g);
+    if (!m) return [g];
+    return m[1].split(',').flatMap((a) => expandBraces(g.slice(0, m.index) + a + g.slice(m.index + m[0].length)));
+}
+
+// Memoized on (glob index, path index) so several ** segments stay O(globs x paths), never exponential.
+function globSegs(gs, ps, gi = 0, pi = 0, memo = new Map()) {
+    const key = gi * (ps.length + 1) + pi;
+    if (memo.has(key)) return memo.get(key);
+    let ok;
+    if (gi === gs.length) ok = pi === ps.length;
+    else if (gs[gi] === '**') ok = globSegs(gs, ps, gi + 1, pi, memo) || (pi < ps.length && globSegs(gs, ps, gi, pi + 1, memo));
+    else ok = pi < ps.length && segMatch(gs[gi], 0, ps[pi], 0) && globSegs(gs, ps, gi + 1, pi + 1, memo);
+    memo.set(key, ok);
+    return ok;
+}
+
+function segMatch(g, i, s, j) {
+    for (; i < g.length; i++, j++) {
+        if (g[i] === '*') {
+            for (let k = j; k <= s.length; k++) if (segMatch(g, i + 1, s, k)) return true;
+            return false;
+        }
+        if (j >= s.length) return false;
+        if (g[i] === '[') {
+            const close = g.indexOf(']', i + 2);
+            if (close > 0) {
+                const neg = g[i + 1] === '!' || g[i + 1] === '^';
+                const set = g.slice(i + (neg ? 2 : 1), close);
+                let hit = false;
+                for (let k = 0; k < set.length; k++) {
+                    if (set[k + 1] === '-' && k + 2 < set.length) { if (s[j] >= set[k] && s[j] <= set[k + 2]) hit = true; k += 2; }
+                    else if (set[k] === s[j]) hit = true;
+                }
+                if (hit === neg) return false;
+                i = close;
+                continue;
+            }
+        }
+        if (g[i] !== '?' && g[i] !== s[j]) return false;
+    }
+    return j === s.length;
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -137,7 +278,11 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
         const text = readFileSync(file, 'utf8');
         const repo = parseBrief(text).meta.repo;
         const exists = repo ? (p) => spawnSync('git', ['-C', join(codeDir, repo), 'cat-file', '-e', `origin/main:${p.replace(/\/$/, '')}`]).status === 0 : undefined;
-        const r = lintBrief(text, { exists });
+        const read = repo ? (p) => {
+            const r = spawnSync('git', ['-C', join(codeDir, repo), 'show', `origin/main:${p}`], { encoding: 'utf8' });
+            return r.status === 0 ? r.stdout : null;
+        } : undefined;
+        const r = lintBrief(text, { exists, read });
         console.log(`${r.problems.length ? 'FAIL' : 'ok  '} ${file}${r.score != null ? `  (brief score ${r.score}/4: ~${r.scoreRate}% of such briefs opened a PR)` : ''}`);
         for (const p of r.problems) console.log(`  - ${p}`);
         for (const w of r.warnings) console.log(`  ! ${w}`);

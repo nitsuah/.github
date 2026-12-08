@@ -52,6 +52,10 @@ export function extractFailureDiagnostic(output = '', runId = '', worktree = '')
     const plain = String(sanitizeDiagnostic({ output: stripped }, worktree).output || '');
     if (!plain.trim()) return { kind: 'unknown', runId, note: 'diagnostic summary unavailable' };
 
+    // Brief error: vitest's own no-collection line means the test path wasn't collected. Not anchored to the first
+    // line (vitest prints its RUN banner, and docker/npm print noise, before it); the full vitest phrase keeps other output out.
+    if (/^[ \t]*No test files found, exiting with code \d+/im.test(plain)) return { kind: 'brief', runId, test: '', error: 'test path not collected (No test files found): fix the brief test: command' };
+
     // Node TAP / Vitest: strip terminal colors before matching anchored output.
     // Vitest indents its FAIL lines (" FAIL  file > suite > test"), so allow leading whitespace.
     const tapFail = plain.match(/^[ \t]*(?:not ok \d+ - |FAIL\s+.+ > )(.+)$/m);
@@ -170,6 +174,11 @@ export function formatFailureDiagnostic(diag) {
         if (diag.issue) parts.push('issue="' + diagnosticAtom(diag.issue) + '"');
         return parts.join(' ') || 'lint failure';
     }
+    if (diag.kind === 'brief') {
+        const parts = [];
+        if (diag.error) parts.push('error="' + diagnosticAtom(diag.error) + '"');
+        return parts.join(' ') || 'brief error';
+    }
     return 'diagnostic summary unavailable';
 }
 
@@ -183,9 +192,11 @@ export function failureDiagnosticSummary(gate) {
     const lintDiag = failedStep(exitOf(gate?.lintExit, gate?.lintEnd), gate?.lintEnd) ? gate?.lintEnd?.diagnostic : null;
     if (testDiag?.kind === 'test') parts.push('test: ' + formatFailureDiagnostic(testDiag));
     if (lintDiag?.kind === 'lint') parts.push('lint: ' + formatFailureDiagnostic(lintDiag));
+    if (testDiag?.kind === 'brief') parts.push('brief: ' + formatFailureDiagnostic(testDiag));
     // No parsed diagnostic: a known exit code still says what kind of failure it was (127, 125, 137, 217).
     for (const [name, exit, diag] of [['test', exitOf(gate?.testExit, gate?.testEnd), testDiag], ['lint', exitOf(gate?.lintExit, gate?.lintEnd), lintDiag]]) {
-        if (diag?.kind === name || exit == null || exit === 0) continue;
+        // A brief diagnostic is rendered for the test step only; a lint step keeps its exit hint (e.g. 127).
+        if (diag?.kind === name || (name === 'test' && diag?.kind === 'brief') || exit == null || exit === 0) continue;
         const hint = exitHint(exit);
         if (hint) parts.push(`${name}: ${hint}`);
     }

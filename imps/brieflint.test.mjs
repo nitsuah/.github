@@ -1,7 +1,7 @@
 // node --test imps/brieflint.test.mjs   (no deps)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { codeLines, extractBriefInput, lintBrief } from './brieflint.mjs';
+import { codeLines, extractBriefInput, globToRegExp, lintBrief, testIncludeGlobs } from './brieflint.mjs';
 import { briefFromComments, validateBriefMeta } from './lib.mjs';
 
 const brief = (front, body = '## Issue o/r#1\nDo the thing.\n') => `---\nrepo: r\nissue: 1\ntest: docker run x --config config/v.mjs y\nmaxLines: 100\nallow: a.js, a.test.js\n${front}---\n${body}`;
@@ -217,4 +217,210 @@ test('briefScore: four measured features, advice never a problem', async () => {
     assert.equal(typeof r.score, 'number');
     assert.ok(Array.isArray(r.advice));
     assert.deepEqual(r.problems, []);
+});
+
+test('vitest file args outside config include globs are problems (motor-pool#313)', () => {
+    const testBrief = brief(
+        'test: docker run x sh -c "npx vitest run dashboard/tests/a.test.mjs"\n',
+        '## Issue o/r#1\nFix it.\n'
+    );
+    const read = (p) => {
+        if (p === 'vitest.config.mjs') return `export default { test: { include: ['test/**/*.test.mjs'] } }`;
+        return null;
+    };
+    const r = lintBrief(testBrief, { read });
+    assert.ok(r.problems.some(p => p.includes('test path not collected by vitest include') && p.includes('dashboard/tests/a.test.mjs')));
+});
+
+test('vitest file args inside config include globs pass', () => {
+    const testBrief = brief(
+        'test: docker run x sh -c "npx vitest run test/a.test.mjs"\n',
+        '## Issue o/r#1\nFix it.\n'
+    );
+    const read = (p) => {
+        if (p === 'vitest.config.mjs') return `export default { test: { include: ['test/**/*.test.mjs'] } }`;
+        return null;
+    };
+    const r = lintBrief(testBrief, { read });
+    assert.deepEqual(r.problems, []);
+});
+
+test('no read callback skips vitest include check', () => {
+    const testBrief = brief(
+        'test: docker run x sh -c "npx vitest run dashboard/tests/a.test.mjs"\n',
+        '## Issue o/r#1\nFix it.\n'
+    );
+    const r = lintBrief(testBrief, { exists: () => true });
+    assert.deepEqual(r.problems, []);
+});
+
+test('vitest config with no include array skips the check', () => {
+    const testBrief = brief(
+        'test: docker run x sh -c "npx vitest run dashboard/tests/a.test.mjs"\n',
+        '## Issue o/r#1\nFix it.\n'
+    );
+    const read = (p) => {
+        if (p === 'vitest.config.mjs') return `export default { test: { globals: true } }`;
+        return null;
+    };
+    const r = lintBrief(testBrief, { read });
+    assert.deepEqual(r.problems, []);
+});
+
+test('globToRegExp converts globs to anchored regexes', async () => {
+    const { globToRegExp } = await import('./brieflint.mjs');
+    const re = globToRegExp('test/**/*.test.mjs');
+    assert.ok(re.test('test/a.test.mjs'));
+    assert.ok(re.test('test/x/y.test.mjs'));
+    assert.ok(!re.test('dashboard/tests/a.test.mjs'));
+    assert.ok(!re.test('test/a.spec.mjs'));
+});
+
+test('globToRegExp handles braces and ? without building a RegExp from input', async () => {
+    const { globToRegExp } = await import('./brieflint.mjs');
+    const re = globToRegExp('src/**/*.{test,spec}.?s');
+    assert.ok(re.test('src/a.test.js'));
+    assert.ok(re.test('src/x/b.spec.ts'));
+    assert.ok(!re.test('src/a.bench.js'));
+    assert.ok(globToRegExp('**/*.test.mjs').test('a.test.mjs'));
+});
+
+test('testIncludeGlobs reads test.include, not coverage.include, whatever the order', async () => {
+    const { testIncludeGlobs } = await import('./brieflint.mjs');
+    assert.deepEqual(testIncludeGlobs("export default { test: { coverage: { include: ['src/**'] }, include: ['test/**/*.test.mjs'] } }"), ['test/**/*.test.mjs']);
+    assert.deepEqual(testIncludeGlobs("export default { test: { include: ['a/**'], coverage: { include: ['src/**'] } } }"), ['a/**']);
+    assert.deepEqual(testIncludeGlobs("export default { test: { coverage: { include: ['src/**'] } } }"), []);
+    assert.deepEqual(testIncludeGlobs("export default { include: ['x/**'] }"), []);
+});
+
+test('globToRegExp supports character classes', async () => {
+    const { globToRegExp } = await import('./brieflint.mjs');
+    assert.ok(globToRegExp('test/[abc].test.js').test('test/a.test.js'));
+    assert.ok(!globToRegExp('test/[abc].test.js').test('test/d.test.js'));
+    assert.ok(globToRegExp('test/[!abc].test.js').test('test/d.test.js'));
+    assert.ok(globToRegExp('test/[a-c].test.js').test('test/b.test.js'));
+});
+
+test('a bare vitest file-name filter outside include is a warning, not a problem', () => {
+    const b = '---\nrepo: r\nissue: 1\ntest: docker run x sh -c "npx vitest run a.test.mjs"\nmaxLines: 100\nallow: a.js\n---\n## Issue o/r#1\nDo the thing in a.js.\n';
+    const read = (p) => (p === 'vitest.config.ts' ? "export default { test: { include: ['test/**/*.test.mjs'] } }" : null);
+    const r = lintBrief(b, { read });
+    assert.ok(!r.problems.some((p) => /not collected/.test(p)));
+    assert.ok(r.warnings.some((w) => /not collected.*substring filter/.test(w)));
+});
+
+test('vitest config wins over vite config whatever the extension; brace and char-class globs survive extraction (#640)', () => {
+    const mk = (file) => '---\nrepo: r\nissue: 1\ntest: docker run x sh -c "npx vitest run ' + file + '"\nmaxLines: 100\nallow: a.js\n---\n## Issue o/r#1\nDo the thing in a.js.\n';
+    const cfgs = {
+        'vite.config.ts': "export default { test: { include: ['src/**'] } }",
+        'vitest.config.mjs': "export default { test: { include: ['test/**/*.{test,spec}.mjs', 'unit/[a-c].test.js'], coverage: { include: ['src/**'] } } }",
+    };
+    const read = (p) => cfgs[p] ?? null;
+    assert.deepEqual(lintBrief(mk('test/a.test.mjs'), { read }).problems, []);
+    assert.deepEqual(lintBrief(mk('unit/b.test.js'), { read }).problems, []);
+    assert.ok(lintBrief(mk('src/a.test.mjs'), { read }).problems.some((p) => p.includes('test path not collected')));
+    const only = (p) => (p === 'vitest.config.ts' ? "export default { test: { include: ['test/[a-c].test.js'] } }" : null);
+    assert.deepEqual(lintBrief(mk('test/b.test.js'), { read: only }).problems, []);
+    assert.ok(lintBrief(mk('test/z.test.js'), { read: only }).problems.some((p) => p.includes('test path not collected')));
+});
+
+test('cd with a quoted directory resolves the vitest config there (#640)', () => {
+    const b = '---\nrepo: r\nissue: 1\ntest: sh -c \'cd "my app" && npx vitest run lib/a.test.mjs\'\nmaxLines: 100\nallow: a.js\n---\n## Issue o/r#1\nDo the thing in a.js.\n';
+    const seen = [];
+    const read = (p) => { seen.push(p); return p === 'my app/vitest.config.mjs' ? "export default { test: { include: ['test/**'] } }" : null; };
+    assert.ok(lintBrief(b, { read }).problems.some((p) => p.includes('lib/a.test.mjs')));
+    assert.ok(seen.includes('my app/vitest.config.mjs'));
+});
+
+test('include arrays with spreads or extglobs skip the check instead of misjudging (#640)', () => {
+    const mk = (file) => '---\nrepo: r\nissue: 1\ntest: docker run x sh -c "npx vitest run ' + file + '"\nmaxLines: 100\nallow: a.js\n---\n## Issue o/r#1\nDo the thing in a.js.\n';
+    const spread = (p) => (p === 'vitest.config.mjs' ? "const unit = ['test/**/*.test.mjs'];\nexport default { test: { include: [...unit, 'integration/**/*.test.mjs'] } }" : null);
+    assert.deepEqual(lintBrief(mk('test/a.test.mjs'), { read: spread }).problems, []);
+    const ext = (p) => (p === 'vitest.config.ts' ? "export default { test: { include: ['**/*.{test,spec}.?(c|m)[jt]s?(x)'] } }" : null);
+    assert.deepEqual(lintBrief(mk('src/a.test.ts'), { read: ext }).problems, []);
+    const commented = (p) => (p === 'vitest.config.ts' ? "export default { test: { include: [\n  // unit\n  'test/**',\n] } }" : null);
+    assert.ok(lintBrief(mk('src/a.test.ts'), { read: commented }).problems.some((p) => p.includes('test path not collected')));
+});
+
+test('review round 5 evidence: ** stays fast, arrays of objects in nested blocks, cd dir&& without spaces (#640)', () => {
+    const deep = Array(60).fill('b').join('/');
+    const t0 = Date.now();
+    assert.equal(globToRegExp('**/**/**/**/a').test(deep), false);
+    assert.ok(Date.now() - t0 < 200);
+    assert.deepEqual(testIncludeGlobs("export default { test: { include: ['a/**'], coverage: { include: [ { nested: 1 } ] } } }"), ['a/**']);
+    assert.deepEqual(testIncludeGlobs("export default { test: { coverage: { include: [ { nested: 1 } ] }, include: ['a/**'] } }"), ['a/**']);
+    const b = '---\nrepo: r\nissue: 1\ntest: sh -c "cd app&&npx vitest run lib/a.test.mjs"\nmaxLines: 100\nallow: a.js\n---\n## Issue o/r#1\nDo the thing in a.js.\n';
+    const seen = [];
+    lintBrief(b, { read: (p) => { seen.push(p); return null; } });
+    assert.ok(seen.includes('app/vitest.config.ts'));
+});
+
+test('review round 6: defineConfig, comments, test-level spreads and escaped globs (#640)', () => {
+    assert.deepEqual(testIncludeGlobs("import { defineConfig } from 'vitest/config';\nexport default defineConfig({ plugins: [], test: { include: ['unit/**'] } });"), ['unit/**']);
+    assert.deepEqual(testIncludeGlobs("export default { test: { include: [/* 'integration/**', */ 'unit/**', // 'e2e/**'\n] } }"), ['unit/**']);
+    assert.deepEqual(testIncludeGlobs("// don't\nexport default { test: { include: ['unit/**'] } }"), ['unit/**']);
+    assert.deepEqual(testIncludeGlobs("export default { test: { include: ['unit/**'], ...overrides } }"), []);
+    const mk = (file) => '---\nrepo: r\nissue: 1\ntest: docker run x sh -c "npx vitest run ' + file + '"\nmaxLines: 100\nallow: a.js\n---\n## Issue o/r#1\nDo the thing in a.js.\n';
+    const esc = (p) => (p === 'vitest.config.ts' ? String.raw`export default { test: { include: ['test/[\\]]x.test.js'] } }` : null);
+    assert.deepEqual(lintBrief(mk('test/]x.test.js'), { read: esc }).problems, []);
+    const cm = (p) => (p === 'vitest.config.ts' ? "export default { test: { include: [/* 'integration/**', */ 'unit/**'] } }" : null);
+    assert.ok(lintBrief(mk('integration/a.test.mjs'), { read: cm }).problems.some((p) => p.includes('test path not collected')));
+    assert.deepEqual(lintBrief(mk('unit/a.test.mjs'), { read: cm }).problems, []);
+});
+
+test('vitest -c short config flag skips the include check; sh -c wrapper does not (#640)', () => {
+    const read = (p) => (p === 'vitest.config.mjs' ? "export default { test: { include: ['test/**/*.test.mjs'] } }" : null);
+    const mk = (cmd) => brief(`test: ${cmd}\n`, '## Issue o/r#1\nFix it.\n');
+    for (const cmd of ['docker run x sh -c "npx vitest run -c custom.config.ts lib/a.test.mjs"', 'docker run x sh -c "npx vitest run -c=custom.config.ts lib/a.test.mjs"']) {
+        assert.deepEqual(lintBrief(mk(cmd), { read }).problems.filter((p) => p.includes('test path not collected')), []);
+    }
+    assert.ok(lintBrief(mk('docker run x sh -c "npx vitest run lib/a.test.mjs"'), { read }).problems.some((p) => p.includes('test path not collected')));
+});
+
+test('a later sh -c after vitest is not a vitest -c flag; several test blocks skip (#640)', () => {
+    const read = (p) => (p === 'vitest.config.mjs' ? "export default { test: { include: ['test/**/*.test.mjs'] } }" : null);
+    const mk = (cmd) => brief(`test: ${cmd}\n`, '## Issue o/r#1\nFix it.\n');
+    assert.ok(lintBrief(mk(`docker run x sh -c "npx vitest run lib/a.test.mjs && sh -c 'echo done'"`), { read }).problems.some((p) => p.includes('test path not collected')));
+    assert.deepEqual(testIncludeGlobs("const defaults = { test: { include: ['unit/**'] } };\nexport default { test: { include: ['integration/**'] } };"), []);
+});
+
+test('quoted test path does not hide a later vitest -c; defaults before export are skipped (#640)', () => {
+    const mk = (cmd) => '---\nrepo: r\nissue: 1\ntest: ' + cmd + '\nmaxLines: 100\nallow: a.js\n---\n## Issue o/r#1\nDo the thing in a.js.\n';
+    const read = (p) => (p === 'vitest.config.ts' ? "export default { test: { include: ['test/**'] } }" : null);
+    const custom = lintBrief(mk("npx vitest run 'lib/a.test.mjs' -c custom.config.ts"), { read });
+    assert.ok(!custom.problems.some((p) => p.includes('not collected')), custom.problems.join('; '));
+    const wrapped = lintBrief(mk('docker run x sh -c "npx vitest run lib/a.test.mjs" && sh -c "echo -c x"'), { read });
+    assert.ok(wrapped.problems.some((p) => p.includes('not collected')), 'later sh -c must not skip the check');
+    assert.deepEqual(testIncludeGlobs("const defaults = { test: { include: ['unit/**'] } };\nexport default {};"), []);
+    assert.deepEqual(testIncludeGlobs("module.exports = { test: { include: ['unit/**'] } };"), ['unit/**']);
+    assert.deepEqual(testIncludeGlobs("{ test: { include: ['unit/**'] } }"), []);
+});
+
+test('review round 10: only the vitest invocation args and the inline exported config count (#640)', () => {
+    const mk = (cmd) => '---\nrepo: r\nissue: 1\ntest: ' + cmd + '\nmaxLines: 100\nallow: a.js\n---\n## Issue o/r#1\nDo the thing in a.js.\n';
+    const read = (p) => (p === 'vitest.config.ts' ? "export default { test: { include: ['test/**'] } }" : null);
+    const notCollected = (r) => r.problems.some((p) => p.includes('not collected'));
+    assert.ok(!notCollected(lintBrief(mk('docker run x sh -c "npx vitest run lib/a.test.mjs \'-c\' custom.config.ts"'), { read })), 'quoted -c skips');
+    assert.ok(!notCollected(lintBrief(mk('docker run x sh -c "npx vitest run test/a.test.mjs && node --test scripts/b.test.mjs"'), { read })), 'node --test file is not vitest\'s');
+    assert.ok(notCollected(lintBrief(mk('docker run x sh -c "npx vitest run lib/a.test.mjs && node --test scripts/b.test.mjs"'), { read })), 'vitest path still checked');
+    assert.deepEqual(testIncludeGlobs("export default {};\nconst defaults = { test: { include: ['unit/**'] } };"), []);
+    assert.deepEqual(testIncludeGlobs("const overrides = { a: 1 };\nexport default { test: { include: ['unit/**'] }, ...overrides };"), []);
+    assert.deepEqual(testIncludeGlobs("export default defineConfig({ test: { include: ['unit/**'] } });"), ['unit/**']);
+});
+
+test('review round 11: escaped wrapper quotes skip; only a top-level test block counts (#640)', () => {
+    const mk = (cmd) => '---\nrepo: r\nissue: 1\ntest: ' + cmd + '\nmaxLines: 100\nallow: a.js\n---\n## Issue o/r#1\nDo the thing in a.js.\n';
+    const read = (p) => (p === 'vitest.config.ts' ? "export default { test: { include: ['test/**'] } }" : null);
+    const notCollected = (r) => r.problems.some((p) => p.includes('not collected'));
+    assert.ok(!notCollected(lintBrief(mk('docker run x sh -c "npx vitest run lib/a.test.mjs \\"-c\\" custom.config.ts"'), { read })), 'escaped quotes skip');
+    assert.deepEqual(testIncludeGlobs("export default { define: { defaults: { test: { include: ['unit/**'] } } } };"), []);
+    assert.deepEqual(testIncludeGlobs("export default { plugins: [], test: { include: ['unit/**'] } };"), ['unit/**']);
+});
+
+test('review round 12: option values are not test-file args (#640)', () => {
+    const mk = (cmd) => '---\nrepo: r\nissue: 1\ntest: ' + cmd + '\nmaxLines: 100\nallow: a.js\n---\n## Issue o/r#1\nDo the thing in a.js.\n';
+    const read = (p) => (p === 'vitest.config.ts' ? "export default { test: { include: ['test/**'] } }" : null);
+    const notCollected = (r) => r.problems.some((p) => p.includes('not collected'));
+    assert.ok(!notCollected(lintBrief(mk('npx vitest run test/a.test.mjs -t lib/b.test.mjs'), { read })), '-t value is a name pattern');
+    assert.ok(notCollected(lintBrief(mk('npx vitest run --reporter=dot lib/a.test.mjs'), { read })), 'positional path still checked');
 });
