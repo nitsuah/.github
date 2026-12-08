@@ -127,8 +127,15 @@ export function lintBrief(text, { exists, read } = {}) {
     if (read) {
         const testCmd = String(meta.test || '');
         // --config or vitest's -c alias (only after "vitest run", so sh -c wrappers don't count) means a custom config: skip.
-        // Cut at the first shell separator or quote so a later "&& sh -c ..." isn't read as a vitest flag.
-        const vitestArgs = testCmd.includes('vitest run') ? testCmd.slice(testCmd.indexOf('vitest run') + 10).split(/&&|\|\||[;|"'`]/)[0] : '';
+        // The vitest args end at the closing quote of an sh -c "..." wrapper (if vitest sits inside one) or the first shell
+        // separator, so a later "&& sh -c ..." isn't read as a vitest flag. Quoted args inside are blanked, so a quoted test
+        // path can't hide a later -c.
+        const vi = testCmd.indexOf('vitest run');
+        const before = vi < 0 ? '' : testCmd.slice(0, vi);
+        const wrap = (before.split('"').length - 1) % 2 ? '"' : (before.split("'").length - 1) % 2 ? "'" : '';
+        let rest = vi < 0 ? '' : testCmd.slice(vi + 10);
+        if (wrap && rest.includes(wrap)) rest = rest.slice(0, rest.indexOf(wrap));
+        const vitestArgs = rest.replace(/"[^"]*"|'[^']*'/g, ' _ ').split(/&&|\|\||[;|`]/)[0];
         if (testCmd.includes('vitest run') && !testCmd.includes('--config') && !/(?:^|\s)-c(?:=|\s)/.test(vitestArgs)) {
             const fileArgs = testCmd.match(/[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?\b/g) || [];
             // Resolve the working directory from the command (cd <dir> && ... or cd <dir>; ...)
@@ -175,6 +182,10 @@ export function testIncludeGlobs(cfg) {
     if ((masked.match(/\btest\s*:\s*\{/g) || []).length > 1) return [];
     const t = /\btest\s*:\s*\{/.exec(masked);
     if (!t) return [];
+    // The block must sit inside the exported config: one declared before export default / module.exports (shared defaults
+    // the export may not use) can't be trusted, so skip rather than reject paths vitest's own defaults would collect.
+    const ex = /\bexport\s+default\b|\bmodule\.exports\s*=/.exec(masked);
+    if (!ex || t.index < ex.index) return [];
     let body = masked.slice(t.index + t[0].length);
     // Drop nested {...} blocks inside test (coverage, typecheck, ...), innermost first, then cut at test's closing brace.
     for (let prev = ''; prev !== body; ) { prev = body; body = body.replace(/\{[^{}]*\}/g, ''); }

@@ -383,3 +383,15 @@ test('a later sh -c after vitest is not a vitest -c flag; several test blocks sk
     assert.ok(lintBrief(mk(`docker run x sh -c "npx vitest run lib/a.test.mjs && sh -c 'echo done'"`), { read }).problems.some((p) => p.includes('test path not collected')));
     assert.deepEqual(testIncludeGlobs("const defaults = { test: { include: ['unit/**'] } };\nexport default { test: { include: ['integration/**'] } };"), []);
 });
+
+test('quoted test path does not hide a later vitest -c; defaults before export are skipped (#640)', () => {
+    const mk = (cmd) => '---\nrepo: r\nissue: 1\ntest: ' + cmd + '\nmaxLines: 100\nallow: a.js\n---\n## Issue o/r#1\nDo the thing in a.js.\n';
+    const read = (p) => (p === 'vitest.config.ts' ? "export default { test: { include: ['test/**'] } }" : null);
+    const custom = lintBrief(mk("npx vitest run 'lib/a.test.mjs' -c custom.config.ts"), { read });
+    assert.ok(!custom.problems.some((p) => p.includes('not collected')), custom.problems.join('; '));
+    const wrapped = lintBrief(mk('docker run x sh -c "npx vitest run lib/a.test.mjs" && sh -c "echo -c x"'), { read });
+    assert.ok(wrapped.problems.some((p) => p.includes('not collected')), 'later sh -c must not skip the check');
+    assert.deepEqual(testIncludeGlobs("const defaults = { test: { include: ['unit/**'] } };\nexport default {};"), []);
+    assert.deepEqual(testIncludeGlobs("module.exports = { test: { include: ['unit/**'] } };"), ['unit/**']);
+    assert.deepEqual(testIncludeGlobs("{ test: { include: ['unit/**'] } }"), []);
+});
