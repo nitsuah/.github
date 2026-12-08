@@ -192,14 +192,10 @@ test('dependabotDepsOnly helper and guardFailures risk:high exemption', () => {
     const depOnlyPaths = ['package.json', 'package-lock.json'];
     const depOnlyFailures = guardFailures({ ...noLabels, author: 'dependabot[bot]', paths: depOnlyPaths });
     assert.ok(!depOnlyFailures.some(f => f.includes('risk:high')), 'dependabot dep-only PR should not fail risk:high');
-    // 2. Dependabot with a workflow file: risk:high failure (if prRisk classes it high)
+    // 2. Dependabot with a workflow file: risk:high failure (prRisk classes .github/workflows/ as high)
     const depWorkflowPaths = ['.github/workflows/ci.yml'];
     const depWorkflowFailures = guardFailures({ ...noLabels, author: 'dependabot[bot]', paths: depWorkflowPaths });
-    if (depWorkflowFailures.some(f => f.includes('risk:high'))) {
-        // prRisk does classify .github/workflows/ as high
-    } else {
-        // If prRisk doesn't classify it high, skip this assert
-    }
+    assert.ok(depWorkflowFailures.some(f => f.includes('risk:high')), 'dependabot workflow PR should fail risk:high');
     // 3. Non-dependabot with package-lock.json + no-changelog: still fails risk:high (unchanged behavior)
     const nonDepPaths = ['package-lock.json'];
     const nonDepFailures = guardFailures({ ...noLabels, author: 'someone', paths: nonDepPaths, labels: ['no-changelog'] });
