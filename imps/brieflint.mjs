@@ -138,7 +138,14 @@ export function lintBrief(text, { exists, read } = {}) {
         const vitestArgs = rest.split(/&&|\|\||[;|`]/)[0];
         // A backslash anywhere (escaped wrapper quotes like \"-c\") also makes the argv ambiguous: skip.
         if (vi >= 0 && !/["']/.test(vitestArgs) && !testCmd.includes('\\') && !testCmd.includes('--config') && !/(?:^|\s)-c(?:=|\s)/.test(vitestArgs)) {
-            const fileArgs = vitestArgs.match(/[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?\b/g) || [];
+            // Only positional args are file filters. A flag without = may take the next token as its value (-t name,
+            // --reporter x), so that token is skipped too: missing a check beats rejecting a test-name pattern.
+            const fileArgs = [];
+            const toks = vitestArgs.trim().split(/\s+/).filter(Boolean);
+            for (let i = 0; i < toks.length; i++) {
+                if (toks[i].startsWith('-')) { if (!toks[i].includes('=') && toks[i + 1] && !toks[i + 1].startsWith('-')) i++; continue; }
+                if (/^[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?$/.test(toks[i])) fileArgs.push(toks[i]);
+            }
             // Resolve the working directory from the command (cd <dir> && ... or cd <dir>; ...)
             let workdir = '';
             const cdMatch = testCmd.match(/cd\s+("[^"]*"|'[^']*'|[^\s&|;]+)\s*(?:&&|;)/);

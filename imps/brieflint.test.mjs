@@ -416,3 +416,11 @@ test('review round 11: escaped wrapper quotes skip; only a top-level test block 
     assert.deepEqual(testIncludeGlobs("export default { define: { defaults: { test: { include: ['unit/**'] } } } };"), []);
     assert.deepEqual(testIncludeGlobs("export default { plugins: [], test: { include: ['unit/**'] } };"), ['unit/**']);
 });
+
+test('review round 12: option values are not test-file args (#640)', () => {
+    const mk = (cmd) => '---\nrepo: r\nissue: 1\ntest: ' + cmd + '\nmaxLines: 100\nallow: a.js\n---\n## Issue o/r#1\nDo the thing in a.js.\n';
+    const read = (p) => (p === 'vitest.config.ts' ? "export default { test: { include: ['test/**'] } }" : null);
+    const notCollected = (r) => r.problems.some((p) => p.includes('not collected'));
+    assert.ok(!notCollected(lintBrief(mk('npx vitest run test/a.test.mjs -t lib/b.test.mjs'), { read })), '-t value is a name pattern');
+    assert.ok(notCollected(lintBrief(mk('npx vitest run --reporter=dot lib/a.test.mjs'), { read })), 'positional path still checked');
+});
