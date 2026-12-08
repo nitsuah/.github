@@ -52,6 +52,9 @@ export function extractFailureDiagnostic(output = '', runId = '', worktree = '')
     const plain = String(sanitizeDiagnostic({ output: stripped }, worktree).output || '');
     if (!plain.trim()) return { kind: 'unknown', runId, note: 'diagnostic summary unavailable' };
 
+    // Brief error: vitest "No test files found" means the test path wasn't collected.
+    if (/No test files found/i.test(plain)) return { kind: 'brief', runId, test: '', error: 'test path not collected (No test files found): fix the brief test: command' };
+
     // Node TAP / Vitest: strip terminal colors before matching anchored output.
     // Vitest indents its FAIL lines (" FAIL  file > suite > test"), so allow leading whitespace.
     const tapFail = plain.match(/^[ \t]*(?:not ok \d+ - |FAIL\s+.+ > )(.+)$/m);

@@ -237,3 +237,10 @@ test('exitHint names the command-not-found / docker-failure classes and nothing 
     assert.match(exitHint(null, Object.assign(new Error('spawn x ENOENT'), { code: 'ENOENT' })), /could not start.*ENOENT/);
     assert.equal(exitHint(1), null);
 });
+
+test('extractFailureDiagnostic classifies No test files found as brief error', () => {
+    const out = 'No test files found, exiting with code 1';
+    const d = extractFailureDiagnostic(out, 'run-ntf');
+    assert.equal(d.kind, 'brief');
+    assert.match(d.error, /test path not collected/);
+});

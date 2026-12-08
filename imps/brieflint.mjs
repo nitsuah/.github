@@ -81,7 +81,8 @@ export function briefScore(meta = {}, body = '') {
 }
 
 /** @param exists (path) => boolean, whether the path is on origin/main (omit to skip path checks) */
-export function lintBrief(text, { exists } = {}) {
+/** @param read (path) => string|null, file text from origin/main (omit to skip file content checks) */
+export function lintBrief(text, { exists, read } = {}) {
     const problems = [];
     const warnings = [];
     const extracted = extractBriefInput(text);
@@ -123,9 +124,45 @@ export function lintBrief(text, { exists } = {}) {
         for (const p of (meta.allow || '').split(',').map((s) => s.trim()).filter(Boolean)) if (!exists(p)) warnings.push(`allow path not on origin/main (new file?): ${p}`);
         for (const m of (meta.test || '').matchAll(/--config\s+(\S+)/g)) if (!exists(m[1])) problems.push(`test config not on origin/main: ${m[1]}`);
     }
+    if (read) {
+        const testCmd = String(meta.test || '');
+        if (testCmd.includes('vitest run') && !testCmd.includes('--config')) {
+            const fileArgs = testCmd.match(/[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?\b/g) || [];
+            const configPaths = ['vitest.config.ts', 'vitest.config.mts', 'vitest.config.js', 'vitest.config.mjs'];
+            let includeGlobs = [];
+            for (const cp of configPaths) {
+                const cfg = read(cp);
+                if (cfg) {
+                    const m = cfg.match(/include\s*:\s*\[([^\]]+)\]/);
+                    if (m) {
+                        includeGlobs = m[1].match(/"([^"]+)"|'([^']+)'/g)?.map(s => s.slice(1, -1)) || [];
+                        break;
+                    }
+                }
+            }
+            if (includeGlobs.length) {
+                const regexes = includeGlobs.map(globToRegExp);
+                for (const f of fileArgs) {
+                    if (!regexes.some(r => r.test(f))) {
+                        problems.push(`test path not collected by vitest include (${includeGlobs.join(', ')}): ${f}`);
+                    }
+                }
+            }
+        }
+    }
     // Measured-risk advice is kept apart from warnings: it never fails a run and callers opt in to showing it.
     const scored = briefScore(meta, body);
     return { meta, problems, warnings, advice: scored.warnings, score: scored.score, scoreRate: scored.rate };
+}
+
+/** Convert a vitest include glob to an anchored RegExp. */
+export function globToRegExp(glob) {
+    let re = glob
+        .replace(/[.+?^${}()|[\]\\]/g, '\\$&')
+        .replace(/\*\*\//g, '(?:.*/)?')
+        .replace(/\*\*/g, '.*')
+        .replace(/\*/g, '[^/]*');
+    return new RegExp(`^${re}$`);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -137,7 +174,11 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
         const text = readFileSync(file, 'utf8');
         const repo = parseBrief(text).meta.repo;
         const exists = repo ? (p) => spawnSync('git', ['-C', join(codeDir, repo), 'cat-file', '-e', `origin/main:${p.replace(/\/$/, '')}`]).status === 0 : undefined;
-        const r = lintBrief(text, { exists });
+        const read = repo ? (p) => {
+            const r = spawnSync('git', ['-C', join(codeDir, repo), 'show', `origin/main:${p}`], { encoding: 'utf8' });
+            return r.status === 0 ? r.stdout : null;
+        } : undefined;
+        const r = lintBrief(text, { exists, read });
         console.log(`${r.problems.length ? 'FAIL' : 'ok  '} ${file}${r.score != null ? `  (brief score ${r.score}/4: ~${r.scoreRate}% of such briefs opened a PR)` : ''}`);
         for (const p of r.problems) console.log(`  - ${p}`);
         for (const w of r.warnings) console.log(`  ! ${w}`);

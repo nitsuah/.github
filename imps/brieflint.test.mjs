@@ -218,3 +218,60 @@ test('briefScore: four measured features, advice never a problem', async () => {
     assert.ok(Array.isArray(r.advice));
     assert.deepEqual(r.problems, []);
 });
+
+test('vitest file args outside config include globs are problems (motor-pool#313)', () => {
+    const testBrief = brief(
+        'test: docker run x sh -c "npx vitest run dashboard/tests/a.test.mjs"\n',
+        '## Issue o/r#1\nFix it.\n'
+    );
+    const read = (p) => {
+        if (p === 'vitest.config.mjs') return `export default { test: { include: ['test/**/*.test.mjs'] } }`;
+        return null;
+    };
+    const r = lintBrief(testBrief, { read });
+    assert.ok(r.problems.some(p => p.includes('test path not collected by vitest include') && p.includes('dashboard/tests/a.test.mjs')));
+});
+
+test('vitest file args inside config include globs pass', () => {
+    const testBrief = brief(
+        'test: docker run x sh -c "npx vitest run test/a.test.mjs"\n',
+        '## Issue o/r#1\nFix it.\n'
+    );
+    const read = (p) => {
+        if (p === 'vitest.config.mjs') return `export default { test: { include: ['test/**/*.test.mjs'] } }`;
+        return null;
+    };
+    const r = lintBrief(testBrief, { read });
+    assert.deepEqual(r.problems, []);
+});
+
+test('no read callback skips vitest include check', () => {
+    const testBrief = brief(
+        'test: docker run x sh -c "npx vitest run dashboard/tests/a.test.mjs"\n',
+        '## Issue o/r#1\nFix it.\n'
+    );
+    const r = lintBrief(testBrief, { exists: () => true });
+    assert.deepEqual(r.problems, []);
+});
+
+test('vitest config with no include array skips the check', () => {
+    const testBrief = brief(
+        'test: docker run x sh -c "npx vitest run dashboard/tests/a.test.mjs"\n',
+        '## Issue o/r#1\nFix it.\n'
+    );
+    const read = (p) => {
+        if (p === 'vitest.config.mjs') return `export default { test: { globals: true } }`;
+        return null;
+    };
+    const r = lintBrief(testBrief, { read });
+    assert.deepEqual(r.problems, []);
+});
+
+test('globToRegExp converts globs to anchored regexes', async () => {
+    const { globToRegExp } = await import('./brieflint.mjs');
+    const re = globToRegExp('test/**/*.test.mjs');
+    assert.ok(re.test('test/a.test.mjs'));
+    assert.ok(re.test('test/x/y.test.mjs'));
+    assert.ok(!re.test('dashboard/tests/a.test.mjs'));
+    assert.ok(!re.test('test/a.spec.mjs'));
+});
