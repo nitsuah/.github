@@ -395,3 +395,15 @@ test('quoted test path does not hide a later vitest -c; defaults before export a
     assert.deepEqual(testIncludeGlobs("module.exports = { test: { include: ['unit/**'] } };"), ['unit/**']);
     assert.deepEqual(testIncludeGlobs("{ test: { include: ['unit/**'] } }"), []);
 });
+
+test('review round 10: only the vitest invocation args and the inline exported config count (#640)', () => {
+    const mk = (cmd) => '---\nrepo: r\nissue: 1\ntest: ' + cmd + '\nmaxLines: 100\nallow: a.js\n---\n## Issue o/r#1\nDo the thing in a.js.\n';
+    const read = (p) => (p === 'vitest.config.ts' ? "export default { test: { include: ['test/**'] } }" : null);
+    const notCollected = (r) => r.problems.some((p) => p.includes('not collected'));
+    assert.ok(!notCollected(lintBrief(mk('docker run x sh -c "npx vitest run lib/a.test.mjs \'-c\' custom.config.ts"'), { read })), 'quoted -c skips');
+    assert.ok(!notCollected(lintBrief(mk('docker run x sh -c "npx vitest run test/a.test.mjs && node --test scripts/b.test.mjs"'), { read })), 'node --test file is not vitest\'s');
+    assert.ok(notCollected(lintBrief(mk('docker run x sh -c "npx vitest run lib/a.test.mjs && node --test scripts/b.test.mjs"'), { read })), 'vitest path still checked');
+    assert.deepEqual(testIncludeGlobs("export default {};\nconst defaults = { test: { include: ['unit/**'] } };"), []);
+    assert.deepEqual(testIncludeGlobs("const overrides = { a: 1 };\nexport default { test: { include: ['unit/**'] }, ...overrides };"), []);
+    assert.deepEqual(testIncludeGlobs("export default defineConfig({ test: { include: ['unit/**'] } });"), ['unit/**']);
+});
