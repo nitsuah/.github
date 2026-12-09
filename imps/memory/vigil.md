@@ -1,6 +1,6 @@
-- TypeScript repos need `tsc --noEmit` in `test:`; vitest passes but `tsc` fails CI (vigil#320). Add `tsc --noEmit` to brief's test command.
-- Brief metadata must be a canonical marker-first comment with exact keys; `brieflint.mjs` requires `repo:`, `issue:`, `test:`, `allow:`, `maxLines:` — a renamed one counts as missing (vigil#425, darkmoon#520, ats-fill#224).
-- Open the file "The fix" names first and edit it within your first few turns (turn-cap and no-edit stops in vigil runs).
-- Leave files outside the brief alone, e.g. `app/HomeDashboard.tsx`, `components/ExpandableRow.tsx`, `components/GuidedTour.tsx`; the runner throws those edits away.
-- One allowed command per Bash call; run tests only through the RUNTEST command (15 denies in vigil runs).
-- Read the full RUNTEST output; once it passes, commit right away with `git add <files>` then `git commit -m ...`; uncommitted work is lost (8 vigil runs ended uncommitted).
+- 4 of 9 vigil runs fail tests at the gate; run RUNTEST and read its full output before committing (tests exit N ×4).
+- 3 vigil runs exceed line budget; change only what "The fix" names, write only listed test scenarios (diff N lines > N ×3).
+- Commands denied 65 times in vigil; one allowed command per Bash call, tests only through RUNTEST.
+- 10 tool calls hit missing paths; use repo-relative forward-slash paths and Glob before Read.
+- Edit missed old_string 8 times; re-Read the file and copy old_string exactly.
+- Denied path package-lock.json fails the gate; never edit lockfiles or files outside `allow:`.
