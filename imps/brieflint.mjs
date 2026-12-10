@@ -114,7 +114,7 @@ export function lintBrief(text, { exists, read } = {}) {
     // named .env.example could never pass). Catch both before an attempt is spent.
     for (const p of (meta.allow || '').split(',').map((x) => x.trim()).filter(Boolean)) {
         if (/^\.\/|^\/|^[A-Za-z]:|\\/.test(p)) problems.push(`allow entry must be a repo-relative POSIX prefix without ./, a leading / or backslashes: ${p}`);
-        else if (/[*?{}[\]]/.test(p)) problems.push(`allow entry is a glob but the gate matches plain path prefixes (use a directory prefix or exact file): ${p}`);
+        else if (/[*?{}[\]]/.test(p.replace(LITERAL_BRACKET_SEGMENT, '$1'))) problems.push(`allow entry is a glob but the gate matches plain path prefixes (use a directory prefix or exact file): ${p}`);
         else if (isDeniedPath(p)) problems.push(`allow entry is always denied by the gate (.github/, .env*, secrets/, lockfiles, CODEOWNERS, imps/defaults.mjs): ${p}`);
     }
     if (meta.depends && !/^(none|n\/a|-)\s*(;|$)/i.test(meta.depends.trim()) && !parseDepends(meta.depends, meta.repo || '').length) problems.push(`depends: has no parseable reference (start with #N or repo#N, no quotes; notes go after a ;): ${meta.depends}`);
@@ -177,6 +177,11 @@ export function lintBrief(text, { exists, read } = {}) {
     const scored = briefScore(meta, body);
     return { meta, problems, warnings, advice: scored.warnings, score: scored.score, scoreRate: scored.rate };
 }
+
+/** Next.js route folders and files ([id], [...slug], [[...slug]]) are literal names that the gate's startsWith matches as-is.
+ * Only a bracketed identifier that opens a path segment counts, so ranges like src/[a-z].ts stay globs (src/[ab].ts reads as literal);
+ * [[id]] and other unpaired forms stay globs. */
+export const LITERAL_BRACKET_SEGMENT = /(^|\/)(?:\[\[\.\.\.[A-Za-z_$][\w$]*\]\]|\[\.\.\.[A-Za-z_$][\w$]*\]|\[[A-Za-z_$][\w$]*\])(?=\/|\.|$)/g;
 
 /** The string globs in a vitest config's `test.include` array, ignoring nested blocks such as `test.coverage.include`.
  * Returns [] when there is no `test: { ... include: [...] }` (vitest's defaults then collect everything) or the array holds
