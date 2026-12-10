@@ -1,0 +1,109 @@
+#!/usr/bin/env node
+// Find consumer repos whose Risk guard kit pin is behind kit main, and optionally bump them.
+//
+//   node imps/guard-pins.mjs           dry run: print `<repo> <pin7> behind=<n>` per repo, write nothing
+//   node imps/guard-pins.mjs --apply   open one bump PR per stale repo (labels risk-ack, no-changelog)
+//
+// Why: consumers pin `risk-guard.yml@<sha>`, so kit guard fixes never reach them unless the pin moves (#648).
+import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+
+const KIT = 'nitsuah/.github';
+const PATH = '.github/workflows/risk-guard.yml';
+const PIN_RE = /nitsuah\/\.github\/\.github\/workflows\/(risk-guard(?:-app)?\.yml)@([0-9a-f]{7,40})/g;
+
+/** Every kit guard reference in a workflow file: `[{ workflow, sha }]`. Other `uses:` lines are ignored. */
+export function parsePins(yamlText) {
+    return [...String(yamlText).matchAll(PIN_RE)].map((m) => ({ workflow: m[1], sha: m[2] }));
+}
+
+/** Replace only the SHA after `@` in kit guard references; comments and everything else stay as-is. */
+export function bumpPins(yamlText, newSha) {
+    return String(yamlText).replace(PIN_RE, (whole, _wf, sha) => whole.slice(0, -sha.length) + newSha);
+}
+
+/** A pin is stale once it trails kit main by more than `maxBehind` commits. */
+export function isStale(behindBy, maxBehind = 20) {
+    return Number(behindBy) > maxBehind;
+}
+
+const gh = (args) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+const ghJson = (args) => JSON.parse(gh(args) || 'null');
+const errText = (e) => String(e.stderr || e.message);
+
+function listRepos() {
+    const out = [];
+    for (const owner of ['nitsuah', 'Nitsuah-Labs']) {
+        const rows = ghJson(['repo', 'list', owner, '--source', '--no-archived', '--limit', '1000', '--json', 'nameWithOwner']);
+        for (const r of rows) if (r.nameWithOwner.toLowerCase() !== 'nitsuah-labs/.github') out.push(r.nameWithOwner);
+    }
+    return out;
+}
+
+function readGuard(repo, ref) {
+    try {
+        const q = ref ? `?ref=${encodeURIComponent(ref)}` : '';
+        const f = ghJson(['api', `repos/${repo}/contents/${PATH}${q}`]);
+        return { text: Buffer.from(f.content, 'base64').toString('utf8'), sha: f.sha };
+    } catch (e) {
+        if (/404|Not Found/i.test(errText(e))) return null;
+        throw e;
+    }
+}
+
+function applyBump(repo, guard, mainSha) {
+    const sha7 = mainSha.slice(0, 7);
+    const branch = `chore/guard-pin-${sha7}`;
+    const open = ghJson(['pr', 'list', '-R', repo, '--head', branch, '--state', 'open', '--json', 'number']);
+    if (open.length) return console.log(`  skip: PR #${open[0].number} already open from ${branch}`);
+    const base = ghJson(['repo', 'view', repo, '--json', 'defaultBranchRef']).defaultBranchRef.name;
+    const baseSha = gh(['api', `repos/${repo}/git/ref/heads/${base}`, '--jq', '.object.sha']);
+    try {
+        gh(['api', '-X', 'POST', `repos/${repo}/git/refs`, '-f', `ref=refs/heads/${branch}`, '-f', `sha=${baseSha}`]);
+    } catch (e) {
+        if (!/already exists/i.test(errText(e))) throw e;
+    }
+    const current = readGuard(repo, branch) ?? guard;
+    gh(['api', '-X', 'PUT', `repos/${repo}/contents/${PATH}`,
+        '-f', `message=ci: bump risk-guard kit pin to ${sha7}`,
+        '-f', `content=${Buffer.from(bumpPins(current.text, mainSha)).toString('base64')}`,
+        '-f', `sha=${current.sha}`, '-f', `branch=${branch}`]);
+    for (const [name, color] of [['risk-ack', 'd93f0b'], ['no-changelog', 'cccccc']]) {
+        try { gh(['label', 'create', name, '-R', repo, '--color', color]); } catch { /* already exists */ }
+    }
+    const url = gh(['pr', 'create', '-R', repo, '--base', base, '--head', branch,
+        '--title', `ci: bump risk-guard kit pin to ${sha7}`,
+        '--body', `Moves the ${KIT} Risk guard pin(s) to kit main \`${mainSha}\` so kit guard fixes land here.\n\nOpened by \`imps/guard-pins.mjs --apply\` (${KIT}#648).`,
+        '--label', 'risk-ack', '--label', 'no-changelog']);
+    console.log(`  opened ${url}`);
+}
+
+function main(argv = process.argv.slice(2)) {
+    const apply = argv.includes('--apply');
+    const mainSha = gh(['api', `repos/${KIT}/commits/main`, '--jq', '.sha']);
+    console.log(`kit main ${mainSha.slice(0, 7)}${apply ? '' : ' (dry run; --apply to open PRs)'}`);
+    const behindCache = new Map();
+    const behind = (sha) => {
+        if (!behindCache.has(sha)) behindCache.set(sha, Number(gh(['api', `repos/${KIT}/compare/${sha}...main`, '--jq', '.ahead_by'])));
+        return behindCache.get(sha);
+    };
+    let failures = 0;
+    for (const repo of listRepos()) {
+        try {
+            const guard = readGuard(repo);
+            if (!guard) continue;
+            const pins = parsePins(guard.text);
+            if (!pins.length) continue;
+            // Several jobs can pin different SHAs; the oldest one decides.
+            const worst = pins.map((p) => ({ ...p, behind: behind(p.sha) })).sort((a, b) => b.behind - a.behind)[0];
+            console.log(`${repo} ${worst.sha.slice(0, 7)} behind=${worst.behind}`);
+            if (apply && isStale(worst.behind)) applyBump(repo, guard, mainSha);
+        } catch (e) {
+            failures++;
+            console.error(`${repo}: ${errText(e).split('\n')[0]}`);
+        }
+    }
+    if (failures) process.exitCode = 1;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] || '').href) main();
