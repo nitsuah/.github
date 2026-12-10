@@ -75,7 +75,7 @@ function applyBump(repo, guards, mainSha) {
     const sha7 = mainSha.slice(0, 7);
     const branch = `chore/guard-pin-${sha7}`;
     for (const [name, color] of [['risk-ack', 'd93f0b'], ['no-changelog', 'cccccc']]) {
-        try { gh(['label', 'create', name, '-R', repo, '--color', color]); } catch { /* already exists */ }
+        try { gh(['label', 'create', name, '-R', repo, '--color', color]); } catch (e) { if (!/already exists/i.test(errText(e))) throw e; }
     }
     const open = ghJson(['pr', 'list', '-R', repo, '--head', branch, '--state', 'open', '--json', 'number']);
     if (open.length) {
@@ -91,7 +91,9 @@ function applyBump(repo, guards, mainSha) {
         if (!/already exists/i.test(errText(e))) throw e;
     }
     for (const guard of guards) {
-        const current = readGuard(repo, guard.path, branch) ?? guard;
+        // The branch starts at base, so a missing file here was removed since the scan; skip rather than PUT a stale sha.
+        const current = readGuard(repo, guard.path, branch);
+        if (!current) continue;
         const next = bumpPins(current.text, mainSha);
         if (next === current.text) continue;
         gh(['api', '-X', 'PUT', `repos/${repo}/contents/${guard.path}`,
