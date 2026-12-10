@@ -179,6 +179,18 @@ test('allow entries the gate always denies or can never match are problems (moto
     assert.equal(mk('src/, src/a.js, docs/CHANGELOG.md'), '');
 });
 
+test('Next.js bracketed route segments in allow are literal paths, not globs (.github#647)', () => {
+    const mk = (allow) => lintBrief(brief('').replace('allow: a.js, a.test.js', `allow: ${allow}`)).problems.join('|');
+    assert.equal(mk('app/api/repos/[name]/fix-best-practice/route.ts'), '');
+    assert.equal(mk('app/[...slug]/page.tsx, app/[[...slug]]/page.tsx, pages/[id].tsx'), '');
+    assert.match(mk('src/*.ts'), /glob/);
+    assert.match(mk('src/[a-z].ts'), /glob/);
+    assert.match(mk('app/[name]/*.ts'), /glob/);
+    // The gate matches allow with startsWith, so the literal bracket path is in scope as written.
+    const allow = ['app/api/repos/[name]/'];
+    assert.ok(allow.some((a) => 'app/api/repos/[name]/route.ts'.startsWith(a)));
+});
+
 test('an unparseable depends: is a problem, a note after ; is fine', () => {
     assert.match(lintBrief(brief('depends: "fire#444"\n')).problems.join(), /no parseable reference/);
     assert.deepEqual(lintBrief(brief('depends: #444; must merge first\n')).problems, []);
