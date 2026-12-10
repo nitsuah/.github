@@ -50,8 +50,10 @@ test('isStale is false at the 20-commit threshold and true past it', () => {
 });
 
 test('parsePins and bumpPins skip branch refs that only start with hex', () => {
-    const branchRef = `uses: nitsuah/.github/.github/workflows/risk-guard.yml@${OLD}-stable\n`;
-    assert.deepEqual(parsePins(branchRef), []);
-    assert.equal(bumpPins(branchRef, NEW), branchRef);
+    for (const suffix of ['-stable', '+stable', '_x', '.1', '/x', '~1']) {
+        const branchRef = `uses: nitsuah/.github/.github/workflows/risk-guard.yml@${OLD}${suffix}\n`;
+        assert.deepEqual(parsePins(branchRef), [], suffix);
+        assert.equal(bumpPins(branchRef, NEW), branchRef, suffix);
+    }
     assert.deepEqual(parsePins(`x: "nitsuah/.github/.github/workflows/risk-guard.yml@${OLD}"`), [{ workflow: 'risk-guard.yml', sha: OLD }]);
 });

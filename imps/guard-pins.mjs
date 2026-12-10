@@ -11,8 +11,9 @@ import { pathToFileURL } from 'node:url';
 const KIT = 'nitsuah/.github';
 // Consumers may call the App guard from its own file; both callers are read and bumped together.
 const PATHS = ['.github/workflows/risk-guard.yml', '.github/workflows/risk-guard-app.yml'];
-// The lookahead rejects branch refs that merely start with hex (e.g. `<sha>-stable`).
-const PIN_RE = /nitsuah\/\.github\/\.github\/workflows\/(risk-guard(?:-app)?\.yml)@([0-9a-f]{7,40})(?![\w./-])/g;
+// The ref must end right after the hex (whitespace, quote, or end of text), so branch refs
+// that merely start with hex (`<sha>-stable`, `<sha>+stable`) are left alone.
+const PIN_RE = /nitsuah\/\.github\/\.github\/workflows\/(risk-guard(?:-app)?\.yml)@([0-9a-f]{7,40})(?=[\s'"]|$)/g;
 
 /** Every kit guard reference in a workflow file: `[{ workflow, sha }]`. Other `uses:` lines are ignored. */
 export function parsePins(yamlText) {
