@@ -256,7 +256,8 @@ async function applyAutoFix(pr, findings, prPaths, defaultBranch) {
     const edits = useEdits && metrics.end === 'success' ? extractEdits(metrics.finalText || '') : []; // a truncated reply may stop between blocks
     const format = edits.length ? 'edits' : 'diff';
     let patch = edits.length || metrics.end !== 'success' ? null : extractPatch(metrics.finalText || '');
-    const check = canAutoFix({ fork: false, isDefaultBranch: false, findings, prPaths, patch, attemptsThisHead: 0, attemptsToday: 0 });
+    // A cut-off or unparseable reply has neither edits nor a patch: pass '' so it is refused as empty (null means "edits, no patch yet").
+    const check = canAutoFix({ fork: false, isDefaultBranch: false, findings, prPaths, patch: edits.length ? null : patch || '', attemptsThisHead: 0, attemptsToday: 0 });
     if (!check.ok) {
         log({ event: 'bugbot-autofix-failed', pr: pr.url, sha: pr.headSha, reason: check.reason, format, served: metrics.served, tokens: metrics.tokens });
         return { ok: false, reason: check.reason };
