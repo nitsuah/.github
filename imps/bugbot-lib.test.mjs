@@ -332,6 +332,7 @@ test('canAutoFix: refuses forks, the default branch, oversize patches, outside f
     assert.equal(canAutoFix({ ...base, findings: [{ ...finding, file: 'src/b.js' }] }).reason, 'finding is outside the PR diff');
     const small = 'diff --git a/src/a.js b/src/a.js\n--- a/src/a.js\n+++ b/src/a.js\n@@ -1 +1,2 @@\n keep\n+new\n';
     assert.equal(canAutoFix({ ...base, patch: small }).ok, true);
+    assert.equal(canAutoFix({ ...base, patch: '' }).reason, 'empty patch');
     const big = 'diff --git a/src/a.js b/src/a.js\n+++ b/src/a.js\n' + Array.from({ length: 31 }, (_, i) => `+L${i}`).join('\n') + '\n';
     assert.equal(canAutoFix({ ...base, patch: big }).ok, false);
     assert.equal(canAutoFix({ ...base, patch: 'diff --git a/src/b.js b/src/b.js\n+++ b/src/b.js\n+x\n' }).reason, 'patch touches a file outside the PR');
