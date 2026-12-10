@@ -81,3 +81,13 @@ test('escaped double quote keeps the string open', () => {
     assert.equal(parsePins(esc).length, 1);
     assert.ok(bumpPins(esc, 'c'.repeat(40)).endsWith('@' + 'c'.repeat(40) + '" } # main'));
 });
+
+test('flow delimiters end a pin; an apostrophe in a plain scalar is not a quote', () => {
+    const pin = 'nitsuah/.github/.github/workflows/risk-guard.yml@' + 'a'.repeat(40);
+    assert.equal(parsePins('  guard: {uses: ' + pin + '}').length, 1);
+    assert.equal(parsePins('  guard: {uses: ' + pin + ', with: {}}').length, 1);
+    assert.equal(parsePins('    uses: ' + pin + '-branch').length, 0);
+    const plain = "  name: don't # uses: " + pin;
+    assert.equal(parsePins(plain).length, 0);
+    assert.equal(bumpPins(plain, 'c'.repeat(40)), plain);
+});

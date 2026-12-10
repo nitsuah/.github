@@ -13,7 +13,7 @@ const KIT = 'nitsuah/.github';
 const PATHS = ['.github/workflows/risk-guard.yml', '.github/workflows/risk-guard-app.yml'];
 // The ref must end right after the hex (whitespace, quote, or end of text), so branch refs
 // that merely start with hex (`<sha>-stable`, `<sha>+stable`) are left alone.
-const PIN_RE = /(?<![\w./-])nitsuah\/\.github\/\.github\/workflows\/(risk-guard(?:-app)?\.yml)@([0-9a-f]{7,40})(?=[\s'"]|$)/g;
+const PIN_RE = /(?<![\w./-])nitsuah\/\.github\/\.github\/workflows\/(risk-guard(?:-app)?\.yml)@([0-9a-f]{7,40})(?=[\s'",}\]]|$)/g;
 
 /** Every kit guard reference in a workflow file: `[{ workflow, sha }]`. Other `uses:` lines are ignored. */
 export function parsePins(yamlText) {
@@ -22,13 +22,13 @@ export function parsePins(yamlText) {
 
 /** [active, comment]: a YAML comment starts at a # at line start or after whitespace, outside quotes, so
  * commented-out pins are never read or bumped while quoted values such as name: "Guard # 1" stay active.
- * Backslash escapes inside double quotes ("a \" # b") do not close the string; a # glued to text (abc#def) is not a comment, per YAML. */
+ * Quotes open only at a scalar boundary (so don't stays plain); backslash escapes inside double quotes ("a \" # b") do not close the string; a # glued to text (abc#def) is not a comment, per YAML. */
 function splitComment(line) {
     let quote = '';
     for (let i = 0; i < line.length; i++) {
         const c = line[i];
         if (quote) { if (c === '\\' && quote === '"') i++; else if (c === quote) quote = ''; }
-        else if (c === '"' || c === "'") quote = c;
+        else if ((c === '"' || c === "'") && (i === 0 || /[\s[{,]/.test(line[i - 1]))) quote = c;
         else if (c === '#' && (i === 0 || /\s/.test(line[i - 1]))) return [line.slice(0, i), line.slice(i)];
     }
     return [line, ''];
