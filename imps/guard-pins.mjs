@@ -28,7 +28,7 @@ function splitComment(line) {
     for (let i = 0; i < line.length; i++) {
         const c = line[i];
         if (quote) { if (c === '\\' && quote === '"') i++; else if (c === quote) quote = ''; }
-        else if ((c === '"' || c === "'") && (i === 0 || /[\s[{,]/.test(line[i - 1]))) quote = c;
+        else if ((c === '"' || c === "'") && (i === 0 || /[\s[{,:]/.test(line[i - 1]))) quote = c;
         else if (c === '#' && (i === 0 || /\s/.test(line[i - 1]))) return [line.slice(0, i), line.slice(i)];
     }
     return [line, ''];
