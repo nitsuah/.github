@@ -74,3 +74,10 @@ test('owner-prefixed paths are not kit pins; quoted # is not a comment', () => {
     assert.deepEqual(parsePins(flow), [{ workflow: 'risk-guard.yml', sha: 'a'.repeat(40) }]);
     assert.ok(bumpPins(flow, 'c'.repeat(40)).endsWith('@' + 'c'.repeat(40) + '" } # main'));
 });
+
+test('escaped double quote keeps the string open', () => {
+    const pin = 'nitsuah/.github/.github/workflows/risk-guard.yml@' + 'a'.repeat(40);
+    const esc = '  guard: { name: "Guard \\" # 1", uses: "' + pin + '" } # main';
+    assert.equal(parsePins(esc).length, 1);
+    assert.ok(bumpPins(esc, 'c'.repeat(40)).endsWith('@' + 'c'.repeat(40) + '" } # main'));
+});

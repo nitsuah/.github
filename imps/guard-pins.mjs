@@ -21,12 +21,13 @@ export function parsePins(yamlText) {
 }
 
 /** [active, comment]: a YAML comment starts at a # at line start or after whitespace, outside quotes, so
- * commented-out pins are never read or bumped while quoted values such as name: "Guard # 1" stay active. */
+ * commented-out pins are never read or bumped while quoted values such as name: "Guard # 1" stay active.
+ * Backslash escapes inside double quotes ("a \" # b") do not close the string; a # glued to text (abc#def) is not a comment, per YAML. */
 function splitComment(line) {
     let quote = '';
     for (let i = 0; i < line.length; i++) {
         const c = line[i];
-        if (quote) { if (c === quote) quote = ''; }
+        if (quote) { if (c === '\\' && quote === '"') i++; else if (c === quote) quote = ''; }
         else if (c === '"' || c === "'") quote = c;
         else if (c === '#' && (i === 0 || /\s/.test(line[i - 1]))) return [line.slice(0, i), line.slice(i)];
     }
