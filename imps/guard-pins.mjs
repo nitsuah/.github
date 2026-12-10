@@ -9,8 +9,10 @@ import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 
 const KIT = 'nitsuah/.github';
-const PATH = '.github/workflows/risk-guard.yml';
-const PIN_RE = /nitsuah\/\.github\/\.github\/workflows\/(risk-guard(?:-app)?\.yml)@([0-9a-f]{7,40})/g;
+// Consumers may call the App guard from its own file; both callers are read and bumped together.
+const PATHS = ['.github/workflows/risk-guard.yml', '.github/workflows/risk-guard-app.yml'];
+// The lookahead rejects branch refs that merely start with hex (e.g. `<sha>-stable`).
+const PIN_RE = /nitsuah\/\.github\/\.github\/workflows\/(risk-guard(?:-app)?\.yml)@([0-9a-f]{7,40})(?![\w./-])/g;
 
 /** Every kit guard reference in a workflow file: `[{ workflow, sha }]`. Other `uses:` lines are ignored. */
 export function parsePins(yamlText) {
@@ -40,10 +42,10 @@ function listRepos() {
     return out;
 }
 
-function readGuard(repo, ref) {
+function readGuard(repo, path, ref) {
     try {
         const q = ref ? `?ref=${encodeURIComponent(ref)}` : '';
-        const f = ghJson(['api', `repos/${repo}/contents/${PATH}${q}`]);
+        const f = ghJson(['api', `repos/${repo}/contents/${path}${q}`]);
         return { text: Buffer.from(f.content, 'base64').toString('utf8'), sha: f.sha };
     } catch (e) {
         if (/404|Not Found/i.test(errText(e))) return null;
@@ -51,7 +53,7 @@ function readGuard(repo, ref) {
     }
 }
 
-function applyBump(repo, guard, mainSha) {
+function applyBump(repo, guards, mainSha) {
     const sha7 = mainSha.slice(0, 7);
     const branch = `chore/guard-pin-${sha7}`;
     const open = ghJson(['pr', 'list', '-R', repo, '--head', branch, '--state', 'open', '--json', 'number']);
@@ -63,11 +65,15 @@ function applyBump(repo, guard, mainSha) {
     } catch (e) {
         if (!/already exists/i.test(errText(e))) throw e;
     }
-    const current = readGuard(repo, branch) ?? guard;
-    gh(['api', '-X', 'PUT', `repos/${repo}/contents/${PATH}`,
-        '-f', `message=ci: bump risk-guard kit pin to ${sha7}`,
-        '-f', `content=${Buffer.from(bumpPins(current.text, mainSha)).toString('base64')}`,
-        '-f', `sha=${current.sha}`, '-f', `branch=${branch}`]);
+    for (const guard of guards) {
+        const current = readGuard(repo, guard.path, branch) ?? guard;
+        const next = bumpPins(current.text, mainSha);
+        if (next === current.text) continue;
+        gh(['api', '-X', 'PUT', `repos/${repo}/contents/${guard.path}`,
+            '-f', `message=ci: bump risk-guard kit pin to ${sha7}`,
+            '-f', `content=${Buffer.from(next).toString('base64')}`,
+            '-f', `sha=${current.sha}`, '-f', `branch=${branch}`]);
+    }
     for (const [name, color] of [['risk-ack', 'd93f0b'], ['no-changelog', 'cccccc']]) {
         try { gh(['label', 'create', name, '-R', repo, '--color', color]); } catch { /* already exists */ }
     }
@@ -84,20 +90,19 @@ function main(argv = process.argv.slice(2)) {
     console.log(`kit main ${mainSha.slice(0, 7)}${apply ? '' : ' (dry run; --apply to open PRs)'}`);
     const behindCache = new Map();
     const behind = (sha) => {
-        if (!behindCache.has(sha)) behindCache.set(sha, Number(gh(['api', `repos/${KIT}/compare/${sha}...main`, '--jq', '.ahead_by'])));
+        if (!behindCache.has(sha)) behindCache.set(sha, Number(gh(['api', `repos/${KIT}/compare/${sha}...${mainSha}`, '--jq', '.ahead_by'])));
         return behindCache.get(sha);
     };
     let failures = 0;
     for (const repo of listRepos()) {
         try {
-            const guard = readGuard(repo);
-            if (!guard) continue;
-            const pins = parsePins(guard.text);
+            const guards = PATHS.map((path) => ({ path, ...readGuard(repo, path) })).filter((g) => g.text);
+            const pins = guards.flatMap((g) => parsePins(g.text));
             if (!pins.length) continue;
-            // Several jobs can pin different SHAs; the oldest one decides.
+            // Several jobs or caller files can pin different SHAs; the oldest one decides.
             const worst = pins.map((p) => ({ ...p, behind: behind(p.sha) })).sort((a, b) => b.behind - a.behind)[0];
             console.log(`${repo} ${worst.sha.slice(0, 7)} behind=${worst.behind}`);
-            if (apply && isStale(worst.behind)) applyBump(repo, guard, mainSha);
+            if (apply && isStale(worst.behind)) applyBump(repo, guards, mainSha);
         } catch (e) {
             failures++;
             console.error(`${repo}: ${errText(e).split('\n')[0]}`);
