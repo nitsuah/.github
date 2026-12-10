@@ -65,3 +65,12 @@ test('commented-out pins are neither parsed nor bumped', () => {
     assert.ok(out.includes('@' + 'c'.repeat(40) + ' # main'));
     assert.ok(out.includes('# uses: nitsuah/.github/.github/workflows/risk-guard.yml@' + 'a'.repeat(40)));
 });
+
+test('owner-prefixed paths are not kit pins; quoted # is not a comment', () => {
+    const other = '    uses: other-nitsuah/.github/.github/workflows/risk-guard.yml@' + 'a'.repeat(40) + '\n';
+    assert.deepEqual(parsePins(other), []);
+    assert.equal(bumpPins(other, 'c'.repeat(40)), other);
+    const flow = '  guard: { name: "Guard # 1", uses: "nitsuah/.github/.github/workflows/risk-guard.yml@' + 'a'.repeat(40) + '" } # main';
+    assert.deepEqual(parsePins(flow), [{ workflow: 'risk-guard.yml', sha: 'a'.repeat(40) }]);
+    assert.ok(bumpPins(flow, 'c'.repeat(40)).endsWith('@' + 'c'.repeat(40) + '" } # main'));
+});

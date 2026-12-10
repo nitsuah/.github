@@ -13,17 +13,24 @@ const KIT = 'nitsuah/.github';
 const PATHS = ['.github/workflows/risk-guard.yml', '.github/workflows/risk-guard-app.yml'];
 // The ref must end right after the hex (whitespace, quote, or end of text), so branch refs
 // that merely start with hex (`<sha>-stable`, `<sha>+stable`) are left alone.
-const PIN_RE = /nitsuah\/\.github\/\.github\/workflows\/(risk-guard(?:-app)?\.yml)@([0-9a-f]{7,40})(?=[\s'"]|$)/g;
+const PIN_RE = /(?<![\w./-])nitsuah\/\.github\/\.github\/workflows\/(risk-guard(?:-app)?\.yml)@([0-9a-f]{7,40})(?=[\s'"]|$)/g;
 
 /** Every kit guard reference in a workflow file: `[{ workflow, sha }]`. Other `uses:` lines are ignored. */
 export function parsePins(yamlText) {
     return String(yamlText).split('\n').flatMap((line) => [...splitComment(line)[0].matchAll(PIN_RE)].map((m) => ({ workflow: m[1], sha: m[2] })));
 }
 
-/** [active, comment]: a YAML comment starts at a # at line start or after whitespace, so commented-out pins are never read or bumped. */
+/** [active, comment]: a YAML comment starts at a # at line start or after whitespace, outside quotes, so
+ * commented-out pins are never read or bumped while quoted values such as name: "Guard # 1" stay active. */
 function splitComment(line) {
-    const i = line.search(/(^|\s)#/);
-    return i < 0 ? [line, ''] : [line.slice(0, i), line.slice(i)];
+    let quote = '';
+    for (let i = 0; i < line.length; i++) {
+        const c = line[i];
+        if (quote) { if (c === quote) quote = ''; }
+        else if (c === '"' || c === "'") quote = c;
+        else if (c === '#' && (i === 0 || /\s/.test(line[i - 1]))) return [line.slice(0, i), line.slice(i)];
+    }
+    return [line, ''];
 }
 
 /** Replace only the SHA after `@` in kit guard references; comments and everything else stay as-is. */
