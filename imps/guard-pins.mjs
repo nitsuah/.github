@@ -17,12 +17,21 @@ const PIN_RE = /nitsuah\/\.github\/\.github\/workflows\/(risk-guard(?:-app)?\.ym
 
 /** Every kit guard reference in a workflow file: `[{ workflow, sha }]`. Other `uses:` lines are ignored. */
 export function parsePins(yamlText) {
-    return [...String(yamlText).matchAll(PIN_RE)].map((m) => ({ workflow: m[1], sha: m[2] }));
+    return String(yamlText).split('\n').flatMap((line) => [...splitComment(line)[0].matchAll(PIN_RE)].map((m) => ({ workflow: m[1], sha: m[2] })));
+}
+
+/** [active, comment]: a YAML comment starts at a # at line start or after whitespace, so commented-out pins are never read or bumped. */
+function splitComment(line) {
+    const i = line.search(/(^|\s)#/);
+    return i < 0 ? [line, ''] : [line.slice(0, i), line.slice(i)];
 }
 
 /** Replace only the SHA after `@` in kit guard references; comments and everything else stay as-is. */
 export function bumpPins(yamlText, newSha) {
-    return String(yamlText).replace(PIN_RE, (whole, _wf, sha) => whole.slice(0, -sha.length) + newSha);
+    return String(yamlText).split('\n').map((line) => {
+        const [active, comment] = splitComment(line);
+        return active.replace(PIN_RE, (whole, _wf, sha) => whole.slice(0, -sha.length) + newSha) + comment;
+    }).join('\n');
 }
 
 /** A pin is stale once it trails kit main by more than `maxBehind` commits. */
@@ -57,8 +66,15 @@ function readGuard(repo, path, ref) {
 function applyBump(repo, guards, mainSha) {
     const sha7 = mainSha.slice(0, 7);
     const branch = `chore/guard-pin-${sha7}`;
+    for (const [name, color] of [['risk-ack', 'd93f0b'], ['no-changelog', 'cccccc']]) {
+        try { gh(['label', 'create', name, '-R', repo, '--color', color]); } catch { /* already exists */ }
+    }
     const open = ghJson(['pr', 'list', '-R', repo, '--head', branch, '--state', 'open', '--json', 'number']);
-    if (open.length) return console.log(`  skip: PR #${open[0].number} already open from ${branch}`);
+    if (open.length) {
+        // gh pr create opens the PR before labeling it, so a retry repairs labels a failed run left off.
+        gh(['pr', 'edit', String(open[0].number), '-R', repo, '--add-label', 'risk-ack', '--add-label', 'no-changelog']);
+        return console.log(`  skip: PR #${open[0].number} already open from ${branch} (labels ensured)`);
+    }
     const base = ghJson(['repo', 'view', repo, '--json', 'defaultBranchRef']).defaultBranchRef.name;
     const baseSha = gh(['api', `repos/${repo}/git/ref/heads/${base}`, '--jq', '.object.sha']);
     try {
@@ -74,9 +90,6 @@ function applyBump(repo, guards, mainSha) {
             '-f', `message=ci: bump risk-guard kit pin to ${sha7}`,
             '-f', `content=${Buffer.from(next).toString('base64')}`,
             '-f', `sha=${current.sha}`, '-f', `branch=${branch}`]);
-    }
-    for (const [name, color] of [['risk-ack', 'd93f0b'], ['no-changelog', 'cccccc']]) {
-        try { gh(['label', 'create', name, '-R', repo, '--color', color]); } catch { /* already exists */ }
     }
     const url = gh(['pr', 'create', '-R', repo, '--base', base, '--head', branch,
         '--title', `ci: bump risk-guard kit pin to ${sha7}`,

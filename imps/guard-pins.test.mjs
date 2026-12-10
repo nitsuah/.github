@@ -57,3 +57,11 @@ test('parsePins and bumpPins skip branch refs that only start with hex', () => {
     }
     assert.deepEqual(parsePins(`x: "nitsuah/.github/.github/workflows/risk-guard.yml@${OLD}"`), [{ workflow: 'risk-guard.yml', sha: OLD }]);
 });
+
+test('commented-out pins are neither parsed nor bumped', () => {
+    const y = '    uses: nitsuah/.github/.github/workflows/risk-guard.yml@' + 'b'.repeat(40) + ' # main\n    # uses: nitsuah/.github/.github/workflows/risk-guard.yml@' + 'a'.repeat(40) + '\n';
+    assert.deepEqual(parsePins(y), [{ workflow: 'risk-guard.yml', sha: 'b'.repeat(40) }]);
+    const out = bumpPins(y, 'c'.repeat(40));
+    assert.ok(out.includes('@' + 'c'.repeat(40) + ' # main'));
+    assert.ok(out.includes('# uses: nitsuah/.github/.github/workflows/risk-guard.yml@' + 'a'.repeat(40)));
+});
