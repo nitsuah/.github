@@ -157,6 +157,28 @@ test('vaultDigest stops at private parent headings and ignores fenced fake headi
     assert.doesNotMatch(d, /Private Raw Notes|Secret family|Fake public heading/);
 });
 
+test('vaultDigest drops fenced blocks and the headings inside them', () => {
+    const source = [
+        '> Reviewed: 2026-12-04',
+        '## Overview',
+        'Before the fence.',
+        '```text',
+        'SECRET_PAYLOAD',
+        '## Open P0/P1 Tasks',
+        '```',
+        '~~~',
+        'TILDE_PAYLOAD',
+        '~~~',
+        'After the fence.',
+    ].join('\n');
+    const files = { 'vault/repos/fire.md': source };
+    const read = (p) => files[p.replaceAll('\\', '/')];
+    const exists = (p) => p.replaceAll('\\', '/') in files;
+    const d = vaultDigest('vault', 'fire', { read, exists, now: Date.parse('2026-12-06T12:00:00Z') });
+    assert.match(d, /Before the fence\.\nAfter the fence\./);
+    assert.doesNotMatch(d, /PAYLOAD|Open P0|```|~~~/);
+});
+
 test('vaultDigest refuses stale, unreviewed, missing and unsafe repo names', () => {
     const files = {
         'vault/repos/fire.md': '# fire\n> Reviewed: 2026-10-01\n## Overview\nStale.',

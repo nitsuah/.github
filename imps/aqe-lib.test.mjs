@@ -36,6 +36,11 @@ test('red required checks and scope violations block acceptance', () => {
     assert.ok(result.blockers.some((x) => x.includes('scope violation')));
 });
 
+test('non-object check entries are ignored, failed required checks still block', () => {
+    assert.equal(evaluateAqe({ ...good, checks: [null] }).verdict, 'ready');
+    assert.equal(evaluateAqe({ ...good, checks: [null, { name: 'CI', status: 'failure' }] }).verdict, 'blocked');
+});
+
 test('high and unknown risk require explicit owner acknowledgement', () => {
     assert.ok(evaluateAqe({ ...good, risk: 'high' }).blockers.some((x) => x.includes('owner acknowledgement')));
     assert.equal(evaluateAqe({ ...good, risk: 'high', ownerRiskAck: true }).verdict, 'ready');

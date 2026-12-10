@@ -185,7 +185,7 @@ export function resolveVaultRoot({ vaultDir = process.env.IMPS_VAULT_DIR, prompt
     return null;
 }
 
-/** Read only the reviewed, public-safe sections of one repo hub. */
+/** Read only the reviewed, public-safe sections of one repo hub. `Reviewed:` dates are UTC. */
 export function vaultDigest(root, repo, { read = readFileSync, exists = existsSync, now = Date.now() } = {}) {
     if (!root || !/^[A-Za-z0-9._-]+$/.test(String(repo || '')) || repo === '.' || repo === '..') return '';
     const path = join(root, 'repos', repo + '.md');
@@ -211,7 +211,6 @@ export function vaultDigest(root, repo, { read = readFileSync, exists = existsSy
     for (const line of source.split(/\r?\n/)) {
         if (fenceChar) {
             const close = line.match(/^\s{0,3}(\`{3,}|~{3,})\s*$/);
-            if (VAULT_SECTIONS.has(heading)) lines.push(line);
             if (close && close[1][0] === fenceChar && close[1].length >= fenceLength) {
                 fenceChar = null;
                 fenceLength = 0;
@@ -220,7 +219,7 @@ export function vaultDigest(root, repo, { read = readFileSync, exists = existsSy
         }
         const fence = line.match(/^\s{0,3}(\`{3,}|~{3,})/);
         if (fence) {
-            if (VAULT_SECTIONS.has(heading)) lines.push(line);
+            // Fenced payloads never reach the prompt: they can hold raw or private text.
             fenceChar = fence[1][0];
             fenceLength = fence[1].length;
             continue;
