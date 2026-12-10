@@ -1,6 +1,7 @@
 // node --test imps/brieflint.test.mjs   (no deps)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { gate } from './gate.mjs';
 import { codeLines, extractBriefInput, globToRegExp, lintBrief, testIncludeGlobs } from './brieflint.mjs';
 import { briefFromComments, validateBriefMeta } from './lib.mjs';
 
@@ -186,9 +187,11 @@ test('Next.js bracketed route segments in allow are literal paths, not globs (.g
     assert.match(mk('src/*.ts'), /glob/);
     assert.match(mk('src/[a-z].ts'), /glob/);
     assert.match(mk('app/[name]/*.ts'), /glob/);
-    // The gate matches allow with startsWith, so the literal bracket path is in scope as written.
-    const allow = ['app/api/repos/[name]/'];
-    assert.ok(allow.some((a) => 'app/api/repos/[name]/route.ts'.startsWith(a)));
+    assert.match(mk('app/[[id]]/page.tsx'), /glob/);
+    // The gate's allow check takes the literal bracket path as written.
+    const g = gate({ numstat: '3\t0\tapp/api/repos/[name]/route.ts', commits: ['abc fix'], testExit: 0, allow: ['app/api/repos/[name]/'] });
+    assert.ok(!g.reasons.some((r) => r.startsWith('outside scope')), g.reasons.join('; '));
+    assert.ok(gate({ numstat: '3\t0\tapp/api/repos/x/route.ts', commits: ['abc fix'], testExit: 0, allow: ['app/api/repos/[name]/'] }).reasons.includes('outside scope app/api/repos/x/route.ts'));
 });
 
 test('an unparseable depends: is a problem, a note after ; is fine', () => {

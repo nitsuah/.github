@@ -179,8 +179,9 @@ export function lintBrief(text, { exists, read } = {}) {
 }
 
 /** Next.js route folders and files ([id], [...slug], [[...slug]]) are literal names that the gate's startsWith matches as-is.
- * Only a bracketed identifier that opens a path segment counts, so ranges like src/[a-z].ts stay globs (src/[ab].ts reads as literal). */
-export const LITERAL_BRACKET_SEGMENT = /(^|\/)\[\[?(?:\.\.\.)?[A-Za-z_$][\w$]*\]\]?(?=\/|\.|$)/g;
+ * Only a bracketed identifier that opens a path segment counts, so ranges like src/[a-z].ts stay globs (src/[ab].ts reads as literal);
+ * [[id]] and other unpaired forms stay globs. */
+export const LITERAL_BRACKET_SEGMENT = /(^|\/)(?:\[\[\.\.\.[A-Za-z_$][\w$]*\]\]|\[\.\.\.[A-Za-z_$][\w$]*\]|\[[A-Za-z_$][\w$]*\])(?=\/|\.|$)/g;
 
 /** The string globs in a vitest config's `test.include` array, ignoring nested blocks such as `test.coverage.include`.
  * Returns [] when there is no `test: { ... include: [...] }` (vitest's defaults then collect everything) or the array holds
