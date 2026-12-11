@@ -170,6 +170,7 @@ export function brokenCommandSignature(status, output = '') {
         [status === 4 ? all : '', /^ImportError while loading conftest /m, 'pytest cannot load conftest.py on the unchanged base (the test command does not install a package it imports)'],
         [all, /^(?:#\d+ )?ERROR: failed to solve\b/im,'the docker build in the test command fails on the unchanged base'],
         [all, /^(?:ERROR: )?(?:unable to prepare context|failed to read dockerfile)\b/im, 'the docker build context or Dockerfile path is wrong'],
+        [all, /^(?:=+ )?no tests ran in [\d.]+s\b|^\s*(?:Error: )?No test files found\b/im, 'the test command selects no tests (point it at a test file that exists)'],
     ];
     for (const [text, re, why] of patterns) if (re.test(text)) return why;
     return null;
