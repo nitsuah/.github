@@ -139,3 +139,17 @@ test('research: routed to the browser lane and taken off imp:failed', () => with
     const edit = calls.find((c) => c[1] === 'edit' && c[2] === '384');
     assert.ok(edit.includes('felguard:lane-verify') && edit[edit.indexOf('imp:failed') - 1] === '--remove-label');
 }));
+
+test('rebrief-agent returns null with why and records rebrief-refused with tries', () => withHome(async (home) => {
+    const brief = '<!-- imp-brief -->\n```markdown\n---\nrepo: fire\nissue: 999\nmaxLines: 60\nallow: src/test.ts\ntest: node --test src/test.ts\n---\n## Goal\nWrite `src/test.ts`.\n```';
+    const runRecJson = runRec({ phase: 'size', end: 'success', toolTurns: 9, firstEditTurn: 3 });
+    const state = { 'nitsuah/fire#999': { title: 'test', labels: ['imp', 'imp:failed'], comments: [brief, runRecJson] } };
+    const fake = fakeGh(state);
+    const rebrief = async () => ({ brief: null, why: 'repo changed' });
+    await runFelguard({ gh: fake.gh, home, now, max: 5, rebrief, dry: false });
+    const rows = readFileSync(join(home, 'felguard.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const refused = rows.find((r) => r.event === 'rebrief-refused');
+    assert.ok(refused, 'rebrief-refused row exists');
+    assert.equal(refused.why, 'repo changed');
+    assert.ok(typeof refused.tries === 'number' && refused.tries >= 1, 'tries is a positive number');
+}));
