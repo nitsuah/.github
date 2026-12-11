@@ -666,12 +666,11 @@ export function loadBrief(path, wt) {
     ].filter(Boolean).join('\n');
     // Vault playbook (IMPS_VAULT_PROMPT) is for humans / RSI logging — never
     // injected into the worker prompt (token cost). See resolveVaultPrompt().
-    // Per-repo memory (memory.mjs): this machine's recent failures in the repo,
-    // the kit's curated lessons for it, and a digest of the repo's agent docs.
-    // Never fatal: a broken ledger line or unreadable doc just drops the section.
+    // Per-repo memory (memory.mjs): recent outcomes, kit lessons and repo-local docs.
+    // Never fatal: unreadable docs simply drop the section.
     let memory = '';
     try {
-        memory = memorySection({ rows: rows(), repo: briefRepoName(meta.repo), kitDir: HERE, wt });
+        memory = memorySection({ rows: rows(), repo: briefRepoName(meta.repo), kitDir: HERE, wt, vaultDir: process.env.IMPS_VAULT_DIR, promptPath: process.env.IMPS_VAULT_PROMPT });
     } catch { memory = ''; }
     // Scope map (scope-map.mjs): each allow: file's size and symbol outline, brief-named symbols starred. Never fatal.
     let map = '';

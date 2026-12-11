@@ -213,6 +213,8 @@ Repos that call the kit through thin wrappers (`scripts/imp-run.ps1`, `.github/i
 
 **Vault playbook.** Stash sets `IMPS_VAULT_PROMPT` from `vault_prompt:` (e.g. `agent/prompts/IMPS.md`). The kit resolves it via `resolveVaultPrompt()` (env → `~/.imps/config.json` `vaultPrompt`) and surfaces it in `imp.mjs report`, `rsi.mjs` issue footers, and `doctor.ps1`. It is **not** injected into worker prompts (token cost). Setup accepts `-VaultPrompt` / `IMPS_VAULT_PROMPT` to persist the path in config for the hourly task.
 
+**Obsidian repo memory.** Repo-local `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md` and contribution docs are the worker's first-line knowledge source. Stash/Obsidian MCP is an optional per-machine capability for agents that have the tools configured; it is not a runtime dependency. Use it for bounded semantic lookups (architecture decisions, cross-repo lessons, relevant prior incidents), then verify any actionable claim against the checked-out repo or GitHub. The Stash wrapper may also expose a vault path for local integrations. Never assume a remote worker can reach another machine's loopback MCP server.
+
 No change to wrapper *CLI* contract is required if they already resolve `IMPS_KIT_PATH` → `imps/imp.mjs`. See STANDARD.md § Stash.
 
 ## Watching a run
@@ -234,6 +236,12 @@ Live view of the imps without a second window. `watch.mjs` is read-only (no writ
 `statusline.mjs` prints fixed groups, one row per agent in the same shape (`<state> <name> <word> · work · 24 h counts · recency`; ● working, ○ idle, ◐ stale, ✗ down): **warlock** (cycle age, lanes used/allowed, queue, 24 h PRs / failures, cooldowns; one indented row per running imp, at most 3: `repo#issue  elapsed  turns  tool errors  last tool`), **bugbot** (24 h reviews, ⛔ / ✓ / partial, threads, CodeRabbit blocks lifted, errors/h), and **vuln** when `security-program/vuln` is present (`IMPS_VULN_DIR` moves it, `IMPS_VULN=0` hides it). Then two rows that appear only when non-empty: **you**, everything from any agent that waits on the owner (needs-human, changes requested, bugbot blocks, vuln attention; three shown, `(+N)` for the rest), and **slow**, the current bottleneck from [`bottleneck.mjs`](./bottleneck.mjs) (fixed thresholds over the last 6 h, no model calls; see WARLOCK.md "Reading the status line"). `watch.mjs --statusline` still prints the older imps-only rows. Claude Code runs this under Git Bash on Windows, so `%VAR%` does not expand; the command resolves the kit from `kit-path.txt` (setup writes it with CRLF, hence the `tr`). Anything read from files is sanitized and truncated.
 
 **In a spare pane (full screen).** `node imps/watch.mjs` redraws at 1 Hz; `q` quits. Flags for both modes: `--once` (one frame, no TTY), `--home <dir>` (default `IMPS_HOME` or `~/.imps`), `--no-color`.
+
+## AQE and shared evidence
+
+The AQE scaffold defines an independent evidence contract for acceptance criteria, focused tests, CI artifacts, reviewer independence and risk acknowledgement. It is advisory until calibrated; it has no merge authority. See [AQE.md](./AQE.md) and run `node --test imps/aqe-lib.test.mjs`.
+
+MCP-FS is deferred: Stash already provides Obsidian, Smart Connections and Nexus for local knowledge. GitHub remains the distributed queue/source of truth and IMPS_HOME remains machine-local. See [MCP-FS.md](./MCP-FS.md) for the decision and revisit criteria.
 
 ## Tests
 

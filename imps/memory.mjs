@@ -1,11 +1,12 @@
 // Per-repo memory for imps. Three deterministic sources, no model calls:
 //   1. notes computed from this machine's ledger (what went wrong in this repo lately),
 //   2. an optional curated `imps/memory/<repo>.md` in the kit (lessons a human or RSI wrote down),
-//   3. a short digest of the target repo's own agent docs (AGENTS.md, CLAUDE.md, ...).
+//   3. a short digest of the target repo's own agent docs (AGENTS.md, CLAUDE.md, ...),
+//   4. an optional, fresh public-safe repo hub from the Stash Obsidian vault.
 // loadBrief (runner.mjs) puts the result after the gate limits in every imp prompt.
 // Each source is capped so the prompt stays cheap: it is resent on every turn.
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { gateSignature } from './rsi-lib.mjs';
 
 export const MAX_NOTES = 8;
@@ -160,15 +161,111 @@ export function docsDigest(wt, read = readFileSync, exists = existsSync) {
     return picked.length ? `${head}\n${picked.join('\n')}` : head;
 }
 
+
+
+
+
+export const VAULT_CAP = 1600;
+const VAULT_MAX_AGE_MS = 45 * 24 * 60 * 60 * 1000;
+const VAULT_SECTIONS = new Set([
+    'Overview',
+    'Current Goals / Roadmap Focus',
+    'Open P0/P1 Tasks',
+    'Recent Changes (Unreleased)',
+]);
+
+/** Resolve an optional vault root without assuming that a local vault exists. */
+export function resolveVaultRoot({ vaultDir = process.env.IMPS_VAULT_DIR, promptPath = process.env.IMPS_VAULT_PROMPT, repo, exists = existsSync } = {}) {
+    const candidates = [];
+    if (vaultDir) candidates.push(vaultDir);
+    if (promptPath) candidates.push(dirname(dirname(promptPath)));
+    for (const candidate of candidates) {
+        if (exists(join(candidate, 'repos')) || (repo && exists(join(candidate, 'repos', repo + '.md')))) return candidate;
+    }
+    return null;
+}
+
+/** Read only the reviewed, public-safe sections of one repo hub. `Reviewed:` dates are UTC. */
+export function vaultDigest(root, repo, { read = readFileSync, exists = existsSync, now = Date.now() } = {}) {
+    if (!root || !/^[A-Za-z0-9._-]+$/.test(String(repo || '')) || repo === '.' || repo === '..') return '';
+    const path = join(root, 'repos', repo + '.md');
+    if (!exists(path)) return '';
+    let source;
+    try { source = String(read(path, 'utf8')); } catch { return ''; }
+    const reviewed = source.match(/^>\s*Reviewed:\s*(\d{4}-\d{2}-\d{2})\s*$/mi)?.[1];
+    if (!reviewed) return '';
+    const reviewedAt = Date.parse(reviewed + 'T00:00:00Z');
+    if (!Number.isFinite(reviewedAt) || reviewedAt > now + 24 * 60 * 60 * 1000 || now - reviewedAt > VAULT_MAX_AGE_MS) return '';
+    const sections = [];
+    let heading = '';
+    let lines = [];
+    let blockedByParentHeading = false;
+    let sawSection = false;
+    let fenceChar = null;
+    let fenceLength = 0;
+    const flush = () => {
+        if (VAULT_SECTIONS.has(heading) && lines.length) {
+            sections.push('## ' + heading + '\n' + lines.join('\n').trim());
+        }
+    };
+    for (const line of source.split(/\r?\n/)) {
+        if (fenceChar) {
+            const close = line.match(/^\s{0,3}(\`{3,}|~{3,})\s*$/);
+            if (close && close[1][0] === fenceChar && close[1].length >= fenceLength) {
+                fenceChar = null;
+                fenceLength = 0;
+            }
+            continue;
+        }
+        const fence = line.match(/^\s{0,3}(\`{3,}|~{3,})/);
+        if (fence) {
+            // Fenced payloads never reach the prompt: they can hold raw or private text.
+            fenceChar = fence[1][0];
+            fenceLength = fence[1].length;
+            continue;
+        }
+        const parent = line.match(/^#\s+(.+)\s*$/);
+        if (parent) {
+            flush();
+            if (sawSection || /private|raw|secret|personal/i.test(parent[1])) {
+                blockedByParentHeading = true;
+            }
+            heading = '';
+            lines = [];
+            continue;
+        }
+        const h = line.match(/^##\s+(.+)\s*$/);
+        if (h) {
+            flush();
+            heading = blockedByParentHeading ? '' : h[1].trim();
+            lines = [];
+            sawSection = true;
+            continue;
+        }
+        if (heading && !/^---\s*$/.test(line)) lines.push(line);
+    }
+    flush();
+    if (!sections.length) return '';
+    const clean = sections.join('\n\n')
+        .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
+        .replace(/\[\[([^\]]+)\]\]/g, '$1')
+        .trim();
+    const result = 'Vault hub reviewed ' + reviewed + '\n' + clean;
+    return result.length > VAULT_CAP ? result.slice(0, VAULT_CAP - 1) + '…' : result;
+}
+
 /** The prompt section, or '' when there is nothing to say. */
-export function memorySection({ rows = [], repo, kitDir, wt, read, exists } = {}) {
+export function memorySection({ rows = [], repo, kitDir, wt, read, exists, vaultDir, promptPath, now = Date.now() } = {}) {
     const notes = repo ? repoNotes(rows, repo) : [];
     const curated = repo && kitDir ? curatedMemory(kitDir, repo, read, exists) : '';
     const docs = wt ? docsDigest(wt, read, exists) : '';
+    const vaultRoot = resolveVaultRoot({ vaultDir, promptPath, repo, exists });
+    const vault = vaultRoot && repo ? vaultDigest(vaultRoot, repo, { read, exists, now }) : '';
     const parts = [
-        notes.length && `### From earlier imp runs in ${repo}\n${notes.map((n) => `- ${n}`).join('\n')}`,
-        curated && `### Lessons kept for ${repo}\n${curated}`,
-        docs && `### The repo's own docs\n${docs}`,
+        notes.length && '### From earlier imp runs in ' + repo + '\n' + notes.map((n) => '- ' + n).join('\n'),
+        curated && '### Lessons kept for ' + repo + '\n' + curated,
+        docs && "### The repo's own docs\n" + docs,
+        vault && '### Obsidian vault context\n' + vault,
     ].filter(Boolean);
-    return parts.length ? `## What we know about this repo\n\n${parts.join('\n\n')}` : '';
+    return parts.length ? '## What we know about this repo\n\n' + parts.join('\n\n') : '';
 }
