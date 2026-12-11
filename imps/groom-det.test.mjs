@@ -208,3 +208,36 @@ test('decide: body brief from an untrusted issue author is not reused', () => {
     assert.notEqual(d.action, 'promote');
     assert.ok(!d.brief || !/^allow: package\.json$/m.test(d.brief), 'untrusted body brief is not reused');
 });
+
+const bodyOf = (fm) => [BRIEF_MARK, '---', 'repo: merman', 'issue: 55', 'maxLines: 30', fm, 'test: ' + TEST, 'lint: ' + LINT, '---', '## Goal', 'x in package.json', ''].join('\n');
+
+test('decide: a marker that is not first in the body is not a body brief', () => {
+    const i = issue({ body: 'Earlier prose.\n\n' + bodyOf('allow: package.json'), labels: [] });
+    const d = decide({ issue: i, comments: [], tree, example });
+    assert.ok(!d.brief || !/^allow: package\.json$/m.test(d.brief), 'embedded marker is not reused');
+});
+
+test('decide: duplicate allow: lines all drop CHANGELOG.md', () => {
+    const i = issue({ body: bodyOf('allow: package.json\nallow: package.json, CHANGELOG.md'), labels: [] });
+    const d = decide({ issue: i, comments: [], tree, example });
+    assert.ok(!String(d.brief || '').includes('CHANGELOG.md'), 'no allow line keeps CHANGELOG.md');
+});
+
+test('decide: an empty allow: does not swallow the next front-matter field', () => {
+    const i = issue({ body: bodyOf('allow:\ndepends: #318'), labels: [] });
+    const d = decide({ issue: i, comments: [], tree, example });
+    assert.notEqual(d.action, 'promote');
+});
+
+test('decide: body brief on a needs-human or parent issue is not promoted', () => {
+    for (const l of ['needs-human', 'parent']) {
+        const d = decide({ issue: issue({ body: bodyOf('allow: package.json'), labels: [l] }), comments: [], tree, example });
+        assert.equal(d.action, 'skip', l);
+    }
+});
+
+test('decide: body brief with an unsafe host-side format: command is held', () => {
+    const i = issue({ body: bodyOf('allow: package.json\nformat: echo probe'), labels: [] });
+    const d = decide({ issue: i, comments: [], tree, example });
+    assert.notEqual(d.action, 'promote');
+});

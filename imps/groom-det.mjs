@@ -30,10 +30,10 @@ export const briefHash = (brief) => createHash('sha256').update(String(brief).tr
 
 /** Extract brief from issue body starting at <!-- imp-brief --> marker. Returns brief text or null. */
 export function briefFromBody(body = '') {
-    const text = String(body).replace(/\r\n/g, '\n');
-    const idx = text.indexOf(BRIEF_MARK);
-    if (idx === -1) return null;
-    let briefText = text.slice(idx + BRIEF_MARK.length);
+    const text = String(body).replace(/\r\n/g, '\n').trimStart();
+    // Marker-first only (#679): a marker quoted later in prose or an example is not a body brief.
+    if (!text.startsWith(BRIEF_MARK)) return null;
+    let briefText = text.slice(BRIEF_MARK.length);
     // Strip leading markdown fence if present
     briefText = briefText.trimStart();
     const fenceMatch = briefText.match(/^```(?:markdown|md)?\n([\s\S]*?)\n```/);
@@ -43,10 +43,15 @@ export function briefFromBody(body = '') {
 
 /** Remove CHANGELOG.md from allow: list and clean up any trailing comma. */
 function stripChangelogFromAllow(brief) {
-    return brief.replace(/^allow:\s*(.*)$/m, (match, allow) => {
+    // Only the front matter, every allow: line (parseBrief keeps the last duplicate), and only
+    // horizontal whitespace, so an empty allow: never swallows the next field.
+    const m = /^(---\n)([\s\S]*?)(\n---)/.exec(brief);
+    if (!m) return brief;
+    const fm = m[2].replace(/^allow:[ \t]*(.*)$/gm, (match, allow) => {
         const parts = allow.split(',').map((p) => p.trim()).filter((p) => p && p.toLowerCase() !== 'changelog.md');
         return parts.length ? `allow: ${parts.join(', ')}` : 'allow:';
     });
+    return m[1] + fm + m[3] + brief.slice(m[0].length);
 }
 const marks = (comments) => comments.map((c) => String(c.body || '').match(/<!-- imp-groom (\{.*?\}) -->/)).filter(Boolean).map((m) => { try { return JSON.parse(m[1]); } catch { return {}; } });
 
@@ -140,7 +145,9 @@ export function decide({ issue, comments = [], briefAuthors = ['nitsuah'], owner
     // Reuse a body brief only when the issue author is a brief author, the same trust check used for comment briefs.
     const bodyBrief = briefFromBody(issue.body);
     const bodyAuthorOk = briefAuthors.map((a) => String(a).toLowerCase()).includes(String(issue.author || '').toLowerCase());
-    if (bodyBrief && bodyAuthorOk) {
+    // Same eligibility the templating path applies: needs-human, parent, epic and similar issues stay out.
+    const bodyElig = groomEligible({ ...issue, labels: names(issue.labels).filter((l) => l !== 'imp') }, { owner, trustedAuthors: briefAuthors });
+    if (bodyBrief && bodyAuthorOk && bodyElig.ok) {
         let meta;
         try {
             ({ meta } = parseBrief(bodyBrief));
@@ -155,7 +162,9 @@ export function decide({ issue, comments = [], briefAuthors = ['nitsuah'], owner
                 if (lint.problems.length) {
                     return { action: 'hold', hash: briefHash(cleaned), reasons: lint.problems.map((p) => `brieflint: ${p}`) };
                 }
-                return { action: 'promote', brief: cleaned, hash: briefHash(cleaned) };
+                // The same promotion checks a templated brief gets (unsafe format:/lint:, poster trust, depends, ...).
+                const v = promotionVerdict({ issue: { ...issue, labels: names(issue.labels) }, briefText: cleaned, owner, trustedAuthors: briefAuthors, briefAuthors, poster, exists: tree ? treeExists(tree) : undefined });
+                return v.promote ? { action: 'promote', brief: cleaned, hash: briefHash(cleaned) } : { action: 'hold', reasons: v.reasons, hash: briefHash(cleaned) };
             }
         }
     }
