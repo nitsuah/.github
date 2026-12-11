@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseBrief, validateBriefMeta, withKind, deriveFormat, parseDepends, unmetDepends, validateBriefMaxLines } from './lib.mjs';
-import { lintBaseProblem } from './brief.mjs';
+import { lintBaseProblem, allowProblem } from './brief.mjs';
 
 test('parseBrief reads front matter and leaves the body', () => {
     const { meta, body } = parseBrief('---\nrepo: fire\nissue: 166\nallow: app/lib/, docs/CHANGELOG.md\n---\n## Issue\nfix it');
@@ -183,4 +183,21 @@ test('brokenCommandSignature detects "no tests ran" and "No test files found" pa
     assert.match(brokenCommandSignature(1, 'No test files found, exiting with code 1'), /selects no tests/);
     assert.equal(brokenCommandSignature(1, 'FAILED tests/test_x.py::test_a\n1 failed in 0.2s'), null);
     assert.equal(brokenCommandSignature(0, 'no tests ran in 0.1s'), null);
+});
+
+test('allowProblem: deny-listed paths are rejected', () => {
+    assert.match(allowProblem({ allow: 'src/a.js,.github/workflows/ci.yml' }), /\.github\/workflows\/ci\.yml/);
+    assert.match(allowProblem({ allow: 'package-lock.json' }), /always denies/);
+    assert.match(allowProblem({ allow: 'src\\a.js' }), /backslashes/);
+    assert.match(allowProblem({ allow: './src/a.js' }), /repo-relative POSIX/);
+    assert.equal(allowProblem({ allow: 'src/a.js,docs/b.md', depends: '#12, other#3' }), null);
+    assert.match(allowProblem({ depends: '"#12"' }), /no parseable reference/);
+    assert.equal(allowProblem({ depends: 'none' }), null);
+    assert.equal(allowProblem({}), null);
+});
+
+test('validateBriefMeta rejects allow with denied path', async () => {
+    const { validateBriefMeta } = await import('./lib.mjs');
+    const brief = `---\nrepo: fire\nissue: 5\ntest: npm test\nallow: .github/workflows/x.yml\n---\n## Goal\nx`;
+    assert.match(validateBriefMeta(brief, 'fire', 5), /always denies/);
 });
