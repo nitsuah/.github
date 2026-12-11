@@ -92,7 +92,7 @@ Every Pages site (`site/` preferred, deployed by `.github/workflows/pages.yml` o
 1. **The expand kit.** Put this in `<head>`:
 
    ```html
-   <script src="https://cdn.jsdelivr.net/gh/nitsuah/.github@afcb5f094ef6587eda54341359518280eaef498d/showcase/expand.js" integrity="sha384-AT948tJXzcpDRvm6eWzgyLag1+H+uFV2TZZom/scUyS3R32Sau4epiqWSBil6404" crossorigin="anonymous" defer></script>
+   <script src="https://cdn.jsdelivr.net/gh/nitsuah/.github@a94cae3fa28c0a330d39cd95b276a1bdcec6aeb2/showcase/expand.js" integrity="sha384-nth7y4aQjLJFGqWBxwbKa4BHYVZYU9oERlUeb0++cGUXmeF8LTMC0BykhOdMbpRT" crossorigin="anonymous" defer></script>
    ```
 
    - Images ≥ 160 px become click-to-expand: fullscreen viewer, ←/→ between images, Esc or click to exit.
