@@ -63,7 +63,17 @@ export function changedFiles(file) {
 export function writeGuardSettings(env = process.env, script = join(dirname(fileURLToPath(import.meta.url)), 'write-guard.mjs')) {
     if (env.IMPS_WRITE_GUARD === '0') return null;
     const command = `node "${script.replaceAll('\\', '/')}"`;
-    return JSON.stringify({ hooks: { PreToolUse: [{ matcher: 'Write', hooks: [{ type: 'command', command, timeout: 15 }] }] } });
+    const bashScript = join(dirname(fileURLToPath(import.meta.url)), 'bash-guard.mjs').replaceAll('\\', '/');
+    const bashCommand = `node "${bashScript}"`;
+    const hooks = {
+        PreToolUse: [
+            { matcher: 'Write', hooks: [{ type: 'command', command, timeout: 15 }] }
+        ]
+    };
+    if (env.IMPS_BASH_GUARD !== '0') {
+        hooks.PreToolUse.push({ matcher: 'Bash', hooks: [{ type: 'command', command: bashCommand, timeout: 15 }] });
+    }
+    return JSON.stringify({ hooks });
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
