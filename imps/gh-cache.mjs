@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync, renameSync, readFileSync, unlinkSync, readdirSync, rmSync, statSync } from 'node:fs';
-import { join, tmpdir } from 'node:path';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 
 export const CACHE_TTL_MS = 600_000;
 
@@ -16,7 +17,7 @@ export function isReadOnlyCall(args) {
   if ((cmd === 'issue' || cmd === 'pr') && ['view', 'list', 'diff', 'checks', 'status'].includes(sub)) return true;
   if (cmd === 'label' && sub === 'list') return true;
   if (cmd === 'api') {
-    const hasWriteFlag = rest.some(a => ['-X', '--method', '-f', '-F', '--field', '--raw-field', '--input'].includes(a));
+    const hasWriteFlag = [sub, ...rest].some(a => ['-X', '--method', '-f', '-F', '--field', '--raw-field', '--input'].includes(a));
     return !hasWriteFlag;
   }
   return false;
@@ -61,7 +62,7 @@ export function ghCache({ dir, ttlMs = CACHE_TTL_MS, now = Date.now }) {
 }
 
 export function withCache(run, { cache, match = isStableLookup, shape = 'string' }) {
-  return async function (...args) {
+  return async function (args) {
     if (match(args)) {
       const hit = cache.get(args);
       if (hit !== null) {
@@ -79,13 +80,12 @@ export function withCache(run, { cache, match = isStableLookup, shape = 'string'
         throw e;
       }
     } else {
-      if (!isReadOnlyCall(args)) cache.clear();
       return run(args);
     }
   };
 }
 
-export function cachedJson(cache, args, getJson) {
+export async function cachedJson(cache, args, getJson) {
   const hit = cache.get(args);
   if (hit !== null) return JSON.parse(hit);
   try {

@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { join, tmpdir } from 'node:path';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import {
   CACHE_TTL_MS, cacheKey, isReadOnlyCall, isStableLookup,
   ghCache, withCache, cachedJson
