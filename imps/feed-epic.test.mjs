@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { lintBrief } from './brieflint.mjs';
 import { briefProblem, parseBrief } from './brief.mjs';
-import { epicFiles, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
+import { epicFiles, epicFinished, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
 
 const owner = 'nitsuah';
 const run = (cmd) => `docker run --rm -v "{wt}:/app" -v imp-nm-fire:/app/node_modules -w /app node:22 sh -c "npm ci && ${cmd}"`;
@@ -86,6 +86,14 @@ test('moveProblem checks every name is declared, the new file sits beside the ol
     assert.match(why({ test: 'tests/unit/side-gig.test.ts' }), /does not fit/);
     assert.match(why({ test: 'spec/new.test.mjs' }), /no tests live beside/);
     assert.equal(moveProblem({ none: 'one class' }, tree, src, recipe, text), 'one class');
+});
+
+test('epicFinished only when every listed file was read and is at or under the threshold', () => {
+    assert.equal(epicFinished(['a.js', 'b.js'], { 'a.js': 900, 'b.js': 1000 }, 1000), true);
+    assert.equal(epicFinished(['a.js', 'b.js'], { 'a.js': 900, 'b.js': 1001 }, 1000), false);
+    assert.equal(epicFinished(['a.js', 'b.js'], { 'a.js': 900, 'b.js': null }, 1000), false, 'an unreadable file is not finished');
+    assert.equal(epicFinished(['a.js', 'b.js'], { 'a.js': 900 }, 1000), false, 'a file never read is not finished');
+    assert.equal(epicFinished([], {}, 1000), false, 'an epic with no listed code files is not closed');
 });
 
 test('moveBrief is a move brief the kit accepts, with the recipe commands and the three files', () => {
