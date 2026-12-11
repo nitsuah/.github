@@ -66,7 +66,7 @@ export function repoNotes(rows = [], repo, opts = {}) {
     const noCommit = sum(s.reasons, /^(no commits|edits left uncommitted)$/) + s.recoveryFailed;
     if (noCommit >= 2) out.push(`${noCommit} runs here ended with work not committed. Commit (rule 5) as soon as the runtest command passes; uncommitted work is lost.`);
     const testFail = sum(s.reasons, /^tests exit/);
-    if (testFail >= 2) out.push(`${testFail} runs here failed their tests at the gate. the runtest command before committing and read its output to the end.`);
+    if (testFail >= 2) out.push(`${testFail} runs here failed their tests at the gate. Run the runtest command before committing and read its output to the end.`);
     const lintFail = sum(s.reasons, /^lint (exit|not run)/);
     if (lintFail >= 1) out.push(`Lint failed at the gate ${lintFail} time(s) here. the runtest command runs lint too; clear every lint error before committing.`);
     const size = sum(s.reasons, /^diff N lines/);
