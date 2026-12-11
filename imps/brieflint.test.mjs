@@ -439,3 +439,13 @@ test('review round 12: option values are not test-file args (#640)', () => {
     assert.ok(!notCollected(lintBrief(mk('npx vitest run test/a.test.mjs -t lib/b.test.mjs'), { read })), '-t value is a name pattern');
     assert.ok(notCollected(lintBrief(mk('npx vitest run --reporter=dot lib/a.test.mjs'), { read })), 'positional path still checked');
 });
+
+test('lint: that lints the whole repo is a problem (#704)', () => {
+    const wholeRepo = (front) => lintBrief(brief(front)).problems.some((p) => p.includes('whole repo'));
+    assert.ok(wholeRepo('lint: docker run --rm x sh -c "npm ci && npm run lint"\n'), 'npm run lint');
+    assert.ok(wholeRepo('lint: docker run --rm x npx eslint .\n'), 'eslint .');
+    assert.ok(wholeRepo('lint: docker run --rm x ruff check .\n'), 'ruff check .');
+    assert.ok(!wholeRepo('lint: docker run --rm x npx eslint --config c.mjs app/a.js tests/a.test.mjs\n'), 'named files');
+    assert.ok(!wholeRepo('lint: docker run --rm x npm run lint:css\n'), 'lint:css script');
+    assert.ok(!wholeRepo(''), 'no lint:');
+});

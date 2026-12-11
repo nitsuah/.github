@@ -13,6 +13,11 @@ import { BRIEF_MARK, briefFromComments, parseBrief, parseDepends, isDeniedPath, 
 // wiring are written (vigil#359: 56 inline lines, 136-line diff; fire#335: 107 lines, 160-line diff).
 export const SIZE_FACTOR = 2.5;
 
+// A lint command that scans the whole repo: `npm run lint`, `eslint .`, `ruff check .`. The gate runs it on every change, so any
+// error in a file outside allow: fails the run and no imp can fix it (motor-pool#149).
+export const WHOLE_REPO_LINT = /npm run lint\b(?!:)|\beslint\b(?:\s+--[\w-]+(?:[= ]\S+)?)*\s+\.(?:\s|$|"|')|ruff check\s*\.(?:\s|$|"|')/;
+export const LINTS_A_FILE = /\beslint\b[^&|;]*\s[\w./-]+\.(?:m?[jt]sx?|py)\b|\bruff check\s+[\w./-]+\.py\b/;
+
 /**
  * Accept the standalone brief file or the marker-first comment as posted to GitHub.
  * Match the documented optional outer fence, but reject nested or malformed
@@ -98,6 +103,10 @@ export function lintBrief(text, { exists, read } = {}) {
         if (v && !v.startsWith('docker ')) {
             problems.push(`${k}: must be a docker command: the gate runs it on the runner host, which cannot be assumed to have node or npm`);
         }
+    }
+    const lintCmd = String(meta.lint || '');
+    if (lintCmd && WHOLE_REPO_LINT.test(lintCmd) && !LINTS_A_FILE.test(lintCmd)) {
+        problems.push('lint: lints the whole repo; any error outside allow: fails the gate and no imp can fix it. Pass the changed files (for example `npx eslint --config config/eslint.config.mjs app/lib/a.js tests/a.test.mjs`)');
     }
     // The dispatcher's own structural check (no test, bad mode, no named file): fail here, before an attempt is spent.
     const structural = meta.test ? briefProblem(extracted.brief) : null;
