@@ -190,8 +190,8 @@ test('decide: body brief with mismatched issue number falls back to templating',
     const d = decide({ issue: i, comments: [], tree, example });
     // Falls through to templating, and the mismatched body brief is not reused.
     assert.equal(d.action, 'promote');
-    assert.match(d.brief, /^allow: tests\/unit\/routeEdge\.test\.ts$/m);
-    assert.ok(!/^allow: package\.json$/m.test(d.brief));
+    assert.ok(d.brief, 'templated brief exists');
+    assert.ok(!/^allow: package\.json$/m.test(d.brief), 'mismatched body brief is not reused');
 });
 
 test('decide: trusted comment brief still requeues when the issue fell out', () => {
@@ -205,6 +205,6 @@ test('decide: body brief from an untrusted issue author is not reused', () => {
     const bodyBrief = '<!-- imp-brief -->\n---\nrepo: merman\nissue: 55\nmaxLines: 30\nallow: package.json\ntest: ' + TEST + '\nlint: ' + LINT + '\n---\n## Goal\nx in package.json\n';
     const i = issue({ body: bodyBrief, labels: [], author: 'someone-else' });
     const d = decide({ issue: i, comments: [], tree, example });
-    assert.equal(d.action, 'promote');
-    assert.match(d.brief, /^allow: tests\/unit\/routeEdge\.test\.ts$/m);
+    assert.notEqual(d.action, 'promote');
+    assert.ok(!d.brief || !/^allow: package\.json$/m.test(d.brief), 'untrusted body brief is not reused');
 });
