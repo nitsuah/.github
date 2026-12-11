@@ -7,6 +7,7 @@ import { DEFAULTS } from './defaults.mjs';
 import { BRIEF_MARK, parseBrief, briefFromComments, closesIssue } from './lib.mjs';
 import { promotionVerdict, groomedComment } from './groom-promote.mjs';
 import { groomEligible, namedPaths, fetchNamedFiles, fetchRepoTree, treeExists, treeContext, DRAFT_CHECKLIST } from './groom-select.mjs';
+import { finishDraft } from './groom-normalize.mjs';
 
 export const DRAFT_MARK = '<!-- imp-brief-draft -->';
 export const DRAFT_TTL_DAYS = 7;
@@ -190,7 +191,7 @@ Output ONLY the brief as a fenced markdown block. No explanation.`;
             const text = (data.content || []).filter((b) => b?.type === 'text').map((b) => b.text).join('\n');
             // Greedy to the last fence, so an inner ``` block cannot truncate the brief; brieflint then rejects it.
             const m = text.match(/```(?:markdown|md)?\n([\s\S]*)\n```/);
-            return fenceFrontMatter((m ? m[1] : text).trim());
+            return finishDraft(fenceFrontMatter((m ? m[1] : text).trim()), repo).text;
         } catch (e) {
             lastErr = e;
             if (attempt === 0) await new Promise(r => setTimeout(r, 2000));
