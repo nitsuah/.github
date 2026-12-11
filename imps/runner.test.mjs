@@ -330,3 +330,22 @@ test('chat keeps one deadline across retries', async () => {
     assert.equal(calls, 1);
     assert.equal(waits.length, 0);
 });
+
+test('chat bounds a slow body cancel by the shared deadline', async () => {
+    let calls = 0;
+    const waits = [];
+    const t0 = Date.now();
+    const res = await chat({
+        messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
+        timeoutMs: 15_200,
+        fetchImpl: async () => {
+            calls++;
+            return { ok: false, status: 503, text: async () => 'unavailable', body: { cancel: () => new Promise((r) => setTimeout(r, 20_000)) } };
+        },
+        wait: async (ms) => { waits.push(ms); },
+    });
+    assert.equal(res.end, 'http-503');
+    assert.equal(calls, 1);
+    assert.equal(waits.length, 0);
+    assert.ok(Date.now() - t0 < 17_000, 'cancel wait stayed inside the deadline');
+});
