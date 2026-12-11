@@ -17,6 +17,7 @@ import { lintBrief } from './brieflint.mjs';
 import { dueProposals, PROPOSAL_MARK } from './felguard-rsi.mjs';
 import { SPLIT_LABEL } from './feed-slice.mjs';
 import { REBRIEF_MAX, REBRIEF_RUNG } from './rebrief.mjs';
+import { rateGate } from './rate-gate.mjs';
 import { classify, chooseRemedy, remedyStats, signature, judgeOutcome, focusBrief, widenAllow, digestBody, FELGUARD_MARK } from './felguard-lib.mjs';
 
 export const DIGEST_TITLE = 'Felguard: needs Austin';
@@ -178,6 +179,8 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     const config = parse((() => { try { return readFileSync(join(HOME, 'config.json'), 'utf8'); } catch { return ''; } })(), {});
     if (config.felguard === false) process.exit(0);
     const gh = (args) => { const r = sh('gh', args); return { code: r.code, out: r.out }; };
+    const gate = process.env.IMPS_RATE_GATE === '0' ? { skip: false } : rateGate(gh, { min: Number(config.minCoreRemaining) || undefined });
+    if (gate.skip) { console.log(`felguard: skipped, ${gate.why}`); process.exit(0); }
     const max = Number(o.max ?? process.env.IMPS_FELGUARD_MAX ?? config.felguardMax ?? 6) || 6;
     // The agent re-brief (rebrief.mjs) asks 9router; "felguardRebrief": false or IMPS_FELGUARD_REBRIEF=0 turns it off.
     const { chat } = await import('./runner.mjs');
