@@ -17,6 +17,7 @@ const metrics = (model, usage) => {
 function isTransient(err, status) {
     if (status && TRANSIENT_CODES.has(status)) return true;
     if (!err) return false;
+    if (err.name === 'AbortError' || err.name === 'TimeoutError') return true;
     const msg = String(err.message || err);
     return TRANSIENT_MESSAGES.some((m) => msg.includes(m));
 }
@@ -45,13 +46,17 @@ export async function chat({
     const key = apiKey || resolved.key;
 
     const deadlineMs = timeoutMs ?? (minutes ? minutes * 60_000 : 120_000);
+    const deadline = Date.now() + deadlineMs;
+    const left = () => deadline - Date.now();
     const msgs = toMessages(prompt, messages);
     let attempts = 0;
+    let last;
 
     for (let i = 0; i < 3; i++) {
+        if (left() <= 0) break;
         attempts++;
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), deadlineMs);
+        const timeout = setTimeout(() => controller.abort(), left());
         try {
             const body = { model, messages: msgs, stream: true };
             if (maxTokens !== undefined) body.max_tokens = maxTokens;
@@ -66,8 +71,9 @@ export async function chat({
                 signal: controller.signal,
             });
             if (!res.ok) {
-                if (isTransient(null, res.status) && i < 2) {
+                if (isTransient(null, res.status) && i < 2 && left() > WAIT_MS[i + 1]) {
                     await res.body?.cancel?.().catch(() => {});
+                    last = { end: 'http-' + res.status, finalText: '', ...metrics(null, null), attempts, model: null, usage: null, durationMs: null, turns: 0, toolErrors: 0 };
                     await wait(WAIT_MS[i + 1]);
                     continue;
                 }
@@ -99,17 +105,17 @@ export async function chat({
                 toolErrors: 0,
             };
         } catch (err) {
-            if (isTransient(err) && i < 2) {
-                clearTimeout(timeout);
+            clearTimeout(timeout);
+            const kind = err.name === 'AbortError' ? 'timeout' : 'chat-error';
+            last = { end: kind, finalText: String(err), ...metrics(null, null), attempts, model: null, usage: null, durationMs: null, turns: 0, toolErrors: 0 };
+            if (isTransient(err) && i < 2 && left() > WAIT_MS[i + 1]) {
                 await wait(WAIT_MS[i + 1]);
                 continue;
             }
-            clearTimeout(timeout);
-            const kind = err.name === 'AbortError' ? 'timeout' : 'chat-error';
-            return { end: kind, finalText: String(err), ...metrics(null, null), attempts, model: null, usage: null, durationMs: null, turns: 0, toolErrors: 0 };
+            return last;
         } finally {
             clearTimeout(timeout);
         }
     }
-    return { end: 'chat-error', finalText: 'max retries exceeded', ...metrics(null, null), attempts, model: null, usage: null, durationMs: null, turns: 0, toolErrors: 0 };
+    return last || { end: 'chat-error', finalText: 'max retries exceeded', ...metrics(null, null), attempts, model: null, usage: null, durationMs: null, turns: 0, toolErrors: 0 };
 }

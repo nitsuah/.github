@@ -296,4 +296,37 @@ test('chat does not retry on TimeoutError', async () => {
     assert.equal(calls, 1);
 });
 
+test('chat retries an immediate TimeoutError while the deadline remains', async () => {
+    let calls = 0;
+    const res = await chat({
+        messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
+        timeoutMs: 60_000,
+        fetchImpl: async () => {
+            calls++;
+            if (calls === 1) throw new DOMException('The operation timed out', 'TimeoutError');
+            return { ok: true, body: makeStream(['data: {"choices":[{"delta":{"content":"ok"}}]}\n\n', 'data: [DONE]\n\n']) };
+        },
+        wait: async () => {},
+    });
+    assert.equal(res.finalText, 'ok');
+    assert.equal(res.attempts, 2);
+    assert.equal(calls, 2);
+});
 
+test('chat keeps one deadline across retries', async () => {
+    let calls = 0;
+    const waits = [];
+    const res = await chat({
+        messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
+        timeoutMs: 40,
+        fetchImpl: async () => {
+            calls++;
+            await new Promise((r) => setTimeout(r, 30));
+            return { ok: false, status: 503, text: async () => 'unavailable', body: { cancel: async () => {} } };
+        },
+        wait: async (ms) => { waits.push(ms); },
+    });
+    assert.equal(res.end, 'http-503');
+    assert.equal(calls, 1);
+    assert.equal(waits.length, 0);
+});
