@@ -140,6 +140,7 @@ stage and names one more if there is one.
 | --- | --- | --- |
 | `supply` | at least 4 cycles and 80% or more had an empty queue | brief `imp:needs-brief` / `imp:failed` issues |
 | `router` | at least 4 attempts and 30% or more were `infra-fail` | check 9router and the provider; `floatConcurrency` already sheds burst lanes |
+| `router` (down) | 2+ cycles skipped with "9router not up" | check `docker info`, restart Docker Desktop, `docker compose up -d` for 9router |
 | `model` | at least 4 checked runs and 25% or more switched served model mid-run (or got `<synthetic>`) | treat the switch as infra and retry |
 | `imp` | at least 4 gated runs and 60% or more failed the gate | tighten briefs (exact file, function, test) when the top reason is `no commits` / `tests not run` |
 | `review` | bugbot 3+ errors in the last hour, or blocking 3+ open PRs | read `bugbot.jsonl` errors / answer the threads |
