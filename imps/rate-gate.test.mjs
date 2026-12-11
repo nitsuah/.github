@@ -18,6 +18,7 @@ test('parseRate returns null for output that is not a rate_limit body', () => {
     assert.equal(parseRate('not json'), null);
     assert.equal(parseRate('{}'), null);
     assert.equal(parseRate('{"resources":{"core":{}}}'), null);
+    assert.equal(parseRate('{"resources":{"core":{"remaining":120}}}'), null); // unknown reset: fail open
 });
 
 test('rateVerdict skips under the minimum and says why', () => {

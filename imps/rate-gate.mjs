@@ -6,7 +6,7 @@ export const MIN_CORE = 500;
 export function parseRate(text) {
     try {
         const r = JSON.parse(String(text)).resources;
-        const pick = (x) => (x && Number.isFinite(x.remaining) ? { remaining: x.remaining, reset: Number(x.reset) || 0 } : null);
+        const pick = (x) => (x && Number.isFinite(x.remaining) && Number.isFinite(x.reset) && x.reset > 0 ? { remaining: x.remaining, reset: x.reset } : null);
         const core = pick(r?.core);
         return core ? { core, search: pick(r?.search) } : null;
     } catch { return null; }
