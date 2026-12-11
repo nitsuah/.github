@@ -90,7 +90,8 @@ export function templateBrief({ repo, number, title = '', body = '', tree = [], 
     // Tools (node_modules/.bin/eslint) are not targets.
     const lintFiles = (String(ex.lint || '').match(/[\w@./-]+\.(?:[cm]?[jt]sx?|py|go|rs|vue|svelte)\b/g) || []).filter((f) => !f.includes('node_modules/'));
     const lintLine = ex.lint && lintFiles.every((f) => files.includes(f) || tests.includes(f)) ? `lint: ${ex.lint}` : '';
-    const clip = String(body).replace(/```/g, '~~~').split('\n').filter((l) => !l.trim().startsWith('<!--')).join('\n').replace(/[<>]/g, '').trim().slice(0, 1200);
+    const bodyText = String(body).replace(/^\s*(?:~~~|\x60{3})?\s*markdown\s*\n/i, '').replace(/^\s*---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
+    const clip = bodyText.replace(/```/g, '~~~').split('\n').filter((l) => !l.trim().startsWith('<!--') && !/^(?:allow|test|lint|maxLines):/i.test(l.trim())).join('\n').replace(/[<>]/g, '').trim().slice(0, 1200);
     const briefLines = ['---', `repo: ${repo}`, `issue: ${number}`, `maxLines: ${isTest ? 120 : 80}`, `allow: ${allow.join(',')}`, `test: ${test}`];
     if (lintLine) briefLines.push(lintLine);
     briefLines.push('---', '## Goal', String(title).trim(), '', '## From the issue', clip || '(no body)', '', '## Likely files',
