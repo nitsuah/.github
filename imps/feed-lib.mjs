@@ -12,6 +12,11 @@ export function retryDue(r, key, { now = Date.now(), retryDays = 7 } = {}) {
     if (/^(?:slice|taste)(?::|$)/.test(key) && (r.n || 1) < RETRY_TRIES) return age > 50 * 60_000;
     return age > retryDays * 86400_000;
 }
+/** Whether a refused key is worth another look: its retry is due, or the planner may look once more (at most RETRY_TRIES times in all). */
+export function freshRefusal(r, key, { retryDays = 7, planner = false, now = Date.now() } = {}) {
+    if (retryDue(r, key, { retryDays, now })) return true;
+    return planner && !/runner/.test(r.by || '') && (r.n || 1) < RETRY_TRIES;
+}
 /** gh calls that hand a split issue to the owner once its slice plans were refused RETRY_TRIES times; [] before that. */
 export function handOff({ r, parent, slug, splitLabel }) {
     if (!parent || !r || (r.n || 0) < RETRY_TRIES) return [];

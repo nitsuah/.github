@@ -19,7 +19,7 @@ import { targetCheckout } from './checkout.mjs';
 import { PLANNER_RULES, PLANNER_RUN, closeCheckout, evidence, openCheckout, plainAnswer, plannerAnswer, plannerOn, withEvidence } from './planner.mjs';
 import { groomEligible, fetchRepoTree, treeContext, treeExists } from './groom-select.mjs';
 import { promotionVerdict, sensitiveTerm } from './groom-promote.mjs';
-import { FEED_DEFAULTS, RETRY_TRIES, buildBrief, handOff, refusal, refusedBefore, retryDue, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
+import { FEED_DEFAULTS, RETRY_TRIES, buildBrief, handOff, refusal, refusedBefore, retryDue, freshRefusal, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
 import { TASTE_DEFAULTS, TASTE_LABEL, parseTaste, tasteBody, tasteCandidates, tasteCriticPrompt, tasteProblem, tastePrompt, tasteRecord } from './tastemaker.mjs';
 import { epicFiles, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
 import { SIZE_DEFAULTS, countLines } from './size-ratchet.mjs';
@@ -320,11 +320,7 @@ async function feedRepo(repo) {
     const open = JSON.parse(gh(['issue', 'list', '-R', `${owner}/${repo}`, '--state', 'open', '--limit', '100', '--json', 'number,title,labels,body,author']));
     if (!dry && open.some((i) => i.labels.some((l) => l.name === 'imp:ready'))) return { skip: 'already has ready work' };
     const md = file(repo, 'TASKS.md') ?? file(repo, 'docs/TASKS.md') ?? '';
-    const fresh = (key) => {
-        const r = state.rejected[`${repo}:${key}`];
-        // What the one-shot planner refused is worth another look now that the planner can read the repo.
-        return retryDue(r, key, { retryDays: limits.retryDays }) || (!/runner/.test(r.by || '') && plannerOn(config));
-    };
+    const fresh = (key) => freshRefusal(state.rejected[`${repo}:${key}`], key, { retryDays: limits.retryDays, planner: plannerOn(config) });
     const all = parseTasks(md);
     const items = all.filter((i) => !taskSkipReason(i) && fresh(i.key) && !state.fed.some((f) => f.repo === repo && f.key === i.key && !f.rolledBack)
         && groomEligible({ repo, title: i.title, body: i.text, labels: [], author: owner }, { owner }).ok).slice(0, 12);
