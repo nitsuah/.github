@@ -68,7 +68,7 @@ export function repoNotes(rows = [], repo, opts = {}) {
     const testFail = sum(s.reasons, /^tests exit/);
     if (testFail >= 2) out.push(`${testFail} runs here failed their tests at the gate. Run the runtest command before committing and read its output to the end.`);
     const lintFail = sum(s.reasons, /^lint (exit|not run)/);
-    if (lintFail >= 1) out.push(`Lint failed at the gate ${lintFail} time(s) here. the runtest command runs lint too; clear every lint error before committing.`);
+    if (lintFail >= 1) out.push(`Lint failed at the gate ${lintFail} time(s) here. The runtest command runs lint too; clear every lint error before committing.`);
     const size = sum(s.reasons, /^diff N lines/);
     if (size >= 2) out.push(`${size} runs here went over the size cap. Change only what "The fix" names and write only the test scenarios it lists.`);
     const paths = Object.entries(s.reverted).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([p]) => `\`${p}\``);
