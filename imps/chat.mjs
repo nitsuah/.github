@@ -19,7 +19,7 @@ function isTransient(err, status) {
     if (status && TRANSIENT_CODES.has(status)) return true;
     if (!err) return false;
     if (err.name === 'AbortError' || err.name === 'TimeoutError') return true;
-    if (TRANSIENT_NET_CODES.has(err.cause?.code ?? err.code)) return true;
+    if (TRANSIENT_NET_CODES.has(err.code) || TRANSIENT_NET_CODES.has(err.cause?.code)) return true;
     const msg = String(err.message || err);
     return TRANSIENT_MESSAGES.some((m) => msg.includes(m));
 }

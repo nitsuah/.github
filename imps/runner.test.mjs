@@ -403,3 +403,23 @@ test('chat does not retry a SyntaxError from parsing', async () => {
     assert.equal(res.attempts, 1);
     assert.equal(calls, 1);
 });
+
+test('chat retries when err.code is a socket code even if cause.code is not', async () => {
+    let calls = 0;
+    const res = await chat({
+        messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
+        timeoutMs: 60_000,
+        fetchImpl: async () => {
+            calls++;
+            if (calls === 1) {
+                const err = Object.assign(new TypeError('terminated', { cause: Object.assign(new Error('wrapper'), { code: 'ERR_SOMETHING_ELSE' }) }), { code: 'ECONNRESET' });
+                return { ok: true, body: new ReadableStream({ start(controller) { controller.error(err); } }) };
+            }
+            return { ok: true, body: makeStream(['data: {"choices":[{"delta":{"content":"ok"}}]}\n\n', 'data: [DONE]\n\n']) };
+        },
+        wait: async () => {},
+    });
+    assert.equal(res.finalText, 'ok');
+    assert.equal(res.attempts, 2);
+    assert.equal(calls, 2);
+});
