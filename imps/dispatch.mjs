@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync, existsSync, rmSync, statSync, openSync, re
 import { readLock, lockOwnedBy, acquireLock, releaseLock, writeLockAtomic } from './locks.mjs';
 import { hostname, uptime } from 'node:os';
 import { join } from 'node:path';
-import { isPidAlive, touchDeadPid, overflowWasEmpty, sharedLanes, sweepTickOn, tailSweepDue, sweepDue, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, infraCooling, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, staleClaim, STALE_ON_CLOSE, lockIsStale, parseClaim, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, NO_BRIEF_MARK, validateBriefMeta, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, repoSlug, refDirName } from './lib.mjs';
+import { isPidAlive, touchDeadPid, overflowWasEmpty, overflowBackedOff, sharedLanes, sweepTickOn, tailSweepDue, sweepDue, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, infraCooling, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, staleClaim, STALE_ON_CLOSE, lockIsStale, parseClaim, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, NO_BRIEF_MARK, validateBriefMeta, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, repoSlug, refDirName } from './lib.mjs';
 import { parseImpResult } from './router-switch-park.mjs';
 import { originUrl, update as updateRun } from './runner.mjs';
 import { DEFAULTS } from './defaults.mjs';
@@ -74,7 +74,8 @@ let sweepOnly = false;
 if (!acquire(LOCK, lockInfo)) {
     const main = lockState(LOCK);
     const overflowAfterMs = Number(loadHomeConfig().overflowAfterMs ?? DEFAULTS.overflowAfterMs);
-    const ok = !!main && process.env.IMPS_OVERFLOW !== '0' && !o.only && !overflowWasEmpty(tailText(LOG, 64 * 1024).split(/\r?\n/)) && mayOverflow({
+    const tail = tailText(LOG, 64 * 1024).split(/\r?\n/);
+    const ok = !!main && process.env.IMPS_OVERFLOW !== '0' && !o.only && !overflowWasEmpty(tail) && !overflowBackedOff(tail, Date.now(), configNumber(loadHomeConfig(), 'overflowEmptyCycles', 3), configNumber(loadHomeConfig(), 'overflowBackoffMs', 30 * 60_000)) && mayOverflow({
         mainText: main.text,
         mainMtimeMs: main.mtimeMs,
         overflow: existsSync(OVERFLOW_LOCK) ? OVERFLOW_LOCK : null,
