@@ -13,6 +13,9 @@ import { BRIEF_MARK, briefFromComments, parseBrief, parseDepends, isDeniedPath, 
 // wiring are written (vigil#359: 56 inline lines, 136-line diff; fire#335: 107 lines, 160-line diff).
 export const SIZE_FACTOR = 2.5;
 
+// A hedged target ("or equivalent") makes the imp search for the real one until the no-edit watchdog stops it (fire#547, fire#679).
+export const HEDGED_TARGET = /\bor equivalent\b|\bor similar\b|\bor whichever\b|\bor wherever\b|\bor the like\b/i;
+
 // A lint command that scans the whole repo: `npm run lint`, `eslint .`, `ruff check .`. The gate runs it on every change, so any
 // error in a file outside allow: fails the run and no imp can fix it (motor-pool#149). Scanned as tokens per shell segment, not
 // one regex, so the check stays linear on any input (CodeQL js/redos) and `.` cannot hide behind options or a chained command.
@@ -120,6 +123,9 @@ export function lintBrief(text, { exists, read } = {}) {
     // The dispatcher's own structural check (no test, bad mode, no named file): fail here, before an attempt is spent.
     const structural = meta.test ? briefProblem(extracted.brief) : null;
     if (structural) problems.push(structural);
+    const fixText = (body.match(/## The fix([\s\S]*?)(?=\n## |$)/) || [])[1] || '';
+    const hedge = fixText.match(HEDGED_TARGET);
+    if (hedge) problems.push(`## The fix hedges its target ("${hedge[0]}"): name the exact file and function; the imp searches for the real one until the no-edit watchdog stops it`);
     const max = Number(meta.maxLines);
     if (meta.maxLines && !(max >= 20)) problems.push(`maxLines ${meta.maxLines} is not a number >= 20`);
     if (/^```/m.test(body)) problems.push('nested ``` fence in the body (use ~~~)');
