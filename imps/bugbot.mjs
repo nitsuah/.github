@@ -36,6 +36,7 @@ import {
     latestPassedVerdict, ownChanges, sameOwnChanges, diffPaths,
     canRerollVerdict, REFUSED_ANCHORS_HEADING, splitDiff, mergeReviews, shouldSupersedePartial,
     planUnjam, unjamRecord, unjamHeads, staleWriteReason,
+    matchesSettled,
 } from './bugbot-lib.mjs';
 import { standoffPlan, standoffRecord, plainText, STANDOFF_MARK, FOLLOWUP_MARK } from './standoff-lib.mjs';
 import { o, positionals, C, always, owner, log, events, gh, ghJson } from './bugbot-ctx.mjs';
@@ -319,14 +320,16 @@ async function fixOrHandBack(pr, findings) {
     const def = (gh(['api', `repos/${pr.slug}`, '--jq', '.default_branch']).out || '').trim();
     const attempts = autofixAttempts(events(), pr.url, pr.headSha);
     const prPaths = paths.currentPaths || paths.paths || [];
-    const gate = canAutoFix({ fork: !!pr.crossRepository, isDefaultBranch: !!pr.headRef && pr.headRef === def, findings, prPaths, attemptsThisHead: attempts.thisHead, attemptsToday: attempts.today });
+    const settled = settledFindings(pr.threads);
+    const open = findings.filter((f) => !matchesSettled(f, settled));
+    const gate = canAutoFix({ fork: !!pr.crossRepository, isDefaultBranch: !!pr.headRef && pr.headRef === def, findings: open, prPaths, attemptsThisHead: attempts.thisHead, attemptsToday: attempts.today });
     if (gate.ok && o['dry-run']) { log({ event: 'bugbot-autofix-attempt', pr: pr.url, sha: pr.headSha, dryRun: true }); return 'autofix-dry-run'; }
     if (gate.ok) {
-        const applied = await applyAutoFix(pr, findings, prPaths, def);
+        const applied = await applyAutoFix(pr, open, prPaths, def);
         if (applied.ok) return 'autofixed';
         gate.reason = applied.reason;
     } else log({ event: 'bugbot-autofix-skip', pr: pr.url, sha: pr.headSha, reason: gate.reason });
-    return alreadyHandedBack(pr.comments, pr.headSha) ? null : postHandoff(pr, findings, gate.reason);
+    return alreadyHandedBack(pr.comments, pr.headSha) ? null : postHandoff(pr, open, gate.reason);
 }
 
 /** The review-standoff lane (standoff-lib.mjs): follow-ups, the once-per-head record, then resolve + dismiss. */
