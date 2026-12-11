@@ -506,7 +506,7 @@ This issue is labelled \`ux-review\` (visual work: promo spots, screenshots), wh
         log({ event: 'infra-cooldown', repo: i.repo, number: i.number });
         continue;
     }
-    // 24-hour cap: stop picking this issue if it failed MAX_ISSUE_FAILURES_PER_DAY times in the last day, regardless of briefs.
+    // 24-hour cap: stop picking this issue if it failed MAX_ISSUE_FAILURES_PER_24H times in the last rolling 24 hours, regardless of briefs.
     if (dayCapped(readLedger(), i.repo, i.number, {})) {
         log({ event: 'issue-day-cap', repo: i.repo, number: i.number });
         continue;

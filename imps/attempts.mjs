@@ -86,10 +86,10 @@ export function feedbackSection(gate, id) {
 }
 
 // Maximum failed imp runs on one issue in any 24-hour window, regardless of who wrote the brief.
-export const MAX_ISSUE_FAILURES_PER_DAY = 4;
+export const MAX_ISSUE_FAILURES_PER_24H = 4;
 
 /** True when this issue already failed `cap` times in the last 24 hours, whatever brief each run had. */
-export function dayCapped(rows = [], repo, issue, { now = Date.now(), cap = MAX_ISSUE_FAILURES_PER_DAY } = {}) {
+export function dayCapped(rows = [], repo, issue, { now = Date.now(), cap = MAX_ISSUE_FAILURES_PER_24H } = {}) {
     return issueFailures(rows, repo, issue, now - 24 * 3600_000) >= cap;
 }
 
