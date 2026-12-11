@@ -566,6 +566,46 @@ test('decodeContents: keeps leading blank lines so line numbers stay exact', () 
         assert.match(s[0].reply, /^Not a bug/);
     });
 
+    test('settledFindings: resolved thread with non-fix reply and no bugbot after is settled', () => {
+        const resolved = { path: 'deploy.yml', isResolved: true, comments: [
+            { body: `${TM}\n**blocker** · Invalid case pattern\n\nwhy` },
+            { body: 'Not changed: case * matches /' },
+        ] };
+        const s = settledFindings([resolved]);
+        assert.equal(s.length, 1);
+        assert.equal(s[0].path, 'deploy.yml');
+        assert.match(s[0].reply, /^Not changed/);
+    });
+
+    test('settledFindings: resolved:false is not settled', () => {
+        const notResolved = { path: 'deploy.yml', isResolved: false, comments: [
+            { body: `${TM}\n**blocker** · Invalid case pattern\n\nwhy` },
+            { body: 'Not changed: case * matches /' },
+        ] };
+        assert.equal(settledFindings([notResolved]).length, 0);
+    });
+
+    test('settledFindings: last reply is a fix is not settled', () => {
+        const fixedThread = { path: 'deploy.yml', isResolved: true, comments: [
+            { body: `${TM}\n**blocker** · Invalid case pattern\n\nwhy` },
+            { body: 'Fixed in abc123.' },
+        ] };
+        assert.equal(settledFindings([fixedThread]).length, 0);
+    });
+
+    test('settledFindings: last comment is bugbot (THREAD_MARK) is not settled', () => {
+        const bugbotReplied = { path: 'deploy.yml', isResolved: true, comments: [
+            { body: `${TM}\n**blocker** · Invalid case pattern\n\nwhy` },
+            { body: 'Not changed: case * matches /' },
+            { body: `${TM}\n**Still open:** no` },
+        ] };
+        assert.equal(settledFindings([bugbotReplied]).length, 0);
+    });
+
+    test('settledFindings: kept thread (bugbot Still open after answer) is not settled', () => {
+        assert.equal(settledFindings([kept]).length, 0);
+    });
+
     test('withoutSettled drops a reworded repeat on the same file and recomputes the verdict', () => {
         const s = settledFindings([pushback]);
         const rv = { verdict: 'request_changes', counts: { blocker: 1, major: 0, minor: 1, nit: 0 }, findings: [
