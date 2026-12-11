@@ -19,7 +19,7 @@ import { targetCheckout } from './checkout.mjs';
 import { PLANNER_RULES, PLANNER_RUN, closeCheckout, evidence, openCheckout, plainAnswer, plannerAnswer, plannerOn, withEvidence } from './planner.mjs';
 import { groomEligible, fetchRepoTree, treeContext, treeExists } from './groom-select.mjs';
 import { promotionVerdict, sensitiveTerm } from './groom-promote.mjs';
-import { FEED_DEFAULTS, RETRY_TRIES, buildBrief, handOff, refusal, refusedBefore, retryDue, freshRefusal, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
+import { FEED_DEFAULTS, RETRY_TRIES, buildBrief, handOff, epicDone, refusal, refusedBefore, retryDue, freshRefusal, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
 import { TASTE_DEFAULTS, TASTE_LABEL, parseTaste, tasteBody, tasteCandidates, tasteCriticPrompt, tasteProblem, tastePrompt, tasteRecord } from './tastemaker.mjs';
 import { epicFiles, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
 import { SIZE_DEFAULTS, countLines } from './size-ratchet.mjs';
@@ -276,7 +276,11 @@ async function fromEpic({ repo, recipe, tree, open, fresh, why }) {
         const t = file(repo, f);
         if (t && countLines(t) > SIZE_DEFAULTS.threshold) { src = f; text = t; break; }
     }
-    if (!src) return no('no listed code file is still over the size threshold');
+    if (!src) {
+        if (!dry) for (const args of epicDone({ parent: epic.parent, slug: `${owner}/${repo}`, threshold: SIZE_DEFAULTS.threshold })) gh(args);
+        why.push(`epic #${epic.parent}: done, closed`);
+        return null;
+    }
     const prompt = epicPrompt({ repo, file: src, text, epic: epic.text, recipe }) + refusedBefore(state.rejected[`${repo}:slice:${epic.key}`]);
     let m;
     let bad = '';
