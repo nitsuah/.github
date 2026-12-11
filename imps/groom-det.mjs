@@ -13,6 +13,7 @@ import { lintBrief } from './brieflint.mjs';
 import { promotionVerdict } from './groom-promote.mjs';
 import { groomEligible, isEpic, namedPaths, fetchRepoTree, treeExists, SKIP_REPOS } from './groom-select.mjs';
 import { recentBrief } from './groom-lib.mjs';
+import { rateGate } from './rate-gate.mjs';
 
 export const GROOM_MARK = '<!-- imp-groom';
 const SKIP_LABEL = /^(?:parked|safety-critical|ux-review|security|needs-review|blocked|wontfix|duplicate|epic|tracking|vuln:.*|bot:.*|felguard:(?:lane-.*|needs-austin|lockfile))$/i;
@@ -237,6 +238,8 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     const config = (() => { try { return JSON.parse(readFileSync(join(HOME, 'config.json'), 'utf8')); } catch { return {}; } })();
     if (process.env.IMPS_GROOM === '0' || config.groom === false) process.exit(0);
     const gh = (args) => { const r = sh('gh', args); return { code: r.code, out: r.out }; };
+    const gate = process.env.IMPS_RATE_GATE === '0' ? { skip: false } : rateGate(gh, { min: Number(config.minCoreRemaining) || undefined });
+    if (gate.skip) { console.log(`groom: skipped, ${gate.why}`); process.exit(0); }
     const r = runGroomDet({ gh, config, briefAuthors: parseBriefAuthors(process.env.IMPS_BRIEF_AUTHORS), dry: Boolean(o['dry-run']) || process.env.IMPS_GROOM_DRY === '1',
         max: groomCap(o.max ?? process.env.IMPS_GROOM_MAX ?? config.groomMax, 3), holdMax: groomCap(process.env.IMPS_GROOM_HOLD_MAX, 5), log: (row) => console.log(JSON.stringify(row)) });
     console.log(`groom: promoted ${r.promoted}, requeued ${r.requeued}, held ${r.held}, skipped ${r.skipped}`);

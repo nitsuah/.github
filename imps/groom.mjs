@@ -19,6 +19,7 @@ import { parseArgs } from 'node:util';
 import { DEFAULTS } from './defaults.mjs';
 import { BRIEF_MARK, resolveRouter, parseBriefAuthors } from './lib.mjs';
 import { runGroom, loadGroomConfig, groomEnabled } from './groom-lib.mjs';
+import { rateGate } from './rate-gate.mjs';
 
 const HOME = process.env.IMPS_HOME || join(homedir(), '.imps');
 mkdirSync(HOME, { recursive: true });
@@ -45,6 +46,11 @@ const gh = (args) => {
     return r.stdout.trim();
 };
 const ghJson = (args) => JSON.parse(gh(args) || 'null');
+const gate = process.env.IMPS_RATE_GATE === '0' ? { skip: false } : rateGate((args) => { try { return { code: 0, out: gh(args) }; } catch { return { code: 1, out: '' }; } }, { min: Number(config.minCoreRemaining) || undefined });
+if (gate.skip) {
+    console.log(o.json ? JSON.stringify({ event: 'groom-skipped', reason: gate.why }) : `groom ${new Date().toISOString()}: skipped, ${gate.why}`);
+    process.exit(0);
+}
 
 const router = resolveRouter();
 if (!router.key) {
