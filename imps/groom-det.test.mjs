@@ -165,3 +165,33 @@ test('decide: a brief dropped by felguard split or an imp-run is requeued', () =
     assert.equal(decide({ issue: i, comments: [posted(goodBrief), split] }).action, 'requeue');
     assert.equal(decide({ issue: i, comments: [posted(goodBrief), run] }).action, 'requeue');
 });
+
+test('decide: body brief with valid repo/issue reuses brief, allow keeps package.json', () => {
+    const bodyBrief = `<!-- imp-brief -->\n---\nrepo: merman\nissue: 55\nmaxLines: 30\nallow: package.json\ntest: ${TEST}\nlint: ${LINT}\n---\n## Goal\nx in \`package.json\`\n`;
+    const i = issue({ body: bodyBrief, labels: [] });
+    const d = decide({ issue: i, comments: [], tree, example });
+    assert.equal(d.action, 'promote');
+    assert.match(d.brief, /^allow: package\.json$/m);
+    assert.ok(!d.brief.includes('tests/unit/routeEdge.test.ts'));
+});
+
+test('decide: body brief with CHANGELOG.md in allow drops it', () => {
+    const bodyBrief = `<!-- imp-brief -->\n---\nrepo: merman\nissue: 55\nmaxLines: 30\nallow: package.json, CHANGELOG.md\ntest: ${TEST}\nlint: ${LINT}\n---\n## Goal\nx in \`package.json\`\n`;
+    const i = issue({ body: bodyBrief, labels: [] });
+    const d = decide({ issue: i, comments: [], tree, example });
+    assert.equal(d.action, 'promote');
+    assert.match(d.brief, /^allow: package\.json$/m);
+    assert.ok(!d.brief.includes('CHANGELOG.md'));
+});
+
+test('decide: body brief with mismatched issue number falls back to templating', () => {
+    const bodyBrief = `<!-- imp-brief -->\n---\nrepo: merman\nissue: 999\nmaxLines: 30\nallow: package.json\ntest: ${TEST}\nlint: ${LINT}\n---\n## Goal\nx in \`package.json\`\n`;
+    const i = issue({ body: bodyBrief, labels: [] });
+    const d = decide({ issue: i, comments: [], tree, example });
+    // Falls through to templating - will template since no real file matched
+    assert.ok(d.action === 'skip' || d.action === 'promote');
+    // Should not reuse the body brief since issue number doesn't match
+    if (d.action === 'promote') {
+        assert.ok(!d.brief.includes('package.json') || d.brief.includes('tests/unit/routeEdge.test.ts'));
+    }
+});

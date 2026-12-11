@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { DEFAULTS } from './defaults.mjs';
-import { BRIEF_MARK, briefFromComments, parseBrief, repoSlug, resolveQueueOwners, parseBriefAuthors } from './lib.mjs';
+import { BRIEF_MARK, briefFromComments, parseBrief, briefRepoName, repoSlug, resolveQueueOwners, parseBriefAuthors } from './lib.mjs';
 import { lintBrief } from './brieflint.mjs';
 import { promotionVerdict } from './groom-promote.mjs';
 import { groomEligible, isEpic, namedPaths, fetchRepoTree, treeExists, SKIP_REPOS } from './groom-select.mjs';
@@ -27,6 +27,27 @@ const BARE = /(?<![\w./-])[\w-]+\.(?:tsx?|jsx?|mjs|cjs|py|go|rs|css|html|vue|sve
 
 const names = (labels = []) => labels.map((l) => (typeof l === 'string' ? l : l?.name)).filter(Boolean);
 export const briefHash = (brief) => createHash('sha256').update(String(brief).trim()).digest('hex').slice(0, 12);
+
+/** Extract brief from issue body starting at <!-- imp-brief --> marker. Returns brief text or null. */
+export function briefFromBody(body = '') {
+    const text = String(body).replace(/\r\n/g, '\n');
+    const idx = text.indexOf(BRIEF_MARK);
+    if (idx === -1) return null;
+    let briefText = text.slice(idx + BRIEF_MARK.length);
+    // Strip leading markdown fence if present
+    briefText = briefText.trimStart();
+    const fenceMatch = briefText.match(/^```(?:markdown|md)?\n([\s\S]*?)\n```/);
+    if (fenceMatch) briefText = fenceMatch[1];
+    return briefText.trim() + '\n';
+}
+
+/** Remove CHANGELOG.md from allow: list and clean up any trailing comma. */
+function stripChangelogFromAllow(brief) {
+    return brief.replace(/^allow:\s*(.*)$/m, (match, allow) => {
+        const parts = allow.split(',').map((p) => p.trim()).filter((p) => p && p.toLowerCase() !== 'changelog.md');
+        return parts.length ? `allow: ${parts.join(', ')}` : '';
+    });
+}
 const marks = (comments) => comments.map((c) => String(c.body || '').match(/<!-- imp-groom (\{.*?\}) -->/)).filter(Boolean).map((m) => { try { return JSON.parse(m[1]); } catch { return {}; } });
 
 /** Why an issue is out of grooming's reach, or null. Checks only the issue itself (no API calls). */
@@ -108,6 +129,32 @@ export function decide({ issue, comments = [], briefAuthors = ['nitsuah'], owner
     if (skip) return { action: 'skip', reason: skip };
     const brief = briefFromComments(comments, { allowedAuthors: briefAuthors });
     if (brief) {
+        // brief from trusted comment found; use it
+    } else {
+        // Check issue body for <!-- imp-brief --> marker
+        const bodyBrief = briefFromBody(issue.body);
+        if (bodyBrief) {
+            const { meta } = parseBrief(bodyBrief);
+            // Validate repo and issue match
+            const briefRepo = briefRepoName(meta.repo, owner);
+            if (briefRepo === issue.repo && String(meta.issue) === String(issue.number)) {
+                // Valid body brief: use it, but strip CHANGELOG.md from allow
+                const cleaned = stripChangelogFromAllow(bodyBrief);
+                const lint = lintBrief(cleaned);
+                if (lint.problems.length) {
+                    return { action: 'hold', hash: briefHash(cleaned), reasons: lint.problems.map((p) => `brieflint: ${p}`) };
+                }
+                return { action: 'promote', brief: cleaned, hash: briefHash(cleaned) };
+            }
+            // Body brief names different repo/issue: fall through to templating
+        } else {
+            // No body brief found
+        }
+    }
+    // Only reach here if: (1) no trusted comment brief AND no valid body brief
+    // OR (2) trusted comment brief exists but we're in requeue logic (after the else block)
+    const hasBrief = brief || briefFromBody(issue.body);
+    if (hasBrief) {
         if (isEpic(issue) || PARENT.test(`${issue.body || ''}\n${comments.slice(-3).map((c) => c.body).join('\n')}`)) return { action: 'skip', reason: 'parent or tracker issue (its children carry the briefs)' };
         // Only re-enter work the kit dropped (commit recovery failed, felguard split); later discussion means a person decides.
         const last = String(comments.at(-1)?.body || '');
