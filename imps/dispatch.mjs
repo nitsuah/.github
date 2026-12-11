@@ -74,7 +74,8 @@ let sweepOnly = false;
 if (!acquire(LOCK, lockInfo)) {
     const main = lockState(LOCK);
     const overflowAfterMs = Number(loadHomeConfig().overflowAfterMs ?? DEFAULTS.overflowAfterMs);
-    const ok = !!main && process.env.IMPS_OVERFLOW !== '0' && !o.only && !overflowWasEmpty(tailText(LOG, 64 * 1024).split(/\r?\n/)) && !overflowBackedOff(tailText(LOG, 64 * 1024).split(/\r?\n/), Date.now(), configNumber(loadHomeConfig(), 'overflowEmptyCycles', 3), configNumber(loadHomeConfig(), 'overflowBackoffMs', 30 * 60_000)) && mayOverflow({
+    const tail = tailText(LOG, 64 * 1024).split(/\r?\n/);
+    const ok = !!main && process.env.IMPS_OVERFLOW !== '0' && !o.only && !overflowWasEmpty(tail) && !overflowBackedOff(tail, Date.now(), configNumber(loadHomeConfig(), 'overflowEmptyCycles', 3), configNumber(loadHomeConfig(), 'overflowBackoffMs', 30 * 60_000)) && mayOverflow({
         mainText: main.text,
         mainMtimeMs: main.mtimeMs,
         overflow: existsSync(OVERFLOW_LOCK) ? OVERFLOW_LOCK : null,
