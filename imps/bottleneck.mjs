@@ -55,6 +55,12 @@ export function findBottlenecks({ events = [], runs = [], bugbot = null, vuln = 
         add('supply', empty === sized.length ? 2 : 1, `queue empty ${empty}/${sized.length} cycles`, 'brief imp:needs-brief / imp:failed issues');
     }
 
+    // router down: cycles skipped because 9router never answered (Docker engine or container down).
+    const down = ev.filter((e) => e.event === 'skip' && /9router not up/.test(String(e.reason || '')));
+    if (down.length >= 2) {
+        add('router', 3, `9router down: ${down.length} skipped cycles`, 'run `docker info`; if the engine errors restart Docker Desktop, then `docker compose up -d` in the 9router checkout');
+    }
+
     // Finished runs in the window, from the ledger.
     const rs = runs.filter((r) => Number.isFinite(ts(r.startedAt)) && now - ts(r.startedAt) <= windowMs && r.endedAt);
     // A run that ends on the router logs infra-fail, or infra-giveup once its retry cap is hit: both are
@@ -62,7 +68,8 @@ export function findBottlenecks({ events = [], runs = [], bugbot = null, vuln = 
     const infra = ev.filter((e) => e.event === 'infra-fail' || e.event === 'infra-giveup');
     const ledgerIds = new Set(rs.map((r) => r.id));
     const attempts = rs.length + infra.filter((e) => !e.id || !ledgerIds.has(e.id)).length;
-    if (attempts >= 4) {
+    // Only check infra-share router if router isn't already down.
+    if (down.length < 2 && attempts >= 4) {
         const share = Math.min(1, infra.length / attempts);
         if (share >= 0.3) {
             const tr = topReason(infra);

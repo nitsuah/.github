@@ -24,6 +24,12 @@ export function handOff({ r, parent, slug, splitLabel }) {
     return [['label', 'create', 'felguard:needs-austin', '-R', slug, '-c', 'b60205'], ['issue', 'edit', String(parent), '-R', slug, '--add-label', 'felguard:needs-austin', '--remove-label', splitLabel],
         ['issue', 'comment', String(parent), '-R', slug, '--body', body]];
 }
+/** gh calls that close a finished file-split epic with one comment. */
+export function epicDone({ parent, slug, threshold }) {
+    if (!parent || !slug) return [];
+    const body = `<!-- imp-split -->\nEvery code file this epic lists is now at or under ${threshold} lines, so there is nothing left to move. Closing it; reopen it if more splitting is needed.`;
+    return [['issue', 'comment', String(parent), '-R', slug, '--body', body], ['issue', 'close', String(parent), '-R', slug, '--reason', 'completed']];
+}
 /** The earlier refusals, for the next prompt. */
 export const refusedBefore = (r) => (r?.whys?.length ? `\n\nEarlier answers for this were refused: ${r.whys.map((w, i) => `(${i + 1}) ${w}`).join(' ')}. Do not repeat those mistakes.` : '');
 export const FEED_DEFAULTS = { below: 6, perRun: 4, dailyCap: 16, everyMinutes: 60, retryDays: 7, maxFileLines: 1000, maxEditLines: 60, maxNewLines: 120, pauseDays: 3 };

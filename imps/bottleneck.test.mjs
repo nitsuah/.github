@@ -77,3 +77,40 @@ test('model: swaps between approved models that the runner tolerated are not a b
     const runs = [1, 2, 3, 4].map((n) => run(n, { servedCheck: { models }, metrics: { switchTolerated: true } }));
     assert.ok(!findBottlenecks({ events: cycles(8, 2), runs, now: NOW }).some((b) => b.stage === 'model'));
 });
+
+test('router down: 3 skipped cycles with "9router not up" triggers router stage', () => {
+    const down = [
+        { event: 'skip', at: at(1), reason: '9router not up after 10 min' },
+        { event: 'skip', at: at(6), reason: '9router not up after 10 min (probe refused)' },
+        { event: 'skip', at: at(11), reason: '9router not up after 10 min' },
+    ];
+    const found = findBottlenecks({ events: [...cycles(8, 2), ...down], now: NOW });
+    const r = found.find((b) => b.stage === 'router');
+    assert.ok(r, 'router stage should be present');
+    assert.equal(r.severity, 3);
+    assert.match(r.evidence, /^9router down: 3 skipped cycles$/);
+    // Should be the only router entry
+    assert.equal(found.filter((b) => b.stage === 'router').length, 1);
+});
+
+test('router down: 1 skipped cycle does not trigger router stage', () => {
+    const down = [
+        { event: 'skip', at: at(1), reason: '9router not up after 10 min' },
+    ];
+    const found = findBottlenecks({ events: [...cycles(8, 2), ...down], now: NOW });
+    assert.equal(found.filter((b) => b.stage === 'router').length, 0);
+});
+
+test('router down: 3 skipped cycles + infra-share triggers only one router entry (down wins)', () => {
+    const down = [
+        { event: 'skip', at: at(1), reason: '9router not up after 10 min' },
+        { event: 'skip', at: at(6), reason: '9router not up after 10 min (probe refused)' },
+        { event: 'skip', at: at(11), reason: '9router not up after 10 min' },
+    ];
+    const infra = Array.from({ length: 6 }, (_, i) => ({ event: 'infra-fail', at: at(i), reasons: ['api error: API Error: 503 [openrouter/nvidia]'] }));
+    const runs = [1, 2, 3, 4].map((m) => run(m, { gate: { pass: false } }));
+    const found = findBottlenecks({ events: [...cycles(8, 2), ...down, ...infra], runs, now: NOW });
+    const routers = found.filter((b) => b.stage === 'router');
+    assert.equal(routers.length, 1, 'exactly one router entry');
+    assert.match(routers[0].evidence, /^9router down: 3 skipped cycles$/);
+});

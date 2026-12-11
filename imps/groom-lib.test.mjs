@@ -130,6 +130,24 @@ const comments2 = [{ body: briefBody, user: { login: 'nitsuah' } }];
     assert.equal(alreadyGroomed(untrustedBrief), false);
 });
 
+test('alreadyGroomed: draft older than TTL is not groomed', () => {
+    const now = Date.now();
+    const briefBody = '<!-- imp-brief -->\n---\nrepo: x\nissue: 1\ntest: t\nmaxLines: 10\nallow: a\n---\nbody';
+    const oldDraft = { body: DRAFT_MARK + '\n```markdown\nbrief\n```', createdAt: new Date(now - 9 * 86_400_000).toISOString() };
+    assert.equal(alreadyGroomed([oldDraft], { now }), false);
+
+    const recentDraft = { body: DRAFT_MARK + '\n```markdown\nbrief\n```', createdAt: new Date(now - 2 * 86_400_000).toISOString() };
+    assert.equal(alreadyGroomed([recentDraft], { now }), true);
+
+    const noCreatedAt = { body: DRAFT_MARK + '\n```markdown\nbrief\n```' };
+    assert.equal(alreadyGroomed([noCreatedAt], { now }), true);
+
+    const oldBrief = { body: briefBody, user: { login: 'nitsuah' }, createdAt: new Date(now - 30 * 86_400_000).toISOString() };
+    assert.equal(alreadyGroomed([oldBrief], { now }), true);
+
+    assert.equal(alreadyGroomed([recentDraft], { now, ttlDays: 1 }), false);
+});
+
 test('runGroom attempts each issue once even when search leaks other repos', async () => {
     process.env.IMPS_HOME = mkdtempSync(join(tmpdir(), 'groom-'));
     const leak = [
