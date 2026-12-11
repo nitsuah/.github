@@ -45,7 +45,7 @@ export function briefFromBody(body = '') {
 function stripChangelogFromAllow(brief) {
     return brief.replace(/^allow:\s*(.*)$/m, (match, allow) => {
         const parts = allow.split(',').map((p) => p.trim()).filter((p) => p && p.toLowerCase() !== 'changelog.md');
-        return parts.length ? `allow: ${parts.join(', ')}` : '';
+        return parts.length ? `allow: ${parts.join(', ')}` : 'allow:';
     });
 }
 const marks = (comments) => comments.map((c) => String(c.body || '').match(/<!-- imp-groom (\{.*?\}) -->/)).filter(Boolean).map((m) => { try { return JSON.parse(m[1]); } catch { return {}; } });
@@ -134,19 +134,27 @@ export function decide({ issue, comments = [], briefAuthors = ['nitsuah'], owner
         // Check issue body for <!-- imp-brief --> marker
         const bodyBrief = briefFromBody(issue.body);
         if (bodyBrief) {
-            const { meta } = parseBrief(bodyBrief);
-            // Validate repo and issue match
-            const briefRepo = briefRepoName(meta.repo, owner);
-            if (briefRepo === issue.repo && String(meta.issue) === String(issue.number)) {
-                // Valid body brief: use it, but strip CHANGELOG.md from allow
-                const cleaned = stripChangelogFromAllow(bodyBrief);
-                const lint = lintBrief(cleaned);
-                if (lint.problems.length) {
-                    return { action: 'hold', hash: briefHash(cleaned), reasons: lint.problems.map((p) => `brieflint: ${p}`) };
-                }
-                return { action: 'promote', brief: cleaned, hash: briefHash(cleaned) };
+            let meta;
+            try {
+                ({ meta } = parseBrief(bodyBrief));
+            } catch {
+                // Invalid front matter: fall through to templating
+                meta = null;
             }
-            // Body brief names different repo/issue: fall through to templating
+            // Validate repo and issue match
+            if (meta) {
+                const briefRepo = briefRepoName(meta.repo, owner);
+                if (briefRepo === issue.repo && String(meta.issue) === String(issue.number)) {
+                    // Valid body brief: use it, but strip CHANGELOG.md from allow
+                    const cleaned = stripChangelogFromAllow(bodyBrief);
+                    const lint = lintBrief(cleaned);
+                    if (lint.problems.length) {
+                        return { action: 'hold', hash: briefHash(cleaned), reasons: lint.problems.map((p) => `brieflint: ${p}`) };
+                    }
+                    return { action: 'promote', brief: cleaned, hash: briefHash(cleaned) };
+                }
+            }
+            // Body brief names different repo/issue or failed to parse: fall through to templating
         } else {
             // No body brief found
         }
