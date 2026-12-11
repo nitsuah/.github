@@ -114,7 +114,7 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
                 agentRuns++;
                 const n = tried.filter((t) => t === 'rebrief-agent').length;
                 const r = await rebrief({ repo: it.repo, slug, number: it.number, title: j.title, brief, comments: ev.comments, tries: n });
-                if (!r.brief) { status = 'skipped'; log({ event: 'rebrief-refused', ref, why: r.why }); }
+                if (!r.brief) { status = 'skipped'; write({ event: 'rebrief-refused', ref, why: r.why, tries: n + 1 }); }
                 else status = (dry || gh(['issue', 'comment', String(it.number), '-R', slug, '--body', `${BRIEF_MARK}\n\`\`\`markdown\n${r.brief}\n\`\`\`\n${mark}`]).code === 0)
                     ? requeue(`An agent rewrote the brief from the gate failures and reviews (re-brief ${n + 1} of 3; a new brief resets the attempt count).`) : 'error';
             }
