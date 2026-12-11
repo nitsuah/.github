@@ -165,3 +165,79 @@ test('decide: a brief dropped by felguard split or an imp-run is requeued', () =
     assert.equal(decide({ issue: i, comments: [posted(goodBrief), split] }).action, 'requeue');
     assert.equal(decide({ issue: i, comments: [posted(goodBrief), run] }).action, 'requeue');
 });
+
+test('decide: body brief with valid repo/issue reuses brief, allow keeps package.json', () => {
+    const bodyBrief = `<!-- imp-brief -->\n---\nrepo: merman\nissue: 55\nmaxLines: 30\nallow: package.json\ntest: ${TEST}\nlint: ${LINT}\n---\n## Goal\nx in \`package.json\`\n`;
+    const i = issue({ body: bodyBrief, labels: [] });
+    const d = decide({ issue: i, comments: [], tree, example });
+    assert.equal(d.action, 'promote');
+    assert.match(d.brief, /^allow: package\.json$/m);
+    assert.ok(!d.brief.includes('tests/unit/routeEdge.test.ts'));
+});
+
+test('decide: body brief with CHANGELOG.md in allow drops it', () => {
+    const bodyBrief = `<!-- imp-brief -->\n---\nrepo: merman\nissue: 55\nmaxLines: 30\nallow: package.json, CHANGELOG.md\ntest: ${TEST}\nlint: ${LINT}\n---\n## Goal\nx in \`package.json\`\n`;
+    const i = issue({ body: bodyBrief, labels: [] });
+    const d = decide({ issue: i, comments: [], tree, example });
+    assert.equal(d.action, 'promote');
+    assert.match(d.brief, /^allow: package\.json$/m);
+    assert.ok(!d.brief.includes('CHANGELOG.md'));
+});
+
+test('decide: body brief with mismatched issue number falls back to templating', () => {
+    const bodyBrief = `<!-- imp-brief -->\n---\nrepo: merman\nissue: 999\nmaxLines: 30\nallow: package.json\ntest: ${TEST}\nlint: ${LINT}\n---\n## Goal\nx in \`package.json\`\n`;
+    const i = issue({ body: bodyBrief, labels: [] });
+    const d = decide({ issue: i, comments: [], tree, example });
+    // Falls through to templating, and the mismatched body brief is not reused.
+    assert.equal(d.action, 'promote');
+    assert.ok(d.brief, 'templated brief exists');
+    assert.ok(!/^allow: package\.json$/m.test(d.brief), 'mismatched body brief is not reused');
+});
+
+test('decide: trusted comment brief still requeues when the issue fell out', () => {
+    const i = issue({ repo: 'kryptos', number: 381, labels: [] });
+    const fell = { author: { login: 'nitsuah' }, body: '<!-- imp-run {"v":1,"phase":"explore","end":"killed-timeout"} -->\nThe imp did not pass the gate.' };
+    const d = decide({ issue: i, comments: [posted(goodBrief), fell] });
+    assert.equal(d.action, 'requeue');
+});
+
+test('decide: body brief from an untrusted issue author is not reused', () => {
+    const bodyBrief = '<!-- imp-brief -->\n---\nrepo: merman\nissue: 55\nmaxLines: 30\nallow: package.json\ntest: ' + TEST + '\nlint: ' + LINT + '\n---\n## Goal\nx in package.json\n';
+    const i = issue({ body: bodyBrief, labels: [], author: 'someone-else' });
+    const d = decide({ issue: i, comments: [], tree, example });
+    assert.notEqual(d.action, 'promote');
+    assert.ok(!d.brief || !/^allow: package\.json$/m.test(d.brief), 'untrusted body brief is not reused');
+});
+
+const bodyOf = (fm) => [BRIEF_MARK, '---', 'repo: merman', 'issue: 55', 'maxLines: 30', fm, 'test: ' + TEST, 'lint: ' + LINT, '---', '## Goal', 'x in package.json', ''].join('\n');
+
+test('decide: a marker that is not first in the body is not a body brief', () => {
+    const i = issue({ body: 'Earlier prose.\n\n' + bodyOf('allow: package.json'), labels: [] });
+    const d = decide({ issue: i, comments: [], tree, example });
+    assert.ok(!d.brief || !/^allow: package\.json$/m.test(d.brief), 'embedded marker is not reused');
+});
+
+test('decide: duplicate allow: lines all drop CHANGELOG.md', () => {
+    const i = issue({ body: bodyOf('allow: package.json\nallow: package.json, CHANGELOG.md'), labels: [] });
+    const d = decide({ issue: i, comments: [], tree, example });
+    assert.ok(!String(d.brief || '').includes('CHANGELOG.md'), 'no allow line keeps CHANGELOG.md');
+});
+
+test('decide: an empty allow: does not swallow the next front-matter field', () => {
+    const i = issue({ body: bodyOf('allow:\ndepends: #318'), labels: [] });
+    const d = decide({ issue: i, comments: [], tree, example });
+    assert.notEqual(d.action, 'promote');
+});
+
+test('decide: body brief on a needs-human or parent issue is not promoted', () => {
+    for (const l of ['needs-human', 'parent']) {
+        const d = decide({ issue: issue({ body: bodyOf('allow: package.json'), labels: [l] }), comments: [], tree, example });
+        assert.equal(d.action, 'skip', l);
+    }
+});
+
+test('decide: body brief with an unsafe host-side format: command is held', () => {
+    const i = issue({ body: bodyOf('allow: package.json\nformat: echo probe'), labels: [] });
+    const d = decide({ issue: i, comments: [], tree, example });
+    assert.notEqual(d.action, 'promote');
+});
