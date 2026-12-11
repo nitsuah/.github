@@ -120,6 +120,25 @@ test('testProblems: tests must call something that exists, and not the same call
     assert.deepEqual(testProblems(['- align(shuffle("A")) gives 1', '- align("B").length gives 2'], src), [], 'only the call under test counts');
 });
 
+test('epicDone returns gh calls to comment and close a finished epic', () => {
+    const calls = epicDone({ parent: 583, slug: 'o/r', threshold: 400 });
+    assert.equal(calls.length, 2);
+    assert.equal(calls[0][0], 'issue');
+    assert.equal(calls[0][1], 'comment');
+    assert.equal(calls[0][2], '583');
+    assert.equal(calls[0][3], '-R');
+    assert.equal(calls[0][4], 'o/r');
+    assert.equal(calls[0][5], '--body');
+    assert.match(calls[0][6], /400 lines/);
+    assert.deepEqual(calls[1], ['issue', 'close', '583', '-R', 'o/r', '--reason', 'completed']);
+});
+
+test('epicDone returns empty array when parent or slug is missing', () => {
+    assert.deepEqual(epicDone({ parent: null, slug: 'o/r' }), []);
+    assert.deepEqual(epicDone({ parent: 583, slug: null }), []);
+    assert.deepEqual(epicDone({}), []);
+});
+
 test('unusedAdditions names what an edit adds to an existing file and nothing uses', () => {
     const before = { 'a.js': 'export function a() {\n    return 1;\n}\n' };
     const add = (tail, rest = {}) => unusedAdditions({ ...before, ...rest }, { 'a.js': `${before['a.js']}${tail}` });
