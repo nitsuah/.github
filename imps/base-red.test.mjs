@@ -1,0 +1,73 @@
+import { test, describe } from 'node:test';
+import { strictEqual, ok } from 'node:assert';
+import { baseRedProblem } from './base-red.mjs';
+
+describe('baseRedProblem', () => {
+    test('status 0 returns null', () => {
+        strictEqual(baseRedProblem(0), null);
+    });
+
+    test('status null returns null', () => {
+        strictEqual(baseRedProblem(null), null);
+    });
+
+    test('status undefined returns null', () => {
+        strictEqual(baseRedProblem(undefined), null);
+    });
+
+    test('status 1 and no test file returns string containing exit 1', () => {
+        const result = baseRedProblem(1, { test: 'npm test' });
+        ok(result);
+        ok(result.includes('exit 1'));
+    });
+
+    test('status 1 with test file that exists returns string', () => {
+        const result = baseRedProblem(1, {
+            test: 'node --test imps/x.test.mjs',
+            exists: (f) => true
+        });
+        ok(result);
+        ok(result.includes('exit 1'));
+    });
+
+    test('status 1 with test file that does not exist returns null', () => {
+        const result = baseRedProblem(1, {
+            test: 'node --test imps/x.test.mjs',
+            exists: (f) => false
+        });
+        strictEqual(result, null);
+    });
+
+    test('two test files, one missing returns null', () => {
+        const result = baseRedProblem(1, {
+            test: 'node --test tests/a.test.mjs tests/b.test.mjs',
+            exists: (f) => f.includes('a.test')
+        });
+        strictEqual(result, null);
+    });
+
+    test('expectRed true returns null', () => {
+        const result = baseRedProblem(1, {
+            test: 'npm test',
+            expectRed: 'true'
+        });
+        strictEqual(result, null);
+    });
+
+    test('output containing npm error ENOTEMPTY returns null', () => {
+        const result = baseRedProblem(1, {
+            test: 'npm test',
+            output: 'npm error ENOTEMPTY'
+        });
+        strictEqual(result, null);
+    });
+
+    test('pytest path recognized (red, exists true: string)', () => {
+        const result = baseRedProblem(1, {
+            test: 'pytest tests/test_a.py',
+            exists: (f) => true
+        });
+        ok(result);
+        ok(result.includes('exit 1'));
+    });
+});
