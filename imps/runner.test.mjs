@@ -368,3 +368,38 @@ test('chat clears the cancel bound timer when cancellation finishes first', asyn
     assert.equal(calls, 2);
     assert.ok(after <= before, 'no cancel-bound timer left active');
 });
+
+test('chat retries a body read that fails with an UND_ERR_SOCKET cause', async () => {
+    let calls = 0;
+    const res = await chat({
+        messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
+        timeoutMs: 60_000,
+        fetchImpl: async () => {
+            calls++;
+            if (calls === 1) {
+                return { ok: true, body: new ReadableStream({ start(controller) { controller.error(new TypeError('terminated', { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) })); } }) };
+            }
+            return { ok: true, body: makeStream(['data: {"choices":[{"delta":{"content":"ok"}}]}\n\n', 'data: [DONE]\n\n']) };
+        },
+        wait: async () => {},
+    });
+    assert.equal(res.finalText, 'ok');
+    assert.equal(res.attempts, 2);
+    assert.equal(calls, 2);
+});
+
+test('chat does not retry a SyntaxError from parsing', async () => {
+    let calls = 0;
+    const res = await chat({
+        messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
+        timeoutMs: 60_000,
+        fetchImpl: async () => {
+            calls++;
+            return { ok: true, body: new ReadableStream({ start(controller) { controller.error(new SyntaxError('bad chunk')); } }) };
+        },
+        wait: async () => {},
+    });
+    assert.equal(res.end, 'chat-error');
+    assert.equal(res.attempts, 1);
+    assert.equal(calls, 1);
+});

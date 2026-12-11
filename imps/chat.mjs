@@ -3,6 +3,7 @@ import { resolveRouter } from './router-config.mjs';
 
 const TRANSIENT_CODES = new Set([429, 502, 503, 504]);
 const TRANSIENT_MESSAGES = ['fetch failed', 'ECONNRESET', 'socket hang up', 'AbortError', 'TimeoutError'];
+const TRANSIENT_NET_CODES = new Set(['UND_ERR_SOCKET', 'ECONNRESET']);
 const WAIT_MS = [0, 15_000, 45_000];
 
 // Same metrics shape the review path reads from runClaude (what runner.mjs chat returned before the extraction).
@@ -18,6 +19,7 @@ function isTransient(err, status) {
     if (status && TRANSIENT_CODES.has(status)) return true;
     if (!err) return false;
     if (err.name === 'AbortError' || err.name === 'TimeoutError') return true;
+    if (TRANSIENT_NET_CODES.has(err.cause?.code ?? err.code)) return true;
     const msg = String(err.message || err);
     return TRANSIENT_MESSAGES.some((m) => msg.includes(m));
 }
