@@ -129,39 +129,38 @@ export function decide({ issue, comments = [], briefAuthors = ['nitsuah'], owner
     if (skip) return { action: 'skip', reason: skip };
     const brief = briefFromComments(comments, { allowedAuthors: briefAuthors });
     if (brief) {
-        // brief from trusted comment found; use it
-    } else {
-        // Check issue body for <!-- imp-brief --> marker
-        const bodyBrief = briefFromBody(issue.body);
-        if (bodyBrief) {
-            let meta;
-            try {
-                ({ meta } = parseBrief(bodyBrief));
-            } catch {
-                // Invalid front matter: fall through to templating
-                meta = null;
-            }
-            // Validate repo and issue match
-            if (meta) {
-                const briefRepo = briefRepoName(meta.repo, owner);
-                if (briefRepo === issue.repo && String(meta.issue) === String(issue.number)) {
-                    // Valid body brief: use it, but strip CHANGELOG.md from allow
-                    const cleaned = stripChangelogFromAllow(bodyBrief);
-                    const lint = lintBrief(cleaned);
-                    if (lint.problems.length) {
-                        return { action: 'hold', hash: briefHash(cleaned), reasons: lint.problems.map((p) => `brieflint: ${p}`) };
-                    }
-                    return { action: 'promote', brief: cleaned, hash: briefHash(cleaned) };
+        if (isEpic(issue) || PARENT.test(`${issue.body || ''}\n${comments.slice(-3).map((c) => c.body).join('\n')}`)) return { action: 'skip', reason: 'parent or tracker issue (its children carry the briefs)' };
+        // Only re-enter work the kit dropped (commit recovery failed, felguard split); later discussion means a person decides.
+        const last = String(comments.at(-1)?.body || '');
+        if (!FELL_OUT.test(last) && !last.trimStart().startsWith(BRIEF_MARK)) return { action: 'skip', reason: 'has a brief, but discussion after it; not re-queued automatically' };
+        const hash = briefHash(brief), lint = lintBrief(brief);
+        if (marks(comments).some((m) => m.hash === hash)) return { action: 'hold', hash, reasons: ['fell out of the queue again after a groom requeue on this same brief; it needs a sharper brief or a split'] };
+        return lint.problems.length ? { action: 'hold', hash, reasons: lint.problems.map((p) => `brieflint: ${p}`) } : { action: 'requeue', hash };
+    }
+    // Reuse a body brief only when the issue author is a brief author, the same trust check used for comment briefs.
+    const bodyBrief = briefFromBody(issue.body);
+    const bodyAuthorOk = briefAuthors.map((a) => String(a).toLowerCase()).includes(String(issue.author || '').toLowerCase());
+    if (bodyBrief && bodyAuthorOk) {
+        let meta;
+        try {
+            ({ meta } = parseBrief(bodyBrief));
+        } catch {
+            meta = null;
+        }
+        if (meta) {
+            const briefRepo = briefRepoName(meta.repo, owner);
+            if (briefRepo === issue.repo && String(meta.issue) === String(issue.number)) {
+                const cleaned = stripChangelogFromAllow(bodyBrief);
+                const lint = lintBrief(cleaned);
+                if (lint.problems.length) {
+                    return { action: 'hold', hash: briefHash(cleaned), reasons: lint.problems.map((p) => `brieflint: ${p}`) };
                 }
+                return { action: 'promote', brief: cleaned, hash: briefHash(cleaned) };
             }
-            // Body brief names different repo/issue or failed to parse: fall through to templating
-        } else {
-            // No body brief found
         }
     }
-    // Only reach here if: (1) no trusted comment brief AND no valid body brief
-    // OR (2) trusted comment brief exists but we're in requeue logic (after the else block)
-    const hasBrief = brief || briefFromBody(issue.body);
+    // A body brief that was not reused (bad front matter, wrong repo/issue, or untrusted author) falls through to templating.
+    const hasBrief = false;
     if (hasBrief) {
         if (isEpic(issue) || PARENT.test(`${issue.body || ''}\n${comments.slice(-3).map((c) => c.body).join('\n')}`)) return { action: 'skip', reason: 'parent or tracker issue (its children carry the briefs)' };
         // Only re-enter work the kit dropped (commit recovery failed, felguard split); later discussion means a person decides.
