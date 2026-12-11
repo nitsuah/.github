@@ -27,6 +27,7 @@ describe('baseRedProblem', () => {
             exists: (f) => true
         });
         ok(result);
+        ok(result.includes('exit 1'));
     });
 
     test('status 1 with test file that does not exist returns null', () => {
@@ -67,5 +68,6 @@ describe('baseRedProblem', () => {
             exists: (f) => true
         });
         ok(result);
+        ok(result.includes('exit 1'));
     });
 });
