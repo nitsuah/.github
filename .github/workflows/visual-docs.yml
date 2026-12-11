@@ -1,0 +1,279 @@
+name: Visual docs (reusable)
+
+# Shared visual-docs pipeline. Callers pin this file by SHA; the tooling is fetched from that same
+# commit via job.workflow_sha (github.workflow_sha would be the caller's). See visual-docs/README.md.
+#
+#  regenerate  untrusted: runs the repo's own capture/diagram code with contents:read only and no
+#              persisted credentials. Uploads a patch plus the visual review evidence.
+#  open-pr     trusted: validates the patch (paths, both file modes, size) with pinned tooling and
+#              never executes repository or artifact content, then opens/updates the bot PR.
+
+on:
+  workflow_call:
+    inputs:
+      node_version:
+        type: string
+        default: '22'
+      install_command:
+        description: 'Shell to install repo dependencies. Empty = npm ci / npm install when a package.json exists.'
+        type: string
+        default: ''
+      capture_command:
+        description: 'Shell that writes screenshots into screenshot_dir (for example: npm run capture:screenshots). Empty = no screenshot capture.'
+        type: string
+        default: ''
+      readme_command:
+        description: 'Shell that rewrites the README visual-docs block (for example: node scripts/visual-docs-readme.mjs). Empty = skip.'
+        type: string
+        default: ''
+      screenshot_dir:
+        type: string
+        default: 'docs/screenshots'
+      diagram_dir:
+        description: 'Mermaid sources (*.mmd) anywhere below this directory are rendered to .svg next to the source.'
+        type: string
+        default: 'docs/diagrams'
+      readme_path:
+        description: 'The only top-level file the patch may touch besides the two directories. Empty = none.'
+        type: string
+        default: 'README.md'
+      clean_screenshots:
+        description: 'Delete screenshot_dir images before capture so a removed journey shows up as a missing (RED) image instead of a stale unchanged one.'
+        type: boolean
+        default: true
+      expected_images:
+        description: 'Comma or newline separated image paths (for example docs/screenshots/home.png) that capture must produce. Missing ones are RED.'
+        type: string
+        default: ''
+      browser:
+        description: 'Provenance only: browser used by the capture command.'
+        type: string
+        default: 'chromium'
+      viewport:
+        description: 'Provenance only: viewport used by the capture command (for example 1280x720). Must match the capture config.'
+        type: string
+        default: ''
+      mermaid_cli_version:
+        type: string
+        default: '12.0.0'
+      max_patch_bytes:
+        type: number
+        default: 52428800
+      pr_branch:
+        type: string
+        default: 'bot/visual-docs'
+      pr_title:
+        type: string
+        default: 'docs: regenerate diagrams and screenshots'
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  regenerate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      SCREENSHOT_DIR: ${{ inputs.screenshot_dir }}
+      DIAGRAM_DIR: ${{ inputs.diagram_dir }}
+      README_PATH: ${{ inputs.readme_path }}
+      TOOLS: .visual-docs-tools/visual-docs
+    steps:
+      - name: Validate inputs
+        run: |
+          for v in SCREENSHOT_DIR DIAGRAM_DIR; do
+            val="${!v}"
+            if ! [[ "$val" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] || [[ "$val" == *..* ]]; then
+              echo "::error::$v must be a plain relative path, got: $val"; exit 1
+            fi
+          done
+          if [ -n "$README_PATH" ] && { ! [[ "$README_PATH" =~ ^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$ ]] || [[ "$README_PATH" == *..* ]]; }; then
+            echo "::error::README_PATH must be a plain relative path, got: $README_PATH"; exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .visual-docs-tools
+          sparse-checkout: visual-docs
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node_version }}
+      - name: Install visual-docs tooling
+        run: npm ci --ignore-scripts --no-audit --no-fund --prefix "$TOOLS"
+      # The baseline is the committed tree at the triggering commit: exactly what the generated
+      # patch will change. It comes from git objects already in the checkout, so there is no
+      # history fetch to fail, and it is taken before any repository code runs.
+      - name: Snapshot committed baseline
+        run: |
+          set -euo pipefail
+          before="$RUNNER_TEMP/visual-before"
+          rm -rf "$before"; mkdir -p "$before"
+          base="$(git rev-parse HEAD)"
+          for d in "$SCREENSHOT_DIR" "$DIAGRAM_DIR"; do
+            listing="$(git ls-tree -r --name-only "$base" -- "$d")"
+            if [ -n "$listing" ]; then git archive "$base" -- "$d" | tar -x -C "$before"; fi
+          done
+          echo "VISUAL_BASE_SHA=$base" >> "$GITHUB_ENV"
+      - name: Install dependencies
+        env:
+          INSTALL_COMMAND: ${{ inputs.install_command }}
+        run: |
+          set -euo pipefail
+          if [ -n "$INSTALL_COMMAND" ]; then bash -euo pipefail -c "$INSTALL_COMMAND"
+          elif [ -f package-lock.json ]; then npm ci --no-audit --no-fund
+          elif [ -f package.json ]; then npm install --no-audit --no-fund
+          fi
+      - name: Remove stale generated images
+        env:
+          CAPTURE_COMMAND: ${{ inputs.capture_command }}
+          CLEAN_SCREENSHOTS: ${{ inputs.clean_screenshots }}
+        run: |
+          set -euo pipefail
+          if [ -n "$CAPTURE_COMMAND" ] && [ "$CLEAN_SCREENSHOTS" = "true" ] && [ -d "$SCREENSHOT_DIR" ]; then
+            find "$SCREENSHOT_DIR" -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' \) -delete
+          fi
+      - name: Capture screenshots
+        if: ${{ inputs.capture_command != '' }}
+        env:
+          CI: 'true'
+          CAPTURE_COMMAND: ${{ inputs.capture_command }}
+        run: bash -euo pipefail -c "$CAPTURE_COMMAND"
+      - name: Render diagrams
+        env:
+          MERMAID_CLI_VERSION: ${{ inputs.mermaid_cli_version }}
+        run: |
+          set -euo pipefail
+          [ -d "$DIAGRAM_DIR" ] || { echo "No $DIAGRAM_DIR; skipping diagrams."; exit 0; }
+          mapfile -d '' sources < <(find "$DIAGRAM_DIR" -type f -name '*.mmd' -print0 | sort -z)
+          [ "${#sources[@]}" -gt 0 ] || { echo "No .mmd sources; skipping diagrams."; exit 0; }
+          args=(-b white)
+          # ubuntu-latest ships Google Chrome; point mermaid-cli's Puppeteer at it.
+          chrome="$(command -v google-chrome || command -v chromium || true)"
+          if [ -n "$chrome" ]; then
+            printf '{"executablePath":"%s","args":["--no-sandbox"]}' "$chrome" > "$RUNNER_TEMP/puppeteer.json"
+            args+=(-p "$RUNNER_TEMP/puppeteer.json")
+          fi
+          if [ -f "$DIAGRAM_DIR/mermaid.config.json" ]; then args+=(-c "$DIAGRAM_DIR/mermaid.config.json"); fi
+          for f in "${sources[@]}"; do
+            rm -f "${f%.mmd}.svg"
+            npx -y "@mermaid-js/mermaid-cli@$MERMAID_CLI_VERSION" "${args[@]}" -i "$f" -o "${f%.mmd}.svg"
+          done
+      - name: Update README block
+        if: ${{ inputs.readme_command != '' }}
+        env:
+          README_COMMAND: ${{ inputs.readme_command }}
+        run: bash -euo pipefail -c "$README_COMMAND"
+      - name: Save generated patch
+        run: |
+          set -euo pipefail
+          for p in "$SCREENSHOT_DIR" "$DIAGRAM_DIR" "$README_PATH"; do
+            [ -n "$p" ] || continue
+            if [ -e "$p" ] || [ -n "$(git ls-files -- "$p")" ]; then git add -A -- "$p"; fi
+          done
+          git diff --cached --binary --no-renames > "$RUNNER_TEMP/visual-docs.patch"
+      # RED exits non-zero. The evidence upload below runs regardless, so a failing run still
+      # ships the report that explains it.
+      - name: Compare before and after
+        env:
+          VISUAL_BROWSER: ${{ inputs.browser }}
+          VISUAL_VIEWPORT: ${{ inputs.viewport }}
+          VISUAL_TOOLS_REF: ${{ job.workflow_sha }}
+          EXPECTED_IMAGES: ${{ inputs.expected_images }}
+        run: |
+          set -euo pipefail
+          after="$RUNNER_TEMP/visual-after"
+          rm -rf "$after"; mkdir -p "$after"
+          for d in "$SCREENSHOT_DIR" "$DIAGRAM_DIR"; do
+            if [ -d "$d" ]; then mkdir -p "$after/$(dirname "$d")"; cp -R "$d" "$after/$d"; fi
+          done
+          expect="$(printf '%s' "$EXPECTED_IMAGES" | tr '\n' ',')"
+          node "$TOOLS/visual-diff.mjs" --before "$RUNNER_TEMP/visual-before" --after "$after" \
+            --out "$RUNNER_TEMP/visual-review" ${expect:+--expect "$expect"}
+      - name: Summarize
+        if: ${{ !cancelled() }}
+        run: |
+          # shellcheck disable=SC2016  # the JS is meant to be single-quoted
+          if [ -f "$RUNNER_TEMP/visual-review/report.json" ]; then
+            node -e 'const r=require(process.argv[1]);console.log("### Visual review: "+r.decision+"\n\n```json\n"+JSON.stringify(r.summary,null,2)+"\n```")' \
+              "$RUNNER_TEMP/visual-review/report.json" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: visual-review
+          path: ${{ runner.temp }}/visual-review/
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: visual-docs-patch
+          path: ${{ runner.temp }}/visual-docs.patch
+          if-no-files-found: error
+          retention-days: 1
+
+  open-pr:
+    needs: regenerate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .visual-docs-tools
+          sparse-checkout: visual-docs
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ inputs.node_version }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: visual-docs-patch
+          path: ${{ runner.temp }}/visual-docs
+      # Pinned, dependency-free validator. Never runs code from the repository or the artifact.
+      - name: Validate and apply generated patch
+        id: patch
+        env:
+          PATCH: ${{ runner.temp }}/visual-docs/visual-docs.patch
+          MAX_BYTES: ${{ inputs.max_patch_bytes }}
+          SCREENSHOT_DIR: ${{ inputs.screenshot_dir }}
+          DIAGRAM_DIR: ${{ inputs.diagram_dir }}
+          README_PATH: ${{ inputs.readme_path }}
+        run: |
+          node .visual-docs-tools/visual-docs/validate-patch.mjs --patch "$PATCH" --repo . \
+            --screenshots "$SCREENSHOT_DIR" --diagrams "$DIAGRAM_DIR" --readme "$README_PATH" --max-bytes "$MAX_BYTES"
+      - name: Open or update PR
+        if: ${{ steps.patch.outputs.has_changes == 'true' }}
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8.1.3
+        with:
+          branch: ${{ inputs.pr_branch }}
+          delete-branch: true
+          # Only the validated output paths; never the tools checkout in the workspace.
+          add-paths: |
+            ${{ inputs.screenshot_dir }}
+            ${{ inputs.diagram_dir }}
+            ${{ inputs.readme_path }}
+          commit-message: ${{ inputs.pr_title }}
+          title: ${{ inputs.pr_title }}
+          body: |
+            Regenerated from source commit ${{ github.sha }} by the shared visual-docs workflow (tools ${{ job.workflow_sha }}).
+
+            Visual review evidence (HTML gallery with before/after, heatmap and region boxes, plus `report.json`) is the `visual-review` artifact of [this run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
+
+            Changed images stay AMBER for human review; pixel counts are evidence, not approval. Branch protection, CI and risk checks are not bypassed.
