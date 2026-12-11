@@ -1,0 +1,98 @@
+import { createHash } from 'node:crypto';
+import { mkdirSync, writeFileSync, renameSync, readFileSync, unlinkSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { join, tmpdir } from 'node:path';
+
+export const CACHE_TTL_MS = 600_000;
+
+export function cacheKey(args) {
+  return createHash('sha1').update(JSON.stringify(args)).digest('hex').slice(0, 16);
+}
+
+export function isReadOnlyCall(args) {
+  if (!args.length) return false;
+  const [cmd, sub, ...rest] = args;
+  if (cmd === 'search') return true;
+  if (cmd === 'repo' && (sub === 'list' || sub === 'view')) return true;
+  if ((cmd === 'issue' || cmd === 'pr') && ['view', 'list', 'diff', 'checks', 'status'].includes(sub)) return true;
+  if (cmd === 'label' && sub === 'list') return true;
+  if (cmd === 'api') {
+    const hasWriteFlag = rest.some(a => ['-X', '--method', '-f', '-F', '--field', '--raw-field', '--input'].includes(a));
+    return !hasWriteFlag;
+  }
+  return false;
+}
+
+export function isStableLookup(args) {
+  if (!args.length) return false;
+  const [cmd, sub, ...rest] = args;
+  if (cmd === 'repo' && sub === 'list') return true;
+  if (cmd === 'search' && sub === 'issues' && rest.includes('imp-brief')) return true;
+  return false;
+}
+
+export function ghCache({ dir, ttlMs = CACHE_TTL_MS, now = Date.now }) {
+  function fileFor(args) {
+    return join(dir, `${cacheKey(args)}.json`);
+  }
+  function get(args) {
+    try {
+      const path = fileFor(args);
+      const { at, out } = JSON.parse(readFileSync(path, 'utf8'));
+      if (now() - at < ttlMs) return out;
+    } catch {}
+    return null;
+  }
+  function put(args, text) {
+    try {
+      mkdirSync(dir, { recursive: true });
+      const tmp = join(dir, `.${cacheKey(args)}.tmp`);
+      writeFileSync(tmp, JSON.stringify({ at: now(), out: text }), 'utf8');
+      renameSync(tmp, fileFor(args));
+    } catch {}
+  }
+  function clear() {
+    try {
+      for (const f of readdirSync(dir)) {
+        if (f.endsWith('.json')) unlinkSync(join(dir, f));
+      }
+    } catch {}
+  }
+  return { get, put, clear };
+}
+
+export function withCache(run, { cache, match = isStableLookup, shape = 'string' }) {
+  return async function (...args) {
+    if (match(args)) {
+      const hit = cache.get(args);
+      if (hit !== null) {
+        return shape === 'result' ? { code: 0, out: hit } : hit;
+      }
+      try {
+        const res = await run(args);
+        if (shape === 'result') {
+          if (res.code === 0) cache.put(args, res.out);
+        } else {
+          cache.put(args, res);
+        }
+        return res;
+      } catch (e) {
+        throw e;
+      }
+    } else {
+      if (!isReadOnlyCall(args)) cache.clear();
+      return run(args);
+    }
+  };
+}
+
+export function cachedJson(cache, args, getJson) {
+  const hit = cache.get(args);
+  if (hit !== null) return JSON.parse(hit);
+  try {
+    const value = await getJson(args);
+    cache.put(args, JSON.stringify(value));
+    return value;
+  } catch (e) {
+    throw e;
+  }
+}
