@@ -5,6 +5,15 @@ const TRANSIENT_CODES = new Set([429, 502, 503, 504]);
 const TRANSIENT_MESSAGES = ['fetch failed', 'ECONNRESET', 'socket hang up', 'AbortError', 'TimeoutError'];
 const WAIT_MS = [0, 15_000, 45_000];
 
+// Same metrics shape the review path reads from runClaude (what runner.mjs chat returned before the extraction).
+const metrics = (model, usage) => {
+    const u = usage || {};
+    return {
+        served: model ? [model] : [],
+        tokens: { input: u.prompt_tokens || 0, output: u.completion_tokens || 0, cacheRead: u.prompt_tokens_details?.cached_tokens || 0, cacheWrite: 0 },
+    };
+};
+
 function isTransient(err, status) {
     if (status && TRANSIENT_CODES.has(status)) return true;
     if (!err) return false;
@@ -21,12 +30,12 @@ function toMessages(prompt, messages) {
 export async function chat({
     prompt,
     messages,
-    model,
+    model = 'MAX',
     baseUrl,
     apiKey,
     minutes,
     timeoutMs,
-    maxTokens,
+    maxTokens = 6000,
     effort,
     fetchImpl = fetch,
     wait = (ms) => new Promise((r) => setTimeout(r, ms)),
@@ -34,8 +43,6 @@ export async function chat({
     const resolved = resolveRouter({});
     const url = baseUrl || resolved.baseUrl;
     const key = apiKey || resolved.key;
-    if (!url) throw new Error('No router URL configured');
-    if (!key) throw new Error('No router key configured');
 
     const deadlineMs = timeoutMs ?? (minutes ? minutes * 60_000 : 120_000);
     const msgs = toMessages(prompt, messages);
@@ -69,6 +76,7 @@ export async function chat({
                 return {
                     end: `http-${res.status}`,
                     finalText: text,
+                    ...metrics(null, null),
                     attempts,
                     model: null,
                     usage: null,
@@ -92,6 +100,7 @@ export async function chat({
             return {
                 end,
                 finalText: state.content || '',
+                ...metrics(state.model, state.usage),
                 attempts,
                 model: state.model || null,
                 usage: state.usage || null,

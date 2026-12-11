@@ -18,9 +18,8 @@ import { memorySection } from './memory.mjs';
 import { scopeMap, scopeMapEnabled } from './scope-map.mjs';
 import { summarizeRun, effectiveMaxLines, effectiveMaxTestLines, parseBrief, briefRepoName, closesIssue, resolveRouter, errorKind, repeatFailureGuard, REPEAT_GUARD_KINDS, progressNudge, nmVolumes, inScopeChanged, isDeniedPath, writeStreamJsonMessage, isPidAlive, foldChatStream } from './lib.mjs';
 import { DEFAULTS } from './defaults.mjs';
-import { chat } from './chat.mjs';
 
-export { chat };
+export { chat } from './chat.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
