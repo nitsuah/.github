@@ -20,6 +20,8 @@ import { summarizeRun, effectiveMaxLines, effectiveMaxTestLines, parseBrief, bri
 import { DEFAULTS } from './defaults.mjs';
 import { chat } from './chat.mjs';
 
+export { chat };
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 
 export const HOME = process.env.IMPS_HOME || join(homedir(), '.imps');

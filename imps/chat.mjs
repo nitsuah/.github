@@ -2,7 +2,7 @@ import { foldChatStream } from './lib.mjs';
 
 const TRANSIENT_CODES = new Set([429, 502, 503, 504]);
 const TRANSIENT_MESSAGES = ['fetch failed', 'ECONNRESET', 'socket hang up'];
-const WAIT_MS = [0, 15_000, 45_000];
+const WAIT_MS = [15_000, 45_000];
 
 function isTransient(err, status) {
     if (status && TRANSIENT_CODES.has(status)) return true;
@@ -39,7 +39,7 @@ export async function chat({
             });
             if (!res.ok) {
                 if (isTransient(null, res.status) && i < 2) {
-                    await wait(WAIT_MS[i + 1]);
+                    await wait(WAIT_MS[i]);
                     continue;
                 }
                 const text = await res.text().catch(() => '');
@@ -58,7 +58,7 @@ export async function chat({
         } catch (err) {
             if (isTransient(err) && i < 2) {
                 clearTimeout(timeout);
-                await wait(WAIT_MS[i + 1]);
+                await wait(WAIT_MS[i]);
                 continue;
             }
             clearTimeout(timeout);
