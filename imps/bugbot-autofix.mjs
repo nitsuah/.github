@@ -32,10 +32,12 @@ export function canAutoFix({ fork = false, isDefaultBranch = false, findings = [
     if (!named.length) return no('findings name no file');
     const allowed = new Set(prPaths || []);
     if (named.some((f) => !allowed.has(f))) return no('finding is outside the PR diff');
+    if (named.some((f) => /(^|\/)templates\//.test(f))) return no('patch touches template sources (generated copies are not rebuilt)');
     if (patch != null) {
         const { files, lines } = patchStats(patch);
         if (!files.length || !lines) return no('empty patch');
         if (files.some((f) => !allowed.has(f))) return no('patch touches a file outside the PR');
+        if (files.some((f) => /(^|\/)templates\//.test(f))) return no('patch touches template sources (generated copies are not rebuilt)');
         if (lines > maxLines) return no(`patch is ${lines} lines (max ${maxLines})`);
     }
     return { ok: true, reason: 'eligible' };
