@@ -14,9 +14,19 @@ import { BRIEF_MARK, briefFromComments, parseBrief, parseDepends, isDeniedPath, 
 export const SIZE_FACTOR = 2.5;
 
 // A lint command that scans the whole repo: `npm run lint`, `eslint .`, `ruff check .`. The gate runs it on every change, so any
-// error in a file outside allow: fails the run and no imp can fix it (motor-pool#149).
-export const WHOLE_REPO_LINT = /npm run lint\b(?!:)|\beslint\b(?:\s+--[\w-]+(?:[= ]\S+)?)*\s+\.(?:\s|$|"|')|ruff check\s*\.(?:\s|$|"|')/;
-export const LINTS_A_FILE = /\beslint\b[^&|;]*\s[\w./-]+\.(?:m?[jt]sx?|py)\b|\bruff check\s+[\w./-]+\.py\b/;
+// error in a file outside allow: fails the run and no imp can fix it (motor-pool#149). Scanned as tokens per shell segment, not
+// one regex, so the check stays linear on any input (CodeQL js/redos) and `.` cannot hide behind options or a chained command.
+export const LINTS_A_FILE = /^[\w./-]+\.(?:m?[jt]sx?|py)$/;
+export function lintsWholeRepo(cmd) {
+    for (const seg of String(cmd || '').split(/&&|\|\||[;|&\n]/)) {
+        const t = seg.replace(/[\\"']/g, ' ').trim().split(/\s+/);
+        const npm = t.findIndex((x, i) => x === 'npm' && t[i + 1] === 'run' && t[i + 2] === 'lint');
+        if (npm >= 0 && !t.slice(npm + 3).some((x) => LINTS_A_FILE.test(x))) return true;
+        const tool = t.findIndex((x, i) => /(?:^|\/)eslint$/.test(x) || (x === 'ruff' && t[i + 1] === 'check'));
+        if (tool >= 0 && t.slice(tool + 1).some((x) => x === '.' || x === './')) return true;
+    }
+    return false;
+}
 
 /**
  * Accept the standalone brief file or the marker-first comment as posted to GitHub.
@@ -104,8 +114,7 @@ export function lintBrief(text, { exists, read } = {}) {
             problems.push(`${k}: must be a docker command: the gate runs it on the runner host, which cannot be assumed to have node or npm`);
         }
     }
-    const lintCmd = String(meta.lint || '');
-    if (lintCmd && WHOLE_REPO_LINT.test(lintCmd) && !LINTS_A_FILE.test(lintCmd)) {
+    if (lintsWholeRepo(meta.lint)) {
         problems.push('lint: lints the whole repo; any error outside allow: fails the gate and no imp can fix it. Pass the changed files (for example `npx eslint --config config/eslint.config.mjs app/lib/a.js tests/a.test.mjs`)');
     }
     // The dispatcher's own structural check (no test, bad mode, no named file): fail here, before an attempt is spent.
