@@ -73,17 +73,7 @@ export async function chat({
                 }
                 const text = await res.text().catch(() => '');
                 clearTimeout(timeout);
-                return {
-                    end: `http-${res.status}`,
-                    finalText: text,
-                    ...metrics(null, null),
-                    attempts,
-                    model: null,
-                    usage: null,
-                    durationMs: null,
-                    turns: 0,
-                    toolErrors: 0,
-                };
+                return { end: `http-${res.status}`, finalText: text, ...metrics(null, null), attempts, model: null, usage: null, durationMs: null, turns: 0, toolErrors: 0 };
             }
             let state = {};
             let rest = '';
@@ -116,28 +106,10 @@ export async function chat({
             }
             clearTimeout(timeout);
             const kind = err.name === 'AbortError' ? 'timeout' : 'chat-error';
-            return {
-                end: kind,
-                finalText: String(err),
-                attempts,
-                model: null,
-                usage: null,
-                durationMs: null,
-                turns: 0,
-                toolErrors: 0,
-            };
+            return { end: kind, finalText: String(err), ...metrics(null, null), attempts, model: null, usage: null, durationMs: null, turns: 0, toolErrors: 0 };
         } finally {
             clearTimeout(timeout);
         }
     }
-    return {
-        end: 'chat-error',
-        finalText: 'max retries exceeded',
-        attempts,
-        model: null,
-        usage: null,
-        durationMs: null,
-        turns: 0,
-        toolErrors: 0,
-    };
+    return { end: 'chat-error', finalText: 'max retries exceeded', ...metrics(null, null), attempts, model: null, usage: null, durationMs: null, turns: 0, toolErrors: 0 };
 }
