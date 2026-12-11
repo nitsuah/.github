@@ -215,3 +215,17 @@ test('resolveVaultRoot accepts an explicit agent directory or derives it from th
     assert.equal(resolveVaultRoot({ vaultDir: 'missing', exists }), null);
     assert.equal(resolveVaultRoot({ exists }), null);
 });
+
+test('repoNotes no RUNTEST in output and runtest command present', () => {
+    const rows = [
+        run(1, { gate: { pass: false, reasons: ['no commits', 'tests exit 1', 'lint exit 2'] }, metrics: { turns: 20, end: 'killed-max-turns', errorKinds: { denied: 5 } } }),
+        run(2, { gate: { pass: false, reasons: ['no commits', 'tests exit 1'] }, metrics: { turns: 30, end: 'killed-max-turns', errorKinds: { denied: 3 } } }),
+    ];
+    const notes = repoNotes(rows, 'fire');
+    for (const note of notes) {
+        assert.doesNotMatch(note, /RUNTEST/);
+        if (/runtest|test|lint|commit/.test(note)) {
+            assert.match(note, /runtest command/);
+        }
+    }
+});
