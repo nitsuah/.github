@@ -21,7 +21,7 @@ import { groomEligible, fetchRepoTree, treeContext, treeExists } from './groom-s
 import { promotionVerdict, sensitiveTerm } from './groom-promote.mjs';
 import { FEED_DEFAULTS, RETRY_TRIES, buildBrief, handOff, epicDone, refusal, refusedBefore, retryDue, freshRefusal, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
 import { TASTE_DEFAULTS, TASTE_LABEL, parseTaste, tasteBody, tasteCandidates, tasteCriticPrompt, tasteProblem, tastePrompt, tasteRecord } from './tastemaker.mjs';
-import { epicFiles, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
+import { epicFiles, epicFinished, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
 import { SIZE_DEFAULTS, countLines } from './size-ratchet.mjs';
 import { SPLIT_LABEL, doneSlices, parseSlice, sliceHold, slicePrompt, sliceProblem, splitItem } from './feed-slice.mjs';
 import { TEST_FILE, bestRecipe, moduleProblem, parseDraft, parsePick, parseTasks, pickProblem, taskKey, taskSkipReason, untestedModules } from './feed-tasks.mjs';
@@ -270,12 +270,16 @@ async function fromEpic({ repo, recipe, tree, open, fresh, why }) {
     const [epic] = open.map((i) => epicItem(i, owner)).filter((i) => i && fresh(`slice:${i.key}`) && !sliceHold(state.fed, repo, i.key));
     if (!epic) return null;
     const no = (reason) => { setAside(repo, `slice:${epic.key}`, reason); why.push(`epic #${epic.parent}: ${reason}`); return null; };
+    const listed = epicFiles(epic.text, tree);
+    const sizes = {};
     let src = null;
     let text = '';
-    for (const f of epicFiles(epic.text, tree)) {
+    for (const f of listed) {
         const t = file(repo, f);
-        if (t && countLines(t) > SIZE_DEFAULTS.threshold) { src = f; text = t; break; }
+        sizes[f] = t == null ? null : countLines(t);
+        if (t != null && countLines(t) > SIZE_DEFAULTS.threshold) { src = f; text = t; break; }
     }
+    if (!src && !epicFinished(listed, sizes, SIZE_DEFAULTS.threshold)) return no('no listed code file is still over the size threshold, and not every listed file was read (or none are listed); not closing the epic');
     if (!src) {
         if (!dry) for (const args of epicDone({ parent: epic.parent, slug: `${owner}/${repo}`, threshold: SIZE_DEFAULTS.threshold })) gh(args);
         why.push(`epic #${epic.parent}: done, closed`);
