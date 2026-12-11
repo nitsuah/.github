@@ -52,5 +52,73 @@ if (result6 !== '') {
     process.exit(1);
 }
 
+// Test 7: denies npm, npx, pnpm, yarn, corepack
+const toolchainCommands = [
+    'npm install',
+    'npx eslint .',
+    'pnpm test',
+    'yarn build',
+    'corepack enable',
+];
+for (const cmd of toolchainCommands) {
+    const input = { tool_name: 'Bash', tool_input: { command: cmd } };
+    const result = bashVerdict(input, R);
+    if (result === '') {
+        console.error(`Test 7 failed: expected to deny "${cmd}"`);
+        process.exit(1);
+    }
+}
+
+// Test 8: denies tsc, eslint, prettier, vitest, jest, playwright
+const jsToolchainCommands = [
+    'tsc --noEmit',
+    'eslint .',
+    'prettier --check .',
+    'vitest run',
+    'jest',
+    'playwright test',
+];
+for (const cmd of jsToolchainCommands) {
+    const input = { tool_name: 'Bash', tool_input: { command: cmd } };
+    const result = bashVerdict(input, R);
+    if (result === '') {
+        console.error(`Test 8 failed: expected to deny "${cmd}"`);
+        process.exit(1);
+    }
+}
+
+// Test 9: denies go, cargo, ruff, mypy, pip
+const otherToolchainCommands = [
+    'go test ./...',
+    'cargo test',
+    'ruff check .',
+    'mypy .',
+    'pip install -r requirements.txt',
+];
+for (const cmd of otherToolchainCommands) {
+    const input = { tool_name: 'Bash', tool_input: { command: cmd } };
+    const result = bashVerdict(input, R);
+    if (result === '') {
+        console.error(`Test 9 failed: expected to deny "${cmd}"`);
+        process.exit(1);
+    }
+}
+
+// Test 10: denies node other.js (non-runtest)
+const input10 = { tool_name: 'Bash', tool_input: { command: 'node other.js' } };
+const result10 = bashVerdict(input10, R);
+if (result10 === '') {
+    console.error('Test 10 failed: expected to deny "node other.js"');
+    process.exit(1);
+}
+
+// Test 11: cd prefix stripping - cd /tmp && pytest should be denied
+const input11 = { tool_name: 'Bash', tool_input: { command: 'cd /tmp && pytest' } };
+const result11 = bashVerdict(input11, R);
+if (result11 === '') {
+    console.error('Test 11 failed: expected to deny "cd /tmp && pytest"');
+    process.exit(1);
+}
+
 console.log('All tests passed!');
 process.exit(0);

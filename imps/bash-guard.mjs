@@ -34,8 +34,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
             process.stdin.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
         }));
         reason = bashVerdict(input, runtest);
-    } catch {
-        // let it through on any error
+    } catch (e) {
+        // log error to stderr before allowing
+        console.error('[bash-guard] stdin parse error:', e);
     }
     if (reason) {
         console.log(JSON.stringify({
