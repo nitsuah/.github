@@ -97,6 +97,9 @@ export function briefProblem(brief) {
     if (!String(meta.test || '').trim()) {
         return 'Brief has no `test:` command. Every brief needs one: the gate runs it, and without it the run ends "tests not run".';
     }
+    if (/__init__\.py/.test(String(meta.test))) {
+        return 'Brief `test:` names an `__init__.py` file, and pytest collects no tests from it. Name a `test_*.py` file.';
+    }
     if (meta.mode && !['agent', 'script'].includes(String(meta.mode).trim())) {
         return `Brief \`mode:\` must be \`agent\` (default) or \`script\`, not \`${meta.mode}\`.`;
     }
@@ -158,7 +161,7 @@ export function brokenCommandSignature(status, output = '') {
     const patterns = [
         [head, /^error: option '[^'\n]*' argument '[^'\n]*' is invalid/im, 'the test command passes an invalid option argument'],
         [head, /^(?:[\w./-]+: )?error: (?:unknown|invalid) option\b/im, 'the test command uses an unknown option'],
-        [head, /^(?:[\w./-]+: )?(?:error: )?unrecognized (?:option|arguments?)\b/im, 'the test command uses an unrecognized option'],
+        [head, /^(?:[^\n:]+: )?(?:error: )?unrecognized (?:option|arguments?)\b/im, 'the test command uses an unrecognized option'],
         [head, /^npm (?:ERR!|error) Missing script:/im, 'the test command names an npm script that does not exist'],
         [head, /^'[^'\n]+' is not recognized as an internal or external command/im, 'the test command names a program that does not exist'],
         [head, /^[\w./-]+: (?:line \d+: )?[^\s:]+: command not found$/im, 'the test command names a program that does not exist'],
@@ -170,6 +173,7 @@ export function brokenCommandSignature(status, output = '') {
         [status === 4 ? all : '', /^ImportError while loading conftest /m, 'pytest cannot load conftest.py on the unchanged base (the test command does not install a package it imports)'],
         [all, /^(?:#\d+ )?ERROR: failed to solve\b/im,'the docker build in the test command fails on the unchanged base'],
         [all, /^(?:ERROR: )?(?:unable to prepare context|failed to read dockerfile)\b/im, 'the docker build context or Dockerfile path is wrong'],
+        [all, /^npm warn exec The following package was not found and will be installed: tsc@/im, 'the test command runs `npx tsc` but the repo does not depend on typescript, so npx fetched the unrelated `tsc` stub (add typescript as a dev dependency, or call the repo script that runs tsc)'],
         [all, /^(?:=+ )?no tests ran in [\d.]+s\b|^\s*(?:Error: )?No test files found\b/im, 'the test command selects no tests (point it at a test file that exists)'],
     ];
     for (const [text, re, why] of patterns) if (re.test(text)) return why;

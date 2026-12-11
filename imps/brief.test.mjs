@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseBrief, validateBriefMeta, withKind, deriveFormat, parseDepends, unmetDepends, validateBriefMaxLines } from './lib.mjs';
-import { lintBaseProblem } from './brief.mjs';
+import { lintBaseProblem, brokenCommandSignature, briefProblem } from './brief.mjs';
 
 test('parseBrief reads front matter and leaves the body', () => {
     const { meta, body } = parseBrief('---\nrepo: fire\nissue: 166\nallow: app/lib/, docs/CHANGELOG.md\n---\n## Issue\nfix it');
@@ -183,4 +183,22 @@ test('brokenCommandSignature detects "no tests ran" and "No test files found" pa
     assert.match(brokenCommandSignature(1, 'No test files found, exiting with code 1'), /selects no tests/);
     assert.equal(brokenCommandSignature(1, 'FAILED tests/test_x.py::test_a\n1 failed in 0.2s'), null);
     assert.equal(brokenCommandSignature(0, 'no tests ran in 0.1s'), null);
+});
+
+test('brokenCommandSignature detects npx tsc stub and spaced pytest prefix', async () => {
+    const { brokenCommandSignature } = await import('./lib.mjs');
+    const tscOut = 'npm warn exec The following package was not found and will be installed: tsc@2.0.4\nThis is not the tsc command you are looking for';
+    assert.match(brokenCommandSignature(1, tscOut), /tsc/);
+    const pytestSpaced = 'python -m pytest: error: unrecognized arguments: --cov=. --cov-report=';
+    assert.ok(brokenCommandSignature(4, pytestSpaced));
+    const pytestSimple = 'pytest: error: unrecognized arguments: x';
+    assert.ok(brokenCommandSignature(4, pytestSimple));
+    assert.equal(brokenCommandSignature(1, 'FAIL tests/a.test.js\nAssertionError: 1 !== 2'), null);
+});
+
+test('briefProblem rejects __init__.py in test:', async () => {
+    const { briefProblem } = await import('./lib.mjs');
+    const fm = (test) => `---\nrepo: x\nissue: 1\nallow: src/a.py\ntest: ${test}\nmaxLines: 120\n---\n`;
+    assert.match(briefProblem(fm('docker run --rm x pytest tests/__init__.py') + '## Goal\nAdd test\n'), /__init__/);
+    assert.equal(briefProblem(fm('docker run --rm x pytest tests/test_a.py') + '## Goal\nAdd test\n'), null);
 });
