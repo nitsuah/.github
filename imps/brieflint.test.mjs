@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { gate } from './gate.mjs';
-import { codeLines, extractBriefInput, globToRegExp, lintBrief, testIncludeGlobs } from './brieflint.mjs';
+import { codeLines, extractBriefInput, globToRegExp, lintBrief, lintsWholeRepo, testIncludeGlobs } from './brieflint.mjs';
 import { briefFromComments, validateBriefMeta } from './lib.mjs';
 
 const brief = (front, body = '## Issue o/r#1\nDo the thing.\n') => `---\nrepo: r\nissue: 1\ntest: docker run x --config config/v.mjs y\nmaxLines: 100\nallow: a.js, a.test.js\n${front}---\n${body}`;
@@ -438,4 +438,27 @@ test('review round 12: option values are not test-file args (#640)', () => {
     const notCollected = (r) => r.problems.some((p) => p.includes('not collected'));
     assert.ok(!notCollected(lintBrief(mk('npx vitest run test/a.test.mjs -t lib/b.test.mjs'), { read })), '-t value is a name pattern');
     assert.ok(notCollected(lintBrief(mk('npx vitest run --reporter=dot lib/a.test.mjs'), { read })), 'positional path still checked');
+});
+
+test('lint: that lints the whole repo is a problem (#704)', () => {
+    const wholeRepo = (front) => lintBrief(brief(front)).problems.some((p) => p.includes('whole repo'));
+    assert.ok(wholeRepo('lint: docker run --rm x sh -c "npm ci && npm run lint"\n'), 'npm run lint');
+    assert.ok(wholeRepo('lint: docker run --rm x npx eslint .\n'), 'eslint .');
+    assert.ok(wholeRepo('lint: docker run --rm x ruff check .\n'), 'ruff check .');
+    assert.ok(!wholeRepo('lint: docker run --rm x npx eslint --config c.mjs app/a.js tests/a.test.mjs\n'), 'named files');
+    assert.ok(!wholeRepo('lint: docker run --rm x npm run lint:css\n'), 'lint:css script');
+    assert.ok(!wholeRepo(''), 'no lint:');
+});
+
+test('review: whole-repo lint: behind options, chains and similar script names (#704)', () => {
+    assert.ok(lintsWholeRepo('docker run --rm x ruff check --fix .'), 'ruff option before .');
+    assert.ok(lintsWholeRepo('docker run --rm x npx eslint --config config/eslint.config.mjs .'), 'config value is not a target');
+    assert.ok(lintsWholeRepo('docker run --rm x sh -c "npx eslint .&& echo done"'), 'separator right after .');
+    assert.ok(lintsWholeRepo('docker run --rm x sh -c "npx eslint app/a.js && npx eslint . app/b.js"'), 'file target does not cancel .');
+    assert.ok(!lintsWholeRepo('docker run --rm x npm run lint-staged'), 'lint-staged is another script');
+    assert.ok(!lintsWholeRepo('docker run --rm x npm run lint -- app/a.js'), 'npm run lint with named files');
+    assert.ok(!lintsWholeRepo('docker run --rm x ruff check app/a.py'), 'ruff on a file');
+    const start = Date.now();
+    assert.ok(!lintsWholeRepo('docker run --rm x npx eslint' + ' --fix'.repeat(5000) + ' app/a.js'));
+    assert.ok(Date.now() - start < 1000, 'bounded on long option runs');
 });
