@@ -176,3 +176,11 @@ test('lintBaseProblem: output that names no file is not a problem', () => {
 test('lintBaseProblem: skips allowed files and names the first unchanged one', () => {
     assert.equal(lintBaseProblem({ status: 1, allow: ['imps/brief.mjs'], output: 'imps/brief.mjs:3: error: x\nsrc/a.py:9:1: E1\n' }), 'lint fails on the unchanged base in src/a.py, which is not in allow:');
 });
+
+test('brokenCommandSignature detects "no tests ran" and "No test files found" patterns', async () => {
+    const { brokenCommandSignature } = await import('./lib.mjs');
+    assert.match(brokenCommandSignature(5, '\n=== no tests ran in 0.10s ===\n'), /selects no tests/);
+    assert.match(brokenCommandSignature(1, 'No test files found, exiting with code 1'), /selects no tests/);
+    assert.equal(brokenCommandSignature(1, 'FAILED tests/test_x.py::test_a\n1 failed in 0.2s'), null);
+    assert.equal(brokenCommandSignature(0, 'no tests ran in 0.1s'), null);
+});
