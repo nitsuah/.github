@@ -21,7 +21,7 @@ import { groomEligible, fetchRepoTree, treeContext, treeExists } from './groom-s
 import { promotionVerdict, sensitiveTerm } from './groom-promote.mjs';
 import { FEED_DEFAULTS, RETRY_TRIES, buildBrief, handOff, refusal, refusedBefore, retryDue, freshRefusal, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
 import { TASTE_DEFAULTS, TASTE_LABEL, parseTaste, tasteBody, tasteCandidates, tasteCriticPrompt, tasteProblem, tastePrompt, tasteRecord } from './tastemaker.mjs';
-import { epicFiles, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
+import { epicFiles, epicFinished, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
 import { SIZE_DEFAULTS, countLines } from './size-ratchet.mjs';
 import { SPLIT_LABEL, doneSlices, parseSlice, sliceHold, slicePrompt, sliceProblem, splitItem } from './feed-slice.mjs';
 import { TEST_FILE, bestRecipe, moduleProblem, parseDraft, parsePick, parseTasks, pickProblem, taskKey, taskSkipReason, untestedModules } from './feed-tasks.mjs';
@@ -270,11 +270,20 @@ async function fromEpic({ repo, recipe, tree, open, fresh, why }) {
     const [epic] = open.map((i) => epicItem(i, owner)).filter((i) => i && fresh(`slice:${i.key}`) && !sliceHold(state.fed, repo, i.key));
     if (!epic) return null;
     const no = (reason) => { setAside(repo, `slice:${epic.key}`, reason); why.push(`epic #${epic.parent}: ${reason}`); return null; };
+    const listed = epicFiles(epic.text, tree);
+    const sizes = {};
     let src = null;
     let text = '';
-    for (const f of epicFiles(epic.text, tree)) {
+    for (const f of listed) {
         const t = file(repo, f);
+        sizes[f] = t ? countLines(t) : null;
         if (t && countLines(t) > SIZE_DEFAULTS.threshold) { src = f; text = t; break; }
+    }
+    if (!src && epicFinished(listed, sizes, SIZE_DEFAULTS.threshold) && !dry) {
+        gh(['issue', 'close', String(epic.parent), '-R', `${owner}/${repo}`, '--reason', 'completed', '--comment',
+            `<!-- imp-epic-done -->\nEvery code file in this index is at most ${SIZE_DEFAULTS.threshold} lines now, so the feeder has nothing left to move. Closed. Reopen it with a new index to start another round.`]);
+        log({ event: 'epic-closed', repo, issue: epic.parent });
+        return null;
     }
     if (!src) return no('no listed code file is still over the size threshold');
     const prompt = epicPrompt({ repo, file: src, text, epic: epic.text, recipe }) + refusedBefore(state.rejected[`${repo}:slice:${epic.key}`]);

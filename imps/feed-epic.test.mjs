@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { lintBrief } from './brieflint.mjs';
 import { briefProblem, parseBrief } from './brief.mjs';
-import { epicFiles, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
+import { epicFiles, epicFinished, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
 
 const owner = 'nitsuah';
 const run = (cmd) => `docker run --rm -v "{wt}:/app" -v imp-nm-fire:/app/node_modules -w /app node:22 sh -c "npm ci && ${cmd}"`;
@@ -86,6 +86,26 @@ test('moveProblem checks every name is declared, the new file sits beside the ol
     assert.match(why({ test: 'tests/unit/side-gig.test.ts' }), /does not fit/);
     assert.match(why({ test: 'spec/new.test.mjs' }), /no tests live beside/);
     assert.equal(moveProblem({ none: 'one class' }, tree, src, recipe, text), 'one class');
+});
+
+test('epicFinished true when all listed files are at or under threshold', () => {
+    assert.equal(epicFinished(['a.js', 'b.js'], { 'a.js': 900, 'b.js': 1000 }, 1000), true);
+});
+
+test('epicFinished false when one file exceeds threshold', () => {
+    assert.equal(epicFinished(['a.js', 'b.js'], { 'a.js': 900, 'b.js': 1001 }, 1000), false);
+});
+
+test('epicFinished false when one file is null (unreadable)', () => {
+    assert.equal(epicFinished(['a.js', 'b.js'], { 'a.js': 900, 'b.js': null }, 1000), false);
+});
+
+test('epicFinished false when a file is missing from sizes', () => {
+    assert.equal(epicFinished(['a.js', 'b.js'], { 'a.js': 900 }, 1000), false);
+});
+
+test('epicFinished false when listed is empty', () => {
+    assert.equal(epicFinished([], {}, 1000), false);
 });
 
 test('moveBrief is a move brief the kit accepts, with the recipe commands and the three files', () => {

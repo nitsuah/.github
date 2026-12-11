@@ -80,6 +80,11 @@ export function moveProblem(m, tree = [], src, recipe, text = '') {
     return null;
 }
 
+/** True when the epic's index lists code files and every one was read and is at most `threshold` lines. `sizes` maps file -> line count, or null when it could not be read. */
+export function epicFinished(listed = [], sizes = {}, threshold) {
+    return listed.length > 0 && listed.every((f) => Number.isFinite(sizes[f]) && sizes[f] <= threshold);
+}
+
 /** The move brief. Commands come from the repo's merged recipe, with the test file slotted in. */
 export function moveBrief({ repo, issue, src, m, recipe }) {
     const files = [src, m.create, m.test];
