@@ -16,6 +16,7 @@ import { isPidAlive, touchDeadPid, overflowWasEmpty, sharedLanes, sweepTickOn, t
 import { parseImpResult } from './router-switch-park.mjs';
 import { originUrl, update as updateRun } from './runner.mjs';
 import { DEFAULTS } from './defaults.mjs';
+import { dayCapped } from './attempts.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
 import { rsiDue } from './rsi-lib.mjs';
 
@@ -503,6 +504,11 @@ This issue is labelled \`ux-review\` (visual work: promo spots, screenshots), wh
     // Rate-limit cooldown: the issue stays imp:ready but is not picked until the old runs age out.
     if (infraCooling(readLedger(), i.repo, i.number)) {
         log({ event: 'infra-cooldown', repo: i.repo, number: i.number });
+        continue;
+    }
+    // 24-hour cap: stop picking this issue if it failed MAX_ISSUE_FAILURES_PER_DAY times in the last day, regardless of briefs.
+    if (dayCapped(readLedger(), i.repo, i.number, {})) {
+        log({ event: 'issue-day-cap', repo: i.repo, number: i.number });
         continue;
     }
     const fails = issueFailures(readLedger(), i.repo, i.number, briefAt);
