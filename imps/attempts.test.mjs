@@ -2,7 +2,7 @@
 // Tests for attempts.mjs, imported through lib.mjs (moved unchanged out of lib.test.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { issueFailures, COMMIT_RECOVERY_FAILED, isSizeOnlyFailure, feedbackEligible, feedbackSection, isNoopRun, NOOP_FREE, isModelStall, isFreeRun, noopRetryOk } from './lib.mjs';
+import { issueFailures, COMMIT_RECOVERY_FAILED, isSizeOnlyFailure, feedbackEligible, feedbackSection, isNoopRun, NOOP_FREE, isModelStall, isFreeRun, noopRetryOk, MAX_ISSUE_FAILURES_PER_24H, dayCapped } from './lib.mjs';
 
 test('issueFailures counts ended runs without a PR since the latest brief', () => {
     const run = (id, at, extra = {}) => ({ id, repo: 'a', issue: 5, startedAt: at, endedAt: at, ...extra });
@@ -172,8 +172,32 @@ test('noopRetryOk: infra rows do not use up the free retry allowance', () => {
 });
 
 test('noopRetryOk skips a run that a retry superseded', () => {
-    const row = (extra) => ({ repo: 'r', issue: 1, startedAt: '2026-11-29T00:00:00Z', metrics: { end: 'success', toolTurns: 0 }, gate: { pass: false, reasons: ['no commits'] }, ...extra });
+    const row = (extra) => ({ id: 'imp_1', repo: 'r', issue: 1, startedAt: '2026-11-29T00:00:00Z', metrics: { end: 'success', toolTurns: 0 }, gate: { pass: false, reasons: ['no commits'] }, ...extra });
     const rows = Array.from({ length: NOOP_FREE }, () => row());
     assert.equal(noopRetryOk([...rows, row({ retriedBy: 'imp_2' })], 'r', 1), true);
     assert.equal(noopRetryOk([...rows, row()], 'r', 1), false);
+});
+
+test('dayCapped: 4 failed rows for o#1 in last 6 hours with different briefHash is true', () => {
+    const now = Date.parse('2026-10-30T12:00:00Z');
+    const fail = (n, brief) => ({ id: `imp_${n}`, repo: 'o', issue: 1, startedAt: new Date(now - n * 3600_000).toISOString(), endedAt: new Date(now - n * 3600_000 + 300_000).toISOString(), metrics: { end: 'success', toolTurns: 5 }, gate: { pass: false, reasons: ['tests exit 1'] }, briefHash: brief, outcome: 'failed', ingested: false, infra: false, pr: false, retriedBy: null, retryOf: null });
+    const rows = [fail(1, 'h1'), fail(2, 'h2'), fail(3, 'h3'), fail(4, 'h4')];
+    assert.equal(dayCapped(rows, 'o', 1, { now, cap: 4 }), true);
+});
+
+test('dayCapped: same 4 rows but started 30 hours ago is false', () => {
+    const now = Date.parse('2026-10-30T12:00:00Z');
+    const fail = (n, brief) => ({ id: 'imp_' + n, repo: 'o', issue: 1, startedAt: new Date(now - (30 + n) * 3600_000).toISOString(), endedAt: new Date(now - (30 + n) * 3600_000 + 300_000).toISOString(), metrics: { end: 'success', toolTurns: 5 }, gate: { pass: false, reasons: ['tests exit 1'] }, briefHash: brief, outcome: 'failed', ingested: false, infra: false, pr: false, retriedBy: null, retryOf: null });
+    const rows = [fail(1, 'h1'), fail(2, 'h2'), fail(3, 'h3'), fail(4, 'h4')];
+    assert.equal(dayCapped(rows, 'o', 1, { now, cap: 4 }), false);
+});
+
+test('dayCapped: 3 failed rows plus 1 merged row in last hour is false', () => {
+    const now = Date.parse('2026-10-30T12:00:00Z');
+    const fail = (n) => ({ id: 'imp_' + n, repo: 'o', issue: 1, startedAt: new Date(now - n * 1800_000).toISOString(), endedAt: new Date(now - n * 1800_000 + 300_000).toISOString(), metrics: { end: 'success', toolTurns: 5 }, gate: { pass: false, reasons: ['tests exit 1'] }, outcome: 'failed', ingested: false, infra: false, pr: false, retriedBy: null, retryOf: null });
+    const merged = { id: 'imp_9', repo: 'o', issue: 1, startedAt: new Date(now - 900_000).toISOString(), endedAt: new Date(now - 600_000).toISOString(), metrics: { end: 'success', toolTurns: 5 }, gate: { pass: true, reasons: [] }, outcome: 'merged', ingested: false, infra: false, pr: true, retriedBy: null, retryOf: null };
+    const rows = [fail(1), fail(2), fail(3), merged];
+    assert.equal(dayCapped(rows, 'o', 1, { now, cap: 4 }), false);
+    // Without the merged row, a fourth counted failure inside the window does cap, so the three rows above are really counted.
+    assert.equal(dayCapped([fail(1), fail(2), fail(3), fail(4)], 'o', 1, { now, cap: 4 }), true);
 });
