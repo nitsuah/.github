@@ -206,3 +206,220 @@ test('runner commits only allowed uncommitted edits before the gate (#497)', () 
 });
 
 
+import { chat } from './chat.mjs';
+
+function makeStream(chunks) {
+    return new ReadableStream({
+        async start(controller) {
+            for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
+            controller.close();
+        },
+    });
+}
+
+test('chat retries once on fetch failed then succeeds', async () => {
+    let calls = 0;
+    const res = await chat({
+        messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
+        fetchImpl: async () => {
+            calls++;
+            if (calls === 1) throw new TypeError('fetch failed');
+            return {
+                ok: true,
+                body: makeStream([
+                    'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n',
+                    'data: [DONE]\n\n',
+                ]),
+            };
+        },
+        wait: async () => {},
+    });
+    assert.equal(res.finalText, 'ok');
+    assert.equal(res.attempts, 2);
+    assert.equal(calls, 2);
+});
+
+test('chat retries 3 times on 503 then gives up', async () => {
+    let calls = 0;
+    const res = await chat({
+        messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
+        fetchImpl: async () => {
+            calls++;
+            return { ok: false, status: 503, text: async () => 'unavailable' };
+        },
+        wait: async () => {},
+    });
+    assert.equal(res.end, 'http-503');
+    assert.equal(res.attempts, 3);
+    assert.equal(calls, 3);
+});
+
+test('chat does not retry on 400', async () => {
+    let calls = 0;
+    const res = await chat({
+        messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
+        fetchImpl: async () => {
+            calls++;
+            return { ok: false, status: 400, text: async () => 'bad request' };
+        },
+        wait: async () => {},
+    });
+    assert.equal(res.end, 'http-400');
+    assert.equal(res.attempts, 1);
+    assert.equal(calls, 1);
+});
+
+test('chat does not retry on TimeoutError', async () => {
+    let calls = 0;
+    const res = await chat({
+        messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
+        timeoutMs: 1,
+        fetchImpl: async (_url, opts) => {
+            calls++;
+            try {
+                await new Promise((r, reject) => {
+                    const timer = setTimeout(r, 100);
+                    opts.signal?.addEventListener('abort', () => {
+                        clearTimeout(timer);
+                        reject(new DOMException('Aborted', 'AbortError'));
+                    });
+                });
+            } catch (e) {
+                if (e.name === 'AbortError') throw e;
+            }
+            return { ok: true, body: makeStream([]) };
+        },
+        wait: async () => {},
+    });
+    assert.equal(res.end, 'timeout');
+    assert.equal(res.attempts, 1);
+    assert.equal(calls, 1);
+});
+
+test('chat retries an immediate TimeoutError while the deadline remains', async () => {
+    let calls = 0;
+    const res = await chat({
+        messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
+        timeoutMs: 60_000,
+        fetchImpl: async () => {
+            calls++;
+            if (calls === 1) throw new DOMException('The operation timed out', 'TimeoutError');
+            return { ok: true, body: makeStream(['data: {"choices":[{"delta":{"content":"ok"}}]}\n\n', 'data: [DONE]\n\n']) };
+        },
+        wait: async () => {},
+    });
+    assert.equal(res.finalText, 'ok');
+    assert.equal(res.attempts, 2);
+    assert.equal(calls, 2);
+});
+
+test('chat keeps one deadline across retries', async () => {
+    let calls = 0;
+    const waits = [];
+    const res = await chat({
+        messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
+        timeoutMs: 40,
+        fetchImpl: async () => {
+            calls++;
+            await new Promise((r) => setTimeout(r, 30));
+            return { ok: false, status: 503, text: async () => 'unavailable', body: { cancel: async () => {} } };
+        },
+        wait: async (ms) => { waits.push(ms); },
+    });
+    assert.equal(res.end, 'http-503');
+    assert.equal(calls, 1);
+    assert.equal(waits.length, 0);
+});
+
+test('chat bounds a slow body cancel by the shared deadline', async () => {
+    let calls = 0;
+    const waits = [];
+    const t0 = Date.now();
+    const res = await chat({
+        messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
+        timeoutMs: 15_200,
+        fetchImpl: async () => {
+            calls++;
+            return { ok: false, status: 503, text: async () => 'unavailable', body: { cancel: () => new Promise((r) => setTimeout(r, 20_000)) } };
+        },
+        wait: async (ms) => { waits.push(ms); },
+    });
+    assert.equal(res.end, 'http-503');
+    assert.equal(calls, 1);
+    assert.equal(waits.length, 0);
+    assert.ok(Date.now() - t0 < 17_000, 'cancel wait stayed inside the deadline');
+});
+
+test('chat clears the cancel bound timer when cancellation finishes first', async () => {
+    let calls = 0;
+    const before = process.getActiveResourcesInfo().filter((k) => k === 'Timeout').length;
+    const res = await chat({
+        messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
+        timeoutMs: 60_000,
+        fetchImpl: async () => {
+            calls++;
+            if (calls === 1) return { ok: false, status: 503, text: async () => 'unavailable', body: { cancel: async () => {} } };
+            return { ok: true, body: makeStream(['data: {"choices":[{"delta":{"content":"ok"}}]}\n\n', 'data: [DONE]\n\n']) };
+        },
+        wait: async () => {},
+    });
+    const after = process.getActiveResourcesInfo().filter((k) => k === 'Timeout').length;
+    assert.equal(res.finalText, 'ok');
+    assert.equal(calls, 2);
+    assert.ok(after <= before, 'no cancel-bound timer left active');
+});
+
+test('chat retries a body read that fails with an UND_ERR_SOCKET cause', async () => {
+    let calls = 0;
+    const res = await chat({
+        messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
+        timeoutMs: 60_000,
+        fetchImpl: async () => {
+            calls++;
+            if (calls === 1) {
+                return { ok: true, body: new ReadableStream({ start(controller) { controller.error(new TypeError('terminated', { cause: Object.assign(new Error('other side closed'), { code: 'UND_ERR_SOCKET' }) })); } }) };
+            }
+            return { ok: true, body: makeStream(['data: {"choices":[{"delta":{"content":"ok"}}]}\n\n', 'data: [DONE]\n\n']) };
+        },
+        wait: async () => {},
+    });
+    assert.equal(res.finalText, 'ok');
+    assert.equal(res.attempts, 2);
+    assert.equal(calls, 2);
+});
+
+test('chat does not retry a SyntaxError from parsing', async () => {
+    let calls = 0;
+    const res = await chat({
+        messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
+        timeoutMs: 60_000,
+        fetchImpl: async () => {
+            calls++;
+            return { ok: true, body: new ReadableStream({ start(controller) { controller.error(new SyntaxError('bad chunk')); } }) };
+        },
+        wait: async () => {},
+    });
+    assert.equal(res.end, 'chat-error');
+    assert.equal(res.attempts, 1);
+    assert.equal(calls, 1);
+});
+
+test('chat retries when err.code is a socket code even if cause.code is not', async () => {
+    let calls = 0;
+    const res = await chat({
+        messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
+        timeoutMs: 60_000,
+        fetchImpl: async () => {
+            calls++;
+            if (calls === 1) {
+                const err = Object.assign(new TypeError('terminated', { cause: Object.assign(new Error('wrapper'), { code: 'ERR_SOMETHING_ELSE' }) }), { code: 'ECONNRESET' });
+                return { ok: true, body: new ReadableStream({ start(controller) { controller.error(err); } }) };
+            }
+            return { ok: true, body: makeStream(['data: {"choices":[{"delta":{"content":"ok"}}]}\n\n', 'data: [DONE]\n\n']) };
+        },
+        wait: async () => {},
+    });
+    assert.equal(res.finalText, 'ok');
+    assert.equal(res.attempts, 2);
+    assert.equal(calls, 2);
+});
