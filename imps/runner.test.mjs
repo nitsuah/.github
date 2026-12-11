@@ -349,3 +349,22 @@ test('chat bounds a slow body cancel by the shared deadline', async () => {
     assert.equal(waits.length, 0);
     assert.ok(Date.now() - t0 < 17_000, 'cancel wait stayed inside the deadline');
 });
+
+test('chat clears the cancel bound timer when cancellation finishes first', async () => {
+    let calls = 0;
+    const before = process.getActiveResourcesInfo().filter((k) => k === 'Timeout').length;
+    const res = await chat({
+        messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
+        timeoutMs: 60_000,
+        fetchImpl: async () => {
+            calls++;
+            if (calls === 1) return { ok: false, status: 503, text: async () => 'unavailable', body: { cancel: async () => {} } };
+            return { ok: true, body: makeStream(['data: {"choices":[{"delta":{"content":"ok"}}]}\n\n', 'data: [DONE]\n\n']) };
+        },
+        wait: async () => {},
+    });
+    const after = process.getActiveResourcesInfo().filter((k) => k === 'Timeout').length;
+    assert.equal(res.finalText, 'ok');
+    assert.equal(calls, 2);
+    assert.ok(after <= before, 'no cancel-bound timer left active');
+});

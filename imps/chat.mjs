@@ -74,7 +74,9 @@ export async function chat({
                 if (isTransient(null, res.status) && i < 2 && left() > WAIT_MS[i + 1]) {
                     last = { end: 'http-' + res.status, finalText: '', ...metrics(null, null), attempts, model: null, usage: null, durationMs: null, turns: 0, toolErrors: 0 };
                     // Bound cancellation by the shared deadline; a slow cancel must not extend the call.
-                    await Promise.race([Promise.resolve(res.body?.cancel?.()).catch(() => {}), new Promise((r) => setTimeout(r, Math.max(0, left())))]);
+                    let bound;
+                    await Promise.race([Promise.resolve(res.body?.cancel?.()).catch(() => {}), new Promise((r) => { bound = setTimeout(r, Math.max(0, left())); })]);
+                    clearTimeout(bound);
                     if (left() <= WAIT_MS[i + 1]) return last;
                     await wait(WAIT_MS[i + 1]);
                     continue;
