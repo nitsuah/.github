@@ -21,12 +21,12 @@ export async function chat({
     fetchImpl = fetch,
     wait = (ms) => new Promise((r) => setTimeout(r, ms)),
 }) {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
     let attempts = 0;
 
     for (let i = 0; i < 3; i++) {
         attempts++;
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), timeoutMs);
         try {
             const res = await fetchImpl(`${baseUrl}/chat/completions`, {
                 method: 'POST',
@@ -43,6 +43,7 @@ export async function chat({
                     continue;
                 }
                 const text = await res.text().catch(() => '');
+                clearTimeout(timeout);
                 return { end: `http-${res.status}`, finalText: text, attempts };
             }
             let state = {};
@@ -52,16 +53,20 @@ export async function chat({
                 ({ state, rest } = foldChatStream(state, rest + decoder.decode(chunk, { stream: true })));
             }
             ({ state } = foldChatStream(state, `${rest}\n`));
+            clearTimeout(timeout);
             return { end: state.finish, finalText: state.content || '', attempts };
         } catch (err) {
             if (isTransient(err) && i < 2) {
+                clearTimeout(timeout);
                 await wait(WAIT_MS[i + 1]);
                 continue;
             }
+            clearTimeout(timeout);
             const kind = err.name === 'AbortError' ? 'timeout' : 'chat-error';
             return { end: kind, finalText: String(err), attempts };
+        } finally {
+            clearTimeout(timeout);
         }
     }
-    clearTimeout(timeout);
     return { end: 'chat-error', finalText: 'max retries exceeded', attempts };
 }
