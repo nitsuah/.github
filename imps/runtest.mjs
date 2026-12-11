@@ -36,10 +36,12 @@ const run = rows()
 if (!run) {
     const text = `runtest: no imp run uses ${process.cwd()} as its worktree`;
     console.error(text);
+    let commonDir;
     try {
-        const commonDir = resolve(git(run?.worktree || process.cwd(), 'rev-parse', '--git-common-dir').out.trim());
-        writeRuntestLog(process.cwd(), text, { commonDir });
+        const g = git(run?.worktree || process.cwd(), 'rev-parse', '--git-common-dir');
+        if (g.code === 0 && g.out.trim()) commonDir = resolve(g.out.trim());
     } catch (_) {}
+    writeRuntestLog(process.cwd(), text, { commonDir });
     process.exit(2);
 }
 const { meta } = loadBrief(run.brief, run.worktree);
@@ -63,6 +65,11 @@ const printed = [];
 const say = (line) => { console.log(line); printed.push(line); };
 let code = 0;
 let infra = false;
+// Publish pending state before checks begin so background readers can distinguish an active run.
+try {
+    const commonDir = resolve(git(run.worktree, 'rev-parse', '--git-common-dir').out.trim());
+    writeRuntestLog(run.worktree, `runtest: running ${meta.test ? 'test' : ''}${meta.test && meta.lint ? ' and ' : ''}${meta.lint ? 'lint' : ''}…`, { commonDir });
+} catch (_) {}
 for (const [name, cmd] of [['test', meta.test], ['lint', meta.lint]]) {
     if (!cmd) continue;
     say(`── ${name}: ${cmd}`);
@@ -111,13 +118,14 @@ if (copied) {
 }
 if (code === 0 && (meta.test || meta.lint)) say('── all checks pass. Commit if you have not, then give your final answer. Do not run this again.');
 if (!meta.test && !meta.lint) console.log('runtest: this brief has no test or lint command');
+// Publish result for background readers regardless of memo eligibility / infra / fingerprint.
+const fullText = printed.join('\n').slice(-12_000);
+try {
+    const commonDir = resolve(git(run.worktree, 'rev-parse', '--git-common-dir').out.trim());
+    writeRuntestLog(run.worktree, fullText, { commonDir });
+} catch (_) {}
 // Store this result only if the tree is still what was tested (a test that rewrites files is never replayed).
 if (mpath && !infra && fingerprint(run.worktree, [meta.test || '', meta.lint || '']) === fp) {
-    const text = printed.join('\n').slice(-12_000);
-    writeMemo(mpath, { fp, code, output: text, runs: (memo?.runs || 0) + 1, repeats: memo?.fp === fp ? memo.repeats || 0 : 0 });
-    try {
-        const commonDir = resolve(git(run.worktree, 'rev-parse', '--git-common-dir').out.trim());
-        writeRuntestLog(run.worktree, text, { commonDir });
-    } catch (_) {}
+    writeMemo(mpath, { fp, code, output: fullText, runs: (memo?.runs || 0) + 1, repeats: memo?.fp === fp ? memo.repeats || 0 : 0 });
 }
 process.exit(code);
