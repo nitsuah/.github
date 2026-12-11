@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseBrief, validateBriefMeta, withKind, deriveFormat, parseDepends, unmetDepends, validateBriefMaxLines } from './lib.mjs';
-import { lintBaseProblem, brokenCommandSignature, briefProblem } from './brief.mjs';
+import { lintBaseProblem, brokenCommandSignature, briefProblem, allowProblem } from './brief.mjs';
 
 test('parseBrief reads front matter and leaves the body', () => {
     const { meta, body } = parseBrief('---\nrepo: fire\nissue: 166\nallow: app/lib/, docs/CHANGELOG.md\n---\n## Issue\nfix it');
@@ -201,4 +201,21 @@ test('briefProblem rejects __init__.py in test:', async () => {
     const fm = (test) => `---\nrepo: x\nissue: 1\nallow: src/a.py\ntest: ${test}\nmaxLines: 120\n---\n`;
     assert.match(briefProblem(fm('docker run --rm x pytest tests/__init__.py') + '## Goal\nAdd test\n'), /__init__/);
     assert.equal(briefProblem(fm('docker run --rm x pytest tests/test_a.py') + '## Goal\nAdd test\n'), null);
+});
+
+test('allowProblem: deny-listed paths are rejected', () => {
+    assert.match(allowProblem({ allow: 'src/a.js,.github/workflows/ci.yml' }), /\.github\/workflows\/ci\.yml/);
+    assert.match(allowProblem({ allow: 'package-lock.json' }), /always denies/);
+    assert.match(allowProblem({ allow: 'src\\a.js' }), /backslashes/);
+    assert.match(allowProblem({ allow: './src/a.js' }), /repo-relative POSIX/);
+    assert.equal(allowProblem({ allow: 'src/a.js,docs/b.md', depends: '#12, other#3' }), null);
+    assert.match(allowProblem({ depends: '"#12"' }), /no parseable reference/);
+    assert.equal(allowProblem({ depends: 'none' }), null);
+    assert.equal(allowProblem({}), null);
+});
+
+test('validateBriefMeta rejects allow with denied path', async () => {
+    const { validateBriefMeta } = await import('./lib.mjs');
+    const brief = `---\nrepo: fire\nissue: 5\ntest: npm test\nallow: .github/workflows/x.yml\n---\n## Goal\nx`;
+    assert.match(validateBriefMeta(brief, 'fire', 5), /always denies/);
 });

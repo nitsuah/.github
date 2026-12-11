@@ -3,6 +3,7 @@
 // Moved out of lib.mjs unchanged (pure move); lib.mjs re-exports the public names.
 import { DEFAULTS } from './defaults.mjs';
 import { exitHint } from './diagnostics.mjs';
+import { isDeniedPath } from './gate.mjs';
 
 // A brief is markdown with an optional `---` front matter of `key: value`
 // lines (repo, issue, test, maxLines, allow). Returns { meta, body }.
@@ -79,7 +80,7 @@ export function validateBriefMeta(brief, expectedRepo, expectedIssue) {
     if (String(meta.issue).trim() !== String(expectedIssue).trim()) {
         return 'Brief `issue` (' + meta.issue + ') does not match the target issue number (' + expectedIssue + ')';
     }
-    return dockerGitProblem(meta) || briefProblem(brief);
+    return dockerGitProblem(meta) || allowProblem(meta) || briefProblem(brief);
 }
 
 // A concrete file the brief points at: a path with a directory, a bare file name with an extension
@@ -284,4 +285,17 @@ export function unmetDepends(deps = [], { isOpen, rows = [] }) {
         if (!d.owner && rows.some((r) => r.repo === d.repo && Number(r.issue) === d.number && r.outcome === 'merged')) return false;
         return isOpen(d); // unknown counts as open: wait rather than run too early
     });
+}
+
+/** An `allow:` entry the gate can never accept, or a `depends:` that parses to nothing. Returns an error string or null. */
+export function allowProblem(meta = {}) {
+    for (const p of String(meta.allow || '').split(',').map((x) => x.trim()).filter(Boolean)) {
+        if (isDeniedPath(p)) return `Brief \`allow:\` names ${p}, which the gate always denies (.github/, .env*, secrets/, lockfiles, CODEOWNERS, imps/defaults.mjs): no imp can change it. Remove it; a human makes that change.`;
+        if (/^\.\/|^\/|^[A-Za-z]:|\\/.test(p)) return `Brief \`allow:\` entry must be a repo-relative POSIX path without ./, a leading / or backslashes: ${p}`;
+    }
+    const dep = String(meta.depends || '').trim();
+    if (dep && !/^(none|n\/a|-)\s*(;|$)/i.test(dep) && !parseDepends(dep, meta.repo || '').length) {
+        return `Brief \`depends:\` has no parseable reference (start with #N or repo#N, no quotes; notes go after a ;): ${dep}`;
+    }
+    return null;
 }
