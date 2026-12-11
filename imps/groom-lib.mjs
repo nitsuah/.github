@@ -9,6 +9,7 @@ import { promotionVerdict, groomedComment } from './groom-promote.mjs';
 import { groomEligible, namedPaths, fetchNamedFiles, fetchRepoTree, treeExists, treeContext, DRAFT_CHECKLIST } from './groom-select.mjs';
 
 export const DRAFT_MARK = '<!-- imp-brief-draft -->';
+export const DRAFT_TTL_DAYS = 7;
 export const NEEDS_BRIEF_LABEL = 'imp:needs-brief';
 export const READY_LABEL = 'imp:ready';
 
@@ -244,9 +245,14 @@ export function lintBrief(briefText, maxLines) {
     return { ok: errors.length === 0, errors, briefMeta: meta };
 }
 
-/** Check if an issue is already groomed (has draft or brief). */
-export function alreadyGroomed(comments = []) {
-    const hasDraft = comments.some((c) => (c.body || '').includes(DRAFT_MARK));
+/** Check if an issue is already groomed: a trusted brief, or a held draft newer than `ttlDays` (an older draft is re-groomed). */
+export function alreadyGroomed(comments = [], { now = Date.now(), ttlDays = DRAFT_TTL_DAYS } = {}) {
+    // A comment with no createdAt counts as fresh, which keeps the old behaviour for callers that pass bare bodies.
+    const fresh = (c) => {
+        const t = Date.parse(c.createdAt || '');
+        return !Number.isFinite(t) || now - t < ttlDays * 86_400_000;
+    };
+    const hasDraft = comments.some((c) => (c.body || '').includes(DRAFT_MARK) && fresh(c));
     const hasBrief = !!briefFromComments(comments);
     return hasDraft || hasBrief;
 }
