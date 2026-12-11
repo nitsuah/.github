@@ -15,6 +15,13 @@ import { movedCheck } from './moved-check.mjs';
 import { memoEnabled, fingerprint, memoPath, readMemo, decide, replayText, writeMemo, replayable } from './runtest-memo.mjs';
 import { writeRuntestLog, LOG_DIR } from './runtest-log.mjs';
 
+// Publish this invocation's pending state first, before the run lookup and fingerprinting, so a background
+// reader never mistakes the previous invocation's result for this one. The id ties the final result to it.
+const INVOCATION = process.pid + '-' + Date.now().toString(36);
+const PENDING = 'runtest: running (invocation ' + INVOCATION + ')';
+const DONE = 'runtest: done (invocation ' + INVOCATION + ')';
+try { writeRuntestLog(process.cwd(), PENDING, {}); } catch (e) { console.error('[runtest] could not write pending state:', e?.message || e); }
+
 // The last 256 KiB of a file (enough for 60 lines of any normal log), without reading the whole thing.
 function readTail(path, bytes = 256 * 1024) {
     const fd = openSync(path, 'r');
@@ -41,7 +48,7 @@ if (!run) {
         const g = git(run?.worktree || process.cwd(), 'rev-parse', '--git-common-dir');
         if (g.code === 0 && g.out.trim()) commonDir = resolve(g.out.trim());
     } catch (_) {}
-    writeRuntestLog(process.cwd(), text, { commonDir });
+    writeRuntestLog(process.cwd(), DONE + '\n' + text, { commonDir });
     process.exit(2);
 }
 const { meta } = loadBrief(run.brief, run.worktree);
@@ -57,19 +64,14 @@ if (seen.replay) {
     writeMemo(mpath, { ...memo, repeats: seen.repeats });
     try {
         const commonDir = resolve(git(run.worktree, 'rev-parse', '--git-common-dir').out.trim());
-        writeRuntestLog(run.worktree, text, { commonDir });
-    } catch (_) {}
+        writeRuntestLog(run.worktree, DONE + '\n' + text, { commonDir });
+    } catch (e) { console.error('[runtest] could not write result log:', e?.message || e); }
     process.exit(seen.code);
 }
 const printed = [];
 const say = (line) => { console.log(line); printed.push(line); };
 let code = 0;
 let infra = false;
-// Publish pending state before checks begin so background readers can distinguish an active run.
-try {
-    const commonDir = resolve(git(run.worktree, 'rev-parse', '--git-common-dir').out.trim());
-    writeRuntestLog(run.worktree, `runtest: running ${meta.test ? 'test' : ''}${meta.test && meta.lint ? ' and ' : ''}${meta.lint ? 'lint' : ''}…`, { commonDir });
-} catch (_) {}
 for (const [name, cmd] of [['test', meta.test], ['lint', meta.lint]]) {
     if (!cmd) continue;
     say(`── ${name}: ${cmd}`);
@@ -122,8 +124,8 @@ if (!meta.test && !meta.lint) console.log('runtest: this brief has no test or li
 const fullText = printed.join('\n').slice(-12_000);
 try {
     const commonDir = resolve(git(run.worktree, 'rev-parse', '--git-common-dir').out.trim());
-    writeRuntestLog(run.worktree, fullText, { commonDir });
-} catch (_) {}
+    writeRuntestLog(run.worktree, DONE + '\n' + fullText, { commonDir });
+} catch (e) { console.error('[runtest] could not write result log:', e?.message || e); }
 // Store this result only if the tree is still what was tested (a test that rewrites files is never replayed).
 if (mpath && !infra && fingerprint(run.worktree, [meta.test || '', meta.lint || '']) === fp) {
     writeMemo(mpath, { fp, code, output: fullText, runs: (memo?.runs || 0) + 1, repeats: memo?.fp === fp ? memo.repeats || 0 : 0 });

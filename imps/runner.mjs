@@ -662,7 +662,7 @@ export function loadBrief(path, wt) {
     const limits = [
         meta.allow && `- You may only change files under: ${meta.allow}. Anything else fails the gate.`,
         `- Non-test changes must stay under ${effectiveMaxLines(meta.maxLines)} changed lines; test files (\`tests/\`, \`*.test.*\`, \`*.spec.*\`) under ${effectiveMaxTestLines(meta.maxTestLines, meta.maxLines)}.`,
-        (meta.test || meta.lint) && `- Run the tests and lint with exactly \`${RUNTEST}\` (no arguments, one command on its own). It runs this brief's test and lint commands for you. Never run the brief's docker/npm/npx commands yourself; they're denied. Give that Bash call a timeout of 600000. If it is moved to the background anyway, Read \`.imp/runtest.log\` in the worktree for the result; never sleep or read temp files.`,
+        (meta.test || meta.lint) && `- Run the tests and lint with exactly \`${RUNTEST}\` (no arguments, one command on its own). It runs this brief's test and lint commands for you. Never run the brief's docker/npm/npx commands yourself; they're denied. Give that Bash call a timeout of 600000. If it is moved to the background anyway, Read \`.imp/runtest.log\` in the worktree: while its first line is \`runtest: running (invocation ...)\` this run has not finished, so do other allowed work and Read it again; once the first line is \`runtest: done (invocation ...)\`, the rest of the file is this run's result. Never sleep or read temp files.`,
     ].filter(Boolean).join('\n');
     // Vault playbook (IMPS_VAULT_PROMPT) is for humans / RSI logging — never
     // injected into the worker prompt (token cost). See resolveVaultPrompt().
