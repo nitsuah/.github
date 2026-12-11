@@ -206,3 +206,94 @@ test('runner commits only allowed uncommitted edits before the gate (#497)', () 
 });
 
 
+import { chat } from './chat.mjs';
+
+function makeStream(chunks) {
+    return new ReadableStream({
+        async start(controller) {
+            for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
+            controller.close();
+        },
+    });
+}
+
+test('chat retries once on fetch failed then succeeds', async () => {
+    let calls = 0;
+    const res = await chat({
+        messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
+        fetchImpl: async () => {
+            calls++;
+            if (calls === 1) throw new TypeError('fetch failed');
+            return {
+                ok: true,
+                body: makeStream([
+                    'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n',
+                    'data: [DONE]\n\n',
+                ]),
+            };
+        },
+        wait: async () => {},
+    });
+    assert.equal(res.finalText, 'ok');
+    assert.equal(res.attempts, 2);
+    assert.equal(calls, 2);
+});
+
+test('chat retries 3 times on 503 then gives up', async () => {
+    let calls = 0;
+    const res = await chat({
+        messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
+        fetchImpl: async () => {
+            calls++;
+            return { ok: false, status: 503, text: async () => 'unavailable' };
+        },
+        wait: async () => {},
+    });
+    assert.equal(res.end, 'http-503');
+    assert.equal(res.attempts, 3);
+    assert.equal(calls, 3);
+});
+
+test('chat does not retry on 400', async () => {
+    let calls = 0;
+    const res = await chat({
+        messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
+        fetchImpl: async () => {
+            calls++;
+            return { ok: false, status: 400, text: async () => 'bad request' };
+        },
+        wait: async () => {},
+    });
+    assert.equal(res.end, 'http-400');
+    assert.equal(res.attempts, 1);
+    assert.equal(calls, 1);
+});
+
+test('chat does not retry on TimeoutError', async () => {
+    let calls = 0;
+    const res = await chat({
+        messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
+        timeoutMs: 1,
+        fetchImpl: async (_url, opts) => {
+            calls++;
+            try {
+                await new Promise((r, reject) => {
+                    const timer = setTimeout(r, 100);
+                    opts.signal?.addEventListener('abort', () => {
+                        clearTimeout(timer);
+                        reject(new DOMException('Aborted', 'AbortError'));
+                    });
+                });
+            } catch (e) {
+                if (e.name === 'AbortError') throw e;
+            }
+            return { ok: true, body: makeStream([]) };
+        },
+        wait: async () => {},
+    });
+    assert.equal(res.end, 'timeout');
+    assert.equal(res.attempts, 1);
+    assert.equal(calls, 1);
+});
+
+
