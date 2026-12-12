@@ -172,7 +172,11 @@ async function workClaimed(issue, { repo, number, slug, beat }) {
             // arguments); the output itself stays in the local ledger as baseTest.tail.
             const why = String(ledgerRow(id)?.metrics?.finalText || 'test command broken').slice(0, 300);
             relabel(repo, number, 'imp:failed', ['imp:working']);
-            note(repo, number, `<!-- imp-brief-broken -->\nNo model ran: the brief's \`test:\` command fails on the unchanged base before any change (run \`${id}\`).\n\n- ${why}\n\nThe command's output is kept in the runner's local ledger, not posted here. Fix the command in the \`<!-- imp-brief -->\` comment (try it on main first) and re-add \`imp:ready\`.`);
+            // The symbol preflight (imps/fix-symbols.mjs) also ends a run as brief-broken; that finding is about the prose, not the command.
+            const symbol = why.startsWith('"## The fix" names');
+            note(repo, number, symbol
+                ? `<!-- imp-brief-broken -->\nNo model ran: the brief's "## The fix" names a function the repo does not contain at the base (run \`${id}\`).\n\n- ${why}\n\nFix "## The fix" in the \`<!-- imp-brief -->\` comment to name the real function, or say it is new ("Add \`name()\`"), and re-add \`imp:ready\`.`
+                : `<!-- imp-brief-broken -->\nNo model ran: the brief's \`test:\` command fails on the unchanged base before any change (run \`${id}\`).\n\n- ${why}\n\nThe command's output is kept in the runner's local ledger, not posted here. Fix the command in the \`<!-- imp-brief -->\` comment (try it on main first) and re-add \`imp:ready\`.`);
             return log({ event: 'brief-broken', repo, number, id, reason: why });
         }
         const sm = ledgerRow(id)?.metrics;

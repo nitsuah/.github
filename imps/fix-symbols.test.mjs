@@ -61,3 +61,20 @@ In \`showPrivacy()\` second`;
         deepEqual(missingFixSymbols(body, () => true), []);
     });
 });
+
+describe('fixSymbols review follow-ups', () => {
+    test('### The fix stops at a sibling ### Done when heading', () => {
+        const body = '### The fix\nIn `renderDashboard()` wrap the value\n### Done when\n`serializeData()` returns stable JSON';
+        deepEqual(fixSymbols(body), ['renderDashboard']);
+    });
+
+    test('an edit to an existing function is checked even when the line says add', () => {
+        const body = '## The fix\nIn `renderDashboard()` add logging';
+        deepEqual(fixSymbols(body), ['renderDashboard']);
+    });
+
+    test('create a new helper `exportJSON()` is exempt', () => {
+        const body = '## The fix\nCreate a new helper `exportJSON()` in app/a.js';
+        deepEqual(fixSymbols(body), []);
+    });
+});

@@ -1,9 +1,20 @@
 // Functions a brief's "## The fix" says to change that the repo does not contain. Pure; `has(name)` answers "is it in the repo".
-const NEW_WORD = /\b(?:add|adds|create|creates|new|introduce|write|implement|extract|export|rename|define)\b/i;
+// A name is new only when a creation verb introduces it: "Add `x()`", "create a new helper `x()`", not "In `x()` add logging".
+const INTRODUCES = /\b(?:add|adds|create|creates|new|introduce|write|implement|extract|export|rename|define)\b(?:\s+(?:a|an|the|new|pure|small|private|helper|function|method|named|called))*\s*$/i;
 
-/** Backticked `name()` mentions in "## The fix" prose that the brief does not itself add. */
+/** The "The fix" section (## or ###), up to the next heading of the same or a higher level. */
+function fixSection(body) {
+    const lines = String(body).split('\n');
+    const at = lines.findIndex((l) => /^#{2,3} The fix\s*$/.test(l));
+    if (at < 0) return '';
+    const level = lines[at].match(/^#+/)[0].length;
+    const end = lines.findIndex((l, i) => i > at && /^(#+) /.test(l) && l.match(/^#+/)[0].length <= level);
+    return lines.slice(at + 1, end < 0 ? undefined : end).join('\n');
+}
+
+/** Backticked `name()` mentions in "The fix" prose that the brief does not itself add. */
 export function fixSymbols(body = '') {
-    const fix = (String(body).match(/## The fix([\s\S]*?)(?=\n## |$)/) || [])[1] || '';
+    const fix = fixSection(body);
     const code = [...fix.matchAll(/^~~~[\s\S]*?^~~~/gm)].map((m) => m[0]).join('\n');
     const defined = new Set([...code.matchAll(/(?:function\*?|def|class|const|let|var)\s+([A-Za-z_]\w+)/g)].map((m) => m[1]));
     const prose = fix.replace(/^~~~[\s\S]*?^~~~/gm, '');
@@ -11,9 +22,7 @@ export function fixSymbols(body = '') {
     for (const m of prose.matchAll(/`([A-Za-z_]\w{3,})\(\)`/g)) {
         const name = m[1];
         if (defined.has(name) || out.includes(name)) continue;
-        const end = prose.indexOf('\n', m.index);
-        const line = prose.slice(prose.lastIndexOf('\n', m.index) + 1, end < 0 ? undefined : end);
-        if (NEW_WORD.test(line)) continue;
+        if (INTRODUCES.test(prose.slice(prose.lastIndexOf('\n', m.index) + 1, m.index))) continue;
         out.push(name);
     }
     return out;
