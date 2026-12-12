@@ -22,6 +22,14 @@ test('splitItem takes only the owner\'s imp:split issues that no imp or person h
     for (const l of ['security', 'ux-review', 'parked', 'imp:ready', 'imp:working', 'imp:pr']) assert.equal(splitItem(issue(['imp:split', l]), 'nitsuah'), null, l);
 });
 
+test('splitItem leaves a tastemaker plan with its own ## Slices to the splitter', () => {
+    const plan = '<!-- imp-taste -->\n## Slices\n1. Add `a/b.js`.\n2. Wire it.';
+    const issue = (labels, body) => ({ number: 5, title: 'Taste', body, author: { login: 'nitsuah' }, labels: labels.map((name) => ({ name })) });
+    assert.equal(splitItem(issue(['imp:split', 'taste'], plan), 'nitsuah'), null);
+    assert.equal(splitItem(issue(['imp:split', 'taste'], '<!-- imp-taste -->\nNo plan here.'), 'nitsuah').decided, true);
+    assert.equal(splitItem(issue(['imp:split'], plan), 'nitsuah').key, 'issue-5');
+});
+
 test('sliceHold: one slice at a time, none after a failure, and a cap', () => {
     const f = (outcome, over) => ({ repo: 'fire', key: 'k', outcome, title: `t${outcome}`, ...over });
     assert.equal(sliceHold([], 'fire', 'k'), null);

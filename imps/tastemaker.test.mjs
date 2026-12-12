@@ -104,7 +104,9 @@ test('the filed issue is sliced, with the calls already made, and a veto stops i
     assert.match(body, /^2\. Render the toggle/m);
     assert.doesNotMatch(body, /Filed by the imps feeder/, 'a feeder footer would stop the slicer');
     const issue = (labels) => ({ number: 12, title: t.title, body, author: { login: 'nitsuah' }, labels: labels.map((name) => ({ name })) });
-    const item = splitItem(issue(['taste', 'imp:split']), 'nitsuah');
+    assert.equal(splitItem(issue(['taste', 'imp:split']), 'nitsuah'), null, 'a plan with its own ## Slices is the splitter\'s (split-plan.mjs)');
+    // The feeder still slices a taste issue whose plan the splitter cannot read, and follows the calls already made.
+    const item = splitItem({ ...issue(['taste', 'imp:split']), body: body.replace('## Slices', '## Steps') }, 'nitsuah');
     assert.equal(item.decided, true);
     assert.equal(item.key, 'issue-12');
     assert.equal(splitItem(issue(['taste', 'imp:split', 'taste:veto']), 'nitsuah'), null);
