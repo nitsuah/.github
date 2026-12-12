@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { DEFAULTS } from './defaults.mjs';
+import { feedOrder, feedPaused, pausedLine } from './feed-tiers.mjs';
 import { BRIEF_MARK, configNumber, isPidAlive, normalizeRepoExclusions, parseBriefAuthors } from './lib.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
 import { acquireLock, releaseLock } from './locks.mjs';
@@ -26,11 +27,17 @@ import { SIZE_DEFAULTS, countLines } from './guards/size-ratchet.mjs';
 import { SPLIT_LABEL, doneSlices, parseSlice, sliceHold, slicePrompt, sliceProblem, splitItem } from './feed-slice.mjs';
 import { TEST_FILE, bestRecipe, moduleProblem, parseDraft, parsePick, parseTasks, pickProblem, taskKey, taskSkipReason, untestedModules } from './feed-tasks.mjs';
 
-const { values: o } = parseArgs({ options: { 'dry-run': { type: 'boolean', default: false }, repo: { type: 'string' } } });
+const { values: o } = parseArgs({ options: { 'dry-run': { type: 'boolean', default: false }, repo: { type: 'string' }, force: { type: 'boolean', default: false } } });
 const dry = o['dry-run'];
 const owner = DEFAULTS.owner;
 const readJson = (p, d) => { try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return d; } };
 const config = readJson(join(HOME, 'config.json'), {});
+// Paused by default until the backlog is cleaned (feed-tiers.mjs). A --dry-run files nothing, so it still runs.
+const pause = feedPaused({ config, force: o.force });
+if (pause.paused && !dry) {
+    console.log(pausedLine(pause.why));
+    process.exit(0);
+}
 if (!dry && config.feed !== true) {
     console.log('feed: off (opt in with "feed": true in ~/.imps/config.json)');
     process.exit(0);
@@ -120,7 +127,10 @@ for (const repo of new Set(merged.map((r) => r.repo))) {
 // Least recently fed first, so one repo cannot take every slot.
 const lastFed = (repo) => state.fed.findLast((f) => f.repo === repo)?.at || '';
 const wanted = o.repo ? [o.repo] : (Array.isArray(config.feedRepos) ? config.feedRepos : [...recipes.keys()]);
-const repos = wanted.filter((r) => recipes.has(r)).sort((a, b) => lastFed(a).localeCompare(lastFed(b)));
+// Tier 1-2 only; Tier 3 joins at the end and is fed only when nothing above it filed (repo-tiers.json "feed").
+const fair = wanted.filter((r) => recipes.has(r)).sort((a, b) => lastFed(a).localeCompare(lastFed(b)));
+const tiered = o.repo ? { order: fair, fallback: new Set() } : feedOrder(fair); // an explicit --repo is the owner's call
+const repos = tiered.order;
 let poster = null;
 try { poster = gh(['api', 'user', '--jq', '.login']).trim(); } catch { /* the promotion check holds an unknown poster */ }
 
@@ -397,6 +407,7 @@ let filed = 0;
 for (const repo of repos) {
     if (filed >= limits.perRun) break;
     if (state.fed.filter((f) => f.at.startsWith(today)).length >= limits.dailyCap) { log({ event: 'hold', reason: 'daily cap reached' }); break; }
+    if (filed > 0 && tiered.fallback.has(repo)) { log({ event: 'skip', repo, reason: 'tier 3: fed only when Tier 1-2 filed nothing' }); continue; }
     if (repoPaused(state.fed, repo)) { log({ event: 'skip', repo, reason: 'paused: 2 of its last 3 fed issues failed' }); continue; }
     try {
         planned = new Set();

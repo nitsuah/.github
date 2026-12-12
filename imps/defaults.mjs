@@ -94,6 +94,10 @@ export const DEFAULTS = {
     // Recurring gate-failure signature must appear at least this often
     rsiMinRecurrence: 3,
 
+    // Feeder pause (feed-tiers.mjs): off until the issue backlog is cleaned. Resume with IMPS_FEED_PAUSED=0,
+    // "feedPaused": false in ~/.imps/config.json, or feed.mjs --force. Tiers and the dispatch cap: repo-tiers.json.
+    feedPaused: true,
+
     // Kit / state locations (overridable by env). Runner is code; HOME is state.
     // Windows setup uses %LOCALAPPDATA%\imps-runner; Unix uses ~/.local/share/imps-runner.
     // Kit self-work uses IMPS_CODE/<kitFolder> (a normal clone), never the runner checkout.
