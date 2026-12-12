@@ -7,6 +7,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULTS } from './defaults.mjs';
+import { kitFiles } from './kit-files.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const src = (f) => readFileSync(join(HERE, f), 'utf8');
@@ -28,7 +29,9 @@ const exported = (f, seen = new Set()) => {
 };
 
 test('every named import from a sibling module resolves to an export', () => {
-    for (const f of readdirSync(HERE).filter((x) => x.endsWith('.mjs') && !x.endsWith('.test.mjs'))) {
+    const files = kitFiles({ ext: '.mjs', tests: false });
+    for (const f of readdirSync(HERE).filter((x) => x.endsWith('.mjs') && !x.endsWith('.test.mjs'))) assert.ok(files.includes(f), `${f} is not scanned`);
+    for (const f of files) {
         for (const m of src(f).matchAll(/import\s*\{([^}]*)\}\s*from\s*'\.\/([\w.-]+\.mjs)'/g)) {
             const have = exported(m[2]);
             for (const name of m[1].split(',').map((s) => s.trim().split(/\s+as\s+/)[0]).filter(Boolean))

@@ -1,8 +1,9 @@
-// CI runs `node --test imps/*.test.mjs`, so this is the undefined-name and syntax gate for the kit's modules.
+// CI runs every `imps/**/*.test.mjs`, so this is the undefined-name and syntax gate for the kit's modules.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
+import { kitFiles } from './kit-files.mjs';
 import { fileURLToPath } from 'node:url';
 import { codeOnly, declaredNames, scanDir, undefinedCalls, withoutDefaults } from './undef-check.mjs';
 
@@ -13,7 +14,9 @@ test('no kit module calls a name it never declares or imports', () => {
 });
 
 test('every kit module parses (node --check)', () => {
-    for (const f of readdirSync(DIR).filter((x) => x.endsWith('.mjs'))) {
+    const files = kitFiles({ ext: '.mjs' });
+    for (const f of readdirSync(DIR).filter((x) => x.endsWith('.mjs'))) assert.ok(files.includes(f), `${f} is not scanned`);
+    for (const f of files) {
         const r = spawnSync(process.execPath, ['--check', `${DIR}${f}`], { encoding: 'utf8' });
         assert.equal(r.status, 0, `${f}: ${r.stderr}`);
     }

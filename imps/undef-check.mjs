@@ -4,8 +4,9 @@
 // `new Name(`) that the module never declares or imports and that is not a JS/Node global. Scope-insensitive on
 // purpose: a name declared anywhere in the file counts, so it never false-alarms on scoping, and it still catches
 // the cross-module move that broke dispatch. Bare non-call references are out of scope.
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { kitFiles } from './kit-files.mjs';
 
 // The running Node's own globals, plus the two call forms that are syntax.
 const GLOBALS = new Set([...Object.getOwnPropertyNames(globalThis), 'import', 'super']);
@@ -123,10 +124,10 @@ export function undefinedCalls(src) {
     return [...out].sort();
 }
 
-/** { file: [names] } for every non-test module in `dir` that calls something undefined. */
+/** { file: [names] } for every non-test module under `dir` (subfolders included) that calls something undefined. */
 export function scanDir(dir) {
     const out = {};
-    for (const f of readdirSync(dir).filter((x) => x.endsWith('.mjs') && !x.endsWith('.test.mjs')).sort()) {
+    for (const f of kitFiles({ dir, ext: '.mjs', tests: false })) {
         const bad = undefinedCalls(readFileSync(join(dir, f), 'utf8'));
         if (bad.length) out[f] = bad;
     }

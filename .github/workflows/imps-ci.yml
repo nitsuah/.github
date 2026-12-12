@@ -24,11 +24,14 @@ jobs:
         with:
           node-version: '22'
       - name: Run Imp kit unit tests
-        run: node --test imps/*.test.mjs
+        # Recursive: per-area subfolders under imps/ hold modules and tests too. fixtures/ and memory/ hold data.
+        run: |
+          files=$(find imps -name '*.test.mjs' -not -path '*/node_modules/*' -not -path '*/fixtures/*' -not -path '*/memory/*' | sort)
+          node --test $files
       - name: Check documented defaults
         run: node imps/check-defaults.mjs
       - name: Syntax-check all Imp kit modules
         run: |
-          for f in imps/*.mjs; do
+          find imps -name '*.mjs' -not -path '*/node_modules/*' -not -path '*/fixtures/*' -not -path '*/memory/*' | sort | while read -r f; do
             node --check "$f" || exit 1
           done
