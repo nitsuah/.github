@@ -81,6 +81,14 @@ test('ackLoss', () => {
   });
   assert.equal(loss9, null);
 
+  // event exactly 14 days after ack is a loss (boundary: check uses >)
+  const loss14 = ackLoss({
+    ack,
+    event: { type: 'ack-removed', at: '2026-01-24T12:00:00Z', actor: 'owner' },
+    owner
+  });
+  assert.deepEqual(loss14, { reasons: ['CI workflow or action'], at: '2026-01-24T12:00:00Z', type: 'ack-removed' });
+
   // missing ack or event returns null
   assert.equal(ackLoss({ ack, event: null, owner }), null);
   assert.equal(ackLoss({ ack: null, event: { type: 'ack-removed', at: '2026-01-12T12:00:00Z', actor: 'owner' }, owner }), null);
@@ -131,6 +139,13 @@ test('suspendedReasons', () => {
     { reasons: ['A'], at: '2026-01-25T12:00:00Z', type: 'ack-removed' }
   ];
   assert.deepEqual(suspendedReasons(losses3, now), []);
+
+  // loss exactly 30 days old is included (boundary: check uses < cutoff)
+  const losses3b = [
+    { reasons: ['A'], at: '2026-01-11T12:00:00Z', type: 'ack-removed' }, // exactly 30 days before now
+    { reasons: ['A'], at: '2026-01-25T12:00:00Z', type: 'ack-removed' }
+  ];
+  assert.deepEqual(suspendedReasons(losses3b, now), ['A']);
 
   // a loss carrying ['A', 'B'] plus one carrying ['A'] suspends only A
   const losses4 = [
