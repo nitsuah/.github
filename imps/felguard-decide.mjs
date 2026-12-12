@@ -111,7 +111,7 @@ export function verifyMachineItem({ text, env = {}, config = {} }) {
     asks.push({ type: 'env', key, want, ok });
   }
 
-  const configRegex = /"([a-zA-Z][A-Za-z0-9_]*)":\s*([^,\n]+)/g;
+  const configRegex = /"([a-zA-Z][A-Za-z0-9_]*)":\s*(\{[\s\S]*?\}|\[[\s\S]*?\]|"[^"]*"|true|false|null|\d+(?:\.\d+)?)/g;
   let configMatch;
   while ((configMatch = configRegex.exec(text)) !== null) {
     const [, key, wantStr] = configMatch;
