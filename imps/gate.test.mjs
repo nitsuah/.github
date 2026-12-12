@@ -466,8 +466,10 @@ test('gate measures test files against their own budget when one is given', () =
 test('effectiveMaxTestLines defaults to twice the code cap and honours a brief value', async () => {
     const { effectiveMaxTestLines } = await import('./lib.mjs');
     assert.equal(effectiveMaxTestLines(undefined, 180), 360);
-    assert.equal(effectiveMaxTestLines('90', 180), 90);
+    assert.equal(effectiveMaxTestLines('90', 180), 360);
+    assert.equal(effectiveMaxTestLines('500', 180), 500);
     assert.equal(effectiveMaxTestLines(undefined, 180, 20), 380);
+    assert.ok(Number.isNaN(effectiveMaxTestLines('abc', 180)));
 });
 
 test('TEST_PATH recognizes test/spec files across languages but not ordinary source files', () => {
