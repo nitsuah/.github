@@ -22,7 +22,7 @@ import { promotionVerdict, sensitiveTerm } from './groom/groom-promote.mjs';
 import { FEED_DEFAULTS, RETRY_TRIES, buildBrief, handOff, epicDone, refusal, refusedBefore, retryDue, freshRefusal, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
 import { TASTE_DEFAULTS, TASTE_LABEL, parseTaste, tasteBody, tasteCandidates, tasteCriticPrompt, tasteProblem, tastePrompt, tasteRecord } from './tastemaker.mjs';
 import { epicFiles, epicFinished, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
-import { SIZE_DEFAULTS, countLines } from './size-ratchet.mjs';
+import { SIZE_DEFAULTS, countLines } from './guards/size-ratchet.mjs';
 import { SPLIT_LABEL, doneSlices, parseSlice, sliceHold, slicePrompt, sliceProblem, splitItem } from './feed-slice.mjs';
 import { TEST_FILE, bestRecipe, moduleProblem, parseDraft, parsePick, parseTasks, pickProblem, taskKey, taskSkipReason, untestedModules } from './feed-tasks.mjs';
 

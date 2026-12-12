@@ -2,7 +2,7 @@
 // Tests for pr-guard.mjs, imported through lib.mjs (moved unchanged out of lib.test.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { prGuard, closesIssue, duplicateImpPrs } from './lib.mjs';
+import { prGuard, closesIssue, duplicateImpPrs } from '../lib.mjs';
 
 test('prGuard refuses a closed issue, merged branch, or open imp PR (#56)', () => {
     assert.deepEqual(prGuard({ issueState: 'CLOSED', issue: 54 }), { ok: false, reason: 'issue #54 is closed' });

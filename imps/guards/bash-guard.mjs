@@ -26,7 +26,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
     }
     let reason = '';
     try {
-        const runtestPath = join(dirname(fileURLToPath(import.meta.url)), 'runtest.mjs').split('\\').join('/');
+        const runtestPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'runtest.mjs').split('\\').join('/');
         const runtest = `node ${runtestPath}`;
         const input = JSON.parse(await new Promise((resolve) => {
             const chunks = [];

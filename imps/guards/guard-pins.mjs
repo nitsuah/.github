@@ -2,7 +2,7 @@
 // Find consumer repos whose Risk guard kit pin is behind kit main, and optionally bump them.
 //
 //   node imps/guard-pins.mjs           dry run: print `<repo> <pin7> behind=<n>` per repo, write nothing
-//   node imps/guard-pins.mjs --apply   open one bump PR per stale repo (labels risk-ack, no-changelog)
+//   node imps/guards/guard-pins.mjs --apply   open one bump PR per stale repo (labels risk-ack, no-changelog)
 //
 // Why: consumers pin `risk-guard.yml@<sha>`, so kit guard fixes never reach them unless the pin moves (#648).
 import { execFileSync } from 'node:child_process';
