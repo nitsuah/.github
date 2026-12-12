@@ -1,7 +1,7 @@
 // felguard RSI: when a failure class keeps recurring (or its remedies keep losing), propose a kit improvement as an
 // imp:ready issue in the kit repo. The imps then open the PR, gated by the kit tests, bugbot and CodeRabbit like any
 // other change, so felguard never edits the kit directly. Capped per day; one open proposal per class.
-import { KIT_TEST } from './rsi-lib.mjs';
+import { KIT_TEST } from './rsi/rsi-lib.mjs';
 import { recurring, remedyStats, LADDERS } from './felguard-lib.mjs';
 
 export const PROPOSAL_MARK = (cls) => `<!-- felguard-proposal cls=${cls} -->`;

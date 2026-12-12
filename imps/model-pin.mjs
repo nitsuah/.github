@@ -3,7 +3,7 @@
 // So when expected families are configured, a run asks for one concrete model id, chosen from a
 // list filtered by the SAME families the audit checks: an off-list model is never requested.
 import { modelFamily, probeServedModel } from './served-model.mjs';
-import { recordModelGateResult, selectModel, resetModelState } from './rsi-lib.mjs';
+import { recordModelGateResult, selectModel, resetModelState } from './rsi/rsi-lib.mjs';
 
 /** Only failures this recent bench a model: the "one batch" of .github#371. */
 export const BENCH_WINDOW_MS = 6 * 3600_000;
