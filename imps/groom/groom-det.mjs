@@ -192,37 +192,41 @@ export function runGroomDet({ gh, config = {}, briefAuthors = ['nitsuah'], max =
     const excluded = new Set((config.excludeRepos || []).map((x) => String(x).toLowerCase()));
     const sum = { promoted: 0, requeued: 0, held: 0, skipped: 0, rows: [] };
     const poster = String(gh(['api', 'user', '--jq', '.login']).out || '').trim() || briefAuthors[0];
-    for (const owner of resolveQueueOwners(config, null, DEFAULTS.owner)) {
+    // Every owner's issues are ranked together: the caps below are shared, so a Tier 3 issue under one owner must not take a slot
+    // before a higher-scored one under another. IMPS_WSJF=0 keeps each owner's own order (oldest first).
+    const entries = resolveQueueOwners(config, null, DEFAULTS.owner).flatMap((owner) => {
         const repos = new Set(parse(gh(['repo', 'list', owner, '--source', '--no-archived', '--limit', '200', '--json', 'name']).out, []).map((r) => r.name)); // --source: no forks
         const open = parse(gh(['search', 'issues', '--owner', owner, '--state', 'open', '--limit', '200', '--json', 'repository,number,title,labels,author,body']).out, [])
             .filter((h) => repos.has(h.repository.name) && !excluded.has(`${owner}/${h.repository.name}`.toLowerCase()))
             .sort((a, b) => a.number - b.number);
-        const hits = wsjf ? rankByWsjf(open, (h) => ({ repo: owner + '/' + h.repository.name, title: h.title, labels: h.labels })) : open; // IMPS_WSJF=0: oldest first
-        const ctx = new Map();
-        for (const h of hits) {
-            if (sum.promoted + sum.requeued >= max && sum.held >= holdMax) break;
-            const issue = { repo: h.repository.name, number: h.number, title: h.title, body: h.body, labels: h.labels, author: h.author?.login };
-            if (skipReason(issue)) { sum.skipped++; continue; }
-            const slug = repoSlug(issue.repo, owner);
-            const comments = parse(gh(['issue', 'view', String(h.number), '-R', slug, '--json', 'comments']).out, {}).comments || [];
-            if (!ctx.has(issue.repo)) ctx.set(issue.repo, { tree: fetchRepoTree(text, owner, issue.repo), example: recentBrief((a) => parse(text(a), null), owner, issue.repo, { exclude: h.number }) });
-            const d = decide({ issue, comments, briefAuthors, owner, poster, ...ctx.get(issue.repo) });
-            if (d.action === 'skip') { sum.skipped++; continue; }
-            const ready = d.action !== 'hold';
-            if (ready ? sum.promoted + sum.requeued >= max : sum.held >= holdMax) continue;
-            const mark = `${GROOM_MARK} ${JSON.stringify({ action: d.action, hash: d.hash || null })} -->`;
-            const note = d.action === 'promote' ? `${BRIEF_MARK}\n\`\`\`markdown\n${d.brief.trim()}\n\`\`\`\n${mark}\nDeterministic groom: templated from the issue; passed brieflint and the groomer's safety checks. Remove \`imp:ready\` to stop it.`
-                : d.action === 'requeue' ? `${mark}\n**Groom:** this issue had a passing brief but no \`imp:*\` label, so nothing would run it. Back on \`imp:ready\`.`
-                    : `${mark}\n**Groom:** not queued for an imp yet:\n${d.reasons.map((r) => `- ${r}`).join('\n')}\n\nFix the brief (or the issue text) and remove \`imp:needs-brief\`; the next cycle re-checks it.`;
-            if (!dry) {
-                if (!ready) gh(['label', 'create', 'imp:needs-brief', '-R', slug, '-c', 'fbca04', '--force']);
-                if (gh(['issue', 'comment', String(h.number), '-R', slug, '--body', note]).code) continue;
-                gh(['issue', 'edit', String(h.number), '-R', slug, ...(ready ? ['imp', 'imp:ready'] : ['imp:needs-brief']).flatMap((l) => ['--add-label', l])]);
-            }
-            sum[{ promote: 'promoted', requeue: 'requeued', hold: 'held' }[d.action]]++;
-            sum.rows.push({ event: 'groom', ref: `${slug}#${h.number}`, action: d.action, ...(d.reasons ? { reasons: d.reasons } : {}), dry });
-            log(sum.rows.at(-1));
+        return open.map((h) => ({ owner, h }));
+    });
+    const ranked = wsjf ? rankByWsjf(entries, ({ owner, h }) => ({ repo: owner + '/' + h.repository.name, title: h.title, labels: h.labels })) : entries;
+    const ctx = new Map();
+    for (const { owner, h } of ranked) {
+        if (sum.promoted + sum.requeued >= max && sum.held >= holdMax) break;
+        const issue = { repo: h.repository.name, number: h.number, title: h.title, body: h.body, labels: h.labels, author: h.author?.login };
+        if (skipReason(issue)) { sum.skipped++; continue; }
+        const slug = repoSlug(issue.repo, owner);
+        const comments = parse(gh(['issue', 'view', String(h.number), '-R', slug, '--json', 'comments']).out, {}).comments || [];
+        const ck = owner + '/' + issue.repo;
+        if (!ctx.has(ck)) ctx.set(ck, { tree: fetchRepoTree(text, owner, issue.repo), example: recentBrief((a) => parse(text(a), null), owner, issue.repo, { exclude: h.number }) });
+        const d = decide({ issue, comments, briefAuthors, owner, poster, ...ctx.get(ck) });
+        if (d.action === 'skip') { sum.skipped++; continue; }
+        const ready = d.action !== 'hold';
+        if (ready ? sum.promoted + sum.requeued >= max : sum.held >= holdMax) continue;
+        const mark = `${GROOM_MARK} ${JSON.stringify({ action: d.action, hash: d.hash || null })} -->`;
+        const note = d.action === 'promote' ? `${BRIEF_MARK}\n\`\`\`markdown\n${d.brief.trim()}\n\`\`\`\n${mark}\nDeterministic groom: templated from the issue; passed brieflint and the groomer's safety checks. Remove \`imp:ready\` to stop it.`
+            : d.action === 'requeue' ? `${mark}\n**Groom:** this issue had a passing brief but no \`imp:*\` label, so nothing would run it. Back on \`imp:ready\`.`
+                : `${mark}\n**Groom:** not queued for an imp yet:\n${d.reasons.map((r) => `- ${r}`).join('\n')}\n\nFix the brief (or the issue text) and remove \`imp:needs-brief\`; the next cycle re-checks it.`;
+        if (!dry) {
+            if (!ready) gh(['label', 'create', 'imp:needs-brief', '-R', slug, '-c', 'fbca04', '--force']);
+            if (gh(['issue', 'comment', String(h.number), '-R', slug, '--body', note]).code) continue;
+            gh(['issue', 'edit', String(h.number), '-R', slug, ...(ready ? ['imp', 'imp:ready'] : ['imp:needs-brief']).flatMap((l) => ['--add-label', l])]);
         }
+        sum[{ promote: 'promoted', requeue: 'requeued', hold: 'held' }[d.action]]++;
+        sum.rows.push({ event: 'groom', ref: `${slug}#${h.number}`, action: d.action, ...(d.reasons ? { reasons: d.reasons } : {}), dry });
+        log(sum.rows.at(-1));
     }
     return sum;
 }

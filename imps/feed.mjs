@@ -404,17 +404,18 @@ async function feedRepo(repo) {
 }
 
 let filed = 0;
+let upper = 0; // filings in Tier 1-2 repos: Tier 3 is fed only while this is 0
 for (const repo of repos) {
     if (filed >= limits.perRun) break;
     if (state.fed.filter((f) => f.at.startsWith(today)).length >= limits.dailyCap) { log({ event: 'hold', reason: 'daily cap reached' }); break; }
-    if (filed > 0 && tiered.fallback.has(repo)) { log({ event: 'skip', repo, reason: 'tier 3: fed only when Tier 1-2 filed nothing' }); continue; }
+    if (upper > 0 && tiered.fallback.has(repo)) { log({ event: 'skip', repo, reason: 'tier 3: fed only when Tier 1-2 filed nothing' }); continue; }
     if (repoPaused(state.fed, repo)) { log({ event: 'skip', repo, reason: 'paused: 2 of its last 3 fed issues failed' }); continue; }
     try {
         planned = new Set();
         checkout = null;
         found = '';
         const r = await feedRepo(repo);
-        if (r.filed) filed++;
+        if (r.filed) { filed++; if (!tiered.fallback.has(repo)) upper++; }
         log(r.filed ? { event: 'filed', issue: r.filed, task: r.task, planner: [...planned].join('+') } : r.tasted ? { event: 'tasted', issue: r.tasted, task: r.task, planner: [...planned].join('+') } : { event: 'skip', repo, reason: r.skip, task: r.task });
         if (r.brief) console.log(r.brief);
     } catch (e) { log({ event: 'error', repo, reason: String(e.message).slice(0, 240) }); } finally {

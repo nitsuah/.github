@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DEFAULTS } from './defaults.mjs';
 import { feedOrder, feedPaused, pausedLine } from './feed-tiers.mjs';
 import { loadRepoTiers } from './wsjf.mjs';
@@ -50,7 +51,7 @@ test('feed.mjs prints one line and exits 0 when paused, even when opted in; --fo
     const home = mkdtempSync(join(tmpdir(), 'feed-paused-'));
     try {
         writeFileSync(join(home, 'config.json'), JSON.stringify({ feed: true }));
-        const run = (args = [], env = {}) => spawnSync(process.execPath, [new URL('./feed.mjs', import.meta.url).pathname, ...args], { cwd: home, encoding: 'utf8', timeout: 20_000, env: { ...process.env, IMPS_HOME: home, IMPS_FEED_PAUSED: '', ...env } });
+        const run = (args = [], env = {}) => spawnSync(process.execPath, [fileURLToPath(new URL('./feed.mjs', import.meta.url)), ...args], { cwd: home, encoding: 'utf8', timeout: 20_000, env: { ...process.env, IMPS_HOME: home, IMPS_FEED_PAUSED: '', ...env } });
         const paused = run();
         assert.equal(paused.status, 0);
         assert.equal(paused.stdout.trim().split('\n').length, 1);
@@ -65,5 +66,6 @@ test('feed.mjs prints one line and exits 0 when paused, even when opted in; --fo
 test('feed.mjs wires the tier order and the Tier 3 fallback, and keeps an explicit --repo', () => {
     const src = readFileSync(new URL('./feed.mjs', import.meta.url), 'utf8');
     assert.match(src, /o\.repo \? \{ order: fair, fallback: new Set\(\) \} : feedOrder\(fair\)/);
-    assert.match(src, /if \(filed > 0 && tiered\.fallback\.has\(repo\)\)/);
+    assert.match(src, /if \(upper > 0 && tiered\.fallback\.has\(repo\)\)/);
+    assert.match(src, /if \(r\.filed\) \{ filed\+\+; if \(!tiered\.fallback\.has\(repo\)\) upper\+\+; \}/, 'only Tier 1-2 filings hold Tier 3 back');
 });

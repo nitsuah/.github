@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { SIZE, URGENCY, applyBudget, isBudgeted, jobSize, loadRepoTiers, parseRepoTiers, rankByWsjf, repoTier, tierSlug, tierValue, workUrgency, wsjfOn, wsjfParts, wsjfScore } from './wsjf.mjs';
 import { pickIssues } from './queue.mjs';
+import { feedOrder } from './feed-tiers.mjs';
 
 const T = loadRepoTiers();
 const issue = (repo, title = 'chore: x', labels = [], extra = {}) => ({ repo, title, labels, number: 1, createdAt: '2026-12-01', ...extra });
@@ -150,6 +151,20 @@ test('the .github cap holds for the whole cycle: refill batches, product work in
     const cooled = pickIssues({ candidates: [kit(1), kit(2), issue('fire')], repos: { '.github': { impPRs: 0 } }, max: 8, wip: 40, perRepo: 6, tiers: T, cooldown: { fire: 'x' } });
     assert.equal(only(cooled), 2, 'product work that is cooling down does not hold the kit back');
     assert.equal(only(pickIssues({ candidates: [kit(1), issue('fire')], repos: { '.github': { impPRs: 3 }, fire: { impPRs: 0 } }, max: 12, wip: 40, perRepo: 6, tiers: T })), 0, 'sized from the batch alone (2 slots) it would shut the kit out');
+});
+
+test('a broken tiers file still keeps the kit repos Tier 0 and budgeted; an urgent kit pick still uses its slot', () => {
+    for (const bad of ['{ nope', 'null', '{}']) {
+        const c = parseRepoTiers(bad);
+        assert.equal(repoTier('.github', c), 0, bad);
+        assert.equal(repoTier('security-program', c), 0, bad);
+        assert.equal(isBudgeted('.github', c), true, bad);
+        assert.deepEqual(feedOrder(['.github', 'security-program', 'fire'], c).order, ['fire'], 'never fed: ' + bad);
+    }
+    assert.equal(repoTier('.github', loadRepoTiers('/no/such/file.json')), 0);
+    const kit = (n, labels = []) => issue('.github', 'fix: k' + n, labels, { number: n });
+    const got = applyBudget([kit(1, ['security']), kit(2), issue('fire')], { repos: {}, max: 8, cfg: T }).map((p) => p.number);
+    assert.deepEqual(got, [1, 1], 'the security pick fills the one slot, the ordinary kit pick is held back (fire is number 1)');
 });
 
 test('pickIssues: higher WSJF first, quiet repos before busy ones, .github capped, IMPS_WSJF=0 restores the old order', () => {
