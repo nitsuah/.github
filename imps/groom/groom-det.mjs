@@ -11,6 +11,7 @@ import { DEFAULTS } from '../defaults.mjs';
 import { BRIEF_MARK, briefFromComments, parseBrief, briefRepoName, repoSlug, resolveQueueOwners, parseBriefAuthors } from '../lib.mjs';
 import { lintBrief } from '../brieflint.mjs';
 import { promotionVerdict } from './groom-promote.mjs';
+import { rankByWsjf, wsjfOn } from '../wsjf.mjs';
 import { groomEligible, isEpic, namedPaths, fetchRepoTree, treeExists, SKIP_REPOS } from './groom-select.mjs';
 import { recentBrief } from './groom-lib.mjs';
 import { rateGate } from '../rate-gate.mjs';
@@ -186,16 +187,17 @@ export const groomCap = (value, fallback) => { if (value == null || String(value
 export const cachedGh = (run, dir) => withCache(run, { cache: ghCache({ dir }), shape: 'result' });
 
 /** One grooming pass. gh(args) -> { code, out }. Returns { promoted, requeued, held, skipped, rows }. */
-export function runGroomDet({ gh, config = {}, briefAuthors = ['nitsuah'], max = 3, holdMax = 5, dry = false, log = () => {} }) {
+export function runGroomDet({ gh, config = {}, briefAuthors = ['nitsuah'], max = 3, holdMax = 5, dry = false, log = () => {}, wsjf = wsjfOn() }) {
     const parse = (s, d) => { try { return JSON.parse(s || ''); } catch { return d; } }, text = (args) => { const r = gh(args); if (r.code) throw new Error(r.out); return r.out; };
     const excluded = new Set((config.excludeRepos || []).map((x) => String(x).toLowerCase()));
     const sum = { promoted: 0, requeued: 0, held: 0, skipped: 0, rows: [] };
     const poster = String(gh(['api', 'user', '--jq', '.login']).out || '').trim() || briefAuthors[0];
     for (const owner of resolveQueueOwners(config, null, DEFAULTS.owner)) {
         const repos = new Set(parse(gh(['repo', 'list', owner, '--source', '--no-archived', '--limit', '200', '--json', 'name']).out, []).map((r) => r.name)); // --source: no forks
-        const hits = parse(gh(['search', 'issues', '--owner', owner, '--state', 'open', '--limit', '200', '--json', 'repository,number,title,labels,author,body']).out, [])
+        const open = parse(gh(['search', 'issues', '--owner', owner, '--state', 'open', '--limit', '200', '--json', 'repository,number,title,labels,author,body']).out, [])
             .filter((h) => repos.has(h.repository.name) && !excluded.has(`${owner}/${h.repository.name}`.toLowerCase()))
             .sort((a, b) => a.number - b.number);
+        const hits = wsjf ? rankByWsjf(open, (h) => ({ repo: owner + '/' + h.repository.name, title: h.title, labels: h.labels })) : open; // IMPS_WSJF=0: oldest first
         const ctx = new Map();
         for (const h of hits) {
             if (sum.promoted + sum.requeued >= max && sum.held >= holdMax) break;
