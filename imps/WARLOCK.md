@@ -143,6 +143,7 @@ stage and names one more if there is one.
 | `router` (down) | 2+ cycles skipped with "9router not up" | check `docker info`, restart Docker Desktop, `docker compose up -d` for 9router |
 | `model` | at least 4 checked runs and 25% or more switched served model mid-run (or got `<synthetic>`) | treat the switch as infra and retry |
 | `imp` | at least 4 gated runs and 60% or more failed the gate | tighten briefs (exact file, function, test) when the top reason is `no commits` / `tests not run` |
+| `exhaust` | at least 4 finished runs and 40% or more ended killed-timeout / killed-max-turns / no-edit-timeout | the top signature's fix from run-signature.mjs |
 | `review` | bugbot 3+ errors in the last hour, or blocking 3+ open PRs | read `bugbot.jsonl` errors / answer the threads |
 | `human` | 2+ imp PRs or vuln items need the owner | review needs-human and risk:high PRs |
 | `vuln` | vuln items open and the train idle over 2 h | run `vuln/train.mjs` |

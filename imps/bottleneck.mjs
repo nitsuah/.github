@@ -8,12 +8,15 @@
 //   router   provider/9router failures (infra-fail share of runs)
 //   model    runs that fell back mid-run to another model (they almost never pass)
 //   imp      gate failures dominate finished runs (top reason shown)
+//   exhaust  runs killed by the turn / time cap, named by their top failure signature
 //   review   bugbot blocking open PRs, or erroring
 //   human    PRs waiting on the owner (needs-human / changes requested)
 //   vuln     vuln train stale while items are open
 //
 // Thresholds are the ones that separated good and bad days in the all-time
 // ledger (2026-10-22 .. 2026-11-29): see WARLOCK.md "Reading the status line".
+
+import { KILLED, runSignature, SIG_FIX } from './run-signature.mjs';
 
 export const WINDOW_MS = 6 * 3600_000;
 
@@ -91,6 +94,16 @@ export function findBottlenecks({ events = [], runs = [], bugbot = null, vuln = 
         const tr = topReason(ev.filter((e) => e.event === 'gate-fail'));
         add('imp', failed.length / gated.length >= 0.8 ? 2 : 1, `${failed.length}/${gated.length} gate-fail${tr ? ` (top: ${tr[0]})` : ''}`,
             tr && /no commits|tests not run/.test(tr[0]) ? 'tighten briefs: exact file + function + test' : 'read the gate reasons on imp:failed');
+    }
+
+    // exhaust: runs killed by the turn / time cap, named by their most common signature.
+    const killed = rs.filter((r) => KILLED.has(r.metrics?.end));
+    if (rs.length >= 4 && killed.length / rs.length >= 0.4) {
+        const by = {};
+        for (const r of killed) { const s = runSignature(r)?.sig; if (s) by[s] = (by[s] || 0) + 1; }
+        const top = Object.entries(by).sort((a, b) => b[1] - a[1])[0];
+        add('exhaust', killed.length / rs.length >= 0.6 ? 2 : 1, `${killed.length}/${rs.length} runs hit the cap${top ? ` (top: ${top[0]} ×${top[1]})` : ''}`,
+            top ? SIG_FIX[top[0]] : 'read metrics.lastTools on the killed runs');
     }
 
     // review: bugbot holding PRs or failing.
