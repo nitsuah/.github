@@ -151,13 +151,7 @@ node imps/rsi.mjs --dry-run
 
 `rsi.mjs` turns recurring gate failures, fix-loop `needs-human` spikes, and open `bot:journey` / `bot:review` issues into capped `imp:ready` issues with briefs (including kit briefs against `.github`). Kill switch: `IMPS_RSI=0` or `~/.imps/config.json` → `"rsi": false`. Still inside the normal gate / path deny / caps.
 
-## Priority: repo tiers and WSJF
-
-The queue is ranked, not flat. `imps/repo-tiers.json` puts each repo in a tier (0 force multipliers = 3, 1 daily drivers and flagship = 5, 2 active tools = 3, 3 research and niche = 1; an unlisted repo is Tier 2, `defaultTier`). `wsjf.mjs` scores each ready issue `(tier value + urgency) / size` with no model calls: urgency is 8 for security, vulnerability or a broken prod deploy, 5 for a bug or red `main`, 3 for a feature or blocker, 1 for anything else (refactor, test gap, docs, chore); size is 1 for a small brief (`size:s`, <= 150 lines), 2 when unknown, 5 for an epic, split or 400+ lines. `pickIssues` runs the highest score first inside the usual rule that repos a human is working in wait, and the groomer promotes in the same order. Dispatch cap: while Tier 1-2 work is ready, `nitsuah/.github` keeps at most `max(minSlots, floor(share * --max))` imp PRs in flight (1 at the defaults: share 0.2, minSlots 1; `budget` in `repo-tiers.json`), except urgency-8 work. Kill switch: `IMPS_WSJF=0`.
-
-## Feeder (opt-in, paused by default)
-
-**Paused until the issue backlog is cleaned** (`feedPaused: true` in `defaults.mjs`): `feed.mjs` prints `feed: paused (...)` and exits 0, and the dispatcher does not start it. Resume with `IMPS_FEED_PAUSED=0`, `"feedPaused": false` in `~/.imps/config.json`, or `node imps/feed.mjs --force` for one run (`--dry-run` always works). Once resumed it files only into Tier 1-2 repos, and into Tier 3 only when a pass filed nothing there; Tier 0 is never fed (`feed` in `repo-tiers.json`; an explicit `--repo` is honoured).
+## Feeder (opt-in)
 
 `feed.mjs` refills a low queue: first from each repo's TASKS.md, then with test-only briefs for small modules no test covers. Turn it on with `"feed": true` in `~/.imps/config.json`; the dispatcher then starts it, at most once an hour, when fewer than `feedBelow` issues are ready (`IMPS_FEED=0` stops that). Try it first with `node imps/feed.mjs --dry-run [--repo name]`, which files nothing and prints the brief it would file. The rules are in [STANDARD.md](./STANDARD.md) under Feeder.
 

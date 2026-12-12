@@ -1,68 +1,12 @@
 {
-  "note": "Repo tiers for queue priority (wsjf.mjs) and the feeder (feed-tiers.mjs). Repos are owner/name slugs, matched case-insensitively. A repo not listed gets defaultTier. WSJF = (tier value + work urgency) / job size.",
+  "note": "Repo tiers for queue priority (wsjf.mjs). Repos are owner/name slugs, case-insensitive; an unlisted repo gets defaultTier. WSJF = (tier value + work urgency) / job size.",
   "defaultTier": 2,
   "tiers": {
-    "0": {
-      "name": "Force multipliers (budgeted)",
-      "value": 3,
-      "repos": [
-        "nitsuah/.github",
-        "nitsuah/security-program"
-      ]
-    },
-    "1": {
-      "name": "Daily drivers, career and flagship portfolio",
-      "value": 5,
-      "repos": [
-        "Nitsuah-Labs/nitsuah-io",
-        "nitsuah/ats-fill",
-        "nitsuah/fire",
-        "nitsuah/vigil",
-        "nitsuah/motor-pool"
-      ]
-    },
-    "2": {
-      "name": "Active personal tools, client sites and OSS showcases",
-      "value": 3,
-      "repos": [
-        "nitsuah/vhs",
-        "nitsuah/stash",
-        "nitsuah/skyview",
-        "nitsuah/farm-3j",
-        "nitsuah/bb-mcp",
-        "nitsuah/merman"
-      ]
-    },
-    "3": {
-      "name": "Research, games and niche tools (opportunistic)",
-      "value": 1,
-      "repos": [
-        "nitsuah/kryptos",
-        "nitsuah/avatar",
-        "nitsuah/darkmoon",
-        "nitsuah/games",
-        "nitsuah/gcp",
-        "nitsuah/osrs",
-        "Nitsuah-Labs/deployer"
-      ]
-    }
+    "0": { "name": "Force multipliers (budgeted)", "value": 3, "repos": ["nitsuah/.github","nitsuah/security-program"] },
+    "1": { "name": "Daily drivers, career and flagship portfolio", "value": 5, "repos": ["Nitsuah-Labs/nitsuah-io","nitsuah/ats-fill","nitsuah/fire","nitsuah/vigil","nitsuah/motor-pool"] },
+    "2": { "name": "Active personal tools, client sites and OSS showcases", "value": 3, "repos": ["nitsuah/vhs","nitsuah/stash","nitsuah/skyview","nitsuah/farm-3j","nitsuah/bb-mcp","nitsuah/merman"] },
+    "3": { "name": "Research, games and niche tools (opportunistic)", "value": 1, "repos": ["nitsuah/kryptos","nitsuah/avatar","nitsuah/darkmoon","nitsuah/games","nitsuah/gcp","nitsuah/osrs","Nitsuah-Labs/deployer"] }
   },
-  "budget": {
-    "note": "Dispatch cap: while Tier 1-2 product work is ready, these repos get at most max(minSlots, floor(share * --max)) imp PRs in flight. Security and broken-deploy work (urgency 8) is never capped.",
-    "repos": [
-      "nitsuah/.github"
-    ],
-    "share": 0.2,
-    "minSlots": 1
-  },
-  "feed": {
-    "note": "The feeder files only into these tiers. fallbackTiers are fed only when a pass filed nothing in tiers. Tier 0 is never fed.",
-    "tiers": [
-      1,
-      2
-    ],
-    "fallbackTiers": [
-      3
-    ]
-  }
+  "budget": { "note": "Dispatch cap: while Tier 1-2 work is ready, these repos hold at most max(minSlots, floor(share * --max)) imp PRs in flight. Urgency 8 is never capped.", "repos": ["nitsuah/.github"], "share": 0.2, "minSlots": 1 },
+  "feed": { "note": "The feeder files only into these tiers; fallbackTiers only when nothing above filed. Tier 0 is never fed.", "tiers": [1, 2], "fallbackTiers": [3] }
 }

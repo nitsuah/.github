@@ -3,7 +3,7 @@
 //   Work urgency:    security / vulnerability / broken prod deploy 8, user-facing bug or red main CI 5,
 //                    feature or blocking fix 3, refactor / test gap / docs / chore / anything else 1.
 //   Job size:        1 small (single file, <= 150 lines), 2 medium (the default when unknown), 5 large (epic, split, multi-file).
-// Used by pickIssues (queue.mjs), the deterministic groomer (groom-det.mjs) and the feeder (feed-tiers.mjs).
+// Used by pickIssues (queue.mjs) and the deterministic groomer (groom-det.mjs); the feeder pause and tier throttle follow in a second PR.
 // Kill switch: IMPS_WSJF=0 (the old order: quiet repos, then bot:review, bugs, oldest). Contract: STANDARD.md § Priority.
 import { readFileSync } from 'node:fs';
 import { DEFAULTS } from './defaults.mjs';

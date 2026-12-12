@@ -5,11 +5,10 @@ import { closeSync, openSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FEED_DEFAULTS } from './feed-lib.mjs';
 import { configNumber } from './lib.mjs';
-import { feedPaused } from './feed-tiers.mjs';
 
 /** Pure: feed now? `ready` is what this cycle could run. One try an hour at most, held or not: a pass costs model calls. */
 export function feedDue({ config = {}, ready, state = {}, now = Date.now(), env = process.env }) {
-    if (config.feed !== true || env.IMPS_FEED === '0' || feedPaused({ config, env }).paused) return false; // paused: feed-tiers.mjs
+    if (config.feed !== true || env.IMPS_FEED === '0') return false;
     if (ready >= configNumber(config, 'feedBelow', FEED_DEFAULTS.below)) return false;
     const today = new Date(now).toISOString().slice(0, 10);
     if ((state.fed || []).filter((f) => String(f.at).startsWith(today)).length >= configNumber(config, 'feedDailyCap', FEED_DEFAULTS.dailyCap)) return false;

@@ -513,8 +513,6 @@ Every failure comment (gate fail, retry-with-feedback, free no-op retry) ends wi
 
 ## Feeder
 
-0. **Paused by default** (`DEFAULTS.feedPaused`): `feed.mjs` prints one line and exits 0, and `feed-trigger.mjs` does not start it. Resume: `IMPS_FEED_PAUSED=0`, `"feedPaused": false`, or `--force`. Tier throttle: Tier 1-2 only, Tier 3 only when those filed nothing, never Tier 0 (`feed-tiers.mjs`).
-
 `feed.mjs` files narrow issues with ready briefs when the queue runs low. The model picks the work and drafts it; code decides everything else. A draft that fails a check is dropped with its reason in `~/.imps/feed.jsonl`. It is never filed as a held draft.
 
 1. **When:** the main dispatch cycle starts it (`feed-trigger.mjs`), at most once every `feedEveryMinutes` (60), and only if fewer than `feedBelow` issues an imp could run are ready (excluded repos do not count), the daily cap is not used up, the router circuit is closed, and, once the last hour has at least 4 runs, under half of them hit infra failures (fewer runs are too few to judge). Feeding a failing router burns issues.
