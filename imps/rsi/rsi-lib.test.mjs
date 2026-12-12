@@ -1,7 +1,13 @@
 // node --test imps/*.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { lintBrief } from '../brieflint.mjs';
 import {
+    KIT_TEST,
     parseRsiConfig,
     rsiEnabled,
     gateSignature,
@@ -45,7 +51,7 @@ test('proposeRsiIssues: recurring gates, journeys, caps, dedupe', () => {
     assert.equal(a.length, 2);
     assert.equal(a[0].kind, 'gate');
     assert.match(a[0].brief, /allow: imps\/PREAMBLE/);
-    assert.match(a[0].brief, /test: node --test/);
+    assert.match(a[0].brief, /test: docker run .* node --test/);
     assert.equal(a[1].kind, 'journey');
     assert.equal(a[1].repo, 'vigil');
     assert.match(a[1].brief, /test: docker run/);
@@ -195,4 +201,31 @@ test('model fallback: a fresh served model with no record is selected', () => {
     assert.equal(selectModel(['nemotron', 'recursive/flint'], 'nemotron'), 'nemotron');
     // a served model outside the candidate list is still ignored
     assert.equal(selectModel(['recursive/flint'], 'nemotron'), null);
+});
+
+test('a brief using KIT_TEST passes lint', () => {
+    const text = ['---', 'repo: .github', 'issue: 1', 'maxLines: 40', 'allow: imps/x.mjs', `test: ${KIT_TEST}`, '---',
+        '## Goal', 'Tidy one helper.', '## The fix', 'Edit `imps/x.mjs`.', '## Done when', '- The test passes.'].join('\n');
+    const { problems } = lintBrief(text);
+    assert.deepEqual(problems.filter((p) => /docker/i.test(p)), []);
+});
+
+test('the KIT_TEST glob selects nested tests', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kit-test-'));
+    try {
+        mkdirSync(join(dir, 'imps', 'sub'), { recursive: true });
+        const probe = (name) => `import { test } from 'node:test';\ntest('${name}', () => {});\n`;
+        writeFileSync(join(dir, 'imps', 'a.test.mjs'), probe('top-level-probe'));
+        writeFileSync(join(dir, 'imps', 'sub', 'b.test.mjs'), probe('nested-probe'));
+        const cmd = KIT_TEST.split('node:22 ')[1].replace(/^node/, JSON.stringify(process.execPath));
+        // The outer runner sets NODE_TEST_CONTEXT; a child that inherits it prints nothing readable.
+        const env = { ...process.env };
+        delete env.NODE_TEST_CONTEXT;
+        const r = spawnSync(cmd, { shell: true, cwd: dir, env, encoding: 'utf8' });
+        assert.equal(r.status, 0, r.stdout + r.stderr);
+        assert.match(r.stdout, /top-level-probe/);
+        assert.match(r.stdout, /nested-probe/);
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
 });

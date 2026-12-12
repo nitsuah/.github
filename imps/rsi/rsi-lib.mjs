@@ -4,7 +4,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { DEFAULTS } from '../defaults.mjs';
 import { BRIEF_MARK } from '../lib.mjs';
 
-export const KIT_TEST = 'node --test imps/*.test.mjs';
+export const KIT_TEST = 'docker run --rm -v {wt}://app -w //app node:22 node --test "imps/**/*.test.mjs"';
 
 /** Parse ~/.imps/config.json text. Missing/invalid → {}. */
 export function parseRsiConfig(text = '') {
