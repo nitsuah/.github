@@ -142,15 +142,16 @@ test('describeRouter never contains the key', () => {
 
 test('cleanEnv passes only the allowlist plus the resolved router url/key', () => {
     const src = {
-        PATH: '/bin', HOME: '/h', GITHUB_TOKEN: 'ghp_leak', GH_TOKEN: 'gh_leak', CLAUDE_CODE_OAUTH_TOKEN: 'oauth_leak',
+        PATH: '/bin', PATHEXT: '.COM;.EXE', HOME: '/h', GITHUB_TOKEN: 'ghp_leak', GH_TOKEN: 'gh_leak', CLAUDE_CODE_OAUTH_TOKEN: 'oauth_leak',
         ANTHROPIC_AUTH_TOKEN: 'auth_leak', NINEROUTER_URL: 'http://r:9', NINEROUTER_KEY: 'routerkey', SOME_OTHER: 'x',
     };
     const env = cleanEnv(src, { NINEROUTER_KEY: 'from-settings' });
     assert.equal(env.ANTHROPIC_BASE_URL, 'http://r:9/v1');
     assert.equal(env.ANTHROPIC_API_KEY, 'routerkey');
     assert.equal(env.PATH, '/bin');
+    assert.equal(env.PATHEXT, '.COM;.EXE', 'PATHEXT is kept so Windows tools can resolve git to git.exe (#664)');
     for (const k of ['GITHUB_TOKEN', 'GH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'NINEROUTER_URL', 'NINEROUTER_KEY', 'SOME_OTHER']) assert.ok(!(k in env), `${k} leaked`);
-    assert.deepEqual(Object.keys(env).sort(), ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'HOME', 'PATH']);
+    assert.deepEqual(Object.keys(env).sort(), ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'HOME', 'PATH', 'PATHEXT']);
 });
 
 test('cleanEnv falls back to settings and works with no key at all', () => {
