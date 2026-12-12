@@ -39,7 +39,7 @@ export function parseJudge(text) {
     return { kind: 'invalid', reason: 'no why' };
   }
 
-  const why = whyMatch[1].slice(0, 300);
+  const why = whyMatch[1].trim().slice(0, 300);
 
   if (ownerMatch && decideMatch) {
     return { kind: 'invalid', reason: 'ambiguous' };
@@ -76,7 +76,7 @@ export function decisionRecord({ ref, decision, why, evidence = '', at }) {
   }[decision];
 
   const lines = [
-    `<!-- felguard-decision {"decision":"${decision}","at":"${at}"} -->`,
+    `<!-- felguard-decision {"ref":"${ref}","decision":"${decision}","at":"${at}"} -->`,
     `**Felguard decided:** ${decision}`,
     `**Why:** ${why}`
   ];
@@ -99,7 +99,7 @@ export function verifyMachineItem({ text, env = {}, config = {} }) {
   const secretPattern = /SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE|API_?KEY/i;
   let hasSecret = false;
 
-  const envRegex = /`([A-Z][A-Z0-9_]{2,})=([^`]+)`/g;
+  const envRegex = /`([A-Z][A-Z0-9_]{1,})=([^`]+)`/g;
   let envMatch;
   while ((envMatch = envRegex.exec(text)) !== null) {
     const [, key, want] = envMatch;
@@ -111,7 +111,7 @@ export function verifyMachineItem({ text, env = {}, config = {} }) {
     asks.push({ type: 'env', key, want, ok });
   }
 
-  const configRegex = /"([a-z][A-Za-z0-9]*)":\s*([^,\n]+)/g;
+  const configRegex = /"([a-zA-Z][A-Za-z0-9_]*)":\s*([^,\n]+)/g;
   let configMatch;
   while ((configMatch = configRegex.exec(text)) !== null) {
     const [, key, wantStr] = configMatch;

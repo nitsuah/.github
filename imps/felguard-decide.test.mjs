@@ -78,7 +78,7 @@ test('judgePrompt: only last 3 comments appear', () => {
 
 test('decisionRecord: contains marker line, Undo with right text, veto line, no Evidence when empty', () => {
   const record = decisionRecord({ ref: 'r#1', decision: 'rescope', why: 'test', evidence: '', at: '2024-01-01' });
-  assert.ok(record.includes('<!-- felguard-decision {"decision":"rescope","at":"2024-01-01"} -->'));
+  assert.ok(record.includes('<!-- felguard-decision {"ref":"r#1","decision":"rescope","at":"2024-01-01"} -->'));
   assert.ok(record.includes('**Undo:** reopen this issue and close the child issue it links'));
   assert.ok(record.includes('Veto within 7 days'));
   assert.ok(!record.includes('**Evidence:**'));
