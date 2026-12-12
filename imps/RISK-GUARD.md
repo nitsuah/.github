@@ -18,7 +18,7 @@ An owner adds one repository policy, limited to the guard's workflow file. From 
 gh api -X POST repos/nitsuah/REPO/actions/policies --input repo-health/templates/risk-guard-actions-policy.json
 ```
 
-Check it with `gh api repos/nitsuah/REPO/actions/policies`, then push to an open pull request (or edit its title) and confirm `Trusted guard / Risk guard` runs. The policy allows only `pull_request` and `pull_request_target`, and only for `.github/workflows/risk-guard.yml`; any other `pull_request_target` workflow stays blocked.
+Check it with `gh api repos/nitsuah/REPO/actions/policies`, then push to an open pull request (or edit its title) and confirm `Trusted guard / Risk guard` runs. The rule in this policy applies only to `.github/workflows/risk-guard.yml`, but **adding any event policy removes GitHub's default block for the whole repository**: other `pull_request_target` workflows run again (seen on kryptos, 2026-12-12, where `pr-annotate.yml` started succeeding). Before applying it, search the default branch's workflows for `pull_request_target`, and remove or review each one.
 
 ## One-time GitHub App setup
 
