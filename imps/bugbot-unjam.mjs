@@ -30,12 +30,13 @@ export const checksBesidesRiskGuard = (checks = []) => checks.filter((c) => !RIS
  *   ack       high risk, everything else done: record the decision, then add `risk-ack`
  *   merge     every check green: dismiss CodeRabbit's stale block and merge this exact head
  *   none      with the reason
+ * A hold-class path (workflow, env file, CODEOWNERS) needs a `riskReview` ({ ok, sha, reason }) for this head.
  * It never acts while CodeRabbit is working, on a failing or partial bugbot verdict, with a thread
  * open, over a person's change request, or on someone else's PR.
  */
 export function planUnjam({
     enabled = true, headSha, crStatus, bugbot, openThreads = 0, checksGreen = false, otherChecksGreen = false,
-    risk = 'high', holdReason = null, labels = [], ackedHeads = [], ownerAcked = false,
+    risk = 'high', holdReason = null, riskReview = null, labels = [], ackedHeads = [], ownerAcked = false,
     trustedAuthor = false, crossRepository = true, humanBlocks = false, historyComplete = false, conflicting = false, ackAddedAfterHead = false,
     baseRef = '', defaultBranch = '', env = process.env,
 } = {}) {
@@ -45,7 +46,8 @@ export function planUnjam({
     const last = ackedHeads.at(-1);
     // A label added after this head arrived was meant for it (a person acking by hand): keep it.
     if (last && last !== headSha && names.includes('risk-ack') && !ackAddedAfterHead) return { action: 'drop-ack', reason: `risk-ack was given to ${last.slice(0, 7)}` };
-    if (!crStatus?.stalled) return no(`CodeRabbit is ${crStatus?.state || 'unknown'} on the head`);
+    // CodeRabbit approving the head is enough to reach the ack; only a stall opens the merge path.
+    if (!crStatus?.stalled && !(crStatus?.state === 'approved' && risk === 'high' && !ownerAcked)) return no(`CodeRabbit is ${crStatus?.state || 'unknown'} on the head`);
     if (crossRepository || !trustedAuthor) return no('not a same-repository PR by the owner');
     const held = UNJAM_HOLD_LABELS.find((l) => names.includes(l));
     if (held) return no(`held by the ${held} label`);
@@ -57,7 +59,8 @@ export function planUnjam({
     if (conflicting) return no('merge conflict');
     if (stackedOnBranch({ baseRef, defaultBranch, env })) return no(`stacked on ${baseRef}: unjam merges only into ${defaultBranch}`);
     if (risk === 'high' && !ownerAcked) {
-        if (holdReason) return no(`high risk (${holdReason}) is left for the owner`);
+        if (holdReason === 'unreadable file list') return no(`high risk (${holdReason}): the file list could not be read`);
+        if (holdReason && !(riskReview && riskReview.sha === headSha && riskReview.ok)) return no(`high risk (${holdReason}): ${riskReview ? riskReview.reason : 'no risk review on the head'}`);
         if (!otherChecksGreen) return no('checks other than the risk guard are not green');
         return { action: 'ack', reason: 'only risk-ack is missing' };
     }
@@ -66,13 +69,17 @@ export function planUnjam({
 }
 
 /** The decision record posted before the kit acknowledges. */
-export function unjamRecord({ headSha, risk, crStatus, bugbot }) {
+export function unjamRecord({ headSha, risk, crStatus, bugbot, riskReview = null, scan = null }) {
+    const reviewed = riskReview && scan
+        ? [`**Risk review:** reviewed ${scan.files.join(', ') || 'no files'}; rule scan: ${scan.findings.length} findings; model verdict: ${riskReview.verdict ?? 'none'}; checklist items: ${riskReview.itemCount ?? 0}.`]
+        : [];
     return [
         UNJAM_MARK(headSha),
         '### risk-ack decision record (bugbot unjam)',
         '',
         '**Who:** the imps kit sweep, using the owner account. No person reviewed this commit.',
-        '**Authority:** the owner, 2026-11-29: "merge pr\'s when ci is green and comments are fixed if we are blocked by coderabbit reviews do urown assessment and push past coderabbits review as needed".',
+        '**Authority:** the owner, 2026-12-12: "YOU OR ONE OF OUR BOTS (IDC WHICH) NEEDS TO DO THE RISK ASSESSMENTS".',
+        ...reviewed,
         `**Commit:** \`${headSha}\` (risk:${risk}).`,
         `**Why:** CodeRabbit is ${crStatus.state} on this commit. bugbot's full review of it (${bugbot.url || 'no link'}) ended \`${bugbot.verdict}\`, no thread is open, and every check besides the risk guard is green.`,
         '**Limits:** one automated model review stands in for CodeRabbit. Nothing was checked in production.',
