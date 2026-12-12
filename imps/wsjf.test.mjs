@@ -147,6 +147,8 @@ test('the .github cap holds for the whole cycle: refill batches, product work in
     assert.equal(only(applyBudget(four, { repos: { '.github': { impPRs: 3 } }, max: 20, cfg: T })), 1);
     const refill = pickIssues({ candidates: [kit(1), issue('fire')], repos: { '.github': { impPRs: 3 }, fire: { impPRs: 0 } }, max: 12, cycleMax: 20, wip: 40, perRepo: 6, tiers: T });
     assert.equal(only(refill), 1, 'cycleMax sizes the cap, max only bounds the batch');
+    const cooled = pickIssues({ candidates: [kit(1), kit(2), issue('fire')], repos: { '.github': { impPRs: 0 } }, max: 8, wip: 40, perRepo: 6, tiers: T, cooldown: { fire: 'x' } });
+    assert.equal(only(cooled), 2, 'product work that is cooling down does not hold the kit back');
     assert.equal(only(pickIssues({ candidates: [kit(1), issue('fire')], repos: { '.github': { impPRs: 3 }, fire: { impPRs: 0 } }, max: 12, wip: 40, perRepo: 6, tiers: T })), 0, 'sized from the batch alone (2 slots) it would shut the kit out');
 });
 

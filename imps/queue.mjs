@@ -135,7 +135,7 @@ export function pickIssues({
     // A repo a human is working in still waits (their commits would collide); within each group the best WSJF score goes first.
     const sorted = picks.sort((a, b) => Number(busy(repos[a.repo] || {}) > 0) - Number(busy(repos[b.repo] || {}) > 0) || score(b) - score(a)
         || busy(repos[a.repo] || {}) - busy(repos[b.repo] || {}) || kind(a) - kind(b) || (a.createdAt < b.createdAt ? -1 : 1));
-    return (wsjf ? applyBudget(sorted, { repos, max: cycleMax, cfg: tiers, pool: candidates }) : sorted).slice(0, room);
+    return (wsjf ? applyBudget(sorted, { repos, max: cycleMax, cfg: tiers, pool: [...byRepo.values()].flat() }) : sorted).slice(0, room);
 }
 
 /**
