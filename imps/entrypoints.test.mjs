@@ -37,10 +37,7 @@ function syntaxErrors(f) {
     return r.error ? null : r.status === 0 ? '' : r.stdout + r.stderr;
 }
 
-// Parse errors that were already on main when the file moved; a move PR does not fix them. `"$RunnerPath: ..."` in
-// uninstall.ps1 is a hard parse error (it needs `${RunnerPath}:`), so that script cannot run today. Delete the entry
-// when it is fixed: the test below fails if a listed file starts to parse.
-const KNOWN_PARSE_ERRORS = new Set(['install/uninstall.ps1']);
+const KNOWN_PARSE_ERRORS = new Set();
 
 const lines = (f) => readFileSync(join(KIT_DIR, f), 'utf8').split(/\r?\n/).filter((l) => l.trim());
 

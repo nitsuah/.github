@@ -35,11 +35,11 @@ if ($RemoveRunner -and (Test-Path -LiteralPath $RunnerPath)) {
     $full = [System.IO.Path]::GetFullPath($RunnerPath)
     $profile = [System.IO.Path]::GetFullPath($env:USERPROFILE)
     if ($full -match '^[A-Za-z]:\\?$' -or $full -eq $profile) {
-        throw "Refusing to delete $RunnerPath: path is a drive root or user profile."
+        throw "Refusing to delete ${RunnerPath}: path is a drive root or user profile."
     }
     $isKit = (Test-Path -LiteralPath (Join-Path $RunnerPath '.git')) -and
              (Test-Path -LiteralPath (Join-Path $RunnerPath 'imps\dispatch.mjs'))
-    if (-not $isKit) { throw "Refusing to delete $RunnerPath: not an imps kit checkout." }
+    if (-not $isKit) { throw "Refusing to delete ${RunnerPath}: not an imps kit checkout." }
     Remove-Item -LiteralPath $RunnerPath -Recurse -Force
     Write-Host "removed runner $RunnerPath"
 }
