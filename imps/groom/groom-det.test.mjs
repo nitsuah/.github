@@ -163,6 +163,23 @@ test('runGroomDet works higher-tier repos first (WSJF), not the oldest issue num
     assert.equal(first(false), 'nitsuah/kryptos', 'IMPS_WSJF=0: oldest issue number first, as before');
 });
 
+test('runGroomDet ranks every owner together before the shared cap, and keeps owner order with WSJF off', () => {
+    const per = { nitsuah: [hit({ number: 50, repository: { name: 'kryptos' } })], 'Nitsuah-Labs': [hit({ number: 60, repository: { name: 'nitsuah-io' } })] };
+    const first = (wsjf) => {
+        const { gh, calls } = fakeGh([]);
+        const owned = (args) => {
+            if (args[0] === 'repo') return { code: 0, out: JSON.stringify([{ name: 'kryptos' }, { name: 'nitsuah-io' }]) };
+            if (args[0] === 'search' && args.includes('--owner')) return { code: 0, out: JSON.stringify(per[args[args.indexOf('--owner') + 1]]) };
+            return gh(args);
+        };
+        runGroomDet({ gh: owned, config: { owners: ['nitsuah', 'Nitsuah-Labs'] }, max: 1, wsjf });
+        const c = calls.find((x) => x[0] === 'issue' && x[1] === 'view' && x[2] !== '54'); // the first issue groomed
+        return c[c.indexOf('-R') + 1];
+    };
+    assert.equal(first(true), 'Nitsuah-Labs/nitsuah-io', 'Tier 1 under the second owner beats Tier 3 under the first');
+    assert.equal(first(false), 'nitsuah/kryptos', 'WSJF off: the first owner goes first');
+});
+
 test('groomCap: 0 is a real cap; missing or invalid values fall back', () => {
     assert.equal(groomCap(0, 3), 0);
     assert.equal(groomCap('0', 3), 0);

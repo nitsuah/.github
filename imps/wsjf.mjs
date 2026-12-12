@@ -12,7 +12,8 @@ export const URGENCY = { security: 8, bug: 5, feature: 3, other: 1 };
 export const SIZE = { small: 1, medium: 2, large: 5 };
 const SMALL_LINES = 150;
 const LARGE_LINES = 400;
-const FALLBACK = { defaultTier: 2, values: { 0: 3, 1: 5, 2: 3, 3: 1 }, tierOf: new Map(), budget: { repos: [], share: 0.2, minSlots: 1 }, feed: { tiers: [1, 2], fallbackTiers: [3] } };
+// Without a readable repo-tiers.json the kit repos stay Tier 0 and budgeted, so nothing feeds or floods them.
+const FALLBACK = { defaultTier: 2, values: { 0: 3, 1: 5, 2: 3, 3: 1 }, tierOf: new Map([['nitsuah/.github', 0], ['nitsuah/security-program', 0]]), budget: { repos: ['nitsuah/.github'], share: 0.2, minSlots: 1 }, feed: { tiers: [1, 2], fallbackTiers: [3] } };
 
 /** owner/name, lower case, for a queue ref (bare name = the default owner's repo) or a slug. */
 export const tierSlug = (ref = '', owner = DEFAULTS.owner) => (String(ref).includes('/') ? String(ref) : `${owner}/${ref}`).toLowerCase();
@@ -22,7 +23,7 @@ export function parseRepoTiers(text) {
     let j;
     try { j = JSON.parse(text); } catch { return FALLBACK; }
     const num = (v, d) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Number(v) : d);
-    const tierOf = new Map();
+    const tierOf = new Map(FALLBACK.tierOf);
     const values = { ...FALLBACK.values };
     for (const [tier, t] of Object.entries(j?.tiers || {})) {
         if (!Number.isInteger(Number(tier))) continue;
@@ -34,7 +35,7 @@ export function parseRepoTiers(text) {
         defaultTier: Number.isInteger(j?.defaultTier) ? j.defaultTier : FALLBACK.defaultTier,
         values, tierOf,
         budget: {
-            repos: (j?.budget?.repos || []).map((r) => tierSlug(r)),
+            repos: (j?.budget?.repos || FALLBACK.budget.repos).map((r) => tierSlug(r)),
             share: Math.max(0, num(j?.budget?.share, FALLBACK.budget.share)),
             minSlots: Math.max(0, num(j?.budget?.minSlots, FALLBACK.budget.minSlots)),
         },
@@ -114,10 +115,11 @@ export function applyBudget(picks = [], { repos = {}, max = DEFAULTS.max, cfg = 
     const slots = Math.max(cfg.budget.minSlots, Math.floor(cfg.budget.share * max));
     const used = new Map();
     return picks.filter((p) => {
-        if (!isBudgeted(p.repo, cfg) || workUrgency(p) >= URGENCY.security) return true;
+        if (!isBudgeted(p.repo, cfg)) return true;
         const n = used.get(p.repo) ?? (repos[p.repo]?.impPRs || 0);
-        if (n >= slots) return false;
-        used.set(p.repo, n + 1);
+        const exempt = workUrgency(p) >= URGENCY.security;
+        if (n >= slots && !exempt) return false;
+        used.set(p.repo, n + 1); // an exempt pick still takes a slot, so an ordinary kit pick behind it cannot
         return true;
     });
 }
