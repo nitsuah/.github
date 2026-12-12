@@ -35,12 +35,14 @@ import {
     settledFindings, withoutSettled, requireEvidence, canClearVerdict, APPROVE_ASK_MARK, shouldAskCodeRabbitApproval,
     latestPassedVerdict, ownChanges, sameOwnChanges, diffPaths,
     canRerollVerdict, REFUSED_ANCHORS_HEADING, splitDiff, mergeReviews, shouldSupersedePartial,
-    planUnjam, unjamRecord, unjamHeads, staleWriteReason,
+    planUnjam, unjamRecord, unjamHeads, staleWriteReason, UNJAM_HOLD_REASONS,
     matchesSettled,
 } from './bugbot-lib.mjs';
 import { standoffPlan, standoffRecord, plainText, STANDOFF_MARK, FOLLOWUP_MARK } from './standoff-lib.mjs';
 import { o, positionals, C, always, owner, log, events, gh, ghJson } from './bugbot-ctx.mjs';
 import { loadPr, riskFacts, ackAddedAfter } from './bugbot-pr.mjs';
+import { riskScan } from './risk-scan.mjs';
+import { riskHunks, riskPrompt, parseRiskReview, riskDecision } from './bugbot-risk.mjs';
 import { answerThreads, resolveThread } from './bugbot-threads.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -198,20 +200,50 @@ function dismissCodeRabbit(pr, why, { before = null } = {}) {
 
 const unjamEnabled = () => process.env.IMPS_UNJAM !== '0' && C.unjam !== false;
 
-/** Gets a PR past a stalled CodeRabbit (planUnjam). Returns the action taken, or null. */
-function unjam(pr, a) {
+const riskReviews = new Map(); // head -> result, so the model runs once per head in a sweep
+
+/** The rule scan, then (only if it is clean) the focused model review, on this head. Never throws. */
+async function riskReviewFor(pr) {
+    const key = `${pr.url}@${pr.headSha}`;
+    if (riskReviews.has(key)) return riskReviews.get(key);
+    let out = { ok: false, sha: pr.headSha, reason: 'risk review failed' };
+    try {
+        const d = gh(['pr', 'diff', String(pr.number), '-R', pr.slug]);
+        if (d.code || !d.out.trim()) throw new Error(`diff unavailable: ${d.err || 'empty diff'}`);
+        const scan = riskScan(d.out);
+        let review = { verdict: null, items: [] };
+        let hunks = { text: '', truncated: false };
+        if (!scan.files.length) throw new Error('no hold-class file in the diff');
+        if (!scan.findings.length) {
+            hunks = riskHunks(d.out, scan.files);
+            review = parseRiskReview((await chat({ model: o.model, maxTokens: 4000, minutes: 8, stream: true, prompt: riskPrompt({ slug: pr.slug, number: pr.number, title: pr.title, headSha: pr.headSha, hunks, scan }) })).finalText);
+        }
+        out = { ...riskDecision({ scan, review, truncated: hunks.truncated, headSha: pr.headSha }), verdict: review.verdict, itemCount: review.items.length, scan };
+    } catch (e) { out.error = String(e.message || e).slice(0, 200); }
+    log({ event: 'bugbot-risk-review', pr: pr.url, sha: pr.headSha, ok: out.ok, reason: out.reason, error: out.error });
+    riskReviews.set(key, out);
+    return out;
+}
+
+/** Gets a PR past a stalled or approving CodeRabbit (planUnjam). Returns the action taken, or null. */
+async function unjam(pr, a) {
     const ackedHeads = unjamHeads(pr.comments, trustedAuthors());
     // Cheap exits first: the risk lookups below cost API calls.
-    if (!unjamEnabled() || (!ackedHeads.length && !(a.crStatus.stalled && a.bugbot && !pr.openThreads))) return null;
-    const plan = planUnjam({
+    if (!unjamEnabled() || (!ackedHeads.length && !((a.crStatus.stalled || (a.crStatus.state === 'approved' && !(pr.labels || []).some((l) => (l.name || l) === 'risk-ack'))) && a.bugbot && !pr.openThreads))) return null;
+    const facts = riskFacts(pr);
+    const input = {
         headSha: pr.headSha, crStatus: a.crStatus, bugbot: a.bugbot, openThreads: pr.openThreads, checksGreen: pr.checksGreen,
-        otherChecksGreen: pr.otherChecksGreen, ...riskFacts(pr), labels: pr.labels, ackedHeads,
+        otherChecksGreen: pr.otherChecksGreen, ...facts, labels: pr.labels, ackedHeads,
         trustedAuthor: [owner, ...trustedAuthors()].some((x) => x.toLowerCase() === pr.author.toLowerCase()),
         crossRepository: pr.crossRepository, humanBlocks: pr.humanBlocks, conflicting: pr.conflicting,
         baseRef: pr.baseRef, defaultBranch: pr.defaultBranch,
         ackAddedAfterHead: ackedHeads.length && ackedHeads.at(-1) !== pr.headSha ? ackAddedAfter(pr) : false,
         historyComplete: pr.reviewHistoryComplete && pr.commentsComplete,
-    });
+    };
+    // The model review costs a call: run it only when the PR would be acked once the review passes.
+    let riskReview = null;
+    if (UNJAM_HOLD_REASONS.includes(facts.holdReason) && planUnjam({ ...input, riskReview: { ok: true, sha: pr.headSha } }).action === 'ack') riskReview = await riskReviewFor(pr);
+    const plan = planUnjam({ ...input, riskReview });
     if (plan.action === 'none') {
         log({ event: 'bugbot-unjam-wait', pr: pr.url, sha: pr.headSha, reason: plan.reason });
         return null;
@@ -228,7 +260,7 @@ function unjam(pr, a) {
     if (plan.action === 'drop-ack') return done(edit('--remove-label', 'risk-ack'), 'drop-ack');
     if (plan.action === 'ack') {
         // The record goes first: an ack without one is never added.
-        const record = gh(['pr', 'comment', String(pr.number), '-R', pr.slug, '--body', unjamRecord({ headSha: pr.headSha, risk: 'high', crStatus: a.crStatus, bugbot: a.bugbot })]);
+        const record = gh(['pr', 'comment', String(pr.number), '-R', pr.slug, '--body', unjamRecord({ headSha: pr.headSha, risk: 'high', crStatus: a.crStatus, bugbot: a.bugbot, riskReview, scan: riskReview?.scan })]);
         if (record.code) return done(record, 'ack');
         gh(['label', 'create', 'risk-ack', '-R', pr.slug, '--color', 'B60205']); // already there on most repos
         return done(edit('--add-label', 'risk-ack'), 'ack');
@@ -521,7 +553,7 @@ async function handle(slug, number, { force = false, budget = { left: Infinity }
     if (so) return { pr: pr.url, action: so, gate: a.gate };
     const signed = signOff(pr, a);
     if (signed && !o['dry-run']) { pr = loadPr(slug, number); a = assess(pr); }
-    const unjammed = unjam(pr, a);
+    const unjammed = await unjam(pr, a);
     if (unjammed) return { pr: pr.url, action: unjammed, gate: a.gate };
     // CodeRabbit reviewed the head and only its stale block remains: ask it to approve, once per head.
     const ask = shouldAskCodeRabbitApproval({
