@@ -427,7 +427,7 @@ function* pickable() {
             candidates: pool,
             repos: Object.fromEntries(Object.entries(repos).map(([k, v]) => [k, { ...v, impPRs: (v.impPRs || 0) + taken(k) }])),
             // wip is not reduced here: the impPRs bump above already counts what is picked.
-            max: Number(o.max) - picked.length, wip: Number(o.wip), perRepo,
+            max: Number(o.max) - picked.length, cycleMax: Number(o.max), wip: Number(o.wip), perRepo,
             dailyCap: Number(o['daily-cap']) - picked.length, ...budget,
         });
         if (!batch.length) return;
