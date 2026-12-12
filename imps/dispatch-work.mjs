@@ -9,6 +9,7 @@ import { HOME_CONFIG, loadHomeConfig, dry, MACHINE, lastIssueEvent, log, gh, ghJ
 import { relabel, comment, note, giveUpInfra } from './dispatch-github.mjs';
 import { node, readLedger, ledgerRow } from './dispatch-proc.mjs';
 import { CLAIM_BEAT_MS } from './dispatch-claims.mjs';
+import { briefBrokenNote } from './brief-broken-note.mjs';
 
 // ── an imp, end to end ────────────────────────────────────────────────────
 export async function work(issue) {
@@ -172,7 +173,7 @@ async function workClaimed(issue, { repo, number, slug, beat }) {
             // arguments); the output itself stays in the local ledger as baseTest.tail.
             const why = String(ledgerRow(id)?.metrics?.finalText || 'test command broken').slice(0, 300);
             relabel(repo, number, 'imp:failed', ['imp:working']);
-            note(repo, number, `<!-- imp-brief-broken -->\nNo model ran: the brief's \`test:\` command fails on the unchanged base before any change (run \`${id}\`).\n\n- ${why}\n\nThe command's output is kept in the runner's local ledger, not posted here. Fix the command in the \`<!-- imp-brief -->\` comment (try it on main first) and re-add \`imp:ready\`.`);
+            note(repo, number, briefBrokenNote(id, why));
             return log({ event: 'brief-broken', repo, number, id, reason: why });
         }
         const sm = ledgerRow(id)?.metrics;
