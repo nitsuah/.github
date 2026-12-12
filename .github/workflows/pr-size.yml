@@ -4,7 +4,9 @@ name: PR size
 # Same counting as the imp gate (imps/lib.mjs gate()): additions + deletions per file, test files
 # measured against their own budget, lockfiles / snapshots / images / CHANGELOG not counted.
 # Moved code is not counted twice: a line (8+ chars, trimmed) deleted from one file and added unchanged
-# to a different file cancels out of both files' counts. imps/pr-size.test.mjs tests the script below.
+# to a different file cancels out of both files' counts. Shorter non-blank lines (braces and the like)
+# pair too, but only between two files that already share 10+ moved long lines. imps/pr-size.test.mjs
+# tests the script below.
 # Other repos call it with:
 #   on: { pull_request: { types: [opened, synchronize, reopened, labeled, unlabeled] } }
 #   jobs: { size: { uses: nitsuah/.github/.github/workflows/pr-size.yml@main } }
@@ -58,6 +60,7 @@ jobs:
           exempt = re.compile(r'(^|/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|cargo\.lock|uv\.lock|poetry\.lock|pipfile\.lock|composer\.lock|gemfile\.lock|go\.sum|flake\.lock|deno\.lock|changelog\.md)$|\.(snap|png|jpe?g|gif|webp|svg)$', re.I)
           test = re.compile(r'(^|/)(tests?|__tests__|tests_playwright|e2e|spec)/|\.(test|spec)\.[^/]+$', re.I)
           MIN_MOVED = 8
+          MIN_FILE_MOVES = 10
 
           def category(path):
               if exempt.search(path or ''): return 'skipped'
@@ -69,7 +72,9 @@ jobs:
 
           def moved_pairs(diff):
               """One (deleted-from category, added-to category) per moved line: a line of MIN_MOVED+ chars
-              deleted from one file and added unchanged (trimmed) to another. Each deletion pairs once."""
+              deleted from one file and added unchanged (trimmed) to another. Each deletion pairs once.
+              A shorter non-blank line pairs the same way, but only between two files that already have
+              MIN_FILE_MOVES moved long lines. Blank lines never pair."""
               deleted, added = {}, []
               block, src, dst, old_left, new_left = -1, None, None, 0, 0
               for line in diff.split('\n'):
@@ -79,9 +84,9 @@ jobs:
                       if sign != '+': old_left -= 1
                       if sign != '-': new_left -= 1
                       text = line[1:].strip()
-                      if len(text) >= MIN_MOVED and sign == '-':
+                      if text and sign == '-':
                           deleted.setdefault(text, []).append((block, category(src)))
-                      elif len(text) >= MIN_MOVED and sign == '+':
+                      elif text and sign == '+':
                           added.append((text, block, category(dst)))
                   elif line.startswith('diff --git '):
                       block += 1
@@ -95,10 +100,18 @@ jobs:
                       if m:
                           old_left = int(m.group(1) if m.group(1) is not None else 1)
                           new_left = int(m.group(2) if m.group(2) is not None else 1)
-              pairs = []
+              pairs, per_file = [], {}
               for text, blk, cat in added:
                   dels = deleted.get(text, [])
                   i = next((k for k, d in enumerate(dels) if d[0] != blk), -1)
+                  if len(text) >= MIN_MOVED and i >= 0:
+                      d = dels.pop(i)
+                      per_file[(d[0], blk)] = per_file.get((d[0], blk), 0) + 1
+                      pairs.append((d[1], cat))
+              for text, blk, cat in added:
+                  if len(text) >= MIN_MOVED: continue
+                  dels = deleted.get(text, [])
+                  i = next((k for k, d in enumerate(dels) if d[0] != blk and per_file.get((d[0], blk), 0) >= MIN_FILE_MOVES), -1)
                   if i >= 0:
                       pairs.append((dels.pop(i)[1], cat))
               return pairs

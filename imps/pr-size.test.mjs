@@ -50,8 +50,20 @@ test('a line moved within the same file still counts', () => {
     assert.equal(pairs(d).length, 0);
 });
 
-test('short lines do not pair', () => {
-    assert.equal(pairs(file('a.js', ['x = 1;', '}', 'return;'], { del: true }) + file('b.js', ['x = 1;', '}', 'return;'])).length, 0);
+test('short lines do not pair across unrelated files', () => {
+    const short = ['x = 1;', '}', 'return;'];
+    assert.equal(pairs(file('a.js', short, { del: true }) + file('b.js', short)).length, 0);
+    // 10 long moves between a.js and b.js do not make c.js's short lines pair with a.js's.
+    const d = file('a.js', [...L(10), ...short], { del: true }) + file('b.js', L(10)) + file('c.js', short);
+    assert.equal(pairs(d).length, 10);
+});
+
+test('braces and short lines pair inside a moved file pair, blank lines never do', () => {
+    const short = ['x = 1;', '}', 'return;', '', '  '];
+    const d = file('a.js', [...L(10), ...short], { del: true }) + file('b.js', [...L(10), ...short]);
+    assert.equal(pairs(d).length, 13);
+    const few = file('a.js', [...L(9), ...short], { del: true }) + file('b.js', [...L(9), ...short]);
+    assert.equal(pairs(few).length, 9);
 });
 
 test('one deletion pairs with only one addition', () => {
