@@ -34,7 +34,7 @@ test('needs-human items: only machine, billing, destructive, credential and outr
     assert.match(yokai.exact, /on that machine/);
     assert.equal(classify(nh('triage', 'Netlify retirement (owner cancels the site first)... cancel the Netlify site')).why, 'destructive');
     assert.equal(classify(nh('Owner decisions', 'Cloudflare dashboard → Workers & Pages')).why, 'credential');
-    assert.equal(classify(nh('ci: adopt the risk guard', 'Not an imp task: the imp gate rejects every diff under `.github/`')).why, 'credential');
+    assert.equal(classify(nh('ci: adopt the risk guard', 'Not an imp task: the imp gate rejects every diff under `.github/`')).cls, 'session');
     assert.equal(classify(nh('Media predates features', 'recapture', ['<!-- imp-visual -->\nux'])).cls, 'visual');
     assert.equal(classify(nh('[FEATURE] Issues card', 'x', ['Re-read: this is dashboard-level live acceptance. no repo-side implementation remains.'])).cls, 'verify');
     assert.equal(classify({ ...nh('imps: capture 9Router health', 'telemetry'), repo: '.github' }).cls, 'kit');
