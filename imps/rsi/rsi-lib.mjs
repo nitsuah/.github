@@ -1,8 +1,8 @@
 // Pure RSI helpers: turn ledger/dispatch/journey signals into issue proposals.
 // File I/O is limited to loadRsiConfig. Tested in rsi-lib.test.mjs.
 import { readFileSync, existsSync } from 'node:fs';
-import { DEFAULTS } from './defaults.mjs';
-import { BRIEF_MARK } from './lib.mjs';
+import { DEFAULTS } from '../defaults.mjs';
+import { BRIEF_MARK } from '../lib.mjs';
 
 export const KIT_TEST = 'node --test imps/*.test.mjs';
 
