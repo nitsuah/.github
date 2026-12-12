@@ -78,3 +78,20 @@ describe('fixSymbols review follow-ups', () => {
         deepEqual(fixSymbols(body), []);
     });
 });
+
+describe('fixSymbols declarations in ~~~ blocks', () => {
+    test('export async function in a ~~~ block counts as defined', () => {
+        const body = '## The fix\n~~~js\nexport async function loadTapes() {}\n~~~\nIn `loadTapes()` return the list';
+        deepEqual(fixSymbols(body), []);
+    });
+
+    test('export const arrow function in a ~~~ block counts as defined', () => {
+        const body = '## The fix\n~~~js\nexport const saveTape = async () => {};\n~~~\nCall `saveTape()` after edit';
+        deepEqual(fixSymbols(body), []);
+    });
+
+    test('async def in a ~~~ block counts as defined', () => {
+        const body = '## The fix\n~~~py\nasync def fetch_rows():\n    pass\n~~~\nIn `fetch_rows()` page the results';
+        deepEqual(fixSymbols(body), []);
+    });
+});
