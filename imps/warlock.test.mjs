@@ -140,3 +140,21 @@ test('crash leftovers: more than three are counted with "+N more"; a missing hom
     const gone = byName(run(join(tmpdir(), `imps-warlock-missing-${process.pid}`)).json, 'no crash leftovers in imps home');
     assert.equal(gone, undefined);
 });
+
+test('three denial-loop runs in 24h fail the run-health check with the fix in the detail', () => {
+    const home = mkdtempSync(join(tmpdir(), 'imps-warlock-'));
+    try {
+        const t = Date.now() - 3600_000;
+        const rows = [1, 2, 3].map((n) => ({ id: `r${n}`, repo: 'k', startedAt: new Date(t).toISOString(), endedAt: new Date(t + 60_000).toISOString(), metrics: { end: 'killed-timeout', denials: 9 } }));
+        writeFileSync(join(home, 'runs.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\nnot json\n');
+
+        const { code, json } = run(home);
+
+        const h = byName(json, 'imp runs healthy (24h)');
+        assert.equal(h.ok, false);
+        assert.match(h.detail, /^denial-loop ×3 \(k\): /);
+        assert.equal(code, 1);
+    } finally {
+        rmSync(home, { recursive: true, force: true });
+    }
+});
