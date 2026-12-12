@@ -74,7 +74,7 @@ One area per PR, smallest blast radius first. Every PR is a pure move: `git mv`,
 | 2 | `groom/` | Leaf apart from the `imps-groom` task, covered by the `groom.mjs` shim. Done in #747: `groom.mjs` is an import shim, `groom-det.mjs` a `main()` shim, and `entrypoints.test.mjs` is created here. |
 | 3 | `felguard/` | Three modules. `felguard-rsi.mjs` names kit paths in generated briefs, so its tables are updated in the same PR. |
 | 4 | `rsi/` | Small, but `rsi-lib.mjs` also names kit paths in generated briefs (none of them named rsi files). Done in #749 (stacked on #747): `rsi.mjs` is an import shim; `telemetry` and `tune` stay at the root, since `imp.mjs` and `imp-support.mjs` import `telemetry`. |
-| 5 | `guards/` | `ci-guard*.mjs` stay reachable at the root for the pinned workflows. `guard-pins.mjs` reads workflow files, not these paths. |
+| 5 | `guards/` | `ci-guard*.mjs` stay reachable at the root for the pinned workflows. `guard-pins.mjs` reads workflow files, not these paths. Done in #750 (stacked on #749): shims for `ci-guard`, `ci-guard-check`, `size-ratchet` and `demonguard` (each exports `main()`); `size-baseline.json` moved with `size-ratchet`, which now defaults its root to `../..` and reads `imps/guards/size-baseline.json`; `bash-guard` reaches `runtest.mjs` one level up. No shim for `bash-guard`, `write-guard`, `pr-guard` or `guard-pins`. |
 | 6 | `install/` | No module imports, but every shim must work from a cold `pwsh` and `sh`. Check `ps1-encoding.test.mjs` still scans the moved files. |
 | 7 | `dispatch/` | The largest import surface, but a single owner; do it when no `dispatch*.mjs` briefs are open. |
 | 8 | `runner/` | Same, plus `HERE`-relative prompt reads in `runner.mjs`. |
