@@ -8,7 +8,7 @@ import { join } from 'node:path';
 
 const CTX = new URL('./dispatch-ctx.mjs', import.meta.url).href;
 const run = (args, home) => spawnSync(process.execPath, ['--input-type=module', '-e',
-    `const c = await import(${JSON.stringify(CTX)}); console.log(JSON.stringify({ home: c.HOME, dry: c.dry, perRepo: c.perRepo, machine: typeof c.MACHINE, log: typeof c.log, gh: typeof c.gh }));`, '--', ...args],
+    `const c = await import(${JSON.stringify(CTX)}); console.log(JSON.stringify({ home: c.HOME, dry: c.dry, perRepo: c.perRepo, machine: typeof c.MACHINE, log: typeof c.log, gh: typeof c.gh, searchCache: typeof c.searchCache?.get }));`, '--', ...args],
 { encoding: 'utf8', env: { ...process.env, IMPS_HOME: home } });
 
 test('dispatch-ctx starts the same way dispatch did: args, HOME, briefs dir, machine, log and gh', () => {
@@ -16,7 +16,7 @@ test('dispatch-ctx starts the same way dispatch did: args, HOME, briefs dir, mac
     try {
         const r = run(['--dry-run', '--per-repo', '2'], home);
         assert.equal(r.status, 0, r.stderr);
-        assert.deepEqual(JSON.parse(r.stdout.trim().split('\n').at(-1)), { home, dry: true, perRepo: 2, machine: 'string', log: 'function', gh: 'function' });
+        assert.deepEqual(JSON.parse(r.stdout.trim().split('\n').at(-1)), { home, dry: true, perRepo: 2, machine: 'string', log: 'function', gh: 'function', searchCache: 'function' });
         assert.ok(existsSync(join(home, 'briefs')));
         const bad = run(['--per-repo', '0'], home);
         assert.equal(bad.status, 2);
@@ -41,4 +41,14 @@ test('every dispatch-ctx name that the dispatcher uses is exported and imported 
         assert.deepEqual(missing, [], `used in ${f} but not imported from dispatch-ctx.mjs: ${missing.join(', ')}`);
         for (const n of imported) assert.match(ctx, new RegExp(`^export (?:const|let|function) (?:\\{[^}]*\\b${n}\\b[^}]*\\}|${n}\\b)`, 'm'), n);
     }
+});
+
+test('dispatch-ctx exports searchCache with get function', () => {
+    const home = mkdtempSync(join(tmpdir(), 'ctx-cache-'));
+    try {
+        const r = run(['--dry-run', '--per-repo', '1'], home);
+        assert.equal(r.status, 0, r.stderr);
+        const out = JSON.parse(r.stdout.trim().split('\n').at(-1));
+        assert.equal(out.searchCache, 'function');
+    } finally { rmSync(home, { recursive: true, force: true }); }
 });

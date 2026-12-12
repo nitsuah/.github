@@ -254,7 +254,7 @@ if (!overflow) {
 
     // One PR per issue: close open imp PRs whose issue a merged imp PR already fixed.
     try {
-        const mergedImp = searchOwners('prs', ['--merged', '--label', 'imp', '--limit', '100', '--sort', 'updated', '--json', 'url,body,number,repository']);
+        const mergedImp = searchOwners('prs', ['--merged', '--label', 'imp', '--limit', '100', '--sort', 'updated', '--json', 'url,body,number,repository'], { cache: true });
         ledger = readLedger();
         for (const d of duplicateImpPrs(openImpAll, mergedImp)) {
             log({ event: 'duplicate-closed', pr: d.pr.url, mergedPr: d.mergedPr.url, issue: d.key });
@@ -373,7 +373,7 @@ for (const i of queuedRaw) {
         missingCheckoutRepos.add(i.repo);
     }
 }
-const impPRs = searchOwners('prs', ['--state', 'open', '--label', 'imp', '--limit', '100', '--json', 'repository']).map((p) => p.repo);
+const impPRs = searchOwners('prs', ['--state', 'open', '--label', 'imp', '--limit', '100', '--json', 'repository'], { cache: true }).map((p) => p.repo);
 
 const repos = {};
 for (const name of new Set([...queued.map((i) => i.repo), ...impPRs])) {
