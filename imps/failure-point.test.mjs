@@ -37,6 +37,15 @@ test('failurePoint: committed work with failing tests is the test phase, and nam
     assert.match(fp.why, /npm ENOTEMPTY/);
 });
 
+test('failurePoint: a model switch does not hide a real gate reason', () => {
+    const two = [ultra, 'nvidia/nemotron-3.5-lightning:free'];
+    assert.equal(failurePoint({ metrics: { served: two, firstEditTurn: 3, tools: { Edit: 1 } }, gate: { reasons: ['outside scope CHANGELOG.md', 'outside scope package.json'] } }).phase, 'scope');
+    assert.match(failurePoint({ metrics: { served: two, firstEditTurn: 3, tools: { Edit: 1 } }, gate: { reasons: ['outside scope CHANGELOG.md', 'outside scope package.json'] } }).why, /CHANGELOG\.md/);
+    assert.equal(failurePoint({ metrics: { served: two, firstEditTurn: 4, tools: { Edit: 2 }, testRuns: 1 }, gate: { reasons: ['tests exit 1'], testExit: 1 } }).phase, 'test');
+    assert.equal(failurePoint({ metrics: { served: two, tools: {} }, gate: { reasons: ['no commits', 'tests not run'] } }).phase, 'router');
+    assert.equal(failurePoint({ metrics: { served: [ultra], firstEditTurn: 3, tools: { Edit: 1 } }, gate: { reasons: ['served model mismatch: wanted X'] } }).phase, 'router');
+});
+
 test('failurePoint: router, scope and lint phases', () => {
     assert.equal(failurePoint({ metrics: { served: [ultra, 'nvidia/nemotron-3.5-lightning:free'], tools: {} }, gate: { reasons: ['no commits'] } }).phase, 'router');
     assert.equal(failurePoint({ metrics: { served: ['<synthetic>'], tools: {} }, gate: { reasons: [] } }).phase, 'router');
