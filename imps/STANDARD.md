@@ -501,7 +501,19 @@ Every failure comment (gate fail, retry-with-feedback, free no-op retry) ends wi
 
 **npm ENOTEMPTY (exit 217).** npm exits 217 when another npm is rewriting the shared `imp-nm-<repo>` node_modules volume. Before each test/lint step, the gate (up to 5 min) and `runtest.mjs` (up to 90 s) wait until no running container mounts that volume (`waitForFreeVolumes`; `IMPS_VOLUME_WAIT=0` turns it off). This covers a container left running after a timed-out runtest call, and a second imp in the same repo. If npm still exits 217, they wait 45 s and run the step once more, and the diagnostic summary names the exit instead of "unavailable". Kill switch: `IMPS_ENOTEMPTY_RETRY=0`; wait: `IMPS_ENOTEMPTY_WAIT_MS` (gate only).
 
+## Priority
+
+1. **Score:** `wsjf.mjs` ranks `imp:ready` issues by `(repo tier value + work urgency) / job size`, deterministically from `repo-tiers.json`, labels and title. No model call.
+2. **Tier value:** Tier 0 = 3, Tier 1 = 5, Tier 2 = 3, Tier 3 = 1; a repo not listed is in `defaultTier` (2).
+3. **Urgency:** security, vulnerability or broken prod deploy 8; bug (`fix`, `bug`) or red `main` CI 5; feature (`feat`) or blocking fix 3; refactor, test gap, docs, chore or default 1. The highest match wins.
+4. **Size:** 1 for small (`size:s`, or at most 150 lines), 2 when unknown, 5 for an epic, split parent or 400+ lines.
+5. **Order:** repos with a human PR open or a recent commit still wait; inside each group the higher score goes first, then `bot:review`, bugs, oldest. `groom-det.mjs` promotes in the same order.
+6. **Dispatch cap:** while a Tier 1-2 product repo has work ready, a `budget` repo (`nitsuah/.github`) holds at most `max(minSlots, floor(share * max))` imp PRs in flight, counting open ones. Urgency-8 work is never capped.
+7. **Kill switch:** `IMPS_WSJF=0` restores the old order and no cap.
+
 ## Feeder
+
+0. **Paused by default** (`DEFAULTS.feedPaused`): `feed.mjs` prints one line and exits 0, and `feed-trigger.mjs` does not start it. Resume: `IMPS_FEED_PAUSED=0`, `"feedPaused": false`, or `--force`. Tier throttle: Tier 1-2 only, Tier 3 only when those filed nothing, never Tier 0 (`feed-tiers.mjs`).
 
 `feed.mjs` files narrow issues with ready briefs when the queue runs low. The model picks the work and drafts it; code decides everything else. A draft that fails a check is dropped with its reason in `~/.imps/feed.jsonl`. It is never filed as a held draft.
 

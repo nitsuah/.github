@@ -6,6 +6,7 @@ import { COMMIT_RECOVERY_FAILED } from './claims.mjs';
 import { DEFAULTS } from './defaults.mjs';
 import { closesIssue } from './pr-guard.mjs';
 import { createHash } from 'node:crypto';
+import { REPO_TIERS, applyBudget, wsjfOn, wsjfScore } from './wsjf.mjs';
 
 /**
  * Issues a dispatch cycle has picked (its lock's `picks`, `repo#n`) that have
@@ -112,11 +113,12 @@ export function pickIssues({
     candidates, repos,
     max = DEFAULTS.max, wip = DEFAULTS.wip, perRepo = 1,
     quietHours = DEFAULTS.quietHours, dailyCap = Infinity,
-    runsLast24h = 0, cooldown = {},
+    runsLast24h = 0, cooldown = {}, wsjf = wsjfOn(), tiers = REPO_TIERS,
 }) {
     const openImp = Object.values(repos).reduce((n, r) => n + (r.impPRs || 0), 0);
     const room = Math.max(0, Math.min(max, wip - openImp, dailyCap - runsLast24h));
     const kind = (i) => (i.labels.includes('bot:review') ? 0 : i.labels.includes('bug') ? 1 : 2);
+    const score = (i) => (wsjf ? wsjfScore(i, tiers) : 0); // WSJF: wsjf.mjs, repo-tiers.json
     const busy = (r) => (r.humanPRs || 0) * 10 + ((r.lastCommitHours ?? 99) < quietHours ? 20 : 0);
     const byRepo = new Map();
     for (const i of candidates) {
@@ -126,12 +128,13 @@ export function pickIssues({
     }
     const picks = [];
     for (const [repo, list] of byRepo) {
-        list.sort((a, b) => kind(a) - kind(b) || (a.createdAt < b.createdAt ? -1 : 1));
+        list.sort((a, b) => score(b) - score(a) || kind(a) - kind(b) || (a.createdAt < b.createdAt ? -1 : 1));
         picks.push(...list.slice(0, perRepo - ((repos[repo] || {}).impPRs || 0)));
     }
-    return picks
-        .sort((a, b) => busy(repos[a.repo] || {}) - busy(repos[b.repo] || {}) || kind(a) - kind(b) || (a.createdAt < b.createdAt ? -1 : 1))
-        .slice(0, room);
+    // A repo a human is working in still waits (their commits would collide); within each group the best WSJF score goes first.
+    const sorted = picks.sort((a, b) => Number(busy(repos[a.repo] || {}) > 0) - Number(busy(repos[b.repo] || {}) > 0) || score(b) - score(a)
+        || busy(repos[a.repo] || {}) - busy(repos[b.repo] || {}) || kind(a) - kind(b) || (a.createdAt < b.createdAt ? -1 : 1));
+    return (wsjf ? applyBudget(sorted, { repos, max, cfg: tiers }) : sorted).slice(0, room);
 }
 
 /**

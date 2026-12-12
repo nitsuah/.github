@@ -152,6 +152,13 @@ test('runGroomDet caps promotions per cycle and holds with imp:needs-brief', () 
     assert.ok(calls.some((c) => c[1] === 'edit' && c.includes('imp:needs-brief')));
 });
 
+test('runGroomDet works higher-tier repos first (WSJF), not the oldest issue number', () => {
+    const { gh, calls } = fakeGh([hit({ number: 50, repository: { name: 'kryptos' } }), hit({ number: 55 })]);
+    runGroomDet({ gh, max: 1, holdMax: 0 });
+    const first = calls.find((c) => c[0] === 'issue' && c[1] === 'comment');
+    assert.equal(first[first.indexOf('-R') + 1], 'nitsuah/merman', 'merman is Tier 2, kryptos Tier 3');
+});
+
 test('groomCap: 0 is a real cap; missing or invalid values fall back', () => {
     assert.equal(groomCap(0, 3), 0);
     assert.equal(groomCap('0', 3), 0);

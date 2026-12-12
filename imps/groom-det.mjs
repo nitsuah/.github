@@ -11,6 +11,7 @@ import { DEFAULTS } from './defaults.mjs';
 import { BRIEF_MARK, briefFromComments, parseBrief, briefRepoName, repoSlug, resolveQueueOwners, parseBriefAuthors } from './lib.mjs';
 import { lintBrief } from './brieflint.mjs';
 import { promotionVerdict } from './groom-promote.mjs';
+import { rankByWsjf } from './wsjf.mjs';
 import { groomEligible, isEpic, namedPaths, fetchRepoTree, treeExists, SKIP_REPOS } from './groom-select.mjs';
 import { recentBrief } from './groom-lib.mjs';
 import { rateGate } from './rate-gate.mjs';
@@ -204,9 +205,9 @@ export function runGroomDet({ gh, config = {}, briefAuthors = ['nitsuah'], max =
     const poster = String(gh(['api', 'user', '--jq', '.login']).out || '').trim() || briefAuthors[0];
     for (const owner of resolveQueueOwners(config, null, DEFAULTS.owner)) {
         const repos = new Set(parse(gh(['repo', 'list', owner, '--source', '--no-archived', '--limit', '200', '--json', 'name']).out, []).map((r) => r.name)); // --source: no forks
-        const hits = parse(gh(['search', 'issues', '--owner', owner, '--state', 'open', '--limit', '200', '--json', 'repository,number,title,labels,author,body']).out, [])
+        const hits = rankByWsjf(parse(gh(['search', 'issues', '--owner', owner, '--state', 'open', '--limit', '200', '--json', 'repository,number,title,labels,author,body']).out, [])
             .filter((h) => repos.has(h.repository.name) && !excluded.has(`${owner}/${h.repository.name}`.toLowerCase()))
-            .sort((a, b) => a.number - b.number);
+            .sort((a, b) => a.number - b.number), (h) => ({ repo: owner + '/' + h.repository.name, title: h.title, labels: h.labels }));
         const ctx = new Map();
         for (const h of hits) {
             if (sum.promoted + sum.requeued >= max && sum.held >= holdMax) break;

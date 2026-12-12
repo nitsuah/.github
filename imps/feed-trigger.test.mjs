@@ -8,7 +8,7 @@ import { feedDue, startFeeder } from './feed-trigger.mjs';
 import { guessedPathReasons } from './groom-promote.mjs';
 
 const now = Date.parse('2026-12-03T12:00:00Z');
-const base = { config: { feed: true }, ready: 0, state: {}, now, env: {} };
+const base = { config: { feed: true, feedPaused: false }, ready: 0, state: {}, now, env: {} };
 
 test('feedDue: only when opted in, the queue is low, the day has room and the last try is an hour old', () => {
     assert.equal(feedDue(base), true);
@@ -16,7 +16,7 @@ test('feedDue: only when opted in, the queue is low, the day has room and the la
     assert.equal(feedDue({ ...base, env: { IMPS_FEED: '0' } }), false);
     assert.equal(feedDue({ ...base, ready: 5 }), true);
     assert.equal(feedDue({ ...base, ready: 6 }), false);
-    assert.equal(feedDue({ ...base, ready: 6, config: { feed: true, feedBelow: 10 } }), true);
+    assert.equal(feedDue({ ...base, ready: 6, config: { feed: true, feedPaused: false, feedBelow: 10 } }), true);
     assert.equal(feedDue({ ...base, state: { triedAt: '2026-12-03T11:30:00Z' } }), false);
     assert.equal(feedDue({ ...base, state: { triedAt: '2026-12-03T10:59:00Z' } }), true);
     const fed = Array.from({ length: 16 }, () => ({ at: '2026-12-03T01:00:00Z' }));
@@ -29,11 +29,13 @@ test('startFeeder starts feed.mjs detached when due, does nothing when not, and 
     try {
         const calls = [];
         const spawnFn = (bin, args, opts) => { calls.push({ args, opts }); return { pid: 7, on() {}, unref() { calls.at(-1).unref = true; } }; };
-        const go = (over = {}) => startFeeder({ home, here: '/kit', config: { feed: true }, ready: 0, env: {}, spawnFn, ...over });
+        const go = (over = {}) => startFeeder({ home, here: '/kit', config: { feed: true, feedPaused: false }, ready: 0, env: {}, spawnFn, ...over });
         assert.equal(go(), 7);
         assert.equal(calls[0].args[0], join('/kit', 'feed.mjs'));
         assert.equal(calls[0].opts.detached && calls[0].unref, true);
         assert.equal(go({ config: {} }), null);
+        assert.equal(go({ config: { feed: true } }), null, 'feeding is paused by default');
+        assert.equal(go({ env: { IMPS_FEED_PAUSED: '1' } }), null);
         writeFileSync(join(home, 'feed.json'), JSON.stringify({ triedAt: new Date().toISOString() }));
         assert.equal(go(), null);
         assert.equal(calls.length, 1);
