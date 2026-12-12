@@ -31,3 +31,22 @@ test('the pinned integrity hash matches expand.js at the pinned commit', (t) => 
     catch { return t.skip(`pinned commit ${commit.slice(0, 8)} is not in this (shallow) checkout`); }
     assert.equal(hash, createHash('sha384').update(bytes).digest('base64'));
 });
+
+test('no showcase file loads the kit from a mutable ref', () => {
+    const files = execFileSync('git', ['ls-files', 'showcase'], { cwd: new URL('..', import.meta.url) }).toString().split('\n').filter(Boolean);
+    assert.ok(files.length > 0);
+    for (const f of files) {
+        const bad = read(f).match(/nitsuah\/\.github@(?![0-9a-f]{40}\/|\$\{)[^/\s"']*/g);
+        assert.equal(bad, null, `${f} references a non-pinned ref: ${bad}`);
+    }
+});
+
+test('the pinned script is the expand.js currently in the tree', (t) => {
+    const tag = tags('showcase/templates/page-skeleton.html')[0];
+    const [, commit] = tag.match(/@([0-9a-f]{40})\/showcase\/expand\.js"/);
+    let pinned;
+    try { pinned = execFileSync('git', ['show', `${commit}:showcase/expand.js`], { stdio: ['ignore', 'pipe', 'ignore'] }); }
+    catch { return t.skip(`pinned commit ${commit.slice(0, 8)} is not in this (shallow) checkout`); }
+    assert.equal(createHash('sha384').update(pinned).digest('base64'), createHash('sha384').update(execFileSync('git', ['show', 'HEAD:showcase/expand.js'])).digest('base64'),
+        'showcase/expand.js changed since the pinned commit; run node showcase/pin.mjs after it merges and update the tag');
+});

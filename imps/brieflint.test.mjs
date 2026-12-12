@@ -462,3 +462,11 @@ test('review: whole-repo lint: behind options, chains and similar script names (
     assert.ok(!lintsWholeRepo('docker run --rm x npx eslint' + ' --fix'.repeat(5000) + ' app/a.js'));
     assert.ok(Date.now() - start < 1000, 'bounded on long option runs');
 });
+
+test('## The fix that hedges its target is a problem (#706)', () => {
+    const hedged = (body) => lintBrief(brief('', '## Issue o/r#1\nDo the thing in a.js.\n' + body)).problems.some((p) => p.includes('hedges'));
+    assert.ok(hedged('## The fix\nIn `renderDashboard()` or equivalent render function, wrap the value.\n'), 'or equivalent');
+    assert.ok(hedged('## The fix\nEdit app/a.js (or similar template)\n'), 'or similar');
+    assert.ok(!hedged('## The fix\nEdit `app/a.js`, function `render()`.\n'), 'exact target');
+    assert.ok(!hedged('## Why\nAn or equivalent fix failed.\n\n## The fix\nEdit `app/a.js`, function `render()`.\n'), 'only ## Why hedges');
+});
