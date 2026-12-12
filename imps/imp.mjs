@@ -19,7 +19,7 @@
 // (the ledger), runs/<id>.jsonl (transcripts). Kit code lives in the detached
 // imps-runner checkout (see setup.ps1 / STANDARD.md § Install). Run support lives in
 // imp-support.mjs, the runner's own worktree work in imp-worktree.mjs.
-import { ratchetOn, ratchetLimits, ratchetReasons, changedSizes } from './size-ratchet.mjs';
+import { ratchetOn, ratchetLimits, ratchetReasons, changedSizes } from './guards/size-ratchet.mjs';
 import { spawnSync } from 'node:child_process';
 import { buildImpPrLabels } from './pr-labels.mjs';
 import { readFileSync, existsSync } from 'node:fs';

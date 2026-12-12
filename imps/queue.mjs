@@ -4,7 +4,7 @@
 import { isNoopRun, isSizeOnlyFailure } from './attempts.mjs';
 import { COMMIT_RECOVERY_FAILED } from './claims.mjs';
 import { DEFAULTS } from './defaults.mjs';
-import { closesIssue } from './pr-guard.mjs';
+import { closesIssue } from './guards/pr-guard.mjs';
 import { createHash } from 'node:crypto';
 
 /**

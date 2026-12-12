@@ -8,13 +8,13 @@ import { join, dirname } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { ratchetReasons, guardProblems, staleBaseline, isSizedSource, countLines, changedSizes, ratchetOn, ratchetLimits, repoSizes, SPLIT_MARK } from './size-ratchet.mjs';
-import { failurePoint } from './lib.mjs';
-import { classify } from './felguard-lib.mjs';
+import { failurePoint } from '../lib.mjs';
+import { classify } from '../felguard-lib.mjs';
 
-const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 test('CI: no kit source file is over the limit unless baselined, and none grew past its baseline', () => {
-    const baseline = JSON.parse(readFileSync(join(ROOT, 'imps', 'size-baseline.json'), 'utf8')).files;
+    const baseline = JSON.parse(readFileSync(join(ROOT, 'imps', 'guards', 'size-baseline.json'), 'utf8')).files;
     assert.deepEqual(guardProblems(repoSizes(ROOT), baseline), []);
 });
 
@@ -47,7 +47,7 @@ test('baseline ratchet: growth fails, unlisted big files fail, shrink is flagged
     const p = guardProblems(sizes, { 'a.mjs': 900, 'b.mjs': 1100, 'c.mjs': 950 });
     assert.equal(p.length, 2);
     assert.match(p[0], /b\.mjs: 1200 lines, up from its baseline of 1100/);
-    assert.match(p[1], /d\.mjs: 850 lines .* not in the size baseline \(imps\/size-baseline\.json, or \.size-baseline\.json in other repos\)/);
+    assert.match(p[1], /d\.mjs: 850 lines .* not in the size baseline \(imps\/guards\/size-baseline\.json, or \.size-baseline\.json in other repos\)/);
     assert.deepEqual(staleBaseline(sizes, { 'a.mjs': 950, 'b.mjs': 1200, 'c.mjs': 950, 'gone.mjs': 900 }), ['a.mjs', 'c.mjs', 'gone.mjs']);
 });
 

@@ -5,7 +5,7 @@
 import { pinnedModelEnv } from './model-pin.mjs';
 import { applyRepoChecks } from './repo-checks.mjs';
 import { applyGitLf } from './git-lf.mjs';
-import { writeGuardSettings } from './write-guard.mjs';
+import { writeGuardSettings } from './guards/write-guard.mjs';
 import { approvedSwap, expectedFamilies, modelSwitched, shouldAbortModelSwitch, switchFlapping } from './served-model.mjs';
 import { watchdogLimits, stallVerdict, appendTail, stderrForLedger, noModelReason } from './stall.mjs';
 import { spawn, spawnSync } from 'node:child_process';
