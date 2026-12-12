@@ -51,3 +51,10 @@ export function repoSigCooling(rows = [], repo, { now = Date.now(), windowMs = 6
     if (!sig || !REPO_SIGS.has(sig) || sigs.some((s) => s !== sig)) return null;
     return { sig, n: min, fix: SIG_FIX[sig] };
 }
+
+/** Pass/fail over `signatureCounts` output: fails when any signature has hit `threshold` runs, with the fix in the detail. */
+export function sigHealth(counts = {}, { threshold = 3 } = {}) {
+    const hot = Object.entries(counts).filter(([, v]) => v.n >= threshold).sort((a, b) => b[1].n - a[1].n);
+    if (!hot.length) return { ok: true, detail: 'no repeated failure signature in 24h' };
+    return { ok: false, detail: hot.map(([sig, v]) => `${sig} ×${v.n} (${v.repos.slice(0, 3).join(', ')}): ${SIG_FIX[sig]}`).join('; ') };
+}

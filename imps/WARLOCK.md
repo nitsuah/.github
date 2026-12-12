@@ -122,6 +122,7 @@ local state and prints one line per check:
 | lock not stale | `dispatch.lock` names a dead pid, predates the last boot, or is older than 3 h (a cycle died and never unlocked) |
 | 9router reachable | the `MAX` probe fails (the warlock skips every cycle) |
 | ledger is readable | `~/.imps/runs.jsonl` is missing or has unparseable lines |
+| imp runs healthy (24h) | one failure signature (run-signature.mjs) hit 3+ runs in 24 h; the detail names the fix |
 | no crash leftovers in imps home | a `<file>.<pid>.tmp` older than an hour sits in `~/.imps` (likely a writer killed between write and rename; check no imps process is running before deleting). It also fails when `~/.imps` can't be read, and counts an entry it can't stat as old |
 
 Exit code is `0` when every check passes, `1` otherwise, so it can gate a

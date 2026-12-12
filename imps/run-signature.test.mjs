@@ -1,7 +1,7 @@
 // node --test imps/run-signature.test.mjs   (no deps)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runSignature, signatureCounts, repoSigCooling, SIG_FIX } from './run-signature.mjs';
+import { runSignature, signatureCounts, repoSigCooling, sigHealth, SIG_FIX } from './run-signature.mjs';
 
 const NOW = Date.parse('2026-12-12T12:00:00Z');
 const hoursAgo = (h) => new Date(NOW - h * 3600_000).toISOString();
@@ -58,4 +58,23 @@ test('repoSigCooling: a passed gate, a PR, a non-repo signature, too few or old 
     assert.equal(repoSigCooling(noTests, 'k', { now: NOW }), null);
     assert.equal(repoSigCooling(three.slice(0, 2), 'k', { now: NOW }), null);
     assert.equal(repoSigCooling([mk(8), mk(9), mk(10)], 'k', { now: NOW }), null);
+});
+
+test('sigHealth: ok with no repeated signature', () => {
+    assert.deepEqual(sigHealth({}), { ok: true, detail: 'no repeated failure signature in 24h' });
+    assert.equal(sigHealth({ 'no-tests': { n: 2, repos: ['a'] } }).ok, true);
+});
+
+test('sigHealth: fails on a signature at the threshold and names its fix, not the ones below it', () => {
+    const h = sigHealth({ 'denial-loop': { n: 3, repos: ['a'] }, 'no-tests': { n: 1, repos: ['b'] } });
+    assert.equal(h.ok, false);
+    assert.ok(h.detail.startsWith('denial-loop ×3 (a): '));
+    assert.ok(h.detail.includes(SIG_FIX['denial-loop']));
+    assert.ok(!h.detail.includes('no-tests'));
+});
+
+test('sigHealth: the most frequent signature is listed first and repos are capped at three', () => {
+    const h = sigHealth({ 'no-tests': { n: 3, repos: ['a'] }, 'hook-fail': { n: 4, repos: ['a', 'b', 'c', 'd'] } });
+    assert.ok(h.detail.startsWith('hook-fail ×4 (a, b, c): '));
+    assert.ok(h.detail.indexOf('no-tests ×3') > h.detail.indexOf('hook-fail ×4'));
 });
