@@ -70,11 +70,11 @@ export function suspendedReasons(losses, now, { max = 2, days = 30 } = {}) {
     }
 
     const lossTime = parseISO(loss.at);
-    if (lossTime === null || lossTime < cutoff) {
+    if (lossTime === null || lossTime < cutoff || lossTime > now) {
       continue;
     }
 
-    for (const reason of loss.reasons) {
+    for (const reason of new Set(loss.reasons)) {
       counts.set(reason, (counts.get(reason) || 0) + 1);
     }
   }
