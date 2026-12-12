@@ -1,7 +1,7 @@
 // node --test imps/run-signature.test.mjs   (no deps)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { runSignature, signatureCounts } from './run-signature.mjs';
+import { runSignature, signatureCounts, repoSigCooling, SIG_FIX } from './run-signature.mjs';
 
 const NOW = Date.parse('2026-12-12T12:00:00Z');
 const hoursAgo = (h) => new Date(NOW - h * 3600_000).toISOString();
@@ -37,4 +37,25 @@ test('signatureCounts groups by signature, sorts repos, and drops old rows', () 
     const d = { metrics: { end: 'killed-timeout', denials: 8 } };
     const rows = [row({ repo: 'b', ...d }), row({ repo: 'a', ...d }), row({ repo: 'c', startedAt: hoursAgo(30), endedAt: hoursAgo(29), ...d })];
     assert.deepEqual(signatureCounts(rows, { now: NOW }), { 'denial-loop': { n: 2, repos: ['a', 'b'] } });
+});
+
+test('repoSigCooling: three hook-fail runs in a repo return the repo-level signature', () => {
+    const hook = { repo: 'k', metrics: { errorKinds: { 'hook-fail': 2 } } };
+    const rows = [1, 2, 3].map((h) => row({ ...hook, startedAt: hoursAgo(h), endedAt: hoursAgo(h - 0.5) }));
+    const c = repoSigCooling(rows, 'k', { now: NOW });
+    assert.equal(c.sig, 'hook-fail');
+    assert.equal(c.n, 3);
+    assert.equal(c.fix, SIG_FIX['hook-fail']);
+    assert.equal(repoSigCooling(rows, 'other', { now: NOW }), null);
+});
+
+test('repoSigCooling: a passed gate, a PR, a non-repo signature, too few or old runs give null', () => {
+    const mk = (h, extra = {}) => row({ repo: 'k', startedAt: hoursAgo(h), endedAt: hoursAgo(h - 0.5), metrics: { errorKinds: { 'hook-fail': 2 } }, ...extra });
+    const three = [mk(1), mk(2), mk(3)];
+    assert.equal(repoSigCooling([mk(1, { gate: { pass: true } }), mk(2), mk(3)], 'k', { now: NOW }), null);
+    assert.equal(repoSigCooling([mk(1, { pr: 5 }), mk(2), mk(3)], 'k', { now: NOW }), null);
+    const noTests = [1, 2, 3].map((h) => mk(h, { metrics: {}, baseTest: { tail: 'no tests ran' } }));
+    assert.equal(repoSigCooling(noTests, 'k', { now: NOW }), null);
+    assert.equal(repoSigCooling(three.slice(0, 2), 'k', { now: NOW }), null);
+    assert.equal(repoSigCooling([mk(8), mk(9), mk(10)], 'k', { now: NOW }), null);
 });

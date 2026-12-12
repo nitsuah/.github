@@ -35,3 +35,19 @@ export function signatureCounts(rows = [], { now = Date.now(), windowMs = 24 * 3
     }
     return Object.fromEntries(Object.entries(acc).map(([s, v]) => [s, { n: v.n, repos: [...v.repos].sort() }]));
 }
+
+// Signatures that come from the repo or its toolchain, not from one brief.
+export const REPO_SIGS = new Set(['hook-fail', 'background-wait', 'denial-loop']);
+
+/** The signature shared by this repo's last `min` finished runs inside the window, when it is a repo-level one; else null. */
+export function repoSigCooling(rows = [], repo, { now = Date.now(), windowMs = 6 * 3600_000, min = 3 } = {}) {
+    const last = rows
+        .filter((r) => r.repo === repo && r.endedAt && now - Date.parse(r.startedAt) <= windowMs)
+        .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))
+        .slice(0, min);
+    if (last.length < min || last.some((r) => r.gate?.pass === true || r.pr)) return null;
+    const sigs = last.map((r) => runSignature(r)?.sig);
+    const sig = sigs[0];
+    if (!sig || !REPO_SIGS.has(sig) || sigs.some((s) => s !== sig)) return null;
+    return { sig, n: min, fix: SIG_FIX[sig] };
+}

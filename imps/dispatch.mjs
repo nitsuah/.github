@@ -17,6 +17,7 @@ import { parseImpResult } from './router-switch-park.mjs';
 import { originUrl, update as updateRun } from './runner.mjs';
 import { DEFAULTS } from './defaults.mjs';
 import { dayCapped } from './attempts.mjs';
+import { repoSigCooling } from './run-signature.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
 import { rsiDue } from './rsi/rsi-lib.mjs';
 
@@ -511,6 +512,15 @@ This issue is labelled \`ux-review\` (visual work: promo spots, screenshots), wh
     if (dayCapped(readLedger(), i.repo, i.number, {})) {
         log({ event: 'issue-day-cap', repo: i.repo, number: i.number });
         continue;
+    }
+    // Repo-level pause: the last three runs here failed the same repo or toolchain way, so another issue would burn a run on the same cause.
+    // No relabel and no comment: the repo is picked again once those runs age out of the window.
+    if (process.env.IMPS_SIG_COOLING !== '0') {
+        const sc = repoSigCooling(readLedger(), i.repo, {});
+        if (sc) {
+            log({ event: 'repo-sig-cooling', repo: i.repo, number: i.number, sig: sc.sig, fix: sc.fix });
+            continue;
+        }
     }
     const fails = issueFailures(readLedger(), i.repo, i.number, briefAt);
     if (fails >= DEFAULTS.maxIssueFailures) {
