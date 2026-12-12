@@ -2,10 +2,15 @@
 import { spawnSync } from 'node:child_process';
 import { isRateLimitError, hasMark, RATE_LIMIT_MARK, repoRef, repoSlug } from './lib.mjs';
 import { routerSwitchParkNote } from './router-switch-park.mjs';
-import { queueOwners, excludedRepos, dry, log, gh, ghJson } from './dispatch-ctx.mjs';
+import { queueOwners, excludedRepos, dry, log, gh, ghJson, searchCache } from './dispatch-ctx.mjs';
+import { cachedJson } from './gh-cache.mjs';
 
 /** `gh search issues|prs` across every queue owner, each hit tagged with its ref; excluded repos are never swept. */
-export const searchOwners = (kind, args) => queueOwners.flatMap((owner) => (ghJson(['search', kind, '--owner', owner, ...args]) || [])
+export const searchOwners = (kind, args, { cache = false } = {}) => queueOwners.flatMap((owner) => (
+    cache && process.env.IMPS_GH_CACHE !== '0'
+        ? cachedJson(searchCache, ['search', kind, '--owner', owner, ...args], (a) => ghJson(a))
+        : ghJson(['search', kind, '--owner', owner, ...args])
+) || []
     .filter((hit) => !excludedRepos.has(`${owner}/${hit.repository.name}`.toLowerCase()))
     .map((hit) => ({ ...hit, repo: repoRef(hit.repository.name, owner) })));
 
