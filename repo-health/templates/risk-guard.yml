@@ -1,6 +1,10 @@
 # Copy to .github/workflows/risk-guard.yml and replace REPLACE_WITH_KIT_SHA
 # with the full commit SHA of the merged nitsuah/.github kit.
 #
+# PUBLIC REPOS ALSO NEED A REPOSITORY ACTIONS POLICY, or every run of this file ends in
+# startup_failure: GitHub blocks pull_request_target by default. See "Allow pull_request_target"
+# in imps/RISK-GUARD.md; no change to this YAML can lift the block.
+#
 # The trusted Actions guard runs for every adopter. The stronger App-backed check
 # is opt-in: configure RISK_GUARD_APP_CLIENT_ID and RISK_GUARD_APP_PRIVATE_KEY
 # before enabling it and requiring its check-run identity in branch protection.
