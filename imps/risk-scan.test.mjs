@@ -33,7 +33,7 @@ test('untrusted interpolation is flagged in run lines, not in if lines', () => {
 test('actions must be pinned to a full commit SHA', () => {
     assert.deepEqual(rules(WF, ['      - uses: actions/checkout@v4']), ['unpinned-action']);
     assert.deepEqual(rules(WF, [`      - uses: actions/checkout@${'a'.repeat(40)}`]), []);
-    assert.deepEqual(rules(WF, ['      - uses: ./local', '      - uses: docker://alpine:3']), []);
+    assert.deepEqual(rules(WF, ['      - uses: ./local', `      - uses: docker://alpine@sha256:${'b'.repeat(64)}`]), []);
 });
 
 test('secrets: inherit and curl-to-shell are flagged', () => {
@@ -59,10 +59,10 @@ test('env-secret-value flags a real credential, not an empty or placeholder one'
     assert.deepEqual(rules('config/prod.env', ['export API_KEY="live-key"']), ['env-secret-value']);
 });
 
-test('codeowners-removed flags a lost entry, not a comment or an addition', () => {
+test('codeowners-removed flags a lost entry, not a comment or a blank line', () => {
     assert.deepEqual(rules('.github/CODEOWNERS', [], ['* @nitsuah']), ['codeowners-removed']);
     assert.deepEqual(rules('.github/CODEOWNERS', [], ['# comment', '']), []);
-    assert.deepEqual(rules('.github/CODEOWNERS', ['* @nitsuah']), []);
+    assert.deepEqual(rules('.github/CODEOWNERS', ['# comment', '']), []);
 });
 
 test('riskClass names env, codeowners and null paths', () => {
@@ -121,4 +121,55 @@ test('sectionPaths: a path with " b/" in it, and a rename read from its own line
 test('a lone CR inside a changed line does not start a section and hide the lines after it', () => {
     const d = `diff --git a/${WF} b/${WF}\n@@ -1 +1,2 @@\n+ok\rdiff --git a/z b/z\n+permissions: write-all\n`;
     assert.deepEqual(riskScan(d).findings.map((f) => f.rule), ['write-permission']);
+});
+
+// Rule misses found in the independent review of the risk-ack path.
+const flagged = (added, path = WF) => rules(path, [].concat(added));
+const U = (e) => `        run: echo "\${{ ${e} }}"`;
+
+test('write-permission tolerates a trailing comment, quotes and a space before the colon; flow-style permissions count', () => {
+    for (const l of ['  contents: write # why', '  contents: "write"', "  contents: 'write'", '  contents : write', 'permissions: write-all # x', '  "id-token": write']) assert.deepEqual(flagged(l), ['write-permission'], l);
+    for (const l of ['permissions: { contents: write }', 'permissions: {contents: read, id-token: write}', '"permissions": { "contents": "write" }']) assert.deepEqual(flagged(l), ['write-permission-flow'], l);
+    for (const l of ['  contents: read # not write', 'permissions: { contents: read }', 'permissions: read-all']) assert.deepEqual(flagged(l), [], l);
+});
+
+test('inherit-secrets handles quotes and spacing', () => {
+    for (const l of ['    secrets : inherit', '    secrets: "inherit"', "    'secrets': 'inherit'", '    secrets:   inherit # all']) assert.deepEqual(flagged(l), ['inherit-secrets'], l);
+});
+
+test('pipe-to-shell catches sudo, a path, an interpreter, process and command substitution, and tee', () => {
+    for (const l of ['curl -fsSL x | sudo bash', 'curl x | sudo -E bash', 'curl x | /bin/bash', 'curl x | python3', 'wget -qO- x | sh', 'bash <(curl -s https://x/i.sh)', 'sh -c "$(curl -fsSL https://x/i.sh)"', 'curl x | tee f | sh', 'eval "$(curl -s x)"']) assert.deepEqual(flagged(`        run: ${l}`), ['pipe-to-shell'], l);
+    for (const l of ['curl -fsSL x -o y', 'curl x | shasum -a 256', 'curl x | jq .a', 'echo hi | sh_helper']) assert.deepEqual(flagged(`        run: ${l}`), [], l);
+});
+
+test('unpinned: docker:// needs a digest, and a space before the colon is read', () => {
+    assert.deepEqual(flagged('      - uses: docker://alpine:3'), ['unpinned-action']);
+    assert.deepEqual(flagged('      - uses : actions/checkout@v4'), ['unpinned-action']);
+    assert.deepEqual(flagged(`      - uses : actions/checkout@${'a'.repeat(40)} # v4`), []);
+    assert.deepEqual(flagged(`      - uses: docker://alpine@sha256:${'c'.repeat(64)}`), []);
+});
+
+test('untrusted-interpolation: ref_name, toJSON(github.event), bracket access, step outputs, workflow_run, head_commit.message', () => {
+    for (const e of ['github.ref_name', 'toJSON(github.event)', "github['event']['pull_request']['title']", 'steps.meta.outputs.title', 'github.event.workflow_run.head_branch', 'github.event.head_commit.message', 'github.head_ref']) {
+        assert.ok(flagged(U(e)).includes('untrusted-interpolation'), e);
+    }
+    for (const e of ['github.sha', 'github.event_name', 'runner.os']) assert.ok(!flagged(U(e)).includes('untrusted-interpolation'), e);
+});
+
+test('workflow_run and issue_comment triggers are flagged', () => {
+    assert.deepEqual(flagged('on: workflow_run'), ['workflow-run']);
+    assert.deepEqual(flagged('  issue_comment:'), ['issue-comment']);
+    assert.deepEqual(flagged('on: [push, pull_request]'), []);
+});
+
+test('env-secret-value: more names, credentials in a URL, and only exact placeholder shapes are exempt', () => {
+    const E = (l) => rules('.env.example', [l]);
+    for (const l of ['ACCESS_KEY=abc', 'DB_PASS=hunter2', 'SERVICE_CRED=x1', 'AUTH=abc', 'SSH_KEY=abc', 'DATABASE_URL=postgres://user:pass@db/x', 'API_TOKEN=yourrealkey123', 'PASSWORD_HASH=$2b$12$abcdefghij', 'API_TOKEN=${A}real', 'API_TOKEN=examples']) assert.deepEqual(E(l), ['env-secret-value'], l);
+    for (const l of ['DATABASE_URL=postgres://db/x', 'DATABASE_URL=postgres://user:${DB_PASS}@db/x', 'API_TOKEN=your_token', 'API_TOKEN=xxxxxxxx', 'API_TOKEN=example', 'API_TOKEN=changeme', 'API_TOKEN=<token>', 'SITE_NAME=acme']) assert.deepEqual(E(l), [], l);
+});
+
+test('CODEOWNERS: an added entry is flagged, a comment or blank line is not', () => {
+    assert.deepEqual(rules('.github/CODEOWNERS', ['* @someone-else']), ['codeowners-added']);
+    assert.deepEqual(rules('CODEOWNERS', ['/imps/ @a', '# note', '']), ['codeowners-added']);
+    assert.deepEqual(rules('.github/CODEOWNERS', ['# note', '  ']), []);
 });

@@ -34,32 +34,46 @@ export function sectionPaths(section) {
     return a && b ? { a, b } : null;
 }
 
-const UNTRUSTED = /github\.event\.|github\.head_ref|inputs\./;
+const UNTRUSTED = /github\.(event\b|head_ref|ref_name)|github\[|\binputs\.|steps\.[\w-]+\.outputs|head_commit\.message|toJSON\(github/;
 const SAFE_KEY = /^(-\s*)?(if|name|ref|concurrency|group|key):/;
-const SECRET_KEY = /(SECRET|TOKEN|PASSWORD|PASSWD|API_?KEY|PRIVATE)/i;
-const PLACEHOLDER = /^(your|<|\$|changeme|change-me|example|xxx)/i;
+const SECRET_KEY = /(SECRET|TOKEN|PASS|CRED|AUTH|ACCESS_?KEY|API_?KEY|_KEY|PRIVATE)/i;
+// Only these exact shapes are placeholders; anything else with a secret-looking name is a value.
+const PLACEHOLDER = /^(your[-_][\w-]*|<[^>]*>|\$\{[^}]*\}|changeme|change-me|example|x{3,})$/i;
+const URL_CREDENTIAL = /^[a-z][\w+.-]*:\/\/[^\s/:@]+:(?!\$\{|<)[^\s/@]+@/i;
 
 function envSecret(line) {
     const m = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/.exec(line);
-    if (!m || !SECRET_KEY.test(m[1])) return false;
+    if (!m) return false;
     const value = m[2].replace(/^(['"])(.*)\1$/, '$2');
-    return value !== '' && !PLACEHOLDER.test(value);
+    if (/URL$/i.test(m[1]) && URL_CREDENTIAL.test(value)) return true;
+    return SECRET_KEY.test(m[1]) && value !== '' && !PLACEHOLDER.test(value);
 }
 
 function unpinned(line) {
-    const m = /\buses:\s*['"]?([^\s'"#]+)/.exec(line);
-    return !!m && !/^(\.\/|docker:\/\/)/.test(m[1]) && !/@[0-9a-f]{40}$/i.test(m[1]);
+    const m = /\buses\s*:\s*['"]?([^\s'"#]+)/.exec(line);
+    if (!m || m[1].startsWith('./')) return false;
+    return !(m[1].startsWith('docker://') ? /@sha256:[0-9a-f]{64}$/i : /@[0-9a-f]{40}$/i).test(m[1]);
 }
+
+const SHELL = '(?:(?:ba|z|da|k|a)?sh|python[\\d.]*|perl|ruby|node)';
+const PIPED = new RegExp(`\\b(?:curl|wget)\\b.*\\|\\s*(?:sudo\\s+(?:-\\S+\\s+)*)?(?:\\S*/)?${SHELL}\\b`);
+const SUBST = /\b(?:(?:ba|z|da|k|a)?sh|eval|source)\b[^|;&]*?(?:<\(|\$\(|`)\s*(?:curl|wget)\b/;
+const noComment = (l) => l.replace(/\s+#.*$/, '');
+const codeownersEntry = (l) => l.trim() !== '' && !l.trim().startsWith('#');
 
 const RULES = [
     { cls: 'workflow', side: '+', rule: 'pull-request-target', test: (l) => /\bpull_request_target\b/.test(l) },
-    { cls: 'workflow', side: '+', rule: 'write-permission', test: (l) => /^\s*(permissions:\s*write-all|[a-z-]+:\s*write)\s*$/.test(l) },
+    { cls: 'workflow', side: '+', rule: 'workflow-run', test: (l) => /\bworkflow_run\b/.test(l) },
+    { cls: 'workflow', side: '+', rule: 'issue-comment', test: (l) => /\bissue_comment\b/.test(l) },
+    { cls: 'workflow', side: '+', rule: 'write-permission', test: (l) => /^\s*["']?[a-z-]+["']?\s*:\s*["']?write(-all)?["']?\s*$/.test(noComment(l)) },
+    { cls: 'workflow', side: '+', rule: 'write-permission-flow', test: (l) => /\bpermissions["']?\s*:\s*\{[^}]*\bwrite\b/.test(l) },
     { cls: 'workflow', side: '+', rule: 'untrusted-interpolation', test: (l) => l.includes('${{') && UNTRUSTED.test(l) && !SAFE_KEY.test(l.trim()) },
     { cls: 'workflow', side: '+', rule: 'unpinned-action', test: unpinned },
-    { cls: 'workflow', side: '+', rule: 'inherit-secrets', test: (l) => /secrets:\s*inherit/.test(l) },
-    { cls: 'workflow', side: '+', rule: 'pipe-to-shell', test: (l) => /\b(curl|wget)\b[^|]*\|\s*(ba|z)?sh\b/.test(l) },
+    { cls: 'workflow', side: '+', rule: 'inherit-secrets', test: (l) => /["']?secrets["']?\s*:\s*["']?inherit\b/.test(l) },
+    { cls: 'workflow', side: '+', rule: 'pipe-to-shell', test: (l) => PIPED.test(l) || SUBST.test(l) },
     { cls: 'env', side: '+', rule: 'env-secret-value', test: envSecret },
-    { cls: 'codeowners', side: '-', rule: 'codeowners-removed', test: (l) => l.trim() !== '' && !l.trim().startsWith('#') },
+    { cls: 'codeowners', side: '-', rule: 'codeowners-removed', test: codeownersEntry },
+    { cls: 'codeowners', side: '+', rule: 'codeowners-added', test: codeownersEntry },
 ];
 
 /** Scan a unified diff. `files` is every touched path (old and new) in a risk class; `line` is the new-file line number. */
