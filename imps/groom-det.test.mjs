@@ -1,8 +1,11 @@
 // node --test imps/groom-det.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { skipReason, issueFiles, templateBrief, decide, runGroomDet, briefHash, GROOM_MARK, groomCap } from './groom-det.mjs';
+import { skipReason, issueFiles, templateBrief, decide, runGroomDet, briefHash, GROOM_MARK, groomCap, cachedGh } from './groom-det.mjs';
 import { BRIEF_MARK, parseBrief } from './lib.mjs';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const TEST = 'docker run --rm -v {wt}:/app -v imp-nm-merman:/app/node_modules -w /app node:22 sh -c "npm ci --no-audit --no-fund && npx tsx --test tests/unit/parse-helpers.test.ts"';
 const LINT = 'docker run --rm -v {wt}:/app -v imp-nm-merman:/app/node_modules -w /app node:22 sh -c "npm ci --no-audit --no-fund && npm run typecheck"';
@@ -240,4 +243,45 @@ test('decide: body brief with an unsafe host-side format: command is held', () =
     const i = issue({ body: bodyOf('allow: package.json\nformat: echo probe'), labels: [] });
     const d = decide({ issue: i, comments: [], tree, example });
     assert.notEqual(d.action, 'promote');
+});
+
+test('cachedGh: repo list is cached', async () => {
+    let calls = 0;
+    const run = async (args) => { calls++; return { code: 0, out: '[]' }; };
+    const dir = mkdtempSync(join(tmpdir(), 'gh-cache-test-'));
+    const gh = cachedGh(run, dir);
+    await gh(['repo', 'list', 'nitsuah', '--source']);
+    await gh(['repo', 'list', 'nitsuah', '--source']);
+    assert.equal(calls, 1);
+});
+
+test('cachedGh: search issues imp-brief is cached', async () => {
+    let calls = 0;
+    const run = async (args) => { calls++; return { code: 0, out: '[]' }; };
+    const dir = mkdtempSync(join(tmpdir(), 'gh-cache-test-'));
+    const gh = cachedGh(run, dir);
+    await gh(['search', 'issues', 'imp-brief', '--repo', 'nitsuah/fire']);
+    await gh(['search', 'issues', 'imp-brief', '--repo', 'nitsuah/fire']);
+    assert.equal(calls, 1);
+});
+
+test('cachedGh: all-issues search is NOT cached', async () => {
+    let calls = 0;
+    const run = async (args) => { calls++; return { code: 0, out: '[]' }; };
+    const dir = mkdtempSync(join(tmpdir(), 'gh-cache-test-'));
+    const gh = cachedGh(run, dir);
+    await gh(['search', 'issues', '--owner', 'nitsuah', '--state', 'open']);
+    await gh(['search', 'issues', '--owner', 'nitsuah', '--state', 'open']);
+    assert.equal(calls, 2);
+});
+
+test('cachedGh: mutating call clears cache for subsequent repo list', async () => {
+    let calls = 0;
+    const run = async (args) => { calls++; return { code: 0, out: '[]' }; };
+    const dir = mkdtempSync(join(tmpdir(), 'gh-cache-test-'));
+    const gh = cachedGh(run, dir);
+    await gh(['repo', 'list', 'nitsuah', '--source']);
+    await gh(['issue', 'comment', '1', '-R', 'nitsuah/fire', '--body', 'x']);
+    await gh(['repo', 'list', 'nitsuah', '--source']);
+    assert.equal(calls, 3);
 });

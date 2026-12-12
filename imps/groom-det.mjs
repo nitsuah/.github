@@ -14,6 +14,7 @@ import { promotionVerdict } from './groom-promote.mjs';
 import { groomEligible, isEpic, namedPaths, fetchRepoTree, treeExists, SKIP_REPOS } from './groom-select.mjs';
 import { recentBrief } from './groom-lib.mjs';
 import { rateGate } from './rate-gate.mjs';
+import { ghCache, withCache } from './gh-cache.mjs';
 
 export const GROOM_MARK = '<!-- imp-groom';
 const SKIP_LABEL = /^(?:parked|safety-critical|ux-review|security|needs-review|blocked|wontfix|duplicate|epic|tracking|vuln:.*|bot:.*|felguard:(?:lane-.*|needs-austin|lockfile))$/i;
@@ -192,6 +193,9 @@ export function decide({ issue, comments = [], briefAuthors = ['nitsuah'], owner
 
 export const groomCap = (value, fallback) => { if (value == null || String(value).trim() === '') return fallback; const n = Number(value); return Number.isFinite(n) && n >= 0 ? n : fallback; };
 
+/** `run` (gh runner returning { code, out }) with repo-list and example-brief lookups served from the shared 10 minute cache in `dir`. */
+export const cachedGh = (run, dir) => withCache(run, { cache: ghCache({ dir }), shape: 'result' });
+
 /** One grooming pass. gh(args) -> { code, out }. Returns { promoted, requeued, held, skipped, rows }. */
 export function runGroomDet({ gh, config = {}, briefAuthors = ['nitsuah'], max = 3, holdMax = 5, dry = false, log = () => {} }) {
     const parse = (s, d) => { try { return JSON.parse(s || ''); } catch { return d; } }, text = (args) => { const r = gh(args); if (r.code) throw new Error(r.out); return r.out; };
@@ -237,7 +241,8 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     const { HOME, sh } = await import('./runner.mjs');
     const config = (() => { try { return JSON.parse(readFileSync(join(HOME, 'config.json'), 'utf8')); } catch { return {}; } })();
     if (process.env.IMPS_GROOM === '0' || config.groom === false) process.exit(0);
-    const gh = (args) => { const r = sh('gh', args); return { code: r.code, out: r.out }; };
+    const baseGh = (args) => { const r = sh('gh', args); return { code: r.code, out: r.out }; };
+    const gh = process.env.IMPS_GH_CACHE === '0' ? baseGh : cachedGh(baseGh, join(HOME, 'gh-cache'));
     const gate = process.env.IMPS_RATE_GATE === '0' ? { skip: false } : rateGate(gh, { min: Number(config.minCoreRemaining) || undefined });
     if (gate.skip) { console.log(`groom: skipped, ${gate.why}`); process.exit(0); }
     const r = runGroomDet({ gh, config, briefAuthors: parseBriefAuthors(process.env.IMPS_BRIEF_AUTHORS), dry: Boolean(o['dry-run']) || process.env.IMPS_GROOM_DRY === '1',
