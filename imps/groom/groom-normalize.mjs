@@ -1,4 +1,4 @@
-import { isDeniedPath } from './lib.mjs';
+import { isDeniedPath } from '../lib.mjs';
 import { profileTest } from './groom-profile.mjs';
 
 // The gate does not deny these, but the groomer prompt forbids them: the owner updates release notes after merge.

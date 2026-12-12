@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { parseVerdict } from './feed-lib.mjs';
 import { feedDue, startFeeder } from './feed-trigger.mjs';
-import { guessedPathReasons } from './groom-promote.mjs';
+import { guessedPathReasons } from './groom/groom-promote.mjs';
 
 const now = Date.parse('2026-12-03T12:00:00Z');
 const base = { config: { feed: true }, ready: 0, state: {}, now, env: {} };
@@ -45,7 +45,7 @@ test('startFeeder starts feed.mjs detached when due, does nothing when not, and 
 test('the main dispatch cycle starts the feeder, and feed.mjs records the try and skips excluded repos', () => {
     const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
     assert.match(src('./dispatch.mjs'), /if \(dry\) process\.exit\(0\);\n[^\n]*\nif \(!overflow && !o\.only\) \{/);
-    assert.doesNotMatch(src('./groom.mjs'), /feed\.mjs/);
+    assert.doesNotMatch(src('./groom/groom.mjs'), /feed\.mjs/);
     assert.match(src('./feed.mjs'), /triedAt: new Date\(\)\.toISOString\(\)/);
     assert.match(src('./feed.mjs'), /discoverQueueCandidates\(rowsReady, normalizeRepoExclusions\(config\.excludeRepos\)\)/);
 });

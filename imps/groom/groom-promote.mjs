@@ -6,8 +6,8 @@
 // So promotion is fail-closed: every check below must pass, and anything that
 // looks security-sensitive is held for a person no matter how clean it is.
 // Tested in groom-promote.test.mjs.
-import { BRIEF_MARK, parseBrief } from './lib.mjs';
-import { lintBrief as kitLint } from './brieflint.mjs';
+import { BRIEF_MARK, parseBrief } from '../lib.mjs';
+import { lintBrief as kitLint } from '../brieflint.mjs';
 
 export const PROMOTE_INTRO = 'Groomed brief, auto-promoted to `imp:ready` (trusted author, Docker-only commands, no security label; security terms only from the owner). Remove `imp:ready` to stop it.';
 

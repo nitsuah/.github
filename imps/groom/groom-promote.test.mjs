@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { unsafeCommand, sensitiveTerm, promotionVerdict, groomedComment, PROMOTE_INTRO } from './groom-promote.mjs';
-import { BRIEF_MARK, briefFromComments, parseBrief } from './lib.mjs';
+import { BRIEF_MARK, briefFromComments, parseBrief } from '../lib.mjs';
 
 const NODE = 'docker run --rm -v {wt}:/app -v imp-nm-vhs:/app/node_modules -w /app node:22 sh -c "npm ci --no-audit --no-fund && npx vitest run tests/stats.test.js"';
 
