@@ -44,8 +44,10 @@ export function planUnjam({
     const names = labels.map((l) => (typeof l === 'string' ? l : l?.name));
     if (!enabled) return no('unjam disabled');
     const last = ackedHeads.at(-1);
-    // A label added after this head arrived was meant for it (a person acking by hand): keep it.
-    if (last && last !== headSha && names.includes('risk-ack') && !ackAddedAfterHead) return { action: 'drop-ack', reason: `risk-ack was given to ${last.slice(0, 7)}` };
+    // A label added after this head arrived was meant for it (a person acking by hand): keep it, except on a hold-class PR,
+    // where only a record for this exact head counts (the kit labels with the owner's account, so "by hand" cannot be told apart).
+    const holdClass = UNJAM_HOLD_REASONS.includes(holdReason) || holdReason === 'unreadable file list';
+    if (last && !ackedHeads.includes(headSha) && names.includes('risk-ack') && (holdClass || !ackAddedAfterHead)) return { action: 'drop-ack', reason: `risk-ack was given to ${last.slice(0, 7)}` };
     // CodeRabbit approving the head is enough to reach the ack; only a stall opens the merge path.
     if (!crStatus?.stalled && !(crStatus?.state === 'approved' && risk === 'high' && !ownerAcked)) return no(`CodeRabbit is ${crStatus?.state || 'unknown'} on the head`);
     if (crossRepository || !trustedAuthor) return no('not a same-repository PR by the owner');

@@ -42,7 +42,7 @@ import { standoffPlan, standoffRecord, plainText, STANDOFF_MARK, FOLLOWUP_MARK }
 import { o, positionals, C, always, owner, log, events, gh, ghJson } from './bugbot-ctx.mjs';
 import { loadPr, riskFacts, ackAddedAfter } from './bugbot-pr.mjs';
 import { riskScan } from './risk-scan.mjs';
-import { riskHunks, riskPrompt, parseRiskReview, riskDecision } from './bugbot-risk.mjs';
+import { riskHunks, riskPrompt, parseRiskReview, riskDecision, coverageGap, modelText } from './bugbot-risk.mjs';
 import { answerThreads, resolveThread } from './bugbot-threads.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -208,15 +208,20 @@ async function riskReviewFor(pr) {
     if (riskReviews.has(key)) return riskReviews.get(key);
     let out = { ok: false, sha: pr.headSha, reason: 'risk review failed' };
     try {
-        const d = gh(['pr', 'diff', String(pr.number), '-R', pr.slug]);
+        // Everything is pinned to the head: the file list and the diff both come from compare/<base>...<head>.
+        const files = fetchPrPaths(pr.slug, pr.number, { run: gh, base: pr.baseRef, head: pr.headSha });
+        if (files.error || !pr.baseRef) throw new Error(`file list unavailable: ${files.error || 'no base ref'}`);
+        const d = gh(['api', `repos/${pr.slug}/compare/${pr.baseRef}...${pr.headSha}`, '-H', 'Accept: application/vnd.github.diff']);
         if (d.code || !d.out.trim()) throw new Error(`diff unavailable: ${d.err || 'empty diff'}`);
         const scan = riskScan(d.out);
+        const gap = coverageGap({ paths: files.paths, diff: d.out, scan });
+        if (gap) throw new Error(gap);
         let review = { verdict: null, items: [] };
         let hunks = { text: '', truncated: false };
         if (!scan.files.length) throw new Error('no hold-class file in the diff');
         if (!scan.findings.length) {
             hunks = riskHunks(d.out, scan.files);
-            review = parseRiskReview((await chat({ model: o.model, maxTokens: 4000, minutes: 8, stream: true, prompt: riskPrompt({ slug: pr.slug, number: pr.number, title: pr.title, headSha: pr.headSha, hunks, scan }) })).finalText);
+            review = parseRiskReview(modelText(await chat({ model: o.model, maxTokens: 4000, minutes: 8, stream: true, prompt: riskPrompt({ slug: pr.slug, number: pr.number, title: pr.title, headSha: pr.headSha, hunks, scan }) })));
         }
         out = { ...riskDecision({ scan, review, truncated: hunks.truncated, headSha: pr.headSha }), verdict: review.verdict, itemCount: review.items.length, scan };
     } catch (e) { out.error = String(e.message || e).slice(0, 200); }
@@ -260,10 +265,11 @@ async function unjam(pr, a) {
     if (plan.action === 'drop-ack') return done(edit('--remove-label', 'risk-ack'), 'drop-ack');
     if (plan.action === 'ack') {
         // The record goes first: an ack without one is never added.
-        const record = gh(['pr', 'comment', String(pr.number), '-R', pr.slug, '--body', unjamRecord({ headSha: pr.headSha, risk: 'high', crStatus: a.crStatus, bugbot: a.bugbot, riskReview, scan: riskReview?.scan })]);
+        // Both writes re-read the head first: if it moved since the review, nothing is posted and no label is added.
+        const record = ghOnHead(pr, pr.headSha, ['pr', 'comment', String(pr.number), '-R', pr.slug, '--body', unjamRecord({ headSha: pr.headSha, risk: 'high', crStatus: a.crStatus, bugbot: a.bugbot, riskReview, scan: riskReview?.scan })]);
         if (record.code) return done(record, 'ack');
         gh(['label', 'create', 'risk-ack', '-R', pr.slug, '--color', 'B60205']); // already there on most repos
-        return done(edit('--add-label', 'risk-ack'), 'ack');
+        return done(ghOnHead(pr, pr.headSha, ['pr', 'edit', String(pr.number), '-R', pr.slug, '--add-label', 'risk-ack']), 'ack');
     }
     dismissCodeRabbit(pr, a.crStatus.state);
     // Every agent merge carries the Merged-by-agent trailer (merge-audit flags a merge without one); no machine name, no merge.

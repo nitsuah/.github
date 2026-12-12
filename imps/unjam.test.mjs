@@ -108,3 +108,10 @@ test('the decision record quotes the risk review and the 2026-12-12 authority', 
     for (const s of ['**Risk review:**', '.github/workflows/x.yml', 'rule scan: 0 findings', 'model verdict: pass', 'checklist items: 8', 'YOU OR ONE OF OUR BOTS (IDC WHICH) NEEDS TO DO THE RISK ASSESSMENTS']) assert.ok(text.includes(s), s);
     assert.ok(!unjamRecord({ headSha: SHA, risk: 'high', crStatus: stalled, bugbot: stuck.bugbot }).includes('Risk review:'));
 });
+
+test('a label whose record is for an older head is dropped on a hold-class PR, even when it was added after the head arrived', () => {
+    const base = { ...stuck, labels: ['risk-ack'], headSha: 'H2', bugbot: { sha: 'H2', verdict: 'comment', scope: 'full' }, ackedHeads: ['H1'], ackAddedAfterHead: true, ownerAcked: true, checksGreen: true };
+    for (const holdReason of ['CI workflow or action', 'CODEOWNERS', 'environment file', 'unreadable file list']) assert.equal(planUnjam({ ...base, holdReason }).action, 'drop-ack', holdReason);
+    assert.equal(planUnjam({ ...base, holdReason: 'CI workflow or action', ackedHeads: ['H1', 'H2'] }).action, 'merge');
+    assert.equal(planUnjam({ ...base, holdReason: null }).action, 'merge');
+});
