@@ -172,3 +172,24 @@ test('cachedJson throw stores nothing', async () => {
   assert.strictEqual(calls, 2);
   rmSync(dir, { recursive: true, force: true });
 });
+
+test('isReadOnlyCall mutating api --method=DELETE', () => assert.ok(!isReadOnlyCall(['api', 'repos/o/r/issues/1', '--method=DELETE'])));
+test('isReadOnlyCall mutating api attached -XPATCH', () => assert.ok(!isReadOnlyCall(['api', '-XPATCH', 'repos/o/r/issues/1'])));
+test('isReadOnlyCall mutating api --raw-field=title=x', () => assert.ok(!isReadOnlyCall(['api', 'repos/o/r/issues', '--raw-field=title=x'])));
+test('isReadOnlyCall mutating api attached -ftitle=x', () => assert.ok(!isReadOnlyCall(['api', 'repos/o/r/issues', '-ftitle=x'])));
+test('isStableLookup false imp-brief search filtered on imp:ready', () => assert.ok(!isStableLookup(['search', 'issues', 'imp-brief', '--label', 'imp:ready'])));
+test('isStableLookup false imp-brief search with --label=imp:working', () => assert.ok(!isStableLookup(['search', 'issues', 'imp-brief', '--label=imp:working'])));
+test('withCache non-matching write clears cache even when it throws', async () => {
+  let cleared = 0;
+  const cache = { get: () => null, put() {}, clear: () => { cleared++; } };
+  const wrapped = withCache(async () => { throw new Error('boom'); }, { cache });
+  await assert.rejects(wrapped(['issue', 'edit', '1']));
+  assert.equal(cleared, 1);
+});
+test('withCache non-matching read-only call does not clear', async () => {
+  let cleared = 0;
+  const cache = { get: () => null, put() {}, clear: () => { cleared++; } };
+  const wrapped = withCache(async () => 'ok', { cache });
+  assert.equal(await wrapped(['search', 'issues', '--label', 'imp:ready']), 'ok');
+  assert.equal(cleared, 0);
+});

@@ -17,7 +17,8 @@ export function isReadOnlyCall(args) {
   if ((cmd === 'issue' || cmd === 'pr') && ['view', 'list', 'diff', 'checks', 'status'].includes(sub)) return true;
   if (cmd === 'label' && sub === 'list') return true;
   if (cmd === 'api') {
-    const hasWriteFlag = [sub, ...rest].some(a => ['-X', '--method', '-f', '-F', '--field', '--raw-field', '--input'].includes(a));
+    // Separate (--method DELETE), equals (--method=DELETE) and attached short (-XDELETE, -ftitle=x) forms all write.
+    const hasWriteFlag = [sub, ...rest].some((a) => typeof a === 'string' && (/^--(?:method|field|raw-field|input)(?:=|$)/.test(a) || /^-[XfF]/.test(a)));
     return !hasWriteFlag;
   }
   return false;
@@ -27,6 +28,8 @@ export function isStableLookup(args) {
   if (!args.length) return false;
   const [cmd, sub, ...rest] = args;
   if (cmd === 'repo' && sub === 'list') return true;
+  // Queue and claim searches change every cycle: never treat them as stable, whatever else they filter on.
+  if (rest.some((a) => /imp:(?:ready|working)/.test(String(a)))) return false;
   if (cmd === 'search' && sub === 'issues' && rest.includes('imp-brief')) return true;
   return false;
 }
@@ -79,8 +82,12 @@ export function withCache(run, { cache, match = isStableLookup, shape = 'string'
       } catch (e) {
         throw e;
       }
-    } else {
-      return run(args);
+    }
+    // Any call that may write clears the cache once it finishes, even when it throws (#690).
+    try {
+      return await run(args);
+    } finally {
+      if (!isReadOnlyCall(args)) cache.clear();
     }
   };
 }
