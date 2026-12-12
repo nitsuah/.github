@@ -1,5 +1,5 @@
 // A repo's canonical test command, so the groomer's drafting model never has to guess it. Pure.
-export const isKitTest = (p) => /^imps\/[\w.-]+\.test\.mjs$/.test(p);
+export const isKitTest = (p) => /^imps\/(?:[\w.-]+\/)*[\w.-]+\.test\.mjs$/.test(p);
 
 // repo -> (allow entries) -> the `test:` value, or null when the allow list gives it nothing to run.
 export const TEST_PROFILES = {

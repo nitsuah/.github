@@ -8,7 +8,14 @@ describe('isKitTest', () => {
         assert.ok(isKitTest('imps/foo-bar.test.mjs'));
         assert.ok(isKitTest('imps/x_y.test.mjs'));
     });
+    test('matches tests in subfolders of imps/', () => {
+        assert.ok(isKitTest('imps/feed/feed.test.mjs'));
+        assert.ok(isKitTest('imps/guards/deep/x_y.test.mjs'));
+    });
     test('rejects non-matches', () => {
+        assert.ok(!isKitTest('imps//a.test.mjs'));
+        assert.ok(!isKitTest('imps/feed/a.mjs'));
+        assert.ok(!isKitTest('other/imps/feed/a.test.mjs'));
         assert.ok(!isKitTest('tests/x.test.mjs'));
         assert.ok(!isKitTest('imps/a.mjs'));
         assert.ok(!isKitTest('imps/a.test.js'));

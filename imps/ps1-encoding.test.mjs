@@ -6,10 +6,16 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { kitFiles } from './kit-files.mjs';
 
 const DIR = dirname(fileURLToPath(import.meta.url));
 
-for (const f of readdirSync(DIR).filter((n) => n.endsWith('.ps1'))) {
+const PS1 = kitFiles({ ext: '.ps1' });
+test('every root-level .ps1 is scanned', () => {
+    for (const f of readdirSync(DIR).filter((n) => n.endsWith('.ps1'))) assert.ok(PS1.includes(f), `${f} is not scanned`);
+});
+
+for (const f of PS1) {
     test(`${f}: non-ASCII text needs a UTF-8 BOM`, () => {
         const b = readFileSync(join(DIR, f));
         const bom = b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf;

@@ -69,7 +69,7 @@ One area per PR, smallest blast radius first. Every PR is a pure move: `git mv`,
 
 | # | PR | Why here |
 | --- | --- | --- |
-| 0 | CI globs and shared test helpers | Prerequisite, see "Alongside every move". Lands with, or just before, the first move. Edits `.github/workflows/imps-ci.yml`, which the gate denies to imps, so an owner PR. |
+| 0 | CI globs and shared test helpers (done) | Prerequisite, see "Alongside every move". Edits `.github/workflows/imps-ci.yml`, which the gate denies to imps, so an owner PR. Done in this PR: `imps-ci.yml` finds tests and modules with `find imps` (skipping `node_modules`, `fixtures`, `memory`); `kit-files.mjs` (`kitFiles()`, `KIT_DIR`) is the shared walk, used by `kit.test.mjs`, `checks.test.mjs`, `undef-check.mjs` and its test, `ps1-encoding.test.mjs` and `runtest-path.test.mjs`, each asserting its root-level set is still scanned; `isKitTest` matches `imps/<sub>/x.test.mjs`. `size-ratchet.mjs` scans git-tracked paths, not the directory, so it needed no change. Still open from item 3: the `kit.test.mjs` import regex (`../x/name.mjs`, `./sub/name.mjs`), which the first move PR changes. |
 | 1 | `feed/` | Leaf area. Only `dispatch.mjs` spawns `feed.mjs`. |
 | 2 | `groom/` | Leaf apart from the `imps-groom` task, covered by the `groom.mjs` shim. |
 | 3 | `felguard/` | Three modules. `felguard-rsi.mjs` names kit paths in generated briefs, so its tables are updated in the same PR. |
