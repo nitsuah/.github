@@ -8,6 +8,18 @@ The enforcement check is therefore emitted by a dedicated GitHub App named **Nit
 
 The reusable workflow checks out only `nitsuah/.github` at `job.workflow_sha`; it never checks out or executes target PR code. The App token is scoped to the current repository and `checks: write` only. The guard's authorized owner login is `nitsuah`, including for repositories owned by the `Nitsuah-Labs` organization.
 
+## Allow `pull_request_target` (every public adopter)
+
+GitHub's [default Actions policy](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target) blocks `pull_request_target` in public repositories that have no event policy of their own. A blocked run ends in `startup_failure` with no jobs, and the reason appears only as an annotation on the run's web page. The template then has no trusted guard at all. Private repositories are not affected.
+
+An owner adds one repository policy, limited to the guard's workflow file. From a checkout of this kit, with `REPO` replaced:
+
+```
+gh api -X POST repos/nitsuah/REPO/actions/policies --input repo-health/templates/risk-guard-actions-policy.json
+```
+
+Check it with `gh api repos/nitsuah/REPO/actions/policies`, then push to an open pull request (or edit its title) and confirm `Trusted guard / Risk guard` runs. The policy allows only `pull_request` and `pull_request_target`, and only for `.github/workflows/risk-guard.yml`; any other `pull_request_target` workflow stays blocked.
+
 ## One-time GitHub App setup
 
 An owner must perform this account-level setup. The workflow references the resulting variable and secret but does not create, read, print, or modify either value.
