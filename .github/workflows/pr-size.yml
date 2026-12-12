@@ -3,6 +3,8 @@ name: PR size
 # Enforces the small-PR rule now that CI is the only merge gate (fire#626 merged at 274 lines).
 # Same counting as the imp gate (imps/lib.mjs gate()): additions + deletions per file, test files
 # measured against their own budget, lockfiles / snapshots / images / CHANGELOG not counted.
+# Moved code is not counted twice: a line (8+ chars, trimmed) deleted from one file and added unchanged
+# to a different file cancels out of both files' counts. imps/pr-size.test.mjs tests the script below.
 # Other repos call it with:
 #   on: { pull_request: { types: [opened, synchronize, reopened, labeled, unlabeled] } }
 #   jobs: { size: { uses: nitsuah/.github/.github/workflows/pr-size.yml@main } }
@@ -48,25 +50,86 @@ jobs:
           if [ -z "${PR}" ]; then echo "Not a pull request; nothing to check."; exit 0; fi
           gh api --paginate "repos/${REPO}/pulls/${PR}/files?per_page=100" \
             --jq '.[] | [.filename, (.additions + .deletions)] | @tsv' > files.tsv
+          # Unified diff, used to spot moved lines. The API refuses very large diffs (406); then the
+          # script below falls back to plain counting. An empty pr.diff means "unavailable".
+          gh api "repos/${REPO}/pulls/${PR}" -H 'Accept: application/vnd.github.diff' > pr.diff || : > pr.diff
           python3 - <<'PY'
           import json, os, re, sys
           exempt = re.compile(r'(^|/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|cargo\.lock|uv\.lock|poetry\.lock|pipfile\.lock|composer\.lock|gemfile\.lock|go\.sum|flake\.lock|deno\.lock|changelog\.md)$|\.(snap|png|jpe?g|gif|webp|svg)$', re.I)
           test = re.compile(r'(^|/)(tests?|__tests__|tests_playwright|e2e|spec)/|\.(test|spec)\.[^/]+$', re.I)
-          code = tests = skipped = 0
-          for line in open('files.tsv'):
-              path, n = line.rstrip('\n').rsplit('\t', 1)
-              n = int(n or 0)
-              if exempt.search(path): skipped += n
-              elif test.search(path): tests += n
-              else: code += n
-          mx, mt = int(os.environ['MAX']), int(os.environ['MAX_TEST'])
-          print(f'code lines: {code}/{mx}  test lines: {tests}/{mt}  not counted: {skipped}')
-          over = [f'code {code} > {mx}'] * (code > mx) + [f'tests {tests} > {mt}'] * (tests > mt)
-          if not over: sys.exit(0)
-          label = os.environ['OVERRIDE']
-          if label in json.loads(os.environ.get('LABELS') or '[]'):
-              print(f'::warning::Over the size cap ({", ".join(over)}) but `{label}` is set; passing.')
-              sys.exit(0)
-          print(f'::error::PR too large: {", ".join(over)}. Split it, or the owner adds `{label}`.')
-          sys.exit(1)
+          MIN_MOVED = 8
+
+          def category(path):
+              if exempt.search(path or ''): return 'skipped'
+              return 'tests' if test.search(path or '') else 'code'
+
+          def diff_path(raw):
+              raw = raw.split('\t')[0].strip().strip('"')
+              return re.sub(r'^[ab]/', '', raw)
+
+          def moved_pairs(diff):
+              """One (deleted-from category, added-to category) per moved line: a line of MIN_MOVED+ chars
+              deleted from one file and added unchanged (trimmed) to another. Each deletion pairs once."""
+              deleted, added = {}, []
+              block, src, dst, old_left, new_left = -1, None, None, 0, 0
+              for line in diff.split('\n'):
+                  if old_left > 0 or new_left > 0:
+                      sign = line[:1]
+                      if sign == '\\': continue
+                      if sign != '+': old_left -= 1
+                      if sign != '-': new_left -= 1
+                      text = line[1:].strip()
+                      if len(text) >= MIN_MOVED and sign == '-':
+                          deleted.setdefault(text, []).append((block, category(src)))
+                      elif len(text) >= MIN_MOVED and sign == '+':
+                          added.append((text, block, category(dst)))
+                  elif line.startswith('diff --git '):
+                      block += 1
+                      src = dst = None
+                  elif line.startswith('--- '):
+                      src = diff_path(line[4:])
+                  elif line.startswith('+++ '):
+                      dst = diff_path(line[4:])
+                  elif line.startswith('@@'):
+                      m = re.match(r'@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@', line)
+                      if m:
+                          old_left = int(m.group(1) if m.group(1) is not None else 1)
+                          new_left = int(m.group(2) if m.group(2) is not None else 1)
+              pairs = []
+              for text, blk, cat in added:
+                  dels = deleted.get(text, [])
+                  i = next((k for k, d in enumerate(dels) if d[0] != blk), -1)
+                  if i >= 0:
+                      pairs.append((dels.pop(i)[1], cat))
+              return pairs
+
+          def main():
+              counts = {'code': 0, 'tests': 0, 'skipped': 0}
+              for line in open('files.tsv'):
+                  path, n = line.rstrip('\n').rsplit('\t', 1)
+                  counts[category(path)] += int(n or 0)
+              diff = open('pr.diff', encoding='utf-8', errors='replace').read() if os.path.exists('pr.diff') else ''
+              moved = 0
+              if diff.strip():
+                  for a, b in moved_pairs(diff):
+                      counts[a] = max(0, counts[a] - 1)
+                      counts[b] = max(0, counts[b] - 1)
+                      moved += 1
+              else:
+                  print('::notice::PR diff unavailable (too large?); counting moved lines as changed.')
+              code, tests, skipped = counts['code'], counts['tests'], counts['skipped']
+              mx, mt = int(os.environ['MAX']), int(os.environ['MAX_TEST'])
+              print(f'code lines: {code}/{mx}  test lines: {tests}/{mt}  not counted: {skipped}')
+              print(f'moved lines (not counted): {moved}')
+              over = [f'code {code} > {mx}'] * (code > mx) + [f'tests {tests} > {mt}'] * (tests > mt)
+              if not over: sys.exit(0)
+              label = os.environ['OVERRIDE']
+              if label in json.loads(os.environ.get('LABELS') or '[]'):
+                  print(f'::warning::Over the size cap ({", ".join(over)}) but `{label}` is set; passing.')
+                  sys.exit(0)
+              print(f'::error::PR too large: {", ".join(over)}. Split it, or the owner adds `{label}`.')
+              sys.exit(1)
+
+          if __name__ == '__main__':
+              main()
           PY
