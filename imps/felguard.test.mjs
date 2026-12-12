@@ -13,6 +13,7 @@ const ISSUES = {
     'nitsuah/kryptos#384': { title: 'docs: y', labels: ['imp', 'imp:failed'], comments: [brief, runRec({ phase: 'explore', end: 'killed-timeout', toolTurns: 3, firstEditTurn: null, errorKinds: { 'missing-path': 1 } })] },
     'nitsuah/.github#489': { title: 'imps: YOKAI-side follow-ups', body: 'These steps only Austin can do on YOKAI.', labels: ['imp:needs-human'], comments: [] },
     'nitsuah/fire#710': { title: 'Media predates features', labels: ['imp:needs-human', 'ux-review'], comments: ['<!-- imp-visual -->\nvisual'] },
+    'nitsuah/deployer#222': { title: 'ci: adopt the risk guard workflow', body: 'Not an imp task: the imp gate rejects every diff under `.github/`', labels: ['imp:needs-human'], comments: [] },
 };
 
 function fakeGh(state = ISSUES) {
@@ -40,15 +41,16 @@ function fakeGh(state = ISSUES) {
 const withHome = async (fn) => { const home = mkdtempSync(join(tmpdir(), 'felguard-')); try { return await fn(home); } finally { rmSync(home, { recursive: true, force: true }); } };
 const now = Date.parse('2026-12-02T00:00:00Z');
 
-test('first cycle: infra requeued, missing path re-briefed, visual routed, YOKAI to the digest; second cycle is a no-op', () => withHome(async (home) => {
+test('first cycle: infra requeued, missing path re-briefed, visual routed, YOKAI to the digest, session routed; second cycle is a no-op', () => withHome(async (home) => {
     const { gh, calls } = fakeGh();
     const r = await runFelguard({ gh, home, now, max: 10 });
-    assert.equal(r.triaged, 4);
-    assert.equal(r.resolved, 3);
+    assert.equal(r.triaged, 5);
+    assert.equal(r.resolved, 4);
     assert.equal(r.human, 1);
     const edits = calls.filter((c) => c[1] === 'edit').map((c) => `${c[4]}#${c[2]} ${c.slice(5).join(' ')}`);
     assert.ok(edits.some((e) => e.startsWith('nitsuah/osrs#83') && e.includes('--add-label imp:ready') && e.includes('--remove-label imp:failed')));
     assert.ok(edits.some((e) => e.startsWith('nitsuah/fire#710') && e.includes('felguard:lane-visual') && e.includes('--remove-label imp:needs-human')));
+    assert.ok(edits.some((e) => e.startsWith('nitsuah/deployer#222') && e.includes('felguard:lane-session') && e.includes('--remove-label imp:needs-human')));
     assert.ok(edits.some((e) => e.startsWith('nitsuah/.github#489') && e.includes('felguard:needs-austin') && !e.includes('--remove-label')));
     const newBrief = calls.find((c) => c[1] === 'comment' && c[4] === 'nitsuah/kryptos' && c[6].startsWith('<!-- imp-brief -->'));
     assert.ok(newBrief, 'a sharper brief was posted');
@@ -56,8 +58,9 @@ test('first cycle: infra requeued, missing path re-briefed, visual routed, YOKAI
     const created = calls.find((c) => c[0] === 'issue' && c[1] === 'create');
     assert.equal(created[created.indexOf('--title') + 1], DIGEST_TITLE);
     assert.match(created[created.indexOf('--body') + 1], /\.github#489.*hands on the machine/);
+    assert.ok(!created[created.indexOf('--body') + 1].includes('deployer#222'), 'digest does not include the session item');
     const rows = readFileSync(join(home, 'felguard.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-    assert.equal(rows.filter((x) => x.event === 'triage').length, 4);
+    assert.equal(rows.filter((x) => x.event === 'triage').length, 5);
 
     const again = fakeGh();
     const r2 = await runFelguard({ gh: again.gh, home, now: now + 60_000, max: 10 });

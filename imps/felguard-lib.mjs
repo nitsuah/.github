@@ -29,6 +29,7 @@ export const LADDERS = {
     kit: ['kit-link', 'rebrief-focus', 'rebrief-agent', 'kit-proposal'],
     unknown: ['rebrief-focus', 'rebrief-agent', 'split', 'kit-proposal', 'digest'],
     human: ['digest'],
+    session: ['route-session'],
 };
 
 // Only these reach Austin. Each has a pattern over the item's text and a one-line ask.
@@ -36,9 +37,11 @@ const HUMAN = [
     ['machine', /\b(?:on|from|to)\s+(?:YOKAI|GHASTLY)\b|\b(?:YOKAI|GHASTLY)[- ]side\b|only Austin can do on/i, 'hands on the machine', 'run the steps in the issue on that machine, then close it'],
     ['billing', /\b(?:billing|invoice|paid (?:plan|tier)|upgrade (?:the )?plan|credit card|purchase|subscription)\b/i, 'a paid or billing action', 'make the paid or billing call the issue lists, or say no'],
     ['destructive', /\b(?:cancel|delete|retire|decommission|tear down)\s+(?:the\s+)?(?:\w+\s+)?(?:site|account|repo(?:sitory)?|database|project|domain)\b/i, 'a destructive account action', 'do or confirm the account action yourself'],
-    ['credential', /\b(?:set|add|rotate|create|provide|mint|grant)\s+(?:an?\s+|the\s+)?(?:[\w-]+\s+){0,2}(?:secret|token|api[- ]?key|credential|password|workflow scope)\b|\b(?:Cloudflare|Netlify|Vercel|Stripe|eBay|Google|GitHub)\s+dashboard\b|dashboard\s*→|\bsign(?:ed)? in\b|imp gate rejects every diff under `?\.github\/?`?/i, 'a credential, account login or workflow-scope token', 'do the login or token step (or grant the scope), then remove imp:needs-human'],
+    ['credential', /\b(?:set|add|rotate|create|provide|mint|grant)\s+(?:an?\s+|the\s+)?(?:[\w-]+\s+){0,2}(?:secret|token|api[- ]?key|credential|password|workflow scope)\b|\b(?:Cloudflare|Netlify|Vercel|Stripe|eBay|Google|GitHub)\s+dashboard\b|dashboard\s*→|\bsign(?:ed)? in\b/i, 'a credential, account login or workflow-scope token', 'do the login or token step (or grant the scope), then remove imp:needs-human'],
     ['outreach', /\b(?:FOIA|outreach|email (?:to|the)|contact (?:the|a) )/i, 'a message sent in your name', 'send it yourself or say no'],
 ];
+
+const SESSION_ONLY = /imp gate rejects every diff under `?\.github\/?`?/i;
 
 /** The newest `<!-- imp-run {...} -->` record in a list of comment bodies, or null. */
 export function lastImpRun(bodies = []) {
@@ -69,6 +72,9 @@ export function classify(ev = {}) {
         if (ev.mergeState === 'DIRTY') return { cls: 'pr-conflict', why: 'merge conflicts' };
         if (ev.checks?.failed) return { cls: 'pr-ci', why: `${ev.checks.failed} failing check(s)` };
         return { cls: 'pr-review', why: 'review or bugbot handoff left open' };
+    }
+    if (SESSION_ONLY.test(text) && labels.has('imp:needs-human')) {
+        return { cls: 'session', why: 'only a change under .github/ remains: the imp gate refuses it, but a session with the workflow-scope token can open the PR' };
     }
     if (labels.has('imp:needs-human') || !labels.has('imp:failed')) {
         for (const [k, re, ask, exact] of HUMAN) if (re.test(text)) return { cls: 'human', why: k, ask, exact };
