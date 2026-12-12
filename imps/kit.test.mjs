@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULTS } from './defaults.mjs';
 import { kitFiles } from './kit-files.mjs';
@@ -15,6 +15,8 @@ const src = (f) => readFileSync(join(HERE, f), 'utf8');
 const DISPATCH = ['dispatch.mjs', 'dispatch-router.mjs', 'dispatch-github.mjs', 'dispatch-proc.mjs', 'dispatch-claims.mjs', 'dispatch-sweeps.mjs', 'dispatch-work.mjs'];
 // Follows `export * from './x.mjs'` and `export { a, b as c } from './x.mjs'`, so a module split into
 // siblings (pure moves + re-exports, e.g. lib.mjs -> claims.mjs) still satisfies every importer.
+// `f` is a kit-relative POSIX path (`lib.mjs`, `groom/groom-lib.mjs`); specifiers resolve against the importing file's folder, so `./sub/x.mjs` and `../x.mjs` work.
+const resolveSpec = (from, spec) => posix.normalize(posix.join(posix.dirname(from), spec));
 const exported = (f, seen = new Set()) => {
     if (seen.has(f)) return new Set();
     seen.add(f);
@@ -22,8 +24,8 @@ const exported = (f, seen = new Set()) => {
     const names = new Set([...text.matchAll(/^export\s+(?:async\s+)?(?:function\*?|const|let|class)\s+(\w+)/gm)].map((m) => m[1]));
     // `export const { values: o } = parseArgs(...)`: the destructured names are exports too.
     for (const m of text.matchAll(/^export\s+(?:const|let)\s+\{([^}]*)\}\s*=/gm)) for (const part of m[1].split(',')) if (part.trim()) names.add(part.split(':').pop().trim());
-    for (const m of text.matchAll(/^export\s*\*\s*from\s*'\.\/([\w.-]+\.mjs)'/gm)) for (const n of exported(m[1], seen)) names.add(n);
-    for (const m of text.matchAll(/^export\s*\{([^}]*)\}\s*from\s*'\.\/[\w.-]+\.mjs'/gm))
+    for (const m of text.matchAll(/^export\s*\*\s*from\s*'(\.{1,2}\/[\w./-]+\.mjs)'/gm)) for (const n of exported(resolveSpec(f, m[1]), seen)) names.add(n);
+    for (const m of text.matchAll(/^export\s*\{([^}]*)\}\s*from\s*'\.{1,2}\/[\w./-]+\.mjs'/gm))
         for (const part of m[1].split(',').map((x) => x.trim()).filter(Boolean)) names.add(part.split(/\s+as\s+/).pop());
     return names;
 };
@@ -31,13 +33,21 @@ const exported = (f, seen = new Set()) => {
 test('every named import from a sibling module resolves to an export', () => {
     const files = kitFiles({ ext: '.mjs', tests: false });
     for (const f of readdirSync(HERE).filter((x) => x.endsWith('.mjs') && !x.endsWith('.test.mjs'))) assert.ok(files.includes(f), `${f} is not scanned`);
+    assert.ok(files.includes('groom/groom-lib.mjs'), 'modules in subfolders are scanned');
     for (const f of files) {
-        for (const m of src(f).matchAll(/import\s*\{([^}]*)\}\s*from\s*'\.\/([\w.-]+\.mjs)'/g)) {
-            const have = exported(m[2]);
+        for (const m of src(f).matchAll(/import\s*\{([^}]*)\}\s*from\s*'(\.{1,2}\/[\w./-]+\.mjs)'/g)) {
+            const have = exported(resolveSpec(f, m[2]));
             for (const name of m[1].split(',').map((s) => s.trim().split(/\s+as\s+/)[0]).filter(Boolean))
                 assert.ok(have.has(name), `${f} imports ${name} from ${m[2]}, which does not export it`);
         }
     }
+});
+
+test('import resolution follows ./sub/x.mjs and ../x.mjs', () => {
+    assert.equal(resolveSpec('groom/groom-lib.mjs', '../lib.mjs'), 'lib.mjs');
+    assert.equal(resolveSpec('lib.mjs', './groom/groom-lib.mjs'), 'groom/groom-lib.mjs');
+    assert.ok(exported('groom/groom-lib.mjs').has('runGroom'));
+    assert.ok(exported('groom/groom-select.mjs').has('groomEligible'));
 });
 
 test('re-exports count as exports, and a split module is reachable through lib.mjs', async () => {

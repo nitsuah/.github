@@ -9,7 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { codeLines } from './moved-check.mjs';
+import { codeLines } from '../moved-check.mjs';
 
 export const LARGE_FILE_LINES = 200;
 export const LOST_MAX_SHARE = 0.1;

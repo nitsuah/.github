@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { briefAsksGitHubRead, briefProblem } from './lib.mjs';
 import { dueProposals, evidenceLines } from './felguard-rsi.mjs';
-import { proposeRsiIssues, gateReasonLines } from './rsi-lib.mjs';
+import { proposeRsiIssues, gateReasonLines } from './rsi/rsi-lib.mjs';
 
 const brief = (body) => `---\nrepo: x\nissue: 1\nallow: src/a.js\ntest: npm test\n---\n${body}`;
 

@@ -18,7 +18,7 @@ import { originUrl, update as updateRun } from './runner.mjs';
 import { DEFAULTS } from './defaults.mjs';
 import { dayCapped } from './attempts.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
-import { rsiDue } from './rsi-lib.mjs';
+import { rsiDue } from './rsi/rsi-lib.mjs';
 
 // Process-wide state (args, config, HOME, machine, log, gh) lives in dispatch-ctx.mjs so this script can be split into modules.
 import { startFeeder } from './feed-trigger.mjs';

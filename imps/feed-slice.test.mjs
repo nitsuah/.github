@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { briefProblem, parseBrief } from './lib.mjs';
 import { lintBrief } from './brieflint.mjs';
-import { promotionVerdict } from './groom-promote.mjs';
+import { promotionVerdict } from './groom/groom-promote.mjs';
 import { buildBrief, draftProblems, draftPrompt } from './feed-lib.mjs';
 import { parseDraft, recipeFrom } from './feed-tasks.mjs';
 import { doneSlices, parseSlice, sliceHold, slicePrompt, sliceProblem, splitItem } from './feed-slice.mjs';

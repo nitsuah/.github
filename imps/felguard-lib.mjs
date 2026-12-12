@@ -58,6 +58,7 @@ export function classify(ev = {}) {
     const comments = ev.comments || [];
     const recent = comments.slice(-3).join('\n');
     const text = `${ev.title || ''}\n${ev.body || ''}\n${recent}`;
+    const isKit = ev.repo === ev.kitRepo && /^imps?\b/i.test(ev.title || '');
     // Kit marks count only when they are newer than the latest run record: an old router-switch park must not
     // explain a later, different failure.
     let lastRun = -1;
@@ -74,13 +75,12 @@ export function classify(ev = {}) {
     }
     if (hasAny(/<!-- imp-visual -->/) || labels.has('ux-review')) return { cls: 'visual', why: 'visual work (screenshots/promo) an agent session with a browser can do' };
     if (/live acceptance|verify (?:it )?live|no repo-side implementation remains/i.test(recent)) return { cls: 'verify', why: 'only live verification remains' };
-    if (ev.repo === ev.kitRepo && /^imps?\b/i.test(ev.title || '')) return { cls: 'kit', why: 'a kit change' };
     if (/^\s*research\b|\bprimary sources?\b/i.test(ev.title || '')) return { cls: 'research', why: 'source research needs web access, which imps do not have' };
     if (/\block ?file|dependabot|npm audit|maintainer-only|\bbump\b.*\bto\b \d/i.test(text)) return { cls: 'lockfile', why: 'dependency/lockfile change: deterministic lane' };
     if (has(/<!-- imp-brief-broken -->|<!-- imp-script-failed -->/)) return { cls: 'brief-broken', why: "the brief's test command fails on the unchanged base" };
     if (has(/<!-- imp-rate-limit -->|imp-router-switch/)) return { cls: 'infra', why: 'router rate limit or model switch' };
     const r = lastImpRun(comments);
-    if (!r) return { cls: 'unknown', why: 'no run record' };
+    if (!r) return isKit ? { cls: 'kit', why: 'a kit change' } : { cls: 'unknown', why: 'no run record' };
     // A mid-run model switch is the router's doing, whatever turn it hit (kryptos#383 was re-briefed for it).
     if (r.phase === 'router') return { cls: 'infra', why: `the router switched models mid-run (${r.end || 'aborted'})` };
     if (r.phase === 'scope') {
@@ -102,7 +102,7 @@ export function classify(ev = {}) {
     if (noEdit && r.errorKinds?.['missing-path']) return { cls: 'missing-path', why: 'the brief points at a path that does not exist' };
     if (noEdit) return { cls: 'slow-explore', why: `${r.toolTurns ?? 0} tool turns without an edit (${r.end})` };
     if (r.phase === 'test' || r.phase === 'lint') return { cls: 'test-fail', why: `${r.phase} failed after edits` };
-    return { cls: 'unknown', why: `phase ${r.phase || '?'}` };
+    return isKit ? { cls: 'kit', why: 'a kit change' } : { cls: 'unknown', why: `phase ${r.phase || '?'}` };
 }
 
 /** Success stats per "cls:remedy" from felguard log rows ({ event: 'outcome', cls, remedy, result: 'win'|'loss' }). */

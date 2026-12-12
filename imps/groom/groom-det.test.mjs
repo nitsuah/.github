@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { skipReason, issueFiles, templateBrief, decide, runGroomDet, briefHash, GROOM_MARK, groomCap, cachedGh } from './groom-det.mjs';
-import { BRIEF_MARK, parseBrief } from './lib.mjs';
+import { BRIEF_MARK, parseBrief } from '../lib.mjs';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';

@@ -3,8 +3,8 @@
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULTS } from './defaults.mjs';
-import { BRIEF_MARK, parseBrief, briefFromComments, closesIssue } from './lib.mjs';
+import { DEFAULTS } from '../defaults.mjs';
+import { BRIEF_MARK, parseBrief, briefFromComments, closesIssue } from '../lib.mjs';
 import { promotionVerdict, groomedComment } from './groom-promote.mjs';
 import { groomEligible, namedPaths, fetchNamedFiles, fetchRepoTree, treeExists, treeContext, DRAFT_CHECKLIST } from './groom-select.mjs';
 import { finishDraft } from './groom-normalize.mjs';

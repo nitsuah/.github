@@ -41,6 +41,14 @@ test('needs-human items: only machine, billing, destructive, credential and outr
     assert.equal(classify(nh('chore: bump minimatch to 11.0.7', 'lockfile bumps are maintainer-only')).cls, 'lockfile');
 });
 
+test('kit issues with run records get specific failure classes, not generic kit', () => {
+    const kitFailed = (r) => ({ kind: 'issue', repo: '.github', number: 1, title: 'imps: x', labels: ['imp', 'imp:failed'], comments: [run(r)], kitRepo: '.github' });
+    // size phase -> too-big
+    assert.equal(classify(kitFailed({ phase: 'size', toolTurns: 9, firstEditTurn: 3 })).cls, 'too-big');
+    // test phase with first edit -> test-fail
+    assert.equal(classify(kitFailed({ phase: 'test', end: 'success', toolTurns: 9, firstEditTurn: 3, testExit: 1 })).cls, 'test-fail');
+});
+
 test('PRs: conflicts, red CI, otherwise a review/handoff', () => {
     assert.equal(classify({ kind: 'pr', mergeState: 'DIRTY' }).cls, 'pr-conflict');
     assert.equal(classify({ kind: 'pr', checks: { failed: 2 } }).cls, 'pr-ci');

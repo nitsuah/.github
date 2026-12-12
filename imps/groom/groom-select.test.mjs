@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, readFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { isEpic, groomEligible, namedPaths, fetchNamedFiles } from './groom-select.mjs';
-import { ensureFinalNewlines, needsFinalNewline } from './eol.mjs';
+import { ensureFinalNewlines, needsFinalNewline } from '../eol.mjs';
 
 const own = { owner: 'nitsuah' };
 const iss = (over = {}) => ({ title: 'Fix the stats chip rounding', body: 'In `src/stats/chips.js` round the count.', labels: [], author: 'nitsuah', ...over });

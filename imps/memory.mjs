@@ -7,7 +7,7 @@
 // Each source is capped so the prompt stays cheap: it is resent on every turn.
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { gateSignature } from './rsi-lib.mjs';
+import { gateSignature } from './rsi/rsi-lib.mjs';
 
 export const MAX_NOTES = 8;
 export const CURATED_CAP = 1200;
