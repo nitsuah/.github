@@ -1,0 +1,157 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  OWNER_KINDS,
+  DECISIONS,
+  judgePrompt,
+  parseJudge,
+  decisionRecord,
+  verifyMachineItem
+} from './felguard-decide.mjs';
+
+test('parseJudge: OWNER: credential + WHY gives owner result', () => {
+  const result = parseJudge('OWNER: credential\nWHY: needs credentials');
+  assert.deepEqual(result, { kind: 'owner', ownerKind: 'credential', why: 'needs credentials' });
+});
+
+test('parseJudge: DECIDE: Park gives decide park (case-insensitive)', () => {
+  const result = parseJudge('DECIDE: Park\nWHY: should park');
+  assert.deepEqual(result, { kind: 'decide', decision: 'park', why: 'should park' });
+});
+
+test('parseJudge: OWNER: money gives invalid unknown value', () => {
+  const result = parseJudge('OWNER: money\nWHY: test');
+  assert.deepEqual(result, { kind: 'invalid', reason: 'unknown value' });
+});
+
+test('parseJudge: both OWNER and DECIDE gives ambiguous', () => {
+  const result = parseJudge('OWNER: credential\nDECIDE: park\nWHY: test');
+  assert.deepEqual(result, { kind: 'invalid', reason: 'ambiguous' });
+});
+
+test('parseJudge: no WHY gives no why', () => {
+  const result = parseJudge('OWNER: credential');
+  assert.deepEqual(result, { kind: 'invalid', reason: 'no why' });
+});
+
+test('parseJudge: empty string gives empty', () => {
+  const result = parseJudge('');
+  assert.deepEqual(result, { kind: 'invalid', reason: 'empty' });
+});
+
+test('parseJudge: 500-char WHY cut to 300', () => {
+  const longWhy = 'x'.repeat(500);
+  const result = parseJudge(`OWNER: credential\nWHY: ${longWhy}`);
+  assert.equal(result.why.length, 300);
+});
+
+test('judgePrompt: contains all five kinds, answer format, and ref', () => {
+  const prompt = judgePrompt({ ref: 'owner/repo#123', title: 'Test', body: 'body', comments: ['c1'] });
+  assert.ok(prompt.includes('credential'));
+  assert.ok(prompt.includes('billing'));
+  assert.ok(prompt.includes('destructive'));
+  assert.ok(prompt.includes('message'));
+  assert.ok(prompt.includes('machine'));
+  assert.ok(prompt.includes('OWNER: <kind>'));
+  assert.ok(prompt.includes('DECIDE: rescope|park|close'));
+  assert.ok(prompt.includes('WHY:'));
+  assert.ok(prompt.includes('owner/repo#123'));
+});
+
+test('judgePrompt: 6000-char body cut to 4000', () => {
+  const longBody = 'x'.repeat(6000);
+  const prompt = judgePrompt({ ref: 'r#1', title: 't', body: longBody, comments: [] });
+  const bodyStart = prompt.indexOf('Body:\n') + 6;
+  const bodyEnd = prompt.indexOf('\n', bodyStart);
+  const bodyPart = prompt.slice(bodyStart, bodyEnd);
+  assert.equal(bodyPart.length, 4000);
+});
+
+test('judgePrompt: only last 3 comments appear', () => {
+  const prompt = judgePrompt({ ref: 'r#1', title: 't', body: 'b', comments: ['c1', 'c2', 'c3', 'c4', 'c5'] });
+  assert.ok(prompt.includes('c3'));
+  assert.ok(prompt.includes('c4'));
+  assert.ok(prompt.includes('c5'));
+  assert.ok(!prompt.includes('c1'));
+  assert.ok(!prompt.includes('c2'));
+});
+
+test('decisionRecord: contains marker line, Undo with right text, veto line, no Evidence when empty', () => {
+  const record = decisionRecord({ ref: 'r#1', decision: 'rescope', why: 'test', evidence: '', at: '2024-01-01' });
+  assert.ok(record.includes('<!-- felguard-decision {"decision":"rescope","at":"2024-01-01"} -->'));
+  assert.ok(record.includes('**Undo:** reopen this issue and close the child issue it links'));
+  assert.ok(record.includes('Veto within 7 days'));
+  assert.ok(!record.includes('**Evidence:**'));
+});
+
+test('decisionRecord: Undo text for park', () => {
+  const record = decisionRecord({ decision: 'park', why: 'test', at: '2024-01-01' });
+  assert.ok(record.includes('**Undo:** remove the `parked` label'));
+});
+
+test('decisionRecord: Undo text for close', () => {
+  const record = decisionRecord({ decision: 'close', why: 'test', at: '2024-01-01' });
+  assert.ok(record.includes('**Undo:** reopen the issue'));
+});
+
+test('decisionRecord: unknown decision throws', () => {
+  assert.throws(() => decisionRecord({ decision: 'delete', why: 'test', at: '2024-01-01' }), /unknown decision/);
+});
+
+test('verifyMachineItem: env ask with matching env is done', () => {
+  const result = verifyMachineItem({
+    text: '`IMPS_REPEAT_FAILURE_GUARD=1`',
+    env: { IMPS_REPEAT_FAILURE_GUARD: '1' },
+    config: {}
+  });
+  assert.ok(result.done);
+  assert.ok(result.evidence.includes('`IMPS_REPEAT_FAILURE_GUARD=1`'));
+});
+
+test('verifyMachineItem: env ask with empty env not done', () => {
+  const result = verifyMachineItem({
+    text: '`IMPS_REPEAT_FAILURE_GUARD=1`',
+    env: {},
+    config: {}
+  });
+  assert.ok(!result.done);
+});
+
+test('verifyMachineItem: config ask with matching config is done', () => {
+  const result = verifyMachineItem({
+    text: '"heartbeat": true',
+    env: {},
+    config: { heartbeat: true }
+  });
+  assert.ok(result.done);
+  assert.ok(result.evidence.includes('"heartbeat": true'));
+});
+
+test('verifyMachineItem: config ask with non-matching config not done', () => {
+  const result = verifyMachineItem({
+    text: '"heartbeat": true',
+    env: {},
+    config: { heartbeat: false }
+  });
+  assert.ok(!result.done);
+});
+
+test('verifyMachineItem: secret key never done and absent from evidence', () => {
+  const result = verifyMachineItem({
+    text: '`API_TOKEN=abc`',
+    env: { API_TOKEN: 'abc' },
+    config: {}
+  });
+  assert.ok(!result.done);
+  assert.ok(!result.evidence.includes('API_TOKEN'));
+});
+
+test('verifyMachineItem: no asks not done', () => {
+  const result = verifyMachineItem({
+    text: 'no asks here',
+    env: {},
+    config: {}
+  });
+  assert.ok(!result.done);
+  assert.equal(result.evidence, '');
+});
