@@ -114,3 +114,20 @@ test('router down: 3 skipped cycles + infra-share triggers only one router entry
     assert.equal(routers.length, 1, 'exactly one router entry');
     assert.match(routers[0].evidence, /^9router down: 3 skipped cycles$/);
 });
+
+test('exhaust: runs killed by the cap are named by their top failure signature', () => {
+    const killed = { metrics: { end: 'killed-timeout', denials: 8 } };
+    const runs = [1, 2, 3].map((m) => run(m, killed)).concat([4, 5].map((m) => run(m, { metrics: { end: 'done' } })));
+    const found = findBottlenecks({ events: [], runs, now: NOW }).find((b) => b.stage === 'exhaust');
+    assert.match(found.evidence, /3\/5 runs hit the cap \(top: denial-loop ×3\)/);
+    assert.equal(found.severity, 2);
+    assert.match(found.action, /bash-guard/);
+});
+
+test('exhaust: stays quiet when few runs are killed or there are too few runs', () => {
+    const killed = { metrics: { end: 'killed-timeout', denials: 8 } };
+    const one = [run(1, killed), ...[2, 3, 4, 5].map((m) => run(m, { metrics: { end: 'done' } }))];
+    assert.equal(findBottlenecks({ events: [], runs: one, now: NOW }).some((b) => b.stage === 'exhaust'), false);
+    const three = [1, 2, 3].map((m) => run(m, killed));
+    assert.equal(findBottlenecks({ events: [], runs: three, now: NOW }).some((b) => b.stage === 'exhaust'), false);
+});
