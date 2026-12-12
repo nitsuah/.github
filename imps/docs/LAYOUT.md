@@ -22,7 +22,7 @@ Folders follow the prefixes that already exist. A module moves with its `*.test.
 | Folder | Modules (current names) |
 | --- | --- |
 | `bugbot/` | `bugbot`, `bugbot-autofix`, `bugbot-ctx`, `bugbot-diff`, `bugbot-findings`, `bugbot-lib`, `bugbot-marks`, `bugbot-pr`, `bugbot-threads`, `bugbot-unjam`, plus what #735, #736 and #737 add (`risk-scan`, `bugbot-risk`); candidates to confirm in that PR: `coderabbit`, `edit-blocks` |
-| `dispatch/` | `dispatch`, `dispatch-claims`, `dispatch-ctx`, `dispatch-github`, `dispatch-needshuman`, `dispatch-proc`, `dispatch-router`, `dispatch-sweeps`, `dispatch-work`; candidates: `queue`, `queue-discovery`, `claims`, `heartbeat`, `rate-gate`, `sweep` |
+| `dispatch/` | `dispatch`, `dispatch-claims`, `dispatch-ctx`, `dispatch-github`, `dispatch-proc`, `dispatch-router`, `dispatch-sweeps`, `dispatch-work`; candidates: `queue`, `queue-discovery`, `claims`, `heartbeat`, `rate-gate`, `sweep` |
 | `feed/` | `feed`, `feed-epic`, `feed-lib`, `feed-slice`, `feed-tasks`, `feed-trigger` |
 | `groom/` | `groom`, `groom-det`, `groom-lib`, `groom-normalize`, `groom-profile`, `groom-promote`, `groom-select` |
 | `felguard/` | `felguard`, `felguard-lib`, `felguard-rsi` |
