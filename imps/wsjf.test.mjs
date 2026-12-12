@@ -95,6 +95,13 @@ test('Tier 1 beats Tier 2 beats Tier 3 for the same work, and a security fix in 
     assert.ok(wsjfScore(sec, T) > wsjfScore(issue('fire', 'chore: tidy'), T));
 });
 
+test('a tier without a value uses the built-in value for that value; queue kind reads gh label objects', () => {
+    const c = parseRepoTiers(JSON.stringify({ tiers: { 1: { repos: ['nitsuah/a'] } } }));
+    assert.equal(tierValue('a', c), 5);
+    const cands = [issue('fire', 'x', [], { number: 1 }), issue('fire', 'x', [{ name: 'bot:review' }], { number: 2, createdAt: '2026-12-09' })];
+    assert.deepEqual(pickIssues({ candidates: cands, repos: { fire: {} }, max: 8, wip: 12, perRepo: 2, tiers: T }).map((i) => i.number), [2, 1]);
+});
+
 test('rankByWsjf is stable and does not mutate its input', () => {
     const a = [issue('fire', 'a'), issue('fire', 'b'), issue('fire', 'c')];
     assert.deepEqual(rankByWsjf(a, (x) => x, T).map((i) => i.title), ['a', 'b', 'c']);

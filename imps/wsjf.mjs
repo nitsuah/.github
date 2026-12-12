@@ -26,7 +26,7 @@ export function parseRepoTiers(text) {
     const values = { ...FALLBACK.values };
     for (const [tier, t] of Object.entries(j?.tiers || {})) {
         if (!Number.isInteger(Number(tier))) continue;
-        values[Number(tier)] = num(t?.value, values[Number(tier)] ?? FALLBACK.defaultTier);
+        values[Number(tier)] = num(t?.value, values[Number(tier)] ?? FALLBACK.values[FALLBACK.defaultTier]);
         for (const repo of t?.repos || []) tierOf.set(tierSlug(repo), Number(tier));
     }
     const list = (v, d) => (Array.isArray(v) ? v.map(Number).filter(Number.isInteger) : d);
@@ -51,7 +51,7 @@ export const wsjfOn = (env = process.env) => env.IMPS_WSJF !== '0' && env.IMPS_W
 export const repoTier = (ref, cfg = REPO_TIERS) => cfg.tierOf.get(tierSlug(ref)) ?? cfg.defaultTier;
 export const tierValue = (ref, cfg = REPO_TIERS) => cfg.values[repoTier(ref, cfg)] ?? cfg.values[cfg.defaultTier] ?? 3;
 
-const names = (labels = []) => labels.map((l) => String(typeof l === 'string' ? l : l?.name || '').toLowerCase()).filter(Boolean);
+export const labelNames = (labels = []) => labels.map((l) => String(typeof l === 'string' ? l : l?.name || '').toLowerCase()).filter(Boolean);
 const has = (labels, set) => labels.some((l) => set.has(l));
 const SECURITY_LABELS = new Set(['security', 'vulnerability', 'vuln', 'incident', 'outage', 'prod-down', 'sev1', 'p0', 'broken-deploy', 'deploy-broken']);
 const BUG_LABELS = new Set(['bug', 'regression', 'user-facing', 'ci-red', 'main-red', 'red-main']);
@@ -66,7 +66,7 @@ const LARGE_TITLE = /^\s*\[?(epic|split)\b|\bsplit\b.*\b(files?|modules?)\b|\bfi
 
 /** Work urgency from labels and title: 8, 5, 3 or 1. */
 export function workUrgency({ title = '', labels = [] } = {}) {
-    const l = names(labels);
+    const l = labelNames(labels);
     const t = String(title);
     if (has(l, SECURITY_LABELS) || (!QUIET_PREFIX.test(t) && SECURITY_TITLE.test(t))) return URGENCY.security;
     if (has(l, BUG_LABELS) || BUG_TITLE.test(t)) return URGENCY.bug;
@@ -76,7 +76,7 @@ export function workUrgency({ title = '', labels = [] } = {}) {
 
 /** Job size from labels, title and an optional line estimate (`lines` or `maxLines`): 1, 2 or 5. */
 export function jobSize({ title = '', labels = [], lines, maxLines } = {}) {
-    const l = names(labels);
+    const l = labelNames(labels);
     const n = Number(lines ?? maxLines);
     if (has(l, LARGE_LABELS) || LARGE_TITLE.test(String(title)) || (Number.isFinite(n) && n >= LARGE_LINES)) return SIZE.large;
     if (has(l, SMALL_LABELS) || /\btypo\b/i.test(String(title)) || (Number.isFinite(n) && n > 0 && n <= SMALL_LINES)) return SIZE.small;

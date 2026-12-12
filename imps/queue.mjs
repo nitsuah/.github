@@ -6,7 +6,7 @@ import { COMMIT_RECOVERY_FAILED } from './claims.mjs';
 import { DEFAULTS } from './defaults.mjs';
 import { closesIssue } from './pr-guard.mjs';
 import { createHash } from 'node:crypto';
-import { REPO_TIERS, applyBudget, wsjfOn, wsjfScore } from './wsjf.mjs';
+import { REPO_TIERS, applyBudget, labelNames, wsjfOn, wsjfScore } from './wsjf.mjs';
 
 /**
  * Issues a dispatch cycle has picked (its lock's `picks`, `repo#n`) that have
@@ -117,7 +117,7 @@ export function pickIssues({
 }) {
     const openImp = Object.values(repos).reduce((n, r) => n + (r.impPRs || 0), 0);
     const room = Math.max(0, Math.min(max, wip - openImp, dailyCap - runsLast24h));
-    const kind = (i) => (i.labels.includes('bot:review') ? 0 : i.labels.includes('bug') ? 1 : 2);
+    const kind = (i) => { const l = labelNames(i.labels); return l.includes('bot:review') ? 0 : l.includes('bug') ? 1 : 2; }; // labels may be gh objects or names
     const score = (i) => (wsjf ? wsjfScore(i, tiers) : 0); // WSJF: wsjf.mjs, repo-tiers.json
     const busy = (r) => (r.humanPRs || 0) * 10 + ((r.lastCommitHours ?? 99) < quietHours ? 20 : 0);
     const byRepo = new Map();
