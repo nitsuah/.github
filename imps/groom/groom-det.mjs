@@ -170,17 +170,6 @@ export function decide({ issue, comments = [], briefAuthors = ['nitsuah'], owner
             }
         }
     }
-    // A body brief that was not reused (bad front matter, wrong repo/issue, or untrusted author) falls through to templating.
-    const hasBrief = false;
-    if (hasBrief) {
-        if (isEpic(issue) || PARENT.test(`${issue.body || ''}\n${comments.slice(-3).map((c) => c.body).join('\n')}`)) return { action: 'skip', reason: 'parent or tracker issue (its children carry the briefs)' };
-        // Only re-enter work the kit dropped (commit recovery failed, felguard split); later discussion means a person decides.
-        const last = String(comments.at(-1)?.body || '');
-        if (!FELL_OUT.test(last) && !last.trimStart().startsWith(BRIEF_MARK)) return { action: 'skip', reason: 'has a brief, but discussion after it; not re-queued automatically' };
-        const hash = briefHash(brief), lint = lintBrief(brief);
-        if (marks(comments).some((m) => m.hash === hash)) return { action: 'hold', hash, reasons: ['fell out of the queue again after a groom requeue on this same brief; it needs a sharper brief or a split'] };
-        return lint.problems.length ? { action: 'hold', hash, reasons: lint.problems.map((p) => `brieflint: ${p}`) } : { action: 'requeue', hash };
-    }
     const elig = groomEligible({ ...issue, labels: names(issue.labels).filter((l) => l !== 'imp') }, { owner, trustedAuthors: briefAuthors });
     if (!elig.ok) return { action: 'skip', reason: elig.reason };
     // A missing tree or example is usually a failed lookup (search rate limit), not a fact about the issue: retry next cycle.
