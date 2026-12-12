@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -192,4 +192,28 @@ test('withCache non-matching read-only call does not clear', async () => {
   const wrapped = withCache(async () => 'ok', { cache });
   assert.equal(await wrapped(['search', 'issues', '--label', 'imp:ready']), 'ok');
   assert.equal(cleared, 0);
+});
+
+test('withCache a read pending across a write does not store its result', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gh-cache-'));
+  const cache = ghCache({ dir });
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  let runs = 0;
+  const run = withCache(async (args) => { runs++; if (args[0] === 'repo' && runs === 1) await gate; return 'out'; }, { cache, match: isStableLookup });
+  const pending = run(['repo', 'list', 'o']);
+  await run(['issue', 'edit', '1']);
+  release();
+  await pending;
+  assert.strictEqual(cache.get(['repo', 'list', 'o']), null);
+  rmSync(dir, { recursive: true, force: true });
+});
+test('ghCache put leaves no temp files behind', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gh-cache-'));
+  const cache = ghCache({ dir });
+  cache.put(['repo', 'list', 'o'], 'a');
+  cache.put(['repo', 'list', 'o'], 'b');
+  assert.strictEqual(cache.get(['repo', 'list', 'o']), 'b');
+  assert.deepStrictEqual(readdirSync(dir).filter((f) => f.endsWith('.tmp')), []);
+  rmSync(dir, { recursive: true, force: true });
 });

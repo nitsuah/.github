@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync, renameSync, readFileSync, unlinkSync, readdirSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -47,21 +47,30 @@ export function ghCache({ dir, ttlMs = CACHE_TTL_MS, now = Date.now }) {
     return null;
   }
   function put(args, text) {
+    // A private temp file per write (created exclusively), so concurrent writers never share one before the rename.
+    const tmp = join(dir, `.${cacheKey(args)}.${randomUUID()}.tmp`);
     try {
       mkdirSync(dir, { recursive: true });
-      const tmp = join(dir, `.${cacheKey(args)}.tmp`);
-      writeFileSync(tmp, JSON.stringify({ at: now(), out: text }), 'utf8');
+      writeFileSync(tmp, JSON.stringify({ at: now(), out: text }), { encoding: 'utf8', flag: 'wx' });
       renameSync(tmp, fileFor(args));
-    } catch {}
+    } catch {
+      try { unlinkSync(tmp); } catch {}
+    }
+  }
+  // Bumped by every clear: a read that started before a clear must not store its pre-write result.
+  let gen = 0;
+  function generation() {
+    return gen;
   }
   function clear() {
+    gen++;
     try {
       for (const f of readdirSync(dir)) {
         if (f.endsWith('.json')) unlinkSync(join(dir, f));
       }
     } catch {}
   }
-  return { get, put, clear };
+  return { get, put, clear, generation };
 }
 
 export function withCache(run, { cache, match = isStableLookup, shape = 'string' }) {
@@ -72,7 +81,9 @@ export function withCache(run, { cache, match = isStableLookup, shape = 'string'
         return shape === 'result' ? { code: 0, out: hit } : hit;
       }
       try {
+        const g = cache.generation?.();
         const res = await run(args);
+        if (cache.generation?.() !== g) return res;
         if (shape === 'result') {
           if (res.code === 0) cache.put(args, res.out);
         } else {
@@ -96,8 +107,9 @@ export async function cachedJson(cache, args, getJson) {
   const hit = cache.get(args);
   if (hit !== null) return JSON.parse(hit);
   try {
+    const g = cache.generation?.();
     const value = await getJson(args);
-    cache.put(args, JSON.stringify(value));
+    if (cache.generation?.() === g) cache.put(args, JSON.stringify(value));
     return value;
   } catch (e) {
     throw e;
