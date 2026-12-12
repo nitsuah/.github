@@ -59,7 +59,7 @@ const FEATURE_LABELS = new Set(['feature', 'feat', 'enhancement', 'blocker', 'bl
 const LARGE_LABELS = new Set(['epic', 'imp:epic', 'imp:split', 'split', 'size:l', 'size:xl', 'size:large', 'large']);
 const SMALL_LABELS = new Set(['size:xs', 'size:s', 'size:small', 'small', 'trivial', 'good first issue']);
 const QUIET_PREFIX = /^\s*(docs|test|chore|refactor|style|ci)(\(|:|!)/i;
-const SECURITY_TITLE = /\b(security|vuln(erabilit(y|ies))?|cve-\d{4}|ghsa-|(prod|production)\s+(is\s+)?(down|deploy\w*|outage|broken)|deploy(ment)?\s+(is\s+)?(broken|failing|failed|down)|outage)\b/i;
+const SECURITY_TITLE = /\b(security|vuln(erabilit(y|ies))?|cve-\d{4}|ghsa-|(prod|production)\s+(is\s+)?(down|outage|broken)|deploy(ment)?s?\s+(is\s+)?(broken|failing|failed|down)|outage)\b/i;
 const BUG_TITLE = /^\s*(fix|bug|hotfix)(\(|:|!|\s)|\b(red|broken|failing)\s+(main|ci)\b|\b(main|ci)\s+(is\s+)?(red|broken|failing)\b/i;
 const FEATURE_TITLE = /^\s*feat(\(|:|!)/i;
 const LARGE_TITLE = /^\s*\[?(epic|split)\b|\bsplit\b.*\b(files?|modules?)\b|\bfiles? over \d+/i;
@@ -104,10 +104,13 @@ const isProduct = (ref, cfg) => !isBudgeted(ref, cfg) && [1, 2].includes(repoTie
 /**
  * The dispatch cap. `picks` is in run order. While any Tier 1-2 product repo has work in it, a budgeted repo (the kit)
  * keeps at most max(minSlots, floor(share * max)) imp PRs in flight, counting `repos[ref].impPRs` already open.
- * Urgency-8 work (security, broken deploy) is never held back. With no product work waiting nothing is capped.
+ * Urgency-8 work (security, broken deploy) is never held back. `max` is the whole cycle's --max, not a refill batch's remainder.
+ * The cap holds while product work is in `picks`, still in `pool`, or already in flight (`repos`, which counts this cycle's earlier picks);
+ * with none of that, nothing is capped.
  */
-export function applyBudget(picks = [], { repos = {}, max = DEFAULTS.max, cfg = REPO_TIERS } = {}) {
-    if (!picks.some((p) => isProduct(p.repo, cfg))) return picks;
+export function applyBudget(picks = [], { repos = {}, max = DEFAULTS.max, cfg = REPO_TIERS, pool = [] } = {}) {
+    const inFlight = Object.entries(repos).some(([r, v]) => isProduct(r, cfg) && (v?.impPRs || 0) > 0);
+    if (!inFlight && ![...picks, ...pool].some((p) => isProduct(p.repo, cfg))) return picks;
     const slots = Math.max(cfg.budget.minSlots, Math.floor(cfg.budget.share * max));
     const used = new Map();
     return picks.filter((p) => {

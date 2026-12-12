@@ -126,6 +126,30 @@ test('the .github dispatch cap: one slot while Tier 1-2 work is ready, none held
     assert.equal(applyBudget(sec, { repos: { '.github': { impPRs: 3 } }, max: 8, cfg: T }).length, 3, 'security is never capped');
 });
 
+test('workUrgency: a production-deploy feature is not a broken deploy; a failing one is urgency 8', () => {
+    assert.equal(workUrgency({ title: 'feat: add production deployment notifications' }), 3);
+    assert.equal(workUrgency({ title: 'feat: production deploy dashboard' }), 3);
+    for (const t of ['Production deploy broken on Cloudflare', 'production deployment failing', 'prod is down', 'deploy failed on main', 'production outage']) assert.equal(workUrgency({ title: t }), 8, t);
+});
+
+test('the .github cap holds for the whole cycle: refill batches, product work in the pool or in flight, cycle-sized slots', () => {
+    const kit = (n) => issue('.github', 'feat: k' + n, [], { number: n });
+    const only = (xs) => xs.filter((p) => p.repo === '.github').length;
+    // refill batch: product work was accepted earlier (its repo now shows an imp PR), only kit issues are left
+    const taken = { fire: { impPRs: 1 }, '.github': { impPRs: 1 } };
+    assert.equal(only(applyBudget([kit(1), kit(2)], { repos: taken, max: 8, cfg: T })), 0, 'a kit pick already accepted fills the slot');
+    assert.equal(only(applyBudget([kit(1), kit(2)], { repos: { fire: { impPRs: 1 } }, max: 8, cfg: T })), 1, 'one slot left for the kit');
+    // product work still waiting in the pool counts even when this batch holds only kit picks
+    assert.equal(only(applyBudget([kit(1), kit(2)], { repos: {}, max: 8, cfg: T, pool: [issue('fire')] })), 1);
+    assert.equal(only(applyBudget([kit(1), kit(2)], { repos: {}, max: 8, cfg: T })), 2, 'no product work anywhere: no cap');
+    // slots come from the cycle's --max (20 -> 4), not from a refill batch's remainder (12 -> 2)
+    const four = [kit(1), kit(2), kit(3), kit(4), issue('fire')];
+    assert.equal(only(applyBudget(four, { repos: { '.github': { impPRs: 3 } }, max: 20, cfg: T })), 1);
+    const refill = pickIssues({ candidates: [kit(1), issue('fire')], repos: { '.github': { impPRs: 3 }, fire: { impPRs: 0 } }, max: 12, cycleMax: 20, wip: 40, perRepo: 6, tiers: T });
+    assert.equal(only(refill), 1, 'cycleMax sizes the cap, max only bounds the batch');
+    assert.equal(only(pickIssues({ candidates: [kit(1), issue('fire')], repos: { '.github': { impPRs: 3 }, fire: { impPRs: 0 } }, max: 12, wip: 40, perRepo: 6, tiers: T })), 0, 'sized from the batch alone (2 slots) it would shut the kit out');
+});
+
 test('pickIssues: higher WSJF first, quiet repos before busy ones, .github capped, IMPS_WSJF=0 restores the old order', () => {
     const cands = [
         issue('kryptos', 'chore: a', [], { number: 1, createdAt: '2026-12-01' }),

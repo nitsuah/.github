@@ -114,6 +114,7 @@ export function pickIssues({
     max = DEFAULTS.max, wip = DEFAULTS.wip, perRepo = 1,
     quietHours = DEFAULTS.quietHours, dailyCap = Infinity,
     runsLast24h = 0, cooldown = {}, wsjf = wsjfOn(), tiers = REPO_TIERS,
+    cycleMax = max, // the whole cycle's --max: the .github cap is sized from it, `max` only bounds this batch
 }) {
     const openImp = Object.values(repos).reduce((n, r) => n + (r.impPRs || 0), 0);
     const room = Math.max(0, Math.min(max, wip - openImp, dailyCap - runsLast24h));
@@ -134,7 +135,7 @@ export function pickIssues({
     // A repo a human is working in still waits (their commits would collide); within each group the best WSJF score goes first.
     const sorted = picks.sort((a, b) => Number(busy(repos[a.repo] || {}) > 0) - Number(busy(repos[b.repo] || {}) > 0) || score(b) - score(a)
         || busy(repos[a.repo] || {}) - busy(repos[b.repo] || {}) || kind(a) - kind(b) || (a.createdAt < b.createdAt ? -1 : 1));
-    return (wsjf ? applyBudget(sorted, { repos, max, cfg: tiers }) : sorted).slice(0, room);
+    return (wsjf ? applyBudget(sorted, { repos, max: cycleMax, cfg: tiers, pool: candidates }) : sorted).slice(0, room);
 }
 
 /**
