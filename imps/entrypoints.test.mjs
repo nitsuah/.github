@@ -15,6 +15,7 @@ import { KIT_DIR } from './kit-files.mjs';
 export const SHIMS = [
     { file: 'groom.mjs', target: 'groom/groom.mjs', run: { env: { IMPS_GROOM: '' }, out: /groom disabled/ } },
     { file: 'groom-det.mjs', target: 'groom/groom-det.mjs', run: { env: { IMPS_GROOM: '0' }, args: ['--dry-run'] } },
+    { file: 'rsi.mjs', target: 'rsi/rsi.mjs', run: { env: { IMPS_RSI: '0' }, out: /rsi disabled/ } },
 ];
 
 const lines = (f) => readFileSync(join(KIT_DIR, f), 'utf8').split(/\r?\n/).filter((l) => l.trim());
