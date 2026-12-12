@@ -346,6 +346,13 @@ if (!overflow) {
     }
 }
 
+// Slice filing (no model): the next part of each tastemaker `## Slices` plan becomes a child issue, one at a time (splitter.mjs).
+// Before groom-det so the child is groomed this cycle. Kill switch: IMPS_SPLIT=0 or config split:false.
+if (!overflow && process.env.IMPS_SPLIT !== '0' && HOME_CONFIG.split !== false && !o.only) {
+    const sp = await node(['splitter', ...(dry ? ['--dry-run'] : [])], 'splitter.mjs');
+    log(sp.code ? { event: 'split-error', code: sp.code, out: String(sp.out || '').slice(-300) } : { event: 'split', summary: (String(sp.out).match(/^split: .*$/m) || [''])[0] });
+}
+
 // Deterministic grooming (no model), every cycle and before the queue is read, so what it promotes runs this cycle:
 // unlabelled issues get a templated brief + imp:ready or imp:needs-brief with reasons. Kill switch: IMPS_GROOM=0.
 if (!overflow && process.env.IMPS_GROOM !== '0' && HOME_CONFIG.groom !== false && !o.only) {
