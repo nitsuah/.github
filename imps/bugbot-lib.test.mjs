@@ -4,11 +4,12 @@ import assert from 'node:assert/strict';
 import {
     codeRabbitStatus, parseBugbotMarker, bugbotVerdictFor, rightSideLines, buildBugbotReview,
     shouldDismissCodeRabbit, shouldApproveInPlace, reviewGate, sweepCandidates, reviewsInLastDay, CR_STALL_TEXT,
-    THREAD_MARK, threadsAwaitingBugbot, parseThreadJudgement, bugbotPassed,
+    THREAD_MARK, ACCEPTED_MARK, threadsAwaitingBugbot, parseThreadJudgement, bugbotPassed,
     alwaysEnabled, shouldReviewHead, prioritizeCandidates, isDependabot, isLockfileOnly, isImpPr, BUGBOT_DEFAULTS,
     canAutoFix, patchStats, extractPatch, autofixAttempts, buildHandoffComment, parseHandoffComment, alreadyHandedBack, findingsFromThreads, HANDOFF_MARK, AUTOFIX_MAX_LINES,
     latestPassedVerdict, ownChanges, sameOwnChanges, excerptLines, citedLocations, decodeContents, diffPaths,
     splitDiff, mergeReviews, shouldSupersedePartial, REFUSED_ANCHORS_HEADING, staleWriteReason,
+    settledFindings, matchesSettled,
 } from './bugbot-lib.mjs';
 
 const HEAD = 'a'.repeat(40);
@@ -343,6 +344,47 @@ test('canAutoFix: refuses forks, the default branch, oversize patches, outside f
     assert.match(extractPatch('intro\n```diff\n' + small + '```\n'), /diff --git a\/src\/a\.js/);
 });
 
+test('canAutoFix: blocks findings on template sources', () => {
+    const finding = { severity: 'blocker', file: 'templates/.github/workflows/x.yml', line: 10, title: 'bug' };
+    const base = { findings: [finding], prPaths: ['templates/.github/workflows/x.yml', 'src/a.js'] };
+    const out = canAutoFix(base);
+    assert.equal(out.ok, false);
+    assert.match(out.reason, /template/);
+});
+
+test('canAutoFix: blocks patch touching template sources', () => {
+    const finding = { severity: 'blocker', file: 'templates/a.md', line: 10, title: 'bug' };
+    const base = { findings: [finding], prPaths: ['templates/a.md', 'src/a.js'] };
+    const patch = 'diff --git a/templates/a.md b/templates/a.md\n--- a/templates/a.md\n+++ b/templates/a.md\n@@ -1 +1,2 @@\n keep\n+new\n';
+    const out = canAutoFix({ ...base, patch });
+    assert.equal(out.ok, false);
+    assert.match(out.reason, /template/);
+});
+
+test('canAutoFix: allows normal source file with patch', () => {
+    const finding = { severity: 'blocker', file: 'src/a.js', line: 10, title: 'bug' };
+    const base = { findings: [finding], prPaths: ['src/a.js'] };
+    const patch = 'diff --git a/src/a.js b/src/a.js\n--- a/src/a.js\n+++ b/src/a.js\n@@ -1,2 +1,4 @@\n keep\n+new1\n+new2\n+new3\n';
+    const out = canAutoFix({ ...base, patch });
+    assert.equal(out.ok, true);
+});
+
+test('matchesSettled drops a reworded repeat on the same file from findings list', () => {
+    const pushback = { path: '.github/workflows/deploy.yml', isResolved: true, comments: [
+        { body: `${THREAD_MARK}\n**blocker** · Invalid concurrency option 'queue: max'\n\nwhy` },
+        { body: '<!-- imp-reply -->\nNot a bug: queue is documented.' },
+        { body: `${THREAD_MARK}${ACCEPTED_MARK}\n**Resolved:** ok` },
+    ] };
+    const settled = settledFindings([pushback]);
+    const findings = [
+        { severity: 'blocker', file: '.github/workflows/deploy.yml', line: 47, title: "Invalid concurrency option 'queue: max'", detail: '' },
+        { severity: 'minor', file: '.github/workflows/deploy.yml', line: 85, title: 'Smoke check retries 10 times', detail: '' },
+    ];
+    const open = findings.filter((f) => !matchesSettled(f, settled));
+    assert.equal(open.length, 1);
+    assert.equal(open[0].title, 'Smoke check retries 10 times');
+});
+
 test('autofixAttempts counts this head and this PR today, ignoring dry-run', () => {
     const ev = [
         { event: 'bugbot-autofix-attempt', pr: 'p1', sha: HEAD, at: minsAgo(60) },
@@ -564,6 +606,46 @@ test('decodeContents: keeps leading blank lines so line numbers stay exact', () 
         assert.equal(s[0].path, '.github/workflows/deploy.yml');
         assert.match(s[0].title, /queue: max/);
         assert.match(s[0].reply, /^Not a bug/);
+    });
+
+    test('settledFindings: resolved thread with non-fix reply and no bugbot after is settled', () => {
+        const resolved = { path: 'deploy.yml', isResolved: true, comments: [
+            { body: `${TM}\n**blocker** · Invalid case pattern\n\nwhy` },
+            { body: 'Not changed: case * matches /' },
+        ] };
+        const s = settledFindings([resolved]);
+        assert.equal(s.length, 1);
+        assert.equal(s[0].path, 'deploy.yml');
+        assert.match(s[0].reply, /^Not changed/);
+    });
+
+    test('settledFindings: resolved:false is not settled', () => {
+        const notResolved = { path: 'deploy.yml', isResolved: false, comments: [
+            { body: `${TM}\n**blocker** · Invalid case pattern\n\nwhy` },
+            { body: 'Not changed: case * matches /' },
+        ] };
+        assert.equal(settledFindings([notResolved]).length, 0);
+    });
+
+    test('settledFindings: last reply is a fix is not settled', () => {
+        const fixedThread = { path: 'deploy.yml', isResolved: true, comments: [
+            { body: `${TM}\n**blocker** · Invalid case pattern\n\nwhy` },
+            { body: 'Fixed in abc123.' },
+        ] };
+        assert.equal(settledFindings([fixedThread]).length, 0);
+    });
+
+    test('settledFindings: last comment is bugbot (THREAD_MARK) is not settled', () => {
+        const bugbotReplied = { path: 'deploy.yml', isResolved: true, comments: [
+            { body: `${TM}\n**blocker** · Invalid case pattern\n\nwhy` },
+            { body: 'Not changed: case * matches /' },
+            { body: `${TM}\n**Still open:** no` },
+        ] };
+        assert.equal(settledFindings([bugbotReplied]).length, 0);
+    });
+
+    test('settledFindings: kept thread (bugbot Still open after answer) is not settled', () => {
+        assert.equal(settledFindings([kept]).length, 0);
     });
 
     test('withoutSettled drops a reworded repeat on the same file and recomputes the verdict', () => {
