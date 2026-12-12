@@ -84,6 +84,28 @@ test('ackLoss', () => {
   // missing ack or event returns null
   assert.equal(ackLoss({ ack, event: null, owner }), null);
   assert.equal(ackLoss({ ack: null, event: { type: 'ack-removed', at: '2026-01-12T12:00:00Z', actor: 'owner' }, owner }), null);
+
+  // case-insensitive actor/owner comparison
+  const lossCase1 = ackLoss({
+    ack,
+    event: { type: 'ack-removed', at: '2026-01-12T12:00:00Z', actor: 'OWNER' },
+    owner: 'owner'
+  });
+  assert.deepEqual(lossCase1, { reasons: ['CI workflow or action'], at: '2026-01-12T12:00:00Z', type: 'ack-removed' });
+
+  const lossCase2 = ackLoss({
+    ack,
+    event: { type: 'ack-removed', at: '2026-01-12T12:00:00Z', actor: 'Owner' },
+    owner: 'owner'
+  });
+  assert.deepEqual(lossCase2, { reasons: ['CI workflow or action'], at: '2026-01-12T12:00:00Z', type: 'ack-removed' });
+
+  const lossCase3 = ackLoss({
+    ack,
+    event: { type: 'ack-removed', at: '2026-01-12T12:00:00Z', actor: 'owner' },
+    owner: 'OWNER'
+  });
+  assert.deepEqual(lossCase3, { reasons: ['CI workflow or action'], at: '2026-01-12T12:00:00Z', type: 'ack-removed' });
 });
 
 test('suspendedReasons', () => {
