@@ -119,7 +119,7 @@ test('withCache shape string issue edit between repo list calls clears cache', a
   await run(['repo', 'list', 'o']);
   await run(['issue', 'edit', '1', '--body', 'x']);
   await run(['repo', 'list', 'o']);
-  assert.strictEqual(runs, 2);
+  assert.strictEqual(runs, 3); // the edit runs, and clears the cache, so the second list runs again
   rmSync(dir, { recursive: true, force: true });
 });
 
