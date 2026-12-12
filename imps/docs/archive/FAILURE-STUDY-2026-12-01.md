@@ -1,6 +1,6 @@
 # Imp failure study, 2026-12-01
 
-> Where Imp runs break, from GitHub alone, and what to change. Data: every issue in `user:nitsuah` and `org:Nitsuah-Labs` updated 2026-11-17 → 12-01 with an Imp claim, brief or outcome comment (620 issues, 517 outcome comments). The 457 runs that reached a model are the denominator below. Austin's local ledger (`~/.imps/runs.jsonl`) has more (see PIPELINE-REVIEW-2026-11-29.md); this study uses only what GitHub shows, which is the point of finding 4.
+> Where Imp runs break, from GitHub alone, and what to change. Data: every issue in `user:nitsuah` and `org:Nitsuah-Labs` updated 2026-11-17 → 12-01 with an Imp claim, brief or outcome comment (620 issues, 517 outcome comments). The 457 runs that reached a model are the denominator below. Austin's local ledger (`~/.imps/runs.jsonl`) has more (see PIPELINE-REVIEW-2026-11-29.md in this folder); this study uses only what GitHub shows, which is the point of finding 4.
 
 ## What the data says
 

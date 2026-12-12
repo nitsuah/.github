@@ -76,7 +76,7 @@ export function codeLines(body) {
 }
 
 // Four brief features that predicted whether a paid-route Nemotron run opened a PR, measured on 282
-// single-model runs 2026-11-17..12-01 (imps/FAILURE-STUDY-2026-12-01.md). PR rate by how many hold:
+// single-model runs 2026-11-17..12-01 (imps/docs/archive/FAILURE-STUDY-2026-12-01.md). PR rate by how many hold:
 // 1 → 14%, 2 → 30%, 3 → 54%, 4 → 77% (in-sample; re-measure). Advisory: they become warnings, never problems.
 export const BRIEF_SCORE_RATES = { 0: 0, 1: 14, 2: 30, 3: 54, 4: 77 };
 const FULL_SUITE = /\bnpm (?:run )?test\b(?!\s+--\s+\S+\.(?:test|spec)\.)|\bnpm run build\b|\bplaywright\b|\bnpx vitest run\s*(?:&&|"|'|$)|\bpytest\s*(?:&&|"|'|$)/;

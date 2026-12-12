@@ -239,9 +239,13 @@ Live view of the imps without a second window. `watch.mjs` is read-only (no writ
 
 ## AQE and shared evidence
 
-The AQE scaffold defines an independent evidence contract for acceptance criteria, focused tests, CI artifacts, reviewer independence and risk acknowledgement. It is advisory until calibrated; it has no merge authority. See [AQE.md](./AQE.md) and run `node --test imps/aqe-lib.test.mjs`.
+The AQE scaffold defines an independent evidence contract for acceptance criteria, focused tests, CI artifacts, reviewer independence and risk acknowledgement. It is advisory until calibrated; it has no merge authority. See [AQE.md](./docs/AQE.md) and run `node --test imps/aqe-lib.test.mjs`.
 
-MCP-FS is deferred: Stash already provides Obsidian, Smart Connections and Nexus for local knowledge. GitHub remains the distributed queue/source of truth and IMPS_HOME remains machine-local. See [MCP-FS.md](./MCP-FS.md) for the decision and revisit criteria.
+MCP-FS is deferred: Stash already provides Obsidian, Smart Connections and Nexus for local knowledge. GitHub remains the distributed queue/source of truth and IMPS_HOME remains machine-local. See [MCP-FS.md](./docs/MCP-FS.md) for the decision and revisit criteria.
+
+## Docs layout
+
+Files the code reads at runtime stay at the top of `imps/`: `STANDARD.md`, `PREAMBLE.md`, `FIX.md`, `REVIEW.md`, `BUGBOT.md`, `BUGBOT-FIX.md`, `BUGBOT-FIX-DIFF.md` and this README. `WARLOCK.md` and `RISK-GUARD.md` also stay for now (open briefs name them in `allow:`). Reference notes live in [`docs/`](./docs/) (`AQE.md`, `MCP-FS.md`, `NO-CI-VALIDATION.md`, `TOKEN-ECONOMIZER.md`) and dated reports and the friction log in [`docs/archive/`](./docs/archive/). The plan for the rest of the folder is [`docs/LAYOUT.md`](./docs/LAYOUT.md).
 
 ## Tests
 

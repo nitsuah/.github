@@ -200,11 +200,11 @@ It is kept as a per-stage fixture directory owned by each role, not a separate d
 
 ### AQE — independent quality evidence
 
-AQE is the independent verifier/eval role, scaffolded in aqe-lib.mjs and specified in [AQE.md](./AQE.md). It maps each brief acceptance criterion to inspectable test/CI evidence, checks reviewer independence and risk acknowledgement, and records blockers. It starts advisory; it cannot approve reviews, override Risk Guard, or merge. Its first metric is evidence precision against human review outcomes, not PR volume.
+AQE is the independent verifier/eval role, scaffolded in aqe-lib.mjs and specified in [AQE.md](./docs/AQE.md). It maps each brief acceptance criterion to inspectable test/CI evidence, checks reviewer independence and risk acknowledgement, and records blockers. It starts advisory; it cannot approve reviews, override Risk Guard, or merge. Its first metric is evidence precision against human review outcomes, not PR volume.
 
 ### Obsidian MCP — optional agent capability
 
-Each agent may use the Obsidian MCP tools configured on its own machine/runtime for semantic lookup of cross-repo architecture, decisions and historical incidents. Repo-local docs remain the first source for implementation details; verify MCP-derived claims against the checked-out repo/GitHub. MCP availability is capability-detected and failure is a no-op. No agent may depend on another machine's loopback MCP endpoint. See [MCP-FS.md](./MCP-FS.md). A separate MCP-FS server remains deferred until there is a demonstrated gap.
+Each agent may use the Obsidian MCP tools configured on its own machine/runtime for semantic lookup of cross-repo architecture, decisions and historical incidents. Repo-local docs remain the first source for implementation details; verify MCP-derived claims against the checked-out repo/GitHub. MCP availability is capability-detected and failure is a no-op. No agent may depend on another machine's loopback MCP endpoint. See [MCP-FS.md](./docs/MCP-FS.md). A separate MCP-FS server remains deferred until there is a demonstrated gap.
 
 ## Changing this contract
 
