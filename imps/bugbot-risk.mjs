@@ -2,15 +2,37 @@
 // Pure apart from reading BUGBOT-RISK.md. A caller runs the model; this only builds and judges.
 
 import { readFileSync } from 'node:fs';
+import { highRiskReason } from './gate.mjs';
+import { riskClass, sectionPaths } from './risk-scan.mjs';
+import { UNJAM_HOLD_REASONS } from './bugbot-unjam.mjs';
 
 export const HUNK_CAP = 40_000;
-export const MIN_ITEMS = 6;
-const pathOf = (section) => /^a\/.* b\/(.*)$/.exec(section.split('\n', 1)[0])?.[1];
+export const MIN_ITEMS = 8;
+const SECTIONS = /(?:^|\n)diff --git /; // not /m: a lone \r inside a line must not start a section
+
+/** The model's final text, or a throw when the call did not end in success (a cut-off review is no review). */
+export function modelText(metrics) {
+    if (metrics?.end !== 'success') throw new Error(`risk model ended ${metrics?.end ?? 'unknown'}`);
+    return metrics.finalText || '';
+}
+
+/** Why this diff cannot stand for the PR, or null: every listed path needs a diff section, every hold-class path a scanned one. */
+export function coverageGap({ paths = [], diff = '', scan } = {}) {
+    const seen = new Set();
+    for (const s of String(diff).split(SECTIONS).slice(1)) { const p = sectionPaths(s); if (p) seen.add(p.a).add(p.b); }
+    const missing = paths.find((x) => !seen.has(x));
+    if (missing) return `diff has no section for ${missing}`;
+    const held = paths.find((x) => (riskClass(x) || UNJAM_HOLD_REASONS.includes(highRiskReason(x))) && !scan?.files?.includes(x));
+    return held ? `hold-class path not scanned: ${held}` : null;
+}
 
 /** Only the `diff --git` sections for `files`, headers kept, capped at 40 000 characters. */
 export function riskHunks(diffText = '', files = []) {
     const want = new Set(files);
-    const kept = String(diffText).split(/^(?=diff --git )/m).filter((s) => s.startsWith('diff --git ') && want.has(pathOf(s.slice(11))));
+    const kept = String(diffText).split(/(?<=^|\n)(?=diff --git )/).filter((s) => {
+        const p = s.startsWith('diff --git ') && sectionPaths(s.slice(11));
+        return p && (want.has(p.b) || want.has(p.a));
+    });
     const all = kept.join('');
     return { text: all.slice(0, HUNK_CAP), truncated: all.length > HUNK_CAP };
 }
@@ -29,28 +51,31 @@ export function riskPrompt({ slug, number, title, headSha, hunks, scan }) {
     ].join('\n');
 }
 
-/** `{ verdict, items }`. The verdict is the LAST `VERDICT:` line, else null. Items are the numbered or bulleted answer lines. */
+/** `{ verdict, items }`. Items are the `N. YES|NO|N/A` lines for N 1-8. Any `VERDICT: fail` line wins; else the verdict is the LAST non-empty line, or null. */
 export function parseRiskReview(text = '') {
-    const verdicts = [...String(text).matchAll(/^VERDICT:\s*(pass|fail)\s*$/gim)];
+    const lines = String(text).split('\n').map((l) => l.replace(/\r$/, ''));
     const items = [];
-    for (const line of String(text).split('\n')) {
-        if (!/^\s*(?:-\s|\d+[.)]\s)/.test(line)) continue;
-        const m = /\b(YES|NO|N\/A)\b/.exec(line);
-        if (m) items.push({ answer: m[1], line: line.trim() });
+    for (const line of lines) {
+        const m = /^\s*([1-8])\.\s*\**(YES|NO|N\/A)\b/i.exec(line);
+        if (m) items.push({ n: Number(m[1]), answer: m[2].toUpperCase(), line: line.trim() });
     }
-    return { verdict: verdicts.length ? verdicts.at(-1)[1].toLowerCase() : null, items };
+    const verdictOf = (l) => /^\s*VERDICT:\s*(pass|fail)\s*$/i.exec(l)?.[1].toLowerCase() ?? null;
+    const verdict = lines.some((l) => verdictOf(l) === 'fail') ? 'fail' : verdictOf(lines.filter((l) => l.trim()).at(-1) ?? '');
+    return { verdict, items };
 }
 
 /** `{ ok, sha, reason }`: ok only for a clean scan, a pass, a whole diff, a full checklist and no YES. */
 export function riskDecision({ scan, review, truncated = false, headSha } = {}) {
     const no = (reason) => ({ ok: false, sha: headSha, reason });
     const first = scan?.findings?.[0];
+    if (!headSha) return no('no head sha');
+    if (scan && !first && !scan.files?.length) return no('rule scan: no files');
     if (!scan || first) return no(first ? `rule scan: ${first.rule} in ${first.path}` : 'rule scan: missing');
     if (!review?.verdict) return no('no verdict');
     if (review.verdict !== 'pass') return no('model verdict fail');
     if (truncated) return no('diff truncated');
     const items = review.items || [];
-    if (items.length < MIN_ITEMS) return no('checklist incomplete');
+    if (items.length !== MIN_ITEMS || items.map((i) => i.n).sort().join('') !== '12345678') return no('checklist incomplete');
     const yes = items.find((i) => i.answer === 'YES');
     if (yes) return no(`checklist answered YES: ${yes.line.slice(0, 120)}`);
     return { ok: true, sha: headSha, reason: 'rule scan clean, model verdict pass' };

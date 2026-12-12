@@ -221,7 +221,7 @@ export function applyRiskLabel(url, slug, level) {
 
 export const sh = (bin, args, opts = {}) => {
     const start = Date.now();
-    const r = spawnSync(bin, args, { encoding: 'utf8', windowsHide: true, ...opts });
+    const r = spawnSync(bin, args, { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, ...opts });
     const entry = {
         timestamp: new Date().toISOString(),
         command: `${bin} ${JSON.stringify(args)}`,
@@ -229,7 +229,7 @@ export const sh = (bin, args, opts = {}) => {
         durationMs: Date.now() - start,
     };
     try { appendFileSync(LOG_FILE, JSON.stringify(entry) + '\n'); } catch (_) {}
-    return { code: r.status, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
+    return { code: r.status ?? 1, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
 };
 export const git = (wt, ...args) => sh('git', ['-C', wt, ...args]);
 

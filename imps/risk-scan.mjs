@@ -1,13 +1,37 @@
 // Deterministic risk scan of a PR diff: workflow, environment-file and CODEOWNERS changes. Pure, stdlib only, no model.
 // `riskScan(diff)` returns { files, findings: [{ path, line, rule, text }] }. Rules read added (`+`) or removed (`-`) lines.
+// A hold-class section the scan cannot read (bad header, no hunk) is a finding too: it fails closed.
+import { highRiskReason } from './gate.mjs';
+import { decodeGitQuotedPath } from './git-paths.mjs';
 
-/** `'workflow' | 'env' | 'codeowners' | null` for a repo-relative path. */
+const CLASS_OF = { 'CI workflow or action': 'workflow', CODEOWNERS: 'codeowners', 'environment file': 'env' };
+
+/** `'workflow' | 'env' | 'codeowners' | null` for a repo-relative path: everything gate.mjs `highRiskReason` holds, and more. */
 export function riskClass(path) {
-    const base = path.split('/').pop();
-    if (/^\.github\/workflows\/[^/]+\.ya?ml$/.test(path) || path.startsWith('.github/actions/') || /^action\.ya?ml$/.test(base)) return 'workflow';
-    if (base === '.env' || base.startsWith('.env.') || base.endsWith('.env')) return 'env';
-    if (/^((\.github|docs)\/)?CODEOWNERS$/.test(path)) return 'codeowners';
-    return null;
+    return CLASS_OF[highRiskReason(path)] || (path.endsWith('.env') ? 'env' : /^docs\/CODEOWNERS$/.test(path) ? 'codeowners' : null);
+}
+
+const QUOTED = /^(?:"(a\/(?:[^"\\]|\\.)*)"|(a\/.*?)) (?:"(b\/(?:[^"\\]|\\.)*)"|(b\/.*))$/;
+
+/** `{ a, b }` for one diff section (the text after `diff --git `): quoted paths decoded, CRLF tolerated, renames and copies read from their own lines. Null when the header does not parse. */
+export function sectionPaths(section) {
+    const lines = String(section).split('\n').map((l) => l.replace(/\r$/, ''));
+    const same = lines[0].slice(2, 2 + (lines[0].length - 5) / 2);
+    let a;
+    let b;
+    if (lines[0] === `a/${same} b/${same}`) a = b = `a/${same}`.slice(2);
+    else {
+        const m = QUOTED.exec(lines[0]);
+        if (!m) return null;
+        const dec = (q, u) => (q === undefined ? u : decodeGitQuotedPath(`"${q}"`));
+        [a, b] = [dec(m[1], m[2]), dec(m[3], m[4])].map((p) => p?.slice(2));
+    }
+    const hunk = lines.findIndex((l) => l.startsWith('@@'));
+    const head = lines.slice(1, hunk < 0 ? undefined : hunk);
+    const named = (key) => { const l = head.find((x) => x.startsWith(`${key} `)); return l ? decodeGitQuotedPath(l.slice(key.length + 1)) : undefined; };
+    a = named('rename from') ?? named('copy from') ?? a;
+    b = named('rename to') ?? named('copy to') ?? b;
+    return a && b ? { a, b } : null;
 }
 
 const UNTRUSTED = /github\.event\.|github\.head_ref|inputs\./;
@@ -38,19 +62,21 @@ const RULES = [
     { cls: 'codeowners', side: '-', rule: 'codeowners-removed', test: (l) => l.trim() !== '' && !l.trim().startsWith('#') },
 ];
 
-/** Scan a unified diff. `files` is every touched path in a risk class; `line` is the new-file line number. */
+/** Scan a unified diff. `files` is every touched path (old and new) in a risk class; `line` is the new-file line number. */
 export function riskScan(diffText = '') {
     const files = [];
     const findings = [];
-    for (const section of String(diffText).split(/^diff --git /m).slice(1)) {
-        const lines = section.split('\n');
-        const path = /^a\/.* b\/(.*)$/.exec(lines[0])?.[1];
-        const cls = path && riskClass(path);
+    const flag = (path, rule, text = '') => findings.push({ path, line: 0, rule, text });
+    for (const section of String(diffText).split(/(?:^|\n)diff --git /).slice(1)) {
+        const p = sectionPaths(section);
+        if (!p) { flag('(unparsed diff header)', 'unparsed-header', section.split('\n', 1)[0].slice(0, 120)); continue; }
+        const path = p.b;
+        const cls = riskClass(p.b) || riskClass(p.a);
         if (!cls) continue;
-        files.push(path);
+        files.push(...new Set([p.b, p.a].filter(riskClass)));
         let at = 0;
         let inHunk = false;
-        for (const raw of lines.slice(1)) {
+        for (const raw of section.split('\n').slice(1)) {
             const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(raw);
             if (hunk) { at = Number(hunk[1]); inHunk = true; continue; }
             if (!inHunk || raw.startsWith('\\')) continue;
@@ -61,6 +87,7 @@ export function riskScan(diffText = '') {
             for (const r of RULES) if (r.cls === cls && r.side === side && r.test(text)) findings.push({ path, line: at, rule: r.rule, text: text.trim() });
             if (side === '+') at++;
         }
+        if (!inHunk) flag(path, 'no-hunk', 'no @@ hunk: a rename, binary or mode-only change');
     }
     return { files, findings };
 }
