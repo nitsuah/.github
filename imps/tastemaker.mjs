@@ -3,7 +3,7 @@
 // It files that as an `imp:split` issue labelled `taste`, and the slicer feeds it to the imps a slice at a time. The owner reads and
 // vetoes after, not before: edit the decision, add `taste:veto`, or close the issue. Calls that only the owner can make (money,
 // deploys, accounts, secrets, legal, personal data) are never taken. Pure parts are tested in tastemaker.test.mjs; feed.mjs runs it.
-import { sensitiveTerm } from './groom-promote.mjs';
+import { sensitiveTerm } from './groom/groom-promote.mjs';
 import { taskKey } from './feed-tasks.mjs';
 import { retryDue } from './feed-lib.mjs';
 
