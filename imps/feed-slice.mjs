@@ -2,6 +2,7 @@
 // (felguard adds it when retries and a sharper brief did not land the issue; anyone may add it by hand), and a TASKS.md item the
 // picker found too big. One slice at a time: the next one is planned only after the last one merged, from the code as it then is.
 // Pure. Tested in feed-slice.test.mjs; the loop is feed.mjs.
+import { planItem } from './split-plan.mjs';
 import { DENIED, SOURCE_FILE, TEST_FILE, field, pickProblem } from './feed-tasks.mjs';
 
 export const SPLIT_LABEL = 'imp:split';
@@ -14,6 +15,8 @@ export function splitItem(issue = {}, owner) {
     // A slice is never sliced again: kryptos#401 failed, and #402 and #403 were the same idea, each "part of" the one before.
     if (/^Filed by the imps feeder\.\s*$/m.test(String(issue.body || ''))) return null;
     if (labels.some((l) => /^security$|^ux-review$|^parked$|^taste:veto$|^imp:(?:ready|working|pr)$/.test(l))) return null;
+    // A tastemaker plan with its own ordered `## Slices` is the splitter's (split-plan.mjs), not the feeder's.
+    if (planItem(issue, owner)) return null;
     const item = { title: issue.title, text: `${issue.title}\n${String(issue.body || '').slice(0, 5000)}`, key: `issue-${issue.number}`, parent: issue.number };
     // The tastemaker made the product and design calls in the body (tastemaker.mjs), so the slices may follow them.
     return labels.includes('taste') ? { ...item, decided: true } : item;
