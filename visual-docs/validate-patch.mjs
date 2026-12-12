@@ -88,7 +88,7 @@ function main() {
       maxBytes: Number(arg('max-bytes', 50 * 1024 * 1024)), maxFiles: Number(arg('max-files', 500)),
     });
   } catch (e) {
-    console.error('::error::patch did not apply or validate: ' + String(e.stderr ?? '').trim() || e.message);
+    console.error('::error::patch did not apply or validate: ' + (String(e.stderr ?? '').trim() || e.message));
     process.exit(1);
   }
   if (!result.ok) {
