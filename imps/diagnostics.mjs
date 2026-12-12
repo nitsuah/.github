@@ -242,7 +242,8 @@ export function failurePoint(row = {}) {
     const switched = served.includes('<synthetic>') || new Set(served.filter((x) => x !== '<synthetic>')).size > 1;
     // A model switch explains the failure only when no gate reason names what actually failed.
     const explained = reasons.some((r) => !/^(no commits|tests not run|served model mismatch)/.test(String(r)));
-    if (has(/^served model mismatch/) || (switched && !explained))
+    const modelSwitch = switched || has(/^served model mismatch/);
+    if (modelSwitch && !explained)
         return { phase: 'router', why: `served ${served.join(' → ') || '?'}` };
     if (has(/^(denied path|outside scope|diff \d+ lines)/)) return { phase: 'scope', why: reasons.filter((r) => /^(denied path|outside scope|diff )/.test(r)).join('; ') };
     if (has(/^split first:/)) return { phase: 'size', why: reasons.filter((r) => /^split first:/.test(r)).join('; ').slice(0, 300) };
