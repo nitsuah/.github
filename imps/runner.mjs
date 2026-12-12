@@ -288,7 +288,9 @@ export function lookupIssueGuard(slug, issue) {
 }
 
 export function cleanEnv(src = process.env, settings) {
-    const keep = ['PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'COMSPEC', 'TEMP', 'TMP', 'USERPROFILE', 'HOME',
+    // PATHEXT: without it Windows tools cannot resolve `git` to git.exe, so a pre-commit hook (a Python process) run by
+    // the worker's `git commit` fails with "git failed. Is it installed" (nitsuah/.github#664).
+    const keep = ['PATH', 'Path', 'PATHEXT', 'SYSTEMROOT', 'SystemRoot', 'COMSPEC', 'TEMP', 'TMP', 'USERPROFILE', 'HOME',
         'APPDATA', 'LOCALAPPDATA', 'PROGRAMFILES', 'ProgramFiles', 'ProgramData', 'HOMEDRIVE', 'HOMEPATH', 'DOCKER_HOST', 'IMPS_HOME'];
     const env = Object.fromEntries(keep.filter((k) => src[k]).map((k) => [k, src[k]]));
     applyGitLf(env, src); // built here, not copied: half of someone else's GIT_CONFIG_* set breaks every git command
