@@ -217,11 +217,13 @@ test('the KIT_TEST glob selects nested tests', () => {
         const probe = (name) => `import { test } from 'node:test';\ntest('${name}', () => {});\n`;
         writeFileSync(join(dir, 'imps', 'a.test.mjs'), probe('top-level-probe'));
         writeFileSync(join(dir, 'imps', 'sub', 'b.test.mjs'), probe('nested-probe'));
-        const cmd = KIT_TEST.split('node:22 ')[1].replace(/^node/, JSON.stringify(process.execPath));
+        // Same glob the Docker command passes to `node --test`; node expands it itself, so no shell is involved.
+        const glob = /node --test "([^"]+)"/.exec(KIT_TEST)?.[1];
+        assert.ok(glob, 'KIT_TEST passes a quoted glob to node --test');
         // The outer runner sets NODE_TEST_CONTEXT; a child that inherits it prints nothing readable.
         const env = { ...process.env };
         delete env.NODE_TEST_CONTEXT;
-        const r = spawnSync(cmd, { shell: true, cwd: dir, env, encoding: 'utf8' });
+        const r = spawnSync(process.execPath, ['--test', glob], { cwd: dir, env, encoding: 'utf8' });
         assert.equal(r.status, 0, r.stdout + r.stderr);
         assert.match(r.stdout, /top-level-probe/);
         assert.match(r.stdout, /nested-probe/);
