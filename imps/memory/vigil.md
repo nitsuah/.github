@@ -5,4 +5,4 @@
 - One allowed command per Bash call; tests only through RUNTEST (65 denials).
 - Read the full RUNTEST output; once it passes, `git add <files>` and `git commit` right away (8 runs ended uncommitted).
 - Repo-relative forward-slash paths; Glob before Read. Re-Read before Edit and copy old_string exactly.
-- Change only what "The fix" names and write only its listed tests (3 runs over the size cap); you may update stale assertions in allowed test files.
+- Change only what "The fix" names and write only the tests listed under "## Tests" (3 runs over the size cap); you may update stale assertions in allowed test files.
