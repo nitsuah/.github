@@ -68,6 +68,9 @@ export function decisionRecord({ ref, decision, why, evidence = '', at }) {
   if (!DECISIONS.includes(decision)) {
     throw new Error('unknown decision');
   }
+  if (typeof ref !== 'string' || !ref.trim()) {
+    throw new Error('ref required');
+  }
 
   const undoText = {
     rescope: 'reopen this issue and close the child issue it links',

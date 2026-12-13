@@ -85,12 +85,12 @@ test('decisionRecord: contains marker line, Undo with right text, veto line, no 
 });
 
 test('decisionRecord: Undo text for park', () => {
-  const record = decisionRecord({ decision: 'park', why: 'test', at: '2024-01-01' });
+  const record = decisionRecord({ ref: 'r#2', decision: 'park', why: 'test', at: '2024-01-01' });
   assert.ok(record.includes('**Undo:** remove the `parked` label'));
 });
 
 test('decisionRecord: Undo text for close', () => {
-  const record = decisionRecord({ decision: 'close', why: 'test', at: '2024-01-01' });
+  const record = decisionRecord({ ref: 'r#3', decision: 'close', why: 'test', at: '2024-01-01' });
   assert.ok(record.includes('**Undo:** reopen the issue'));
 });
 
@@ -154,4 +154,9 @@ test('verifyMachineItem: no asks not done', () => {
   });
   assert.ok(!result.done);
   assert.equal(result.evidence, '');
+});
+
+test('decisionRecord: requires ref so the marker never says undefined', () => {
+  assert.throws(() => decisionRecord({ decision: 'park', why: 'test', at: '2024-01-01' }), /ref required/);
+  assert.match(decisionRecord({ ref: 'r#4', decision: 'park', why: 'test', at: '2024-01-01' }), /"ref":"r#4"/);
 });
