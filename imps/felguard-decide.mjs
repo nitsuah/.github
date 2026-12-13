@@ -26,11 +26,11 @@ Also: pick OWNER only when the issue itself needs one of the five kinds; a list 
 
 export function parseJudge(text) {
   if (!text || typeof text !== 'string' || !text.trim()) return { kind: 'invalid', reason: 'empty' };
-  const ownerMatch = text.match(/^\s*OWNER\s*:\s*([A-Za-z-]+)/im);
-  const decideMatch = text.match(/^\s*DECIDE\s*:\s*([A-Za-z-]+)/im);
+  const ownerMatch = text.match(/^\s*OWNER\s*:\s*([\w-]+)/im);
+  const decideMatch = text.match(/^\s*DECIDE\s*:\s*([\w-]+)/im);
   const whyMatch = text.match(/^\s*WHY\s*:\s*(.+)$/im);
-  if (!whyMatch) return { kind: 'invalid', reason: 'no why' };
-  const why = whyMatch[1].trim().slice(0, 300);
+  const why = whyMatch ? whyMatch[1].trim().slice(0, 300) : '';
+  if (!why) return { kind: 'invalid', reason: 'no why' }; // a whitespace-only WHY is no reason
   if (ownerMatch && decideMatch) return { kind: 'invalid', reason: 'ambiguous' };
   if (ownerMatch) {
     const ownerKind = ownerMatch[1].toLowerCase();
