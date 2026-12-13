@@ -42,6 +42,18 @@ export function bumpPins(yamlText, newSha) {
     }).join('\n');
 }
 
+/** A repo the token cannot see: private in another org (default CI token), deleted, or no write access. */
+export function isUnreadable(text) {
+    return /\b(403|404)\b|Not Found|Forbidden|Resource not accessible/i.test(String(text));
+}
+
+/** Weekly local run (dispatch hook): at most once per 7 days, off with IMPS_GUARD_PINS=0 or config guardPins:false. */
+export const GUARD_PINS_EVERY_MS = 7 * 24 * 3600_000;
+export function guardPinsDue({ env = {}, config = {}, lastRunMs = 0, now = Date.now() } = {}) {
+    if (env.IMPS_GUARD_PINS === '0' || env.IMPS_GUARD_PINS === 'false' || config.guardPins === false) return false;
+    return !(Number(lastRunMs) > 0) || now - Number(lastRunMs) >= GUARD_PINS_EVERY_MS;
+}
+
 /** A pin is stale once it trails kit main by more than `maxBehind` commits. */
 export function isStale(behindBy, maxBehind = 20) {
     return Number(behindBy) > maxBehind;
@@ -54,7 +66,14 @@ const errText = (e) => String(e.stderr || e.message);
 function listRepos() {
     const out = [];
     for (const owner of ['nitsuah', 'Nitsuah-Labs']) {
-        const rows = ghJson(['repo', 'list', owner, '--source', '--no-archived', '--limit', '1000', '--json', 'nameWithOwner']);
+        let rows;
+        try {
+            rows = ghJson(['repo', 'list', owner, '--source', '--no-archived', '--limit', '1000', '--json', 'nameWithOwner']);
+        } catch (e) {
+            if (!isUnreadable(errText(e))) throw e;
+            console.log(`skip: cannot list ${owner} repos (${errText(e).split('\n')[0]})`);
+            continue;
+        }
         for (const r of rows) if (r.nameWithOwner.toLowerCase() !== 'nitsuah-labs/.github') out.push(r.nameWithOwner);
     }
     return out;
@@ -66,7 +85,7 @@ function readGuard(repo, path, ref) {
         const f = ghJson(['api', `repos/${repo}/contents/${path}${q}`]);
         return { text: Buffer.from(f.content, 'base64').toString('utf8'), sha: f.sha };
     } catch (e) {
-        if (/404|Not Found/i.test(errText(e))) return null;
+        if (/404|Not Found/i.test(errText(e))) return null; // 403 propagates; main() reports the repo as unreadable
         throw e;
     }
 }
@@ -118,9 +137,19 @@ function main(argv = process.argv.slice(2)) {
         return behindCache.get(sha);
     };
     let failures = 0;
+    const skipped = [];
     for (const repo of listRepos()) {
+        let guards;
         try {
-            const guards = PATHS.map((path) => ({ path, ...readGuard(repo, path) })).filter((g) => g.text);
+            guards = PATHS.map((path) => ({ path, ...readGuard(repo, path) })).filter((g) => g.text);
+        } catch (e) {
+            // Only listing and reading are "unreadable"; compare and apply errors below still count as failures.
+            if (!isUnreadable(errText(e))) { failures++; console.error(`${repo}: ${errText(e).split('\n')[0]}`); continue; }
+            skipped.push(repo);
+            console.log(`${repo} skipped: not readable with this token`);
+            continue;
+        }
+        try {
             const pins = guards.flatMap((g) => parsePins(g.text));
             if (!pins.length) continue;
             // Several jobs or caller files can pin different SHAs; the oldest one decides.
@@ -132,6 +161,7 @@ function main(argv = process.argv.slice(2)) {
             console.error(`${repo}: ${errText(e).split('\n')[0]}`);
         }
     }
+    if (skipped.length) console.log(`skipped ${skipped.length} unreadable repo(s): ${skipped.join(', ')}`);
     if (failures) process.exitCode = 1;
 }
 

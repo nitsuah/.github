@@ -1,15 +1,16 @@
 name: Guard pins
 
 # Weekly report of consumer repos whose risk-guard kit pin trails kit main (#650).
-# The scheduled run only reports. --apply (one bump PR per stale repo) runs only
-# from a manual dispatch with apply: true.
+# Works with no secret: the default token reads public repos and unreadable ones are skipped.
+# IMPS_GITHUB_TOKEN, when set, widens what it can read and allows a manual apply: true dispatch.
+# The scheduled run only reports; the weekly --apply also runs from the imps runner (dispatch.mjs).
 on:
   schedule:
     - cron: '30 13 * * 1'  # Mondays 13:30 UTC
   workflow_dispatch:
     inputs:
       apply:
-        description: 'Open bump PRs for stale pins (--apply)'
+        description: 'Open bump PRs for stale pins (--apply); needs IMPS_GITHUB_TOKEN, else report only'
         type: boolean
         default: false
 
@@ -31,18 +32,17 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
-      - name: Warn when cross-repository token is missing
-        if: env.HAS_IMPS_TOKEN != 'true'
-        run: echo '::warning::Set IMPS_GITHUB_TOKEN with contents and pull-request access to the consumer repositories.'
       - name: Report stale guard pins
-        if: env.HAS_IMPS_TOKEN == 'true'
         env:
-          GH_TOKEN: ${{ secrets.IMPS_GITHUB_TOKEN }}
-          APPLY: ${{ github.event_name == 'workflow_dispatch' && inputs.apply == true }}
+          GH_TOKEN: ${{ secrets.IMPS_GITHUB_TOKEN || github.token }}
+          WANT_APPLY: ${{ github.event_name == 'workflow_dispatch' && inputs.apply == true }}
         run: |
           set -o pipefail
           args=()
-          if [ "$APPLY" = "true" ]; then args+=(--apply); fi
+          if [ "$WANT_APPLY" = "true" ]; then
+            if [ "$HAS_IMPS_TOKEN" = "true" ]; then args+=(--apply)
+            else echo '::warning::apply needs IMPS_GITHUB_TOKEN; reporting only. Bump PRs come from the imps runner.'; fi
+          fi
           {
             echo '## Guard pins'
             echo '```'

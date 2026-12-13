@@ -21,6 +21,7 @@ import { dayCapped } from './attempts.mjs';
 import { repoSigCooling } from './run-signature.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
 import { rsiDue } from './rsi/rsi-lib.mjs';
+import { guardPinsDue } from './guards/guard-pins.mjs';
 
 // Process-wide state (args, config, HOME, machine, log, gh) lives in dispatch-ctx.mjs so this script can be split into modules.
 import { startFeeder } from './feed-trigger.mjs';
@@ -695,6 +696,30 @@ if (rsiDue({ flag: o.rsi, env: process.env, config: loadHomeConfig(), dispatchLi
     } else {
         const rsi = await node(['rsi', ...(dry ? ['--dry-run'] : [])], 'rsi.mjs');
         log({ event: 'rsi', code: rsi.code, out: rsi.out.trim().split('\n').slice(-5) });
+    }
+}
+
+// Weekly, from this machine's gh login (write access, no CI secret): open bump PRs for stale risk-guard pins (#650).
+// Stamped before the run so a failure waits a week too. Kill switch: IMPS_GUARD_PINS=0 or config guardPins:false.
+if (!dry) {
+    const stamp = join(HOME, 'guard-pins.stamp');
+    const claim = `${stamp}.lock`;
+    const lastRun = () => { try { return statSync(stamp).mtimeMs; } catch { return 0; } };
+    if (guardPinsDue({ env: process.env, config: loadHomeConfig(), lastRunMs: lastRun() })) {
+        // Exclusive claim (a leftover main whose lock expired may reach here too); a crashed claim older than 2h is retaken.
+        try { if (Date.now() - statSync(claim).mtimeMs > 2 * 3600_000) rmSync(claim); } catch { /* none */ }
+        let held = false;
+        try { writeFileSync(claim, String(process.pid), { flag: 'wx' }); held = true; } catch { /* another process holds it */ }
+        if (held) {
+            try {
+                // Re-read after winning the claim: the other process may have just stamped.
+                if (guardPinsDue({ env: process.env, config: loadHomeConfig(), lastRunMs: lastRun() })) {
+                    writeFileSync(stamp, new Date().toISOString());
+                    const gp = await node(['guard-pins', '--apply'], 'guards/guard-pins.mjs');
+                    log({ event: 'guard-pins', code: gp.code, out: String(gp.out || '').trim().split('\n').slice(-8) });
+                }
+            } finally { rmSync(claim, { force: true }); }
+        }
     }
 }
 

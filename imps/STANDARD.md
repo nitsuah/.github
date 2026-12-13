@@ -212,6 +212,10 @@ Sources, in order: recurring gate-failure signatures; **repos where imps keep fa
 
 **Kill switch:** `IMPS_RSI=0` or `~/.imps/config.json` → `{"rsi": false}`.
 
+### Guard pins (#650)
+
+`guards/guard-pins.mjs` lists consumer repos whose `risk-guard*.yml` pin trails kit main by more than 20 commits. The `guard-pins` workflow runs it weekly (report only, to the job summary; it uses `IMPS_GITHUB_TOKEN` if set, else `github.token`, and skips repos it cannot read). Bump PRs (`--apply`) come from the dispatcher on the runner: once per 7 days at the end of a cycle, using that machine's `gh` login (stamp `~/.imps/guard-pins.stamp`, `guard-pins` event in `dispatch.jsonl`). **Kill switch:** `IMPS_GUARD_PINS=0` or `~/.imps/config.json` → `{"guardPins": false}`.
+
 ### Manual (hypervisor)
 
 After every few runs, and weekly once imps are routine:
