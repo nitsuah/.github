@@ -37,6 +37,21 @@ test('tasteSkipReason leaves product and design calls, and keeps the owner\'s ow
     assert.match(why[6], /sensitive/);
 });
 
+test('tasteSkipReason additional cases for replaced owner-only phrases', () => {
+    const extraItems = [
+        { text: 'Add a delete button to each saved search row' },
+        { text: 'Show a live preview of the card while editing' },
+        { text: 'Owner decides the launch price' },
+        { text: 'Delete the user account after 30 days' },
+        { text: 'Family budget view groups members' },
+    ];
+    assert.equal(tasteSkipReason(extraItems[0]), null, 'delete button is product work');
+    assert.equal(tasteSkipReason(extraItems[1]), null, 'live preview is product work');
+    assert.match(tasteSkipReason(extraItems[2]), /owner/, 'owner decides matches owner');
+    assert.match(tasteSkipReason(extraItems[3]), /owner/, 'delete user account is owner call');
+    assert.equal(tasteSkipReason(extraItems[4]), null, 'family budget is product work');
+});
+
 test('tasteCandidates skips what was tasted, refused lately, or refused as a whole list', () => {
     const now = Date.parse('2026-12-05T00:00:00Z');
     const keys = (state) => tasteCandidates(items, { repo: 'fire', state, now }).map((i) => i.title.slice(0, 12));
@@ -89,7 +104,9 @@ test('the filed issue is sliced, with the calls already made, and a veto stops i
     assert.match(body, /^2\. Render the toggle/m);
     assert.doesNotMatch(body, /Filed by the imps feeder/, 'a feeder footer would stop the slicer');
     const issue = (labels) => ({ number: 12, title: t.title, body, author: { login: 'nitsuah' }, labels: labels.map((name) => ({ name })) });
-    const item = splitItem(issue(['taste', 'imp:split']), 'nitsuah');
+    assert.equal(splitItem(issue(['taste', 'imp:split']), 'nitsuah'), null, 'a plan with its own ## Slices is the splitter\'s (split-plan.mjs)');
+    // The feeder still slices a taste issue whose plan the splitter cannot read, and follows the calls already made.
+    const item = splitItem({ ...issue(['taste', 'imp:split']), body: body.replace('## Slices', '## Steps') }, 'nitsuah');
     assert.equal(item.decided, true);
     assert.equal(item.key, 'issue-12');
     assert.equal(splitItem(issue(['taste', 'imp:split', 'taste:veto']), 'nitsuah'), null);

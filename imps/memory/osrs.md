@@ -1,5 +1,6 @@
-- **Edits left uncommitted** (×4): imps make changes but never `git add` + `git commit`. Rule 5: always commit after RUNTEST passes; uncommitted work is lost.
-- **Tests never run** (×2): imps edit but skip the RUNTEST command from "Gate limits for this run". Rule 4/10: RUNTEST must pass before committing; a diff without a test run fails the gate.
-- **Lint failed at gate** (×1): flake8 errors block the gate. Fix all lint issues (`flake8 .`) before RUNTEST; the runtest command runs lint too.
-- **Edited outside `allow:` list** (×3): runner discards edits to `bot/checkpoint.py` and other files not in `allow:`. Only edit files explicitly listed in the brief's `allow:`.
-- **Commands denied** (×26): one allowed command per Bash call; tests only through the runtest command. Do not run `pytest`, `flake8`, or `pip` directly — they are denied.
+- Test failures in Docker: git commands fail with "not a git repository" inside container due to worktree path mapping (gate: tests exit non-zero). Tests that need git access may fail in Docker for that reason alone; check whether the failure is this git error before changing code.
+- 4 runs ended with work not committed (gate: no commits / edits left uncommitted). Commit immediately after RUNTEST passes: `git add <files>` then `git commit -m ...`.
+- Lint failed at gate once (gate: lint exit non-zero). RUNTEST runs lint; clear every lint error before committing.
+- Commands denied 26 times by the tool sandbox. One allowed command per Bash call; run tests only through the RUNTEST command.
+- Gate "denied path" means the committed diff touched a gate-denied file (imps/gate.mjs). Never stage or commit files on the denied list; revert them before committing.
+- Earlier runs edited files outside brief (`bot/checkpoint.py`); runner discards those edits. Leave files outside `allow:` alone.

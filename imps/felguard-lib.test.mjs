@@ -34,11 +34,19 @@ test('needs-human items: only machine, billing, destructive, credential and outr
     assert.match(yokai.exact, /on that machine/);
     assert.equal(classify(nh('triage', 'Netlify retirement (owner cancels the site first)... cancel the Netlify site')).why, 'destructive');
     assert.equal(classify(nh('Owner decisions', 'Cloudflare dashboard → Workers & Pages')).why, 'credential');
-    assert.equal(classify(nh('ci: adopt the risk guard', 'Not an imp task: the imp gate rejects every diff under `.github/`')).why, 'credential');
+    assert.equal(classify(nh('ci: adopt the risk guard', 'Not an imp task: the imp gate rejects every diff under `.github/`')).cls, 'session');
     assert.equal(classify(nh('Media predates features', 'recapture', ['<!-- imp-visual -->\nux'])).cls, 'visual');
     assert.equal(classify(nh('[FEATURE] Issues card', 'x', ['Re-read: this is dashboard-level live acceptance. no repo-side implementation remains.'])).cls, 'verify');
     assert.equal(classify({ ...nh('imps: capture 9Router health', 'telemetry'), repo: '.github' }).cls, 'kit');
     assert.equal(classify(nh('chore: bump minimatch to 11.0.7', 'lockfile bumps are maintainer-only')).cls, 'lockfile');
+});
+
+test('kit issues with run records get specific failure classes, not generic kit', () => {
+    const kitFailed = (r) => ({ kind: 'issue', repo: '.github', number: 1, title: 'imps: x', labels: ['imp', 'imp:failed'], comments: [run(r)], kitRepo: '.github' });
+    // size phase -> too-big
+    assert.equal(classify(kitFailed({ phase: 'size', toolTurns: 9, firstEditTurn: 3 })).cls, 'too-big');
+    // test phase with first edit -> test-fail
+    assert.equal(classify(kitFailed({ phase: 'test', end: 'success', toolTurns: 9, firstEditTurn: 3, testExit: 1 })).cls, 'test-fail');
 });
 
 test('PRs: conflicts, red CI, otherwise a review/handoff', () => {

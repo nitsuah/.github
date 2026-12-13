@@ -1,0 +1,9 @@
+{
+  "name": "visual-docs-tools",
+  "private": true,
+  "type": "module",
+  "description": "Shared visual-docs tooling for nitsuah repos (see README.md).",
+  "engines": { "node": ">=22" },
+  "scripts": { "test": "node --test *.test.mjs" },
+  "dependencies": { "sharp": "0.35.6" }
+}

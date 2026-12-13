@@ -11,26 +11,33 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { DEFAULTS } from './defaults.mjs';
+import { feedOrder, feedPaused, pausedLine } from './feed-tiers.mjs';
 import { BRIEF_MARK, configNumber, isPidAlive, normalizeRepoExclusions, parseBriefAuthors } from './lib.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
 import { acquireLock, releaseLock } from './locks.mjs';
 import { HOME, chat, git, rows, runClaude } from './runner.mjs';
 import { targetCheckout } from './checkout.mjs';
 import { PLANNER_RULES, PLANNER_RUN, closeCheckout, evidence, openCheckout, plainAnswer, plannerAnswer, plannerOn, withEvidence } from './planner.mjs';
-import { groomEligible, fetchRepoTree, treeContext, treeExists } from './groom-select.mjs';
-import { promotionVerdict, sensitiveTerm } from './groom-promote.mjs';
-import { FEED_DEFAULTS, RETRY_TRIES, buildBrief, handOff, refusal, refusedBefore, retryDue, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
+import { groomEligible, fetchRepoTree, treeContext, treeExists } from './groom/groom-select.mjs';
+import { promotionVerdict, sensitiveTerm } from './groom/groom-promote.mjs';
+import { FEED_DEFAULTS, RETRY_TRIES, buildBrief, handOff, epicDone, refusal, refusedBefore, retryDue, freshRefusal, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
 import { TASTE_DEFAULTS, TASTE_LABEL, parseTaste, tasteBody, tasteCandidates, tasteCriticPrompt, tasteProblem, tastePrompt, tasteRecord } from './tastemaker.mjs';
-import { epicFiles, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
-import { SIZE_DEFAULTS, countLines } from './size-ratchet.mjs';
+import { epicFiles, epicFinished, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
+import { SIZE_DEFAULTS, countLines } from './guards/size-ratchet.mjs';
 import { SPLIT_LABEL, doneSlices, parseSlice, sliceHold, slicePrompt, sliceProblem, splitItem } from './feed-slice.mjs';
 import { TEST_FILE, bestRecipe, moduleProblem, parseDraft, parsePick, parseTasks, pickProblem, taskKey, taskSkipReason, untestedModules } from './feed-tasks.mjs';
 
-const { values: o } = parseArgs({ options: { 'dry-run': { type: 'boolean', default: false }, repo: { type: 'string' } } });
+const { values: o } = parseArgs({ options: { 'dry-run': { type: 'boolean', default: false }, repo: { type: 'string' }, force: { type: 'boolean', default: false } } });
 const dry = o['dry-run'];
 const owner = DEFAULTS.owner;
 const readJson = (p, d) => { try { return JSON.parse(readFileSync(p, 'utf8')); } catch { return d; } };
 const config = readJson(join(HOME, 'config.json'), {});
+// Paused by default until the backlog is cleaned (feed-tiers.mjs). A --dry-run files nothing, so it still runs.
+const pause = feedPaused({ config, force: o.force });
+if (pause.paused && !dry) {
+    console.log(pausedLine(pause.why));
+    process.exit(0);
+}
 if (!dry && config.feed !== true) {
     console.log('feed: off (opt in with "feed": true in ~/.imps/config.json)');
     process.exit(0);
@@ -120,7 +127,10 @@ for (const repo of new Set(merged.map((r) => r.repo))) {
 // Least recently fed first, so one repo cannot take every slot.
 const lastFed = (repo) => state.fed.findLast((f) => f.repo === repo)?.at || '';
 const wanted = o.repo ? [o.repo] : (Array.isArray(config.feedRepos) ? config.feedRepos : [...recipes.keys()]);
-const repos = wanted.filter((r) => recipes.has(r)).sort((a, b) => lastFed(a).localeCompare(lastFed(b)));
+// Tier 1-2 only; Tier 3 joins at the end and is fed only when nothing above it filed (repo-tiers.json "feed").
+const fair = wanted.filter((r) => recipes.has(r)).sort((a, b) => lastFed(a).localeCompare(lastFed(b)));
+const tiered = o.repo ? { order: fair, fallback: new Set() } : feedOrder(fair); // an explicit --repo is the owner's call
+const repos = tiered.order;
 let poster = null;
 try { poster = gh(['api', 'user', '--jq', '.login']).trim(); } catch { /* the promotion check holds an unknown poster */ }
 
@@ -270,13 +280,21 @@ async function fromEpic({ repo, recipe, tree, open, fresh, why }) {
     const [epic] = open.map((i) => epicItem(i, owner)).filter((i) => i && fresh(`slice:${i.key}`) && !sliceHold(state.fed, repo, i.key));
     if (!epic) return null;
     const no = (reason) => { setAside(repo, `slice:${epic.key}`, reason); why.push(`epic #${epic.parent}: ${reason}`); return null; };
+    const listed = epicFiles(epic.text, tree);
+    const sizes = {};
     let src = null;
     let text = '';
-    for (const f of epicFiles(epic.text, tree)) {
+    for (const f of listed) {
         const t = file(repo, f);
-        if (t && countLines(t) > SIZE_DEFAULTS.threshold) { src = f; text = t; break; }
+        sizes[f] = t == null ? null : countLines(t);
+        if (t != null && countLines(t) > SIZE_DEFAULTS.threshold) { src = f; text = t; break; }
     }
-    if (!src) return no('no listed code file is still over the size threshold');
+    if (!src && !epicFinished(listed, sizes, SIZE_DEFAULTS.threshold)) return no('no listed code file is still over the size threshold, and not every listed file was read (or none are listed); not closing the epic');
+    if (!src) {
+        if (!dry) for (const args of epicDone({ parent: epic.parent, slug: `${owner}/${repo}`, threshold: SIZE_DEFAULTS.threshold })) gh(args);
+        why.push(`epic #${epic.parent}: done, closed`);
+        return null;
+    }
     const prompt = epicPrompt({ repo, file: src, text, epic: epic.text, recipe }) + refusedBefore(state.rejected[`${repo}:slice:${epic.key}`]);
     let m;
     let bad = '';
@@ -320,11 +338,7 @@ async function feedRepo(repo) {
     const open = JSON.parse(gh(['issue', 'list', '-R', `${owner}/${repo}`, '--state', 'open', '--limit', '100', '--json', 'number,title,labels,body,author']));
     if (!dry && open.some((i) => i.labels.some((l) => l.name === 'imp:ready'))) return { skip: 'already has ready work' };
     const md = file(repo, 'TASKS.md') ?? file(repo, 'docs/TASKS.md') ?? '';
-    const fresh = (key) => {
-        const r = state.rejected[`${repo}:${key}`];
-        // What the one-shot planner refused is worth another look now that the planner can read the repo.
-        return retryDue(r, key, { retryDays: limits.retryDays }) || (!/runner/.test(r.by || '') && plannerOn(config));
-    };
+    const fresh = (key) => freshRefusal(state.rejected[`${repo}:${key}`], key, { retryDays: limits.retryDays, planner: plannerOn(config) });
     const all = parseTasks(md);
     const items = all.filter((i) => !taskSkipReason(i) && fresh(i.key) && !state.fed.some((f) => f.repo === repo && f.key === i.key && !f.rolledBack)
         && groomEligible({ repo, title: i.title, body: i.text, labels: [], author: owner }, { owner }).ok).slice(0, 12);
@@ -390,16 +404,18 @@ async function feedRepo(repo) {
 }
 
 let filed = 0;
+let upper = 0; // filings in Tier 1-2 repos: Tier 3 is fed only while this is 0
 for (const repo of repos) {
     if (filed >= limits.perRun) break;
     if (state.fed.filter((f) => f.at.startsWith(today)).length >= limits.dailyCap) { log({ event: 'hold', reason: 'daily cap reached' }); break; }
+    if (upper > 0 && tiered.fallback.has(repo)) { log({ event: 'skip', repo, reason: 'tier 3: fed only when Tier 1-2 filed nothing' }); continue; }
     if (repoPaused(state.fed, repo)) { log({ event: 'skip', repo, reason: 'paused: 2 of its last 3 fed issues failed' }); continue; }
     try {
         planned = new Set();
         checkout = null;
         found = '';
         const r = await feedRepo(repo);
-        if (r.filed) filed++;
+        if (r.filed) { filed++; if (!tiered.fallback.has(repo)) upper++; }
         log(r.filed ? { event: 'filed', issue: r.filed, task: r.task, planner: [...planned].join('+') } : r.tasted ? { event: 'tasted', issue: r.tasted, task: r.task, planner: [...planned].join('+') } : { event: 'skip', repo, reason: r.skip, task: r.task });
         if (r.brief) console.log(r.brief);
     } catch (e) { log({ event: 'error', repo, reason: String(e.message).slice(0, 240) }); } finally {

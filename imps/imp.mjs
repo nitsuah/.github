@@ -19,7 +19,7 @@
 // (the ledger), runs/<id>.jsonl (transcripts). Kit code lives in the detached
 // imps-runner checkout (see setup.ps1 / STANDARD.md § Install). Run support lives in
 // imp-support.mjs, the runner's own worktree work in imp-worktree.mjs.
-import { ratchetOn, ratchetLimits, ratchetReasons, changedSizes } from './size-ratchet.mjs';
+import { ratchetOn, ratchetLimits, ratchetReasons, changedSizes } from './guards/size-ratchet.mjs';
 import { spawnSync } from 'node:child_process';
 import { buildImpPrLabels } from './pr-labels.mjs';
 import { readFileSync, existsSync } from 'node:fs';
@@ -29,6 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { gateTail } from './failure-excerpt.mjs'; import { movedCheck } from './moved-check.mjs';
 import { isNpmEnotempty, parseBrief, summarizeRun, effectiveMaxLines, effectiveMaxTestLines, checkRewrites, dirtyBreakdown, gate, humanOnlyPaths, report, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, tailOutput, deriveFormat, uniqueImpBranchName, extractFailureDiagnostic, resolveRouter, briefRepoName, brokenCommandSignature, riskClass, maxRisk, targetCheckout, refDirName, salvageEligible, SALVAGE_LABEL } from './lib.mjs';
+import { baseRedProblem } from './base-red.mjs';
 import { mergedByAgentCommitBody } from './merge-attribution.mjs';
 import { expectedFamilies, mismatchLine, auditServed, auditLine, MODEL_MISMATCH_MARK } from './served-model.mjs';
 import { runWithSwitchRecovery } from './switch-recover.mjs';
@@ -41,6 +42,7 @@ import { writeTelemetry, gateFailureSignatures } from './telemetry.mjs';
 import { lockPush, pushUnlocked } from './push-lock.mjs';
 import { loadHomeConfig, assertCodeRepoBase, validateBrief, finishRun, noteCommitRecovery, waitForChecks, outcome } from './imp-support.mjs';
 import { NL, briefShell, scriptRun, removeStrayUntracked, porcelainStatus, revertOutOfScope } from './imp-worktree.mjs';
+import { missingFixSymbols } from './fix-symbols.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const COMMIT_RECOVERY_TOOLS = ['Read', 'Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git add:*)', 'Bash(git commit:*)', 'Bash(git log:*)'];
@@ -189,7 +191,7 @@ async function run() {
         const timedOut = p.error?.code === 'ETIMEDOUT';
         const broken = timedOut
             ? `the test command did not finish within ${limitMin} min on the unchanged base`
-            : p.error ? `could not start the test command: ${p.error.code || 'spawn error'}` : brokenCommandSignature(p.status, out);
+            : p.error ? `could not start the test command: ${p.error.code || 'spawn error'}` : brokenCommandSignature(p.status, out) || baseRedProblem(p.status, { test: bm.test, expectRed: bm.expectRed, output: out, exists: (f) => existsSync(join(wt, f)) });
         // The test may have written files (snapshots, reports): the imp starts from a clean base.
         git(wt, 'reset', '-q', '--hard');
         git(wt, 'clean', '-qfd');
@@ -197,6 +199,16 @@ async function run() {
         console.log(`base preflight: test exit ${p.status} in ${Math.round((Date.now() - t0) / 1000)}s${broken ? ` — broken: ${broken}` : ''}`);
         if (broken) {
             return finishRun(id, meta, { end: 'brief-broken', isError: true, turns: 0, toolTurns: 0, toolErrors: 0, tools: {}, served: [], durationMs: Date.now() - t0, finalText: broken });
+        }
+    }
+
+    {
+        const text = readFileSync(o.brief, 'utf8');
+        const absent = missingFixSymbols(parseBrief(text).body, (n) => spawnSync('git', ['-C', wt, 'grep', '-qwF', n]).status !== 1);
+        if (absent.length) {
+            const why = `"## The fix" names ${absent.map((n) => `\`${n}()\``).join(', ')}, which is not in the repo at the base. Name the real function, or say "add" when it is new`;
+            update(id, { baseTest: { ...(rows().find((x) => x.id === id)?.baseTest || {}), broken: why } });
+            return finishRun(id, meta, { end: 'brief-broken', isError: true, turns: 0, toolTurns: 0, toolErrors: 0, tools: {}, served: [], durationMs: 0, finalText: why });
         }
     }
 

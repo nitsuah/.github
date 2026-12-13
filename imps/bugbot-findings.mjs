@@ -36,9 +36,14 @@ export function settledFindings(threads = []) {
         const cs = t.comments || [];
         const first = String(cs[0]?.body || '');
         if (!first.includes(THREAD_MARK)) continue;
-        const at = cs.findIndex((c, i) => i > 0 && String(c.body || '').includes(ACCEPTED_MARK));
-        if (at < 0) continue;
-        const answer = [...cs.slice(1, at)].reverse().find((c) => !String(c.body || '').includes(THREAD_MARK));
+        let at = cs.findIndex((c, i) => i > 0 && String(c.body || '').includes(ACCEPTED_MARK));
+        let answer;
+        if (at >= 0) answer = [...cs.slice(1, at)].reverse().find((c) => !String(c.body || '').includes(THREAD_MARK));
+        else {
+            const last = cs[cs.length - 1];
+            if (!t.isResolved || cs.length < 2 || String(last?.body || '').includes(THREAD_MARK) || DEFER_REPLY.test(String(last?.body || ''))) continue;
+            answer = last;
+        }
         if (!answer || FIX_REPLY.test(String(answer.body || ''))) continue;
         const m = first.match(/\*\*(?:blocker|major|minor|nit)\*\*\s*·\s*(.+)/);
         if (!m) continue;

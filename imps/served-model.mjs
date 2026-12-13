@@ -117,7 +117,7 @@ export function auditLine(a) {
  * (e.g. the paid route then its `:free` twin), or a `<synthetic>` turn (an API error the CLI wrote
  * itself) next to a real one. `auditServed` compares families, so these read as a `match`, but the
  * ledger shows such runs pass the gate 0 to 13% of the time against 53% for a steady route
- * (imps/PIPELINE-REVIEW-2026-11-29.md). A failed gate on a switched run is the provider's failure,
+ * (imps/docs/archive/PIPELINE-REVIEW-2026-11-29.md). A failed gate on a switched run is the provider's failure,
  * not the brief's. Returns the distinct models when switched, else null.
  */
 export function modelSwitched(served = []) {

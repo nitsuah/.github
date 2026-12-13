@@ -85,6 +85,14 @@ export function feedbackSection(gate, id) {
     return `\n\n${parts.join('\n')}\n`;
 }
 
+// Maximum failed imp runs on one issue in any 24-hour window, regardless of who wrote the brief.
+export const MAX_ISSUE_FAILURES_PER_24H = 4;
+
+/** True when this issue already failed `cap` times in the last 24 hours, whatever brief each run had. */
+export function dayCapped(rows = [], repo, issue, { now = Date.now(), cap = MAX_ISSUE_FAILURES_PER_24H } = {}) {
+    return issueFailures(rows, repo, issue, now - 24 * 3600_000) >= cap;
+}
+
 /** A do-nothing or free-model stall run gets a free automatic retry: true while this issue has had at most NOOP_FREE of them. */
 export function noopRetryOk(rows = [], repo, issue, sinceMs = 0) {
     // Same cutoff as issueFailures: a newer brief comment starts a fresh allowance.

@@ -1,7 +1,8 @@
 // node --test imps/brieflint.test.mjs   (no deps)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { codeLines, extractBriefInput, globToRegExp, lintBrief, testIncludeGlobs } from './brieflint.mjs';
+import { gate } from './gate.mjs';
+import { codeLines, extractBriefInput, globToRegExp, lintBrief, lintsWholeRepo, testIncludeGlobs } from './brieflint.mjs';
 import { briefFromComments, validateBriefMeta } from './lib.mjs';
 
 const brief = (front, body = '## Issue o/r#1\nDo the thing.\n') => `---\nrepo: r\nissue: 1\ntest: docker run x --config config/v.mjs y\nmaxLines: 100\nallow: a.js, a.test.js\n${front}---\n${body}`;
@@ -177,6 +178,20 @@ test('allow entries the gate always denies or can never match are problems (moto
     assert.match(mk('src\\\\a.js'), /repo-relative/);
     assert.match(mk('src/**/*.js'), /glob/);
     assert.equal(mk('src/, src/a.js, docs/CHANGELOG.md'), '');
+});
+
+test('Next.js bracketed route segments in allow are literal paths, not globs (.github#647)', () => {
+    const mk = (allow) => lintBrief(brief('').replace('allow: a.js, a.test.js', `allow: ${allow}`)).problems.join('|');
+    assert.equal(mk('app/api/repos/[name]/fix-best-practice/route.ts'), '');
+    assert.equal(mk('app/[...slug]/page.tsx, app/[[...slug]]/page.tsx, pages/[id].tsx'), '');
+    assert.match(mk('src/*.ts'), /glob/);
+    assert.match(mk('src/[a-z].ts'), /glob/);
+    assert.match(mk('app/[name]/*.ts'), /glob/);
+    assert.match(mk('app/[[id]]/page.tsx'), /glob/);
+    // The gate's allow check takes the literal bracket path as written.
+    const g = gate({ numstat: '3\t0\tapp/api/repos/[name]/route.ts', commits: ['abc fix'], testExit: 0, allow: ['app/api/repos/[name]/'] });
+    assert.ok(!g.reasons.some((r) => r.startsWith('outside scope')), g.reasons.join('; '));
+    assert.ok(gate({ numstat: '3\t0\tapp/api/repos/x/route.ts', commits: ['abc fix'], testExit: 0, allow: ['app/api/repos/[name]/'] }).reasons.includes('outside scope app/api/repos/x/route.ts'));
 });
 
 test('an unparseable depends: is a problem, a note after ; is fine', () => {
@@ -423,4 +438,35 @@ test('review round 12: option values are not test-file args (#640)', () => {
     const notCollected = (r) => r.problems.some((p) => p.includes('not collected'));
     assert.ok(!notCollected(lintBrief(mk('npx vitest run test/a.test.mjs -t lib/b.test.mjs'), { read })), '-t value is a name pattern');
     assert.ok(notCollected(lintBrief(mk('npx vitest run --reporter=dot lib/a.test.mjs'), { read })), 'positional path still checked');
+});
+
+test('lint: that lints the whole repo is a problem (#704)', () => {
+    const wholeRepo = (front) => lintBrief(brief(front)).problems.some((p) => p.includes('whole repo'));
+    assert.ok(wholeRepo('lint: docker run --rm x sh -c "npm ci && npm run lint"\n'), 'npm run lint');
+    assert.ok(wholeRepo('lint: docker run --rm x npx eslint .\n'), 'eslint .');
+    assert.ok(wholeRepo('lint: docker run --rm x ruff check .\n'), 'ruff check .');
+    assert.ok(!wholeRepo('lint: docker run --rm x npx eslint --config c.mjs app/a.js tests/a.test.mjs\n'), 'named files');
+    assert.ok(!wholeRepo('lint: docker run --rm x npm run lint:css\n'), 'lint:css script');
+    assert.ok(!wholeRepo(''), 'no lint:');
+});
+
+test('review: whole-repo lint: behind options, chains and similar script names (#704)', () => {
+    assert.ok(lintsWholeRepo('docker run --rm x ruff check --fix .'), 'ruff option before .');
+    assert.ok(lintsWholeRepo('docker run --rm x npx eslint --config config/eslint.config.mjs .'), 'config value is not a target');
+    assert.ok(lintsWholeRepo('docker run --rm x sh -c "npx eslint .&& echo done"'), 'separator right after .');
+    assert.ok(lintsWholeRepo('docker run --rm x sh -c "npx eslint app/a.js && npx eslint . app/b.js"'), 'file target does not cancel .');
+    assert.ok(!lintsWholeRepo('docker run --rm x npm run lint-staged'), 'lint-staged is another script');
+    assert.ok(!lintsWholeRepo('docker run --rm x npm run lint -- app/a.js'), 'npm run lint with named files');
+    assert.ok(!lintsWholeRepo('docker run --rm x ruff check app/a.py'), 'ruff on a file');
+    const start = Date.now();
+    assert.ok(!lintsWholeRepo('docker run --rm x npx eslint' + ' --fix'.repeat(5000) + ' app/a.js'));
+    assert.ok(Date.now() - start < 1000, 'bounded on long option runs');
+});
+
+test('## The fix that hedges its target is a problem (#706)', () => {
+    const hedged = (body) => lintBrief(brief('', '## Issue o/r#1\nDo the thing in a.js.\n' + body)).problems.some((p) => p.includes('hedges'));
+    assert.ok(hedged('## The fix\nIn `renderDashboard()` or equivalent render function, wrap the value.\n'), 'or equivalent');
+    assert.ok(hedged('## The fix\nEdit app/a.js (or similar template)\n'), 'or similar');
+    assert.ok(!hedged('## The fix\nEdit `app/a.js`, function `render()`.\n'), 'exact target');
+    assert.ok(!hedged('## Why\nAn or equivalent fix failed.\n\n## The fix\nEdit `app/a.js`, function `render()`.\n'), 'only ## Why hedges');
 });

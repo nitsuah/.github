@@ -5,7 +5,7 @@
 import { pinnedModelEnv } from './model-pin.mjs';
 import { applyRepoChecks } from './repo-checks.mjs';
 import { applyGitLf } from './git-lf.mjs';
-import { writeGuardSettings } from './write-guard.mjs';
+import { writeGuardSettings } from './guards/write-guard.mjs';
 import { approvedSwap, expectedFamilies, modelSwitched, shouldAbortModelSwitch, switchFlapping } from './served-model.mjs';
 import { watchdogLimits, stallVerdict, appendTail, stderrForLedger, noModelReason } from './stall.mjs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -18,6 +18,8 @@ import { memorySection } from './memory.mjs';
 import { scopeMap, scopeMapEnabled } from './scope-map.mjs';
 import { summarizeRun, effectiveMaxLines, effectiveMaxTestLines, parseBrief, briefRepoName, closesIssue, resolveRouter, errorKind, repeatFailureGuard, REPEAT_GUARD_KINDS, progressNudge, nmVolumes, inScopeChanged, isDeniedPath, writeStreamJsonMessage, isPidAlive, foldChatStream } from './lib.mjs';
 import { DEFAULTS } from './defaults.mjs';
+
+export { chat } from './chat.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -219,7 +221,7 @@ export function applyRiskLabel(url, slug, level) {
 
 export const sh = (bin, args, opts = {}) => {
     const start = Date.now();
-    const r = spawnSync(bin, args, { encoding: 'utf8', windowsHide: true, ...opts });
+    const r = spawnSync(bin, args, { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024, ...opts });
     const entry = {
         timestamp: new Date().toISOString(),
         command: `${bin} ${JSON.stringify(args)}`,
@@ -227,7 +229,7 @@ export const sh = (bin, args, opts = {}) => {
         durationMs: Date.now() - start,
     };
     try { appendFileSync(LOG_FILE, JSON.stringify(entry) + '\n'); } catch (_) {}
-    return { code: r.status, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
+    return { code: r.status ?? 1, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() };
 };
 export const git = (wt, ...args) => sh('git', ['-C', wt, ...args]);
 
@@ -286,7 +288,9 @@ export function lookupIssueGuard(slug, issue) {
 }
 
 export function cleanEnv(src = process.env, settings) {
-    const keep = ['PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'COMSPEC', 'TEMP', 'TMP', 'USERPROFILE', 'HOME',
+    // PATHEXT: without it Windows tools cannot resolve `git` to git.exe, so a pre-commit hook (a Python process) run by
+    // the worker's `git commit` fails with "git failed. Is it installed" (nitsuah/.github#664).
+    const keep = ['PATH', 'Path', 'PATHEXT', 'SYSTEMROOT', 'SystemRoot', 'COMSPEC', 'TEMP', 'TMP', 'USERPROFILE', 'HOME',
         'APPDATA', 'LOCALAPPDATA', 'PROGRAMFILES', 'ProgramFiles', 'ProgramData', 'HOMEDRIVE', 'HOMEPATH', 'DOCKER_HOST', 'IMPS_HOME'];
     const env = Object.fromEntries(keep.filter((k) => src[k]).map((k) => [k, src[k]]));
     applyGitLf(env, src); // built here, not copied: half of someone else's GIT_CONFIG_* set breaks every git command
@@ -584,48 +588,6 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     return metrics;
 }
 
-// One plain chat completion through 9router (OpenAI format): no agent loop, no tools, no
-// 30k-token session resent every turn. For read-only work whose whole input fits in one prompt
-// (reviews). Returns the same shape the review path reads from runClaude.
-export async function chat({ prompt, model = 'MAX', maxTokens = 6000, minutes = 6, stream = false, effort = null }) {
-    const env = cleanEnv();
-    const t0 = Date.now();
-    try {
-        const res = await fetch(`${env.ANTHROPIC_BASE_URL.replace(/\/$/, '')}/chat/completions`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${env.ANTHROPIC_API_KEY}` },
-            body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], max_tokens: maxTokens, stream, ...(effort ? { reasoning_effort: effort } : {}), ...(stream ? { stream_options: { include_usage: true } } : {}) }),
-            signal: AbortSignal.timeout(Number(minutes) * 60_000),
-        });
-        // Streaming: headers arrive at once, so Node's 300 s headers timeout cannot kill a long completion
-        // (a 60 KB bugbot review took over 5 min and ended "fetch failed", 2026-11-21).
-        if (stream && res.ok && res.body) {
-            let state = {};
-            let rest = '';
-            const decoder = new TextDecoder();
-            for await (const chunk of res.body) ({ state, rest } = foldChatStream(state, rest + decoder.decode(chunk, { stream: true })));
-            ({ state } = foldChatStream(state, `${rest}\n`));
-            const u = state.usage || {};
-            return {
-                end: state.finish === 'length' ? 'length' : 'success',
-                finalText: state.content || '',
-                served: state.model ? [state.model] : [], turns: 1, toolErrors: 0, durationMs: Date.now() - t0,
-                tokens: { input: u.prompt_tokens || 0, output: u.completion_tokens || 0, cacheRead: u.prompt_tokens_details?.cached_tokens || 0, cacheWrite: 0 },
-            };
-        }
-        const body = await res.json().catch(() => ({}));
-        if (!res.ok) return { end: `http-${res.status}`, finalText: '', served: [], turns: 1, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, durationMs: Date.now() - t0, toolErrors: 0 };
-        const u = body.usage || {};
-        return {
-            end: body.choices?.[0]?.finish_reason === 'length' ? 'length' : 'success',
-            finalText: body.choices?.[0]?.message?.content || '',
-            served: body.model ? [body.model] : [], turns: 1, toolErrors: 0, durationMs: Date.now() - t0,
-            tokens: { input: u.prompt_tokens || 0, output: u.completion_tokens || 0, cacheRead: u.prompt_tokens_details?.cached_tokens || 0, cacheWrite: 0 },
-        };
-    } catch (e) {
-        return { end: 'chat-error', error: e.message, finalText: '', served: [], turns: 1, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, durationMs: Date.now() - t0, toolErrors: 0 };
-    }
-}
 
 // ── brief ─────────────────────────────────────────────────────────────────
 // Every brief gets PREAMBLE.md (the shared, RSI-maintained rules) in front.
@@ -662,16 +624,15 @@ export function loadBrief(path, wt) {
     const limits = [
         meta.allow && `- You may only change files under: ${meta.allow}. Anything else fails the gate.`,
         `- Non-test changes must stay under ${effectiveMaxLines(meta.maxLines)} changed lines; test files (\`tests/\`, \`*.test.*\`, \`*.spec.*\`) under ${effectiveMaxTestLines(meta.maxTestLines, meta.maxLines)}.`,
-        (meta.test || meta.lint) && `- Run the tests and lint with exactly \`${RUNTEST}\` (no arguments, one command on its own). It runs this brief's test and lint commands for you. Never run the brief's docker/npm/npx commands yourself; they're denied.`,
+        (meta.test || meta.lint) && `- Run the tests and lint with exactly \`${RUNTEST}\` (no arguments, one command on its own). It runs this brief's test and lint commands for you. Never run the brief's docker/npm/npx commands yourself; they're denied. Give that Bash call a timeout of 600000. If it is moved to the background anyway, Read \`.imp/runtest.log\` in the worktree: while its first line is \`runtest: running (invocation ...)\` this run has not finished, so do other allowed work and Read it again; once the first line is \`runtest: done (invocation ...)\`, the rest of the file is this run's result. Never sleep or read temp files.`,
     ].filter(Boolean).join('\n');
     // Vault playbook (IMPS_VAULT_PROMPT) is for humans / RSI logging — never
     // injected into the worker prompt (token cost). See resolveVaultPrompt().
-    // Per-repo memory (memory.mjs): this machine's recent failures in the repo,
-    // the kit's curated lessons for it, and a digest of the repo's agent docs.
-    // Never fatal: a broken ledger line or unreadable doc just drops the section.
+    // Per-repo memory (memory.mjs): recent outcomes, kit lessons and repo-local docs.
+    // Never fatal: unreadable docs simply drop the section.
     let memory = '';
     try {
-        memory = memorySection({ rows: rows(), repo: briefRepoName(meta.repo), kitDir: HERE, wt });
+        memory = memorySection({ rows: rows(), repo: briefRepoName(meta.repo), kitDir: HERE, wt, vaultDir: process.env.IMPS_VAULT_DIR, promptPath: process.env.IMPS_VAULT_PROMPT });
     } catch { memory = ''; }
     // Scope map (scope-map.mjs): each allow: file's size and symbol outline, brief-named symbols starred. Never fatal.
     let map = '';

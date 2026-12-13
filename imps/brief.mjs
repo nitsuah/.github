@@ -3,6 +3,7 @@
 // Moved out of lib.mjs unchanged (pure move); lib.mjs re-exports the public names.
 import { DEFAULTS } from './defaults.mjs';
 import { exitHint } from './diagnostics.mjs';
+import { isDeniedPath } from './gate.mjs';
 
 // A brief is markdown with an optional `---` front matter of `key: value`
 // lines (repo, issue, test, maxLines, allow). Returns { meta, body }.
@@ -79,7 +80,7 @@ export function validateBriefMeta(brief, expectedRepo, expectedIssue) {
     if (String(meta.issue).trim() !== String(expectedIssue).trim()) {
         return 'Brief `issue` (' + meta.issue + ') does not match the target issue number (' + expectedIssue + ')';
     }
-    return dockerGitProblem(meta) || briefProblem(brief);
+    return dockerGitProblem(meta) || allowProblem(meta) || briefProblem(brief);
 }
 
 // A concrete file the brief points at: a path with a directory, a bare file name with an extension
@@ -96,6 +97,9 @@ export function briefProblem(brief) {
     const { meta, body } = parseBrief(String(brief || ''));
     if (!String(meta.test || '').trim()) {
         return 'Brief has no `test:` command. Every brief needs one: the gate runs it, and without it the run ends "tests not run".';
+    }
+    if (/__init__\.py/.test(String(meta.test))) {
+        return 'Brief `test:` names an `__init__.py` file, and pytest collects no tests from it. Name a `test_*.py` file.';
     }
     if (meta.mode && !['agent', 'script'].includes(String(meta.mode).trim())) {
         return `Brief \`mode:\` must be \`agent\` (default) or \`script\`, not \`${meta.mode}\`.`;
@@ -158,7 +162,7 @@ export function brokenCommandSignature(status, output = '') {
     const patterns = [
         [head, /^error: option '[^'\n]*' argument '[^'\n]*' is invalid/im, 'the test command passes an invalid option argument'],
         [head, /^(?:[\w./-]+: )?error: (?:unknown|invalid) option\b/im, 'the test command uses an unknown option'],
-        [head, /^(?:[\w./-]+: )?(?:error: )?unrecognized (?:option|arguments?)\b/im, 'the test command uses an unrecognized option'],
+        [head, /^(?:[^\n:]+: )?(?:error: )?unrecognized (?:option|arguments?)\b/im, 'the test command uses an unrecognized option'],
         [head, /^npm (?:ERR!|error) Missing script:/im, 'the test command names an npm script that does not exist'],
         [head, /^'[^'\n]+' is not recognized as an internal or external command/im, 'the test command names a program that does not exist'],
         [head, /^[\w./-]+: (?:line \d+: )?[^\s:]+: command not found$/im, 'the test command names a program that does not exist'],
@@ -170,6 +174,8 @@ export function brokenCommandSignature(status, output = '') {
         [status === 4 ? all : '', /^ImportError while loading conftest /m, 'pytest cannot load conftest.py on the unchanged base (the test command does not install a package it imports)'],
         [all, /^(?:#\d+ )?ERROR: failed to solve\b/im,'the docker build in the test command fails on the unchanged base'],
         [all, /^(?:ERROR: )?(?:unable to prepare context|failed to read dockerfile)\b/im, 'the docker build context or Dockerfile path is wrong'],
+        [all, /^npm warn exec The following package was not found and will be installed: tsc@/im, 'the test command runs `npx tsc` but the repo does not depend on typescript, so npx fetched the unrelated `tsc` stub (add typescript as a dev dependency, or call the repo script that runs tsc)'],
+        [all, /^(?:=+ )?no tests ran in [\d.]+s\b|^\s*(?:Error: )?No test files found\b/im, 'the test command selects no tests (point it at a test file that exists)'],
     ];
     for (const [text, re, why] of patterns) if (re.test(text)) return why;
     return null;
@@ -279,4 +285,17 @@ export function unmetDepends(deps = [], { isOpen, rows = [] }) {
         if (!d.owner && rows.some((r) => r.repo === d.repo && Number(r.issue) === d.number && r.outcome === 'merged')) return false;
         return isOpen(d); // unknown counts as open: wait rather than run too early
     });
+}
+
+/** An `allow:` entry the gate can never accept, or a `depends:` that parses to nothing. Returns an error string or null. */
+export function allowProblem(meta = {}) {
+    for (const p of String(meta.allow || '').split(',').map((x) => x.trim()).filter(Boolean)) {
+        if (isDeniedPath(p)) return `Brief \`allow:\` names ${p}, which the gate always denies (.github/, .env*, secrets/, lockfiles, CODEOWNERS, imps/defaults.mjs): no imp can change it. Remove it; a human makes that change.`;
+        if (/^\.\/|^\/|^[A-Za-z]:|\\/.test(p)) return `Brief \`allow:\` entry must be a repo-relative POSIX path without ./, a leading / or backslashes: ${p}`;
+    }
+    const dep = String(meta.depends || '').trim();
+    if (dep && !/^(none|n\/a|-)\s*(;|$)/i.test(dep) && !parseDepends(dep, meta.repo || '').length) {
+        return `Brief \`depends:\` has no parseable reference (start with #N or repo#N, no quotes; notes go after a ;): ${dep}`;
+    }
+    return null;
 }

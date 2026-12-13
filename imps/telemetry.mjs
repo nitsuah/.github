@@ -6,6 +6,7 @@ const EVENTS = new Set(['run-end', 'gate-end']);
 const RUN_OUTCOMES = new Set(['worker-success', 'worker-error', 'worker-timeout', 'worker-killed', 'worker-no-edit-timeout', 'worker-spawn-failed', 'worker-other']);
 const FAILURE_KINDS = new Set([
     'edit-miss', 'edit-unread', 'bad-tool-call', 'denied', 'missing-path', 'command-failed', 'timeout', 'other',
+    'hook-fail',
     'gate-test-failure', 'gate-test-not-run', 'gate-lint-failure', 'gate-scope', 'gate-diff-size', 'gate-commit-trailer',
     'gate-no-commits', 'gate-edits-uncommitted', 'gate-no-code-change', 'gate-manual-fail', 'gate-other',
 ]);

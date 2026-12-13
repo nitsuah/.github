@@ -13,6 +13,24 @@ import { BRIEF_MARK, briefFromComments, parseBrief, parseDepends, isDeniedPath, 
 // wiring are written (vigil#359: 56 inline lines, 136-line diff; fire#335: 107 lines, 160-line diff).
 export const SIZE_FACTOR = 2.5;
 
+// A hedged target ("or equivalent") makes the imp search for the real one until the no-edit watchdog stops it (fire#547, fire#679).
+export const HEDGED_TARGET = /\bor equivalent\b|\bor similar\b|\bor whichever\b|\bor wherever\b|\bor the like\b/i;
+
+// A lint command that scans the whole repo: `npm run lint`, `eslint .`, `ruff check .`. The gate runs it on every change, so any
+// error in a file outside allow: fails the run and no imp can fix it (motor-pool#149). Scanned as tokens per shell segment, not
+// one regex, so the check stays linear on any input (CodeQL js/redos) and `.` cannot hide behind options or a chained command.
+export const LINTS_A_FILE = /^[\w./-]+\.(?:m?[jt]sx?|py)$/;
+export function lintsWholeRepo(cmd) {
+    for (const seg of String(cmd || '').split(/&&|\|\||[;|&\n]/)) {
+        const t = seg.replace(/[\\"']/g, ' ').trim().split(/\s+/);
+        const npm = t.findIndex((x, i) => x === 'npm' && t[i + 1] === 'run' && t[i + 2] === 'lint');
+        if (npm >= 0 && !t.slice(npm + 3).some((x) => LINTS_A_FILE.test(x))) return true;
+        const tool = t.findIndex((x, i) => /(?:^|\/)eslint$/.test(x) || (x === 'ruff' && t[i + 1] === 'check'));
+        if (tool >= 0 && t.slice(tool + 1).some((x) => x === '.' || x === './')) return true;
+    }
+    return false;
+}
+
 /**
  * Accept the standalone brief file or the marker-first comment as posted to GitHub.
  * Match the documented optional outer fence, but reject nested or malformed
@@ -58,7 +76,7 @@ export function codeLines(body) {
 }
 
 // Four brief features that predicted whether a paid-route Nemotron run opened a PR, measured on 282
-// single-model runs 2026-11-17..12-01 (imps/FAILURE-STUDY-2026-12-01.md). PR rate by how many hold:
+// single-model runs 2026-11-17..12-01 (imps/docs/archive/FAILURE-STUDY-2026-12-01.md). PR rate by how many hold:
 // 1 → 14%, 2 → 30%, 3 → 54%, 4 → 77% (in-sample; re-measure). Advisory: they become warnings, never problems.
 export const BRIEF_SCORE_RATES = { 0: 0, 1: 14, 2: 30, 3: 54, 4: 77 };
 const FULL_SUITE = /\bnpm (?:run )?test\b(?!\s+--\s+\S+\.(?:test|spec)\.)|\bnpm run build\b|\bplaywright\b|\bnpx vitest run\s*(?:&&|"|'|$)|\bpytest\s*(?:&&|"|'|$)/;
@@ -99,9 +117,15 @@ export function lintBrief(text, { exists, read } = {}) {
             problems.push(`${k}: must be a docker command: the gate runs it on the runner host, which cannot be assumed to have node or npm`);
         }
     }
+    if (lintsWholeRepo(meta.lint)) {
+        problems.push('lint: lints the whole repo; any error outside allow: fails the gate and no imp can fix it. Pass the changed files (for example `npx eslint --config config/eslint.config.mjs app/lib/a.js tests/a.test.mjs`)');
+    }
     // The dispatcher's own structural check (no test, bad mode, no named file): fail here, before an attempt is spent.
     const structural = meta.test ? briefProblem(extracted.brief) : null;
     if (structural) problems.push(structural);
+    const fixText = (body.match(/## The fix([\s\S]*?)(?=\n## |$)/) || [])[1] || '';
+    const hedge = fixText.match(HEDGED_TARGET);
+    if (hedge) problems.push(`## The fix hedges its target ("${hedge[0]}"): name the exact file and function; the imp searches for the real one until the no-edit watchdog stops it`);
     const max = Number(meta.maxLines);
     if (meta.maxLines && !(max >= 20)) problems.push(`maxLines ${meta.maxLines} is not a number >= 20`);
     if (/^```/m.test(body)) problems.push('nested ``` fence in the body (use ~~~)');
@@ -114,7 +138,7 @@ export function lintBrief(text, { exists, read } = {}) {
     // named .env.example could never pass). Catch both before an attempt is spent.
     for (const p of (meta.allow || '').split(',').map((x) => x.trim()).filter(Boolean)) {
         if (/^\.\/|^\/|^[A-Za-z]:|\\/.test(p)) problems.push(`allow entry must be a repo-relative POSIX prefix without ./, a leading / or backslashes: ${p}`);
-        else if (/[*?{}[\]]/.test(p)) problems.push(`allow entry is a glob but the gate matches plain path prefixes (use a directory prefix or exact file): ${p}`);
+        else if (/[*?{}[\]]/.test(p.replace(LITERAL_BRACKET_SEGMENT, '$1'))) problems.push(`allow entry is a glob but the gate matches plain path prefixes (use a directory prefix or exact file): ${p}`);
         else if (isDeniedPath(p)) problems.push(`allow entry is always denied by the gate (.github/, .env*, secrets/, lockfiles, CODEOWNERS, imps/defaults.mjs): ${p}`);
     }
     if (meta.depends && !/^(none|n\/a|-)\s*(;|$)/i.test(meta.depends.trim()) && !parseDepends(meta.depends, meta.repo || '').length) problems.push(`depends: has no parseable reference (start with #N or repo#N, no quotes; notes go after a ;): ${meta.depends}`);
@@ -177,6 +201,11 @@ export function lintBrief(text, { exists, read } = {}) {
     const scored = briefScore(meta, body);
     return { meta, problems, warnings, advice: scored.warnings, score: scored.score, scoreRate: scored.rate };
 }
+
+/** Next.js route folders and files ([id], [...slug], [[...slug]]) are literal names that the gate's startsWith matches as-is.
+ * Only a bracketed identifier that opens a path segment counts, so ranges like src/[a-z].ts stay globs (src/[ab].ts reads as literal);
+ * [[id]] and other unpaired forms stay globs. */
+export const LITERAL_BRACKET_SEGMENT = /(^|\/)(?:\[\[\.\.\.[A-Za-z_$][\w$]*\]\]|\[\.\.\.[A-Za-z_$][\w$]*\]|\[[A-Za-z_$][\w$]*\])(?=\/|\.|$)/g;
 
 /** The string globs in a vitest config's `test.include` array, ignoring nested blocks such as `test.coverage.include`.
  * Returns [] when there is no `test: { ... include: [...] }` (vitest's defaults then collect everything) or the array holds

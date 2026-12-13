@@ -28,6 +28,8 @@ test('summarizeRun counts turns, tool errors, denials, tokens and model switches
 });
 
 test('errorKind buckets common tool failures', () => {
+    assert.equal(errorKind('pre-commit hook failed\nFatalError: git failed'), 'hook-fail');
+    assert.equal(errorKind('husky - pre-commit script failed (code 1)'), 'hook-fail');
     assert.equal(errorKind('String to replace not found in file.'), 'edit-miss');
     assert.equal(errorKind('File has not been read yet. Read it first'), 'edit-unread');
     assert.equal(errorKind('Exit code 1\nnpm ERR!'), 'command-failed');

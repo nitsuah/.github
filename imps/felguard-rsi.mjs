@@ -1,7 +1,7 @@
 // felguard RSI: when a failure class keeps recurring (or its remedies keep losing), propose a kit improvement as an
 // imp:ready issue in the kit repo. The imps then open the PR, gated by the kit tests, bugbot and CodeRabbit like any
 // other change, so felguard never edits the kit directly. Capped per day; one open proposal per class.
-import { KIT_TEST } from './rsi-lib.mjs';
+import { KIT_TEST } from './rsi/rsi-lib.mjs';
 import { recurring, remedyStats, LADDERS } from './felguard-lib.mjs';
 
 export const PROPOSAL_MARK = (cls) => `<!-- felguard-proposal cls=${cls} -->`;
@@ -34,6 +34,15 @@ export function evidenceLines(log = [], refs = []) {
     return lines;
 }
 
+export function remediesWork(stats = {}, cls, { minTries = 10, minRate = 0.8 } = {}) {
+    let tries = 0, wins = 0;
+    for (const [k, v] of Object.entries(stats)) {
+        if (!k.startsWith(`${cls}:`) || k === `${cls}:kit-proposal`) continue;
+        tries += v.tries; wins += v.wins;
+    }
+    return tries >= minTries && wins / tries >= minRate;
+}
+
 /**
  * Proposals due this cycle. log: felguard.jsonl rows; openTitles: open kit issue titles; filedToday: proposals already
  * filed in the last 24 h. A class qualifies when it recurs (>= 3 items in 3 days) or its ladder is exhausted on an item
@@ -53,6 +62,7 @@ export function dueProposals({ log = [], openTitles = [], filedToday = 0, cap = 
     const out = [];
     for (const r of [...counts.values()].sort((a, b) => b.count - a.count)) {
         if (filedToday + out.length >= cap) break;
+        if (remediesWork(stats, r.cls)) continue;
         const title = proposalTitle(r.cls);
         if (open.has(title) || !TARGETS[r.cls]) continue;
         const [allow, change] = TARGETS[r.cls];

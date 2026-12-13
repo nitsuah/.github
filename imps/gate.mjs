@@ -151,10 +151,13 @@ export const TEST_PATH = /(^|\/)(tests?|__tests__|tests_playwright|e2e|spec)\/|\
  * cap) so a brief that asks for several test scenarios is not rejected for
  * size: vhs#169 wrote 125 code lines and a 224-line spec and failed a 180
  * cap that review would have accepted.
+ * A brief value can raise the cap but never lower it below the floor
+ * (twice the effective code cap).
  */
 export function effectiveMaxTestLines(metaMaxTest, metaMax, slack = 0) {
-    if (metaMaxTest) return Number(metaMaxTest) + Number(slack);
-    return 2 * effectiveMaxLines(metaMax) + Number(slack);
+    const floor = 2 * effectiveMaxLines(metaMax);
+    const n = metaMaxTest ? Number(metaMaxTest) : floor;
+    return (Number.isNaN(n) ? n : Math.max(n, floor)) + Number(slack);
 }
 
 /**

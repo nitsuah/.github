@@ -12,12 +12,16 @@ import { readFileSync, writeFileSync, existsSync, rmSync, statSync, openSync, re
 import { readLock, lockOwnedBy, acquireLock, releaseLock, writeLockAtomic } from './locks.mjs';
 import { hostname, uptime } from 'node:os';
 import { join } from 'node:path';
-import { isPidAlive, touchDeadPid, overflowWasEmpty, sharedLanes, sweepTickOn, tailSweepDue, sweepDue, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, infraCooling, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, staleClaim, STALE_ON_CLOSE, lockIsStale, parseClaim, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, NO_BRIEF_MARK, validateBriefMeta, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, repoSlug, refDirName } from './lib.mjs';
+import { isGroomable } from './groom/groom-select.mjs';
+import { isPidAlive, touchDeadPid, overflowWasEmpty, overflowBackedOff, sharedLanes, sweepTickOn, tailSweepDue, sweepDue, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, infraCooling, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, staleClaim, STALE_ON_CLOSE, lockIsStale, parseClaim, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, NO_BRIEF_MARK, validateBriefMeta, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, repoSlug, refDirName } from './lib.mjs';
 import { parseImpResult } from './router-switch-park.mjs';
 import { originUrl, update as updateRun } from './runner.mjs';
 import { DEFAULTS } from './defaults.mjs';
+import { dayCapped } from './attempts.mjs';
+import { repoSigCooling } from './run-signature.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
-import { rsiDue } from './rsi-lib.mjs';
+import { rsiDue } from './rsi/rsi-lib.mjs';
+import { guardPinsDue } from './guards/guard-pins.mjs';
 
 // Process-wide state (args, config, HOME, machine, log, gh) lives in dispatch-ctx.mjs so this script can be split into modules.
 import { startFeeder } from './feed-trigger.mjs';
@@ -73,7 +77,8 @@ let sweepOnly = false;
 if (!acquire(LOCK, lockInfo)) {
     const main = lockState(LOCK);
     const overflowAfterMs = Number(loadHomeConfig().overflowAfterMs ?? DEFAULTS.overflowAfterMs);
-    const ok = !!main && process.env.IMPS_OVERFLOW !== '0' && !o.only && !overflowWasEmpty(tailText(LOG, 64 * 1024).split(/\r?\n/)) && mayOverflow({
+    const tail = tailText(LOG, 64 * 1024).split(/\r?\n/);
+    const ok = !!main && process.env.IMPS_OVERFLOW !== '0' && !o.only && !overflowWasEmpty(tail) && !overflowBackedOff(tail, Date.now(), configNumber(loadHomeConfig(), 'overflowEmptyCycles', 3), configNumber(loadHomeConfig(), 'overflowBackoffMs', 30 * 60_000)) && mayOverflow({
         mainText: main.text,
         mainMtimeMs: main.mtimeMs,
         overflow: existsSync(OVERFLOW_LOCK) ? OVERFLOW_LOCK : null,
@@ -252,7 +257,7 @@ if (!overflow) {
 
     // One PR per issue: close open imp PRs whose issue a merged imp PR already fixed.
     try {
-        const mergedImp = searchOwners('prs', ['--merged', '--label', 'imp', '--limit', '100', '--sort', 'updated', '--json', 'url,body,number,repository']);
+        const mergedImp = searchOwners('prs', ['--merged', '--label', 'imp', '--limit', '100', '--sort', 'updated', '--json', 'url,body,number,repository'], { cache: true });
         ledger = readLedger();
         for (const d of duplicateImpPrs(openImpAll, mergedImp)) {
             log({ event: 'duplicate-closed', pr: d.pr.url, mergedPr: d.mergedPr.url, issue: d.key });
@@ -343,6 +348,13 @@ if (!overflow) {
     }
 }
 
+// Slice filing (no model): the next part of each tastemaker `## Slices` plan becomes a child issue, one at a time (splitter.mjs).
+// Before groom-det so the child is groomed this cycle. Kill switch: IMPS_SPLIT=0 or config split:false.
+if (!overflow && process.env.IMPS_SPLIT !== '0' && HOME_CONFIG.split !== false && !o.only) {
+    const sp = await node(['splitter', ...(dry ? ['--dry-run'] : [])], 'splitter.mjs');
+    log(sp.code ? { event: 'split-error', code: sp.code, out: String(sp.out || '').slice(-300) } : { event: 'split', summary: (String(sp.out).match(/^split: .*$/m) || [''])[0] });
+}
+
 // Deterministic grooming (no model), every cycle and before the queue is read, so what it promotes runs this cycle:
 // unlabelled issues get a templated brief + imp:ready or imp:needs-brief with reasons. Kill switch: IMPS_GROOM=0.
 if (!overflow && process.env.IMPS_GROOM !== '0' && HOME_CONFIG.groom !== false && !o.only) {
@@ -371,7 +383,7 @@ for (const i of queuedRaw) {
         missingCheckoutRepos.add(i.repo);
     }
 }
-const impPRs = searchOwners('prs', ['--state', 'open', '--label', 'imp', '--limit', '100', '--json', 'repository']).map((p) => p.repo);
+const impPRs = searchOwners('prs', ['--state', 'open', '--label', 'imp', '--limit', '100', '--json', 'repository'], { cache: true }).map((p) => p.repo);
 
 const repos = {};
 for (const name of new Set([...queued.map((i) => i.repo), ...impPRs])) {
@@ -425,7 +437,7 @@ function* pickable() {
             candidates: pool,
             repos: Object.fromEntries(Object.entries(repos).map(([k, v]) => [k, { ...v, impPRs: (v.impPRs || 0) + taken(k) }])),
             // wip is not reduced here: the impPRs bump above already counts what is picked.
-            max: Number(o.max) - picked.length, wip: Number(o.wip), perRepo,
+            max: Number(o.max) - picked.length, cycleMax: Number(o.max), wip: Number(o.wip), perRepo,
             dailyCap: Number(o['daily-cap']) - picked.length, ...budget,
         });
         if (!batch.length) return;
@@ -444,6 +456,12 @@ for (const i of pickable()) {
     }
     if (isEpicIssueBody(issueData.body)) {
         log({ event: 'skip-epic', repo: i.repo, number: i.number });
+        continue;
+    }
+    // A parked, epic, split or needs-human issue, or a generated tracker issue, is never run even with imp:ready on it.
+    const groomable = isGroomable({ labels: liveLabels, body: issueData.body });
+    if (!groomable.ok) {
+        log({ event: 'skip-not-groomable', repo: i.repo, number: i.number, reason: groomable.reason });
         continue;
     }
     // Visual/UX work is never imp work, even when a brief is posted and imp:ready re-added.
@@ -504,6 +522,20 @@ This issue is labelled \`ux-review\` (visual work: promo spots, screenshots), wh
     if (infraCooling(readLedger(), i.repo, i.number)) {
         log({ event: 'infra-cooldown', repo: i.repo, number: i.number });
         continue;
+    }
+    // 24-hour cap: stop picking this issue if it failed MAX_ISSUE_FAILURES_PER_24H times in the last rolling 24 hours, regardless of briefs.
+    if (dayCapped(readLedger(), i.repo, i.number, {})) {
+        log({ event: 'issue-day-cap', repo: i.repo, number: i.number });
+        continue;
+    }
+    // Repo-level pause: the last three runs here failed the same repo or toolchain way, so another issue would burn a run on the same cause.
+    // No relabel and no comment: the repo is picked again once those runs age out of the window.
+    if (process.env.IMPS_SIG_COOLING !== '0') {
+        const sc = repoSigCooling(readLedger(), i.repo, {});
+        if (sc) {
+            log({ event: 'repo-sig-cooling', repo: i.repo, number: i.number, sig: sc.sig, fix: sc.fix });
+            continue;
+        }
     }
     const fails = issueFailures(readLedger(), i.repo, i.number, briefAt);
     if (fails >= DEFAULTS.maxIssueFailures) {
@@ -664,6 +696,30 @@ if (rsiDue({ flag: o.rsi, env: process.env, config: loadHomeConfig(), dispatchLi
     } else {
         const rsi = await node(['rsi', ...(dry ? ['--dry-run'] : [])], 'rsi.mjs');
         log({ event: 'rsi', code: rsi.code, out: rsi.out.trim().split('\n').slice(-5) });
+    }
+}
+
+// Weekly, from this machine's gh login (write access, no CI secret): open bump PRs for stale risk-guard pins (#650).
+// Stamped before the run so a failure waits a week too. Kill switch: IMPS_GUARD_PINS=0 or config guardPins:false.
+if (!dry) {
+    const stamp = join(HOME, 'guard-pins.stamp');
+    const claim = `${stamp}.lock`;
+    const lastRun = () => { try { return statSync(stamp).mtimeMs; } catch { return 0; } };
+    if (guardPinsDue({ env: process.env, config: loadHomeConfig(), lastRunMs: lastRun() })) {
+        // Exclusive claim (a leftover main whose lock expired may reach here too); a crashed claim older than 2h is retaken.
+        try { if (Date.now() - statSync(claim).mtimeMs > 2 * 3600_000) rmSync(claim); } catch { /* none */ }
+        let held = false;
+        try { writeFileSync(claim, String(process.pid), { flag: 'wx' }); held = true; } catch { /* another process holds it */ }
+        if (held) {
+            try {
+                // Re-read after winning the claim: the other process may have just stamped.
+                if (guardPinsDue({ env: process.env, config: loadHomeConfig(), lastRunMs: lastRun() })) {
+                    writeFileSync(stamp, new Date().toISOString());
+                    const gp = await node(['guard-pins', '--apply'], 'guards/guard-pins.mjs');
+                    log({ event: 'guard-pins', code: gp.code, out: String(gp.out || '').trim().split('\n').slice(-8) });
+                }
+            } finally { rmSync(claim, { force: true }); }
+        }
     }
 }
 

@@ -12,7 +12,7 @@ export * from './brief-comments.mjs';
 export * from './run-summary.mjs';
 export * from './gate.mjs';
 export { inScopeChanged, outOfScopeTracked, checkRewrites, strayUntracked, dirtyBreakdown } from './git-paths.mjs';
-export * from './pr-guard.mjs';
+export * from './guards/pr-guard.mjs';
 export * from './attempts.mjs';
 export * from './queue.mjs';
 export * from './infra.mjs';

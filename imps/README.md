@@ -151,7 +151,13 @@ node imps/rsi.mjs --dry-run
 
 `rsi.mjs` turns recurring gate failures, fix-loop `needs-human` spikes, and open `bot:journey` / `bot:review` issues into capped `imp:ready` issues with briefs (including kit briefs against `.github`). Kill switch: `IMPS_RSI=0` or `~/.imps/config.json` → `"rsi": false`. Still inside the normal gate / path deny / caps.
 
-## Feeder (opt-in)
+## Priority: repo tiers and WSJF
+
+The queue is ranked, not flat. `imps/repo-tiers.json` puts each repo in a tier (0 force multipliers = 3, 1 daily drivers and flagship = 5, 2 active tools = 3, 3 research and niche = 1; an unlisted repo is Tier 2, `defaultTier`). `wsjf.mjs` scores each ready issue `(tier value + urgency) / size` with no model calls: urgency is 8 for security, vulnerability or a broken prod deploy, 5 for a bug or red `main`, 3 for a feature or blocker, 1 for anything else (refactor, test gap, docs, chore); size is 1 for a small brief (`size:s`, <= 150 lines), 2 when unknown, 5 for an epic, split or 400+ lines. `pickIssues` runs the highest score first inside the usual rule that repos a human is working in wait, and the groomer promotes in the same order. Dispatch cap: while Tier 1-2 work is ready, `nitsuah/.github` keeps at most `max(minSlots, floor(share * --max))` imp PRs in flight (1 at the defaults: share 0.2, minSlots 1; `budget` in `repo-tiers.json`), except urgency-8 work. Kill switch: `IMPS_WSJF=0`.
+
+## Feeder (opt-in, paused by default)
+
+**Paused until the issue backlog is cleaned** (`feedPaused: true` in `defaults.mjs`): `feed.mjs` prints `feed: paused (...)` and exits 0, and the dispatcher does not start it. Resume with `IMPS_FEED_PAUSED=0`, `"feedPaused": false` in `~/.imps/config.json`, or `node imps/feed.mjs --force` for one run (`--dry-run` always works). Once resumed it files only into Tier 1-2 repos, and into Tier 3 only when a pass filed nothing there; Tier 0 is never fed (`feed` in `repo-tiers.json`; an explicit `--repo` is honoured).
 
 `feed.mjs` refills a low queue: first from each repo's TASKS.md, then with test-only briefs for small modules no test covers. Turn it on with `"feed": true` in `~/.imps/config.json`; the dispatcher then starts it, at most once an hour, when fewer than `feedBelow` issues are ready (`IMPS_FEED=0` stops that). Try it first with `node imps/feed.mjs --dry-run [--repo name]`, which files nothing and prints the brief it would file. The rules are in [STANDARD.md](./STANDARD.md) under Feeder.
 
@@ -161,7 +167,7 @@ node imps/rsi.mjs --dry-run
 
 ## Groomer (opt-in)
 
-`groom.mjs` drafts briefs every 3 hours, up to `groomDailyIssueCap` (25) a day, for open issues with no `imp:*` label that a trusted author filed (the owner, plus `groomTrustedAuthors`); no `bug`/`enhancement` label is needed. It skips untrusted, security/audit/design and epic or multi-phase issues before drafting, so they cannot use up the cap (`groom-select.mjs`). The drafting prompt gets the repo file list (one `git/trees` call, images and build output dropped, capped at 400 paths), the files the issue names (up to 4, from the default branch) and the brief checklist, and it copies the test command and style of the repo's newest trusted brief. Each draft then goes through `groom-promote.mjs`, which is fail-closed:
+`groom.mjs` drafts briefs every 3 hours, up to `groomDailyIssueCap` (25) a day, for open issues with no `imp:*` label that a trusted author filed (the owner, plus `groomTrustedAuthors`); no `bug`/`enhancement` label is needed. It skips untrusted, security/audit/design and epic or multi-phase issues before drafting, so they cannot use up the cap (`groom/groom-select.mjs`). The drafting prompt gets the repo file list (one `git/trees` call, images and build output dropped, capped at 400 paths), the files the issue names (up to 4, from the default branch) and the brief checklist, and it copies the test command and style of the repo's newest trusted brief. Each draft then goes through `groom/groom-promote.mjs`, which is fail-closed:
 
 - **Promoted** (posted as a real `<!-- imp-brief -->` with `imp:ready`, so the next dispatch cycle runs it) only when all of these hold: the issue author is the owner or in `groomTrustedAuthors`; no security label; no security term (auth, token, secret, webhook, payment, crypto, session, permission, injection and similar) in the issue or the brief, unless the owner wrote the issue (filing it without a `security` label is the owner's call); brieflint finds no problem; `repo:`/`issue:` match; `maxLines` is within the cap; no `depends:`; the brief names its target file without hedging (no "(or similar …)" / "(or wherever …)"), at least one allow: path outside package.json/CHANGELOG/README/TASKS/ROADMAP and `docs/`/`tests/` is on the default branch, and every `npm` step in the test command runs where there is a package.json. The steps are walked in order, following `cd` (scoped to `( … )` subshells, with `.`/`..` resolved). A subdirectory goes in as `cd <dir> &&` inside `sh -c`, because `-w` must be `/app` for the sandbox shape. Those two existence checks only run when the repo tree is fetched in full; if the `git/trees` call fails or GitHub truncates the tree, only the hedge check runs, so they are a guard, not a guarantee; and every `test:`/`lint:`/`format:` is the sandboxed Docker shape (worktree at `/app`, the repo's own `imp-nm-<repo>` volume, an allowlisted `node`/`python`/`golang`/`rust` image, no other flags or mounts, no `$`, backticks, `%`, `!` or backslashes).
 - **Held** otherwise: posted as an `imp-brief-draft` comment listing every failed check, with `imp:needs-brief`. Copy it as an `<!-- imp-brief -->` and add `imp:ready` to run it.
@@ -213,6 +219,8 @@ Repos that call the kit through thin wrappers (`scripts/imp-run.ps1`, `.github/i
 
 **Vault playbook.** Stash sets `IMPS_VAULT_PROMPT` from `vault_prompt:` (e.g. `agent/prompts/IMPS.md`). The kit resolves it via `resolveVaultPrompt()` (env → `~/.imps/config.json` `vaultPrompt`) and surfaces it in `imp.mjs report`, `rsi.mjs` issue footers, and `doctor.ps1`. It is **not** injected into worker prompts (token cost). Setup accepts `-VaultPrompt` / `IMPS_VAULT_PROMPT` to persist the path in config for the hourly task.
 
+**Obsidian repo memory.** Repo-local `AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md` and contribution docs are the worker's first-line knowledge source. Stash/Obsidian MCP is an optional per-machine capability for agents that have the tools configured; it is not a runtime dependency. Use it for bounded semantic lookups (architecture decisions, cross-repo lessons, relevant prior incidents), then verify any actionable claim against the checked-out repo or GitHub. The Stash wrapper may also expose a vault path for local integrations. Never assume a remote worker can reach another machine's loopback MCP server.
+
 No change to wrapper *CLI* contract is required if they already resolve `IMPS_KIT_PATH` → `imps/imp.mjs`. See STANDARD.md § Stash.
 
 ## Watching a run
@@ -234,6 +242,16 @@ Live view of the imps without a second window. `watch.mjs` is read-only (no writ
 `statusline.mjs` prints fixed groups, one row per agent in the same shape (`<state> <name> <word> · work · 24 h counts · recency`; ● working, ○ idle, ◐ stale, ✗ down): **warlock** (cycle age, lanes used/allowed, queue, 24 h PRs / failures, cooldowns; one indented row per running imp, at most 3: `repo#issue  elapsed  turns  tool errors  last tool`), **bugbot** (24 h reviews, ⛔ / ✓ / partial, threads, CodeRabbit blocks lifted, errors/h), and **vuln** when `security-program/vuln` is present (`IMPS_VULN_DIR` moves it, `IMPS_VULN=0` hides it). Then two rows that appear only when non-empty: **you**, everything from any agent that waits on the owner (needs-human, changes requested, bugbot blocks, vuln attention; three shown, `(+N)` for the rest), and **slow**, the current bottleneck from [`bottleneck.mjs`](./bottleneck.mjs) (fixed thresholds over the last 6 h, no model calls; see WARLOCK.md "Reading the status line"). `watch.mjs --statusline` still prints the older imps-only rows. Claude Code runs this under Git Bash on Windows, so `%VAR%` does not expand; the command resolves the kit from `kit-path.txt` (setup writes it with CRLF, hence the `tr`). Anything read from files is sanitized and truncated.
 
 **In a spare pane (full screen).** `node imps/watch.mjs` redraws at 1 Hz; `q` quits. Flags for both modes: `--once` (one frame, no TTY), `--home <dir>` (default `IMPS_HOME` or `~/.imps`), `--no-color`.
+
+## AQE and shared evidence
+
+The AQE scaffold defines an independent evidence contract for acceptance criteria, focused tests, CI artifacts, reviewer independence and risk acknowledgement. It is advisory until calibrated; it has no merge authority. See [AQE.md](./docs/AQE.md) and run `node --test imps/aqe-lib.test.mjs`.
+
+MCP-FS is deferred: Stash already provides Obsidian, Smart Connections and Nexus for local knowledge. GitHub remains the distributed queue/source of truth and IMPS_HOME remains machine-local. See [MCP-FS.md](./docs/MCP-FS.md) for the decision and revisit criteria.
+
+## Docs layout
+
+Files the code reads at runtime stay at the top of `imps/`: `STANDARD.md`, `PREAMBLE.md`, `FIX.md`, `REVIEW.md`, `BUGBOT.md`, `BUGBOT-FIX.md`, `BUGBOT-FIX-DIFF.md` and this README. `WARLOCK.md` and `RISK-GUARD.md` also stay for now (open briefs name them in `allow:`). Reference notes live in [`docs/`](./docs/) (`AQE.md`, `MCP-FS.md`, `NO-CI-VALIDATION.md`, `TOKEN-ECONOMIZER.md`) and dated reports and the friction log in [`docs/archive/`](./docs/archive/). The plan for the rest of the folder is [`docs/LAYOUT.md`](./docs/LAYOUT.md).
 
 ## Tests
 

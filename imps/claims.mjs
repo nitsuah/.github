@@ -313,6 +313,27 @@ export function overflowWasEmpty(lines = [], now = Date.now(), ms = 9 * 60_000) 
     return false;
 }
 
+/**
+ * True when the newest `cycles` overflow cycles in `lines` (dispatch.jsonl) all picked nothing and the newest ended less than `ms`
+ * ago. A longer back-off than overflowWasEmpty's single-cycle one. `cycles` 0 turns it off. Lines that do not parse are skipped.
+ */
+export function overflowBackedOff(lines = [], now = Date.now(), cycles = 3, ms = 30 * 60_000) {
+    if (!(cycles > 0)) return false;
+    const overflowCycles = [];
+    for (const l of [...lines].reverse()) {
+        if (!l.includes('"event":"cycle"') || !l.includes('"overflow":true')) continue;
+        try {
+            const e = JSON.parse(l);
+            overflowCycles.push(e);
+        } catch { /* a line cut off at the start of the tail */ }
+    }
+    if (overflowCycles.length < cycles) return false;
+    for (let i = 0; i < cycles; i++) {
+        if (overflowCycles[i].picked?.length) return false;
+    }
+    return now - Date.parse(overflowCycles[0].at) < ms;
+}
+
 /** Lanes this cycle may open: main and overflow cycles together stay within `ceiling` imps, and each always gets one. */
 export const sharedLanes = (lanes, running, ceiling) => Math.min(lanes, Math.max(1, ceiling - running));
 
