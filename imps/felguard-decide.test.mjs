@@ -175,3 +175,28 @@ test('verifyMachineItem: a nested secret key is never done and never in evidence
   assert.equal(r.done, false);
   assert.doesNotMatch(r.evidence, /API_TOKEN|abc123/);
 });
+
+test('verifyMachineItem: a cut-off number such as 1e is a failed ask, not its prefix 1', () => {
+  const r = verifyMachineItem({ text: 'Set "delay": 1e in config.', config: { delay: 1 } });
+  assert.equal(r.done, false);
+  assert.deepEqual(r.asks, [{ type: 'config', key: 'delay', want: undefined, ok: false }]);
+  assert.equal(verifyMachineItem({ text: 'Set "delay": 5.', config: { delay: 5 } }).done, true);
+});
+
+test('verifyMachineItem: a non-finite number (1e400) never matches a null config value', () => {
+  for (const text of ['"delay": 1e400', '"delay": [1, -1e400]']) {
+    const r = verifyMachineItem({ text, config: { delay: null } });
+    assert.equal(r.done, false);
+    assert.equal(r.asks[0].ok, false);
+    assert.equal(r.evidence, '');
+  }
+});
+
+test('verifyMachineItem: deep nesting is a failed ask, not a stack overflow', () => {
+  const deep = '['.repeat(25000) + ']'.repeat(25000);
+  const r = verifyMachineItem({ text: `"x": ${deep}`, config: {} });
+  assert.equal(r.done, false);
+  assert.equal(r.asks[0].ok, false);
+  const ok = '{"a":'.repeat(10) + '1' + '}'.repeat(10);
+  assert.equal(verifyMachineItem({ text: `"x": ${ok}`, config: { x: JSON.parse(ok) } }).done, true);
+});

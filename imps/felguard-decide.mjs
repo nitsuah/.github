@@ -128,7 +128,8 @@ export function verifyMachineItem({ text, env = {}, config = {} }) {
     keyRegex.lastIndex = end;
     let want;
     try {
-      want = JSON.parse(wantStr);
+      // 1e400 parses to Infinity, which JSON.stringify writes as null: fail the ask rather than compare it.
+      want = JSON.parse(wantStr, (k, v) => { if (typeof v === 'number' && !Number.isFinite(v)) throw new Error('non-finite'); return v; });
     } catch {
       asks.push({ type: 'config', key, want: undefined, ok: false });
       continue;
@@ -153,6 +154,8 @@ export function verifyMachineItem({ text, env = {}, config = {} }) {
 }
 
 // End index of the complete JSON value starting at i (objects and arrays balanced, strings escaped), or -1.
+// -1 too past MAX_DEPTH nesting (hasSecretKey recurses per level) or for a cut-off number such as `1e`.
+const MAX_DEPTH = 64;
 function jsonValueEnd(text, i) {
   const ch = text[i];
   if (ch === '{' || ch === '[') {
@@ -162,15 +165,16 @@ function jsonValueEnd(text, i) {
       if (c === '"') {
         j++;
         while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
-      } else if (c === '{' || c === '[') depth++;
-      else if (c === '}' || c === ']') {
+      } else if (c === '{' || c === '[') {
+        if (++depth > MAX_DEPTH) return -1;
+      } else if (c === '}' || c === ']') {
         depth--;
         if (depth === 0) return j + 1;
       }
     }
     return -1;
   }
-  const m = /^(?:"(?:[^"\\]|\\.)*"|true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/.exec(text.slice(i));
+  const m = /^(?:"(?:[^"\\]|\\.)*"|true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?![\w+-]|\.\d))/.exec(text.slice(i));
   return m ? i + m[0].length : -1;
 }
 
