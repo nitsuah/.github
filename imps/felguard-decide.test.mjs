@@ -160,3 +160,18 @@ test('decisionRecord: requires ref so the marker never says undefined', () => {
   assert.throws(() => decisionRecord({ decision: 'park', why: 'test', at: '2024-01-01' }), /ref required/);
   assert.match(decisionRecord({ ref: 'r#4', decision: 'park', why: 'test', at: '2024-01-01' }), /"ref":"r#4"/);
 });
+
+test('verifyMachineItem: config asks parse complete JSON values (exponents, nested objects)', () => {
+  const t = 'Set "delay": 1e3 and "options": {"nested":{"enabled":true}} in config.';
+  assert.equal(verifyMachineItem({ text: t, config: { delay: 1, options: { nested: { enabled: true } } } }).done, false);
+  const ok = verifyMachineItem({ text: t, config: { delay: 1000, options: { nested: { enabled: true } } } });
+  assert.equal(ok.done, true);
+  assert.equal(ok.asks.length, 2);
+});
+
+test('verifyMachineItem: a nested secret key is never done and never in evidence', () => {
+  const t = 'Set "service": {"API_TOKEN":"abc123"} please.';
+  const r = verifyMachineItem({ text: t, config: { service: { API_TOKEN: 'abc123' } } });
+  assert.equal(r.done, false);
+  assert.doesNotMatch(r.evidence, /API_TOKEN|abc123/);
+});

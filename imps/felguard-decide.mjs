@@ -114,18 +114,27 @@ export function verifyMachineItem({ text, env = {}, config = {} }) {
     asks.push({ type: 'env', key, want, ok });
   }
 
-  const configRegex = /"([a-zA-Z][A-Za-z0-9_]*)":\s*(\{[\s\S]*?\}|\[[\s\S]*?\]|"[^"]*"|true|false|null|\d+(?:\.\d+)?)/g;
-  let configMatch;
-  while ((configMatch = configRegex.exec(text)) !== null) {
-    const [, key, wantStr] = configMatch;
-    if (secretPattern.test(key)) {
-      hasSecret = true;
+  const keyRegex = /"([a-zA-Z][A-Za-z0-9_]*)":\s*/g;
+  let keyMatch;
+  while ((keyMatch = keyRegex.exec(text)) !== null) {
+    const key = keyMatch[1];
+    const end = jsonValueEnd(text, keyRegex.lastIndex);
+    if (end < 0) {
+      if (secretPattern.test(key)) hasSecret = true;
+      else asks.push({ type: 'config', key, want: undefined, ok: false });
       continue;
     }
+    const wantStr = text.slice(keyRegex.lastIndex, end);
+    keyRegex.lastIndex = end;
     let want;
     try {
-      want = JSON.parse(wantStr.trim());
+      want = JSON.parse(wantStr);
     } catch {
+      asks.push({ type: 'config', key, want: undefined, ok: false });
+      continue;
+    }
+    if (secretPattern.test(key) || hasSecretKey(want, secretPattern)) {
+      hasSecret = true;
       continue;
     }
     const ok = JSON.stringify(config[key]) === JSON.stringify(want);
@@ -141,4 +150,34 @@ export function verifyMachineItem({ text, env = {}, config = {} }) {
   const evidence = evidenceParts.join(', ');
 
   return { asks, done, evidence };
+}
+
+// End index of the complete JSON value starting at i (objects and arrays balanced, strings escaped), or -1.
+function jsonValueEnd(text, i) {
+  const ch = text[i];
+  if (ch === '{' || ch === '[') {
+    let depth = 0;
+    for (let j = i; j < text.length; j++) {
+      const c = text[j];
+      if (c === '"') {
+        j++;
+        while (j < text.length && text[j] !== '"') j += text[j] === '\\' ? 2 : 1;
+      } else if (c === '{' || c === '[') depth++;
+      else if (c === '}' || c === ']') {
+        depth--;
+        if (depth === 0) return j + 1;
+      }
+    }
+    return -1;
+  }
+  const m = /^(?:"(?:[^"\\]|\\.)*"|true|false|null|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/.exec(text.slice(i));
+  return m ? i + m[0].length : -1;
+}
+
+function hasSecretKey(value, pattern) {
+  if (Array.isArray(value)) return value.some((v) => hasSecretKey(v, pattern));
+  if (value && typeof value === 'object') {
+    return Object.entries(value).some(([k, v]) => pattern.test(k) || hasSecretKey(v, pattern));
+  }
+  return false;
 }
