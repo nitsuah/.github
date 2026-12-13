@@ -48,6 +48,7 @@ export function parseJudge(text) {
 export function decisionRecord({ ref, decision, why, evidence = '', at }) {
   if (!DECISIONS.includes(decision)) throw new Error('unknown decision');
   if (typeof ref !== 'string' || !ref.trim()) throw new Error('ref required');
+  if (typeof at !== 'string' || !at.trim()) throw new Error('at required');
   const undoText = {
     rescope: 'reopen this issue and close the child issue it links',
     park: 'remove the `parked` label',
@@ -88,6 +89,8 @@ export function verifyMachineItem({ text, env = {}, config = {} }) {
     const key = keyMatch[1];
     const end = jsonValueEnd(text, keyRegex.lastIndex);
     if (end < 0) {
+      const nl = text.indexOf('\n', keyRegex.lastIndex); // skip the rest of the line so a quoted `"k": v` inside the bad value is not read as a key
+      keyRegex.lastIndex = nl < 0 ? text.length : nl;
       if (secretPattern.test(key)) hasSecret = true;
       else asks.push({ type: 'config', key, want: undefined, ok: false });
       continue;

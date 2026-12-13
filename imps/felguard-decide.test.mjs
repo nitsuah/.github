@@ -216,3 +216,10 @@ test('verifyMachineItem: deep nesting is a failed ask, not a stack overflow', ()
   const ok = '{"a":'.repeat(10) + '1' + '}'.repeat(10);
   assert.equal(verifyMachineItem({ text: `"x": ${ok}`, config: { x: JSON.parse(ok) } }).done, true);
 });
+
+test('decisionRecord: a missing at throws; verifyMachineItem: a bad value does not leak a key quoted inside it', () => {
+  assert.throws(() => decisionRecord({ ref: 'r#5', decision: 'park', why: 'test' }), /at required/);
+  const r = verifyMachineItem({ text: '"a": "x "b": 1 y', config: { b: 1 } });
+  assert.deepEqual(r.asks.map(a => a.key), ['a']);
+  assert.equal(r.done, false);
+});
