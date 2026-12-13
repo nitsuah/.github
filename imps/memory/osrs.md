@@ -1,0 +1,6 @@
+- Test failures in Docker: git commands fail with "not a git repository" inside container due to worktree path mapping (gate: tests exit non-zero). Tests that need git access may fail in Docker for that reason alone; check whether the failure is this git error before changing code.
+- 4 runs ended with work not committed (gate: no commits / edits left uncommitted). Commit immediately after RUNTEST passes: `git add <files>` then `git commit -m ...`.
+- Lint failed at gate once (gate: lint exit non-zero). RUNTEST runs lint; clear every lint error before committing.
+- Commands denied 26 times by the tool sandbox. One allowed command per Bash call; run tests only through the RUNTEST command.
+- Gate "denied path" means the committed diff touched a gate-denied file (imps/gate.mjs). Never stage or commit files on the denied list; revert them before committing.
+- Earlier runs edited files outside brief (`bot/checkpoint.py`); runner discards those edits. Leave files outside `allow:` alone.
