@@ -45,6 +45,9 @@ export function parseJudge(text) {
   return { kind: 'invalid', reason: 'no decision' };
 }
 
+// Free text rendered on one line with markup characters neutralized, so it cannot start a second marker or block.
+const oneLine = (v) => String(v).replace(/\s+/g, ' ').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
 export function decisionRecord({ ref, decision, why, evidence = '', at }) {
   if (!DECISIONS.includes(decision)) throw new Error('unknown decision');
   if (typeof ref !== 'string' || !ref.trim()) throw new Error('ref required');
@@ -55,13 +58,14 @@ export function decisionRecord({ ref, decision, why, evidence = '', at }) {
     close: 'reopen the issue'
   }[decision];
   const lines = [
-    `<!-- felguard-decision {"ref":"${ref}","decision":"${decision}","at":"${at}"} -->`,
+    // JSON.stringify escapes quotes, backslashes and newlines; < and > are escaped so no payload can close the comment.
+    `<!-- felguard-decision ${JSON.stringify({ ref, decision, at }).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')} -->`,
     `**Felguard decided:** ${decision}`,
-    `**Why:** ${why}`
+    `**Why:** ${oneLine(why)}`
   ];
-  if (evidence) lines.push(`**Evidence:** ${evidence}`);
+  if (evidence) lines.push(`**Evidence:** ${oneLine(evidence)}`);
   lines.push(
-    `**When:** ${at}`,
+    `**When:** ${oneLine(at)}`,
     `**Undo:** ${undoText}`,
     `Veto within 7 days: reopen the issue, remove \`felguard:decided\` or \`parked\`, or comment \`veto\`.`
   );

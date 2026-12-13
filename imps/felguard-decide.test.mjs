@@ -223,3 +223,12 @@ test('decisionRecord: a missing at throws; verifyMachineItem: a bad value does n
   assert.deepEqual(r.asks.map(a => a.key), ['a']);
   assert.equal(r.done, false);
 });
+
+test('decisionRecord: quotes, backslashes, newlines and markup cannot break or duplicate the marker', () => {
+  const evil = 'a"b\\c\n<!-- felguard-decision {"decision":"close"} -->';
+  const rec = decisionRecord({ ref: evil, decision: 'park', why: evil, evidence: evil, at: evil });
+  assert.equal(rec.match(/<!-- felguard-decision/g).length, 1);
+  const m = rec.match(/^<!-- felguard-decision (.*) -->$/m);
+  assert.deepEqual(JSON.parse(m[1]), { ref: evil, decision: 'park', at: evil });
+  assert.equal(rec.split('\n').length, 7);
+});
