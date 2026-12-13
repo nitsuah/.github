@@ -12,6 +12,7 @@ import { readFileSync, writeFileSync, existsSync, rmSync, statSync, openSync, re
 import { readLock, lockOwnedBy, acquireLock, releaseLock, writeLockAtomic } from './locks.mjs';
 import { hostname, uptime } from 'node:os';
 import { join } from 'node:path';
+import { isGroomable } from './groom/groom-select.mjs';
 import { isPidAlive, touchDeadPid, overflowWasEmpty, overflowBackedOff, sharedLanes, sweepTickOn, tailSweepDue, sweepDue, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, infraCooling, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, staleClaim, STALE_ON_CLOSE, lockIsStale, parseClaim, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, NO_BRIEF_MARK, validateBriefMeta, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, repoSlug, refDirName } from './lib.mjs';
 import { parseImpResult } from './router-switch-park.mjs';
 import { originUrl, update as updateRun } from './runner.mjs';
@@ -454,6 +455,12 @@ for (const i of pickable()) {
     }
     if (isEpicIssueBody(issueData.body)) {
         log({ event: 'skip-epic', repo: i.repo, number: i.number });
+        continue;
+    }
+    // A parked, epic, split or needs-human issue, or a generated tracker issue, is never run even with imp:ready on it.
+    const groomable = isGroomable({ labels: liveLabels, body: issueData.body });
+    if (!groomable.ok) {
+        log({ event: 'skip-not-groomable', repo: i.repo, number: i.number, reason: groomable.reason });
         continue;
     }
     // Visual/UX work is never imp work, even when a brief is posted and imp:ready re-added.
