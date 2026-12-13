@@ -24,15 +24,19 @@ test('parseJudge: OWNER: money gives invalid unknown value', () => {
   assert.deepEqual(result, { kind: 'invalid', reason: 'unknown value' });
 });
 
-test('parseJudge: a value with a suffix (close123, machine123) is unknown, not its prefix', () => {
+test('parseJudge: a value with a suffix (close123, close/park) is unknown, not its prefix', () => {
   assert.deepEqual(parseJudge('DECIDE: close123\nWHY: test'), { kind: 'invalid', reason: 'unknown value' });
   assert.deepEqual(parseJudge('OWNER: machine123\nWHY: test'), { kind: 'invalid', reason: 'unknown value' });
+  assert.deepEqual(parseJudge('DECIDE: close/park\nWHY: test'), { kind: 'invalid', reason: 'unknown value' });
+  assert.deepEqual(parseJudge('OWNER: machine/credential\nWHY: test'), { kind: 'invalid', reason: 'unknown value' });
   assert.equal(parseJudge('DECIDE: close.\nWHY: test').decision, 'close');
+  assert.equal(parseJudge('OWNER: Machine. \nWHY: test').ownerKind, 'machine');
 });
 
 test('parseJudge: a whitespace-only WHY is no why', () => {
   assert.deepEqual(parseJudge('DECIDE: close\nWHY:   '), { kind: 'invalid', reason: 'no why' });
   assert.deepEqual(parseJudge('OWNER: credential\nWHY: \t '), { kind: 'invalid', reason: 'no why' });
+  assert.deepEqual(parseJudge('DECIDE: close\nWHY:   \nextra'), { kind: 'invalid', reason: 'no why' });
 });
 
 test('parseJudge: both OWNER and DECIDE gives ambiguous', () => {

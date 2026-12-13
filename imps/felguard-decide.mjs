@@ -26,19 +26,19 @@ Also: pick OWNER only when the issue itself needs one of the five kinds; a list 
 
 export function parseJudge(text) {
   if (!text || typeof text !== 'string' || !text.trim()) return { kind: 'invalid', reason: 'empty' };
-  const ownerMatch = text.match(/^\s*OWNER\s*:\s*([\w-]+)/im);
-  const decideMatch = text.match(/^\s*DECIDE\s*:\s*([\w-]+)/im);
-  const whyMatch = text.match(/^\s*WHY\s*:\s*(.+)$/im);
+  const ownerMatch = text.match(/^\s*OWNER[ \t]*:[ \t]*([^\r\n]*)/im); // whole value: close123 or close/park is unknown
+  const decideMatch = text.match(/^\s*DECIDE[ \t]*:[ \t]*([^\r\n]*)/im);
+  const whyMatch = text.match(/^\s*WHY[ \t]*:[ \t]*([^\r\n]*)/im); // same line only
   const why = whyMatch ? whyMatch[1].trim().slice(0, 300) : '';
   if (!why) return { kind: 'invalid', reason: 'no why' }; // a whitespace-only WHY is no reason
   if (ownerMatch && decideMatch) return { kind: 'invalid', reason: 'ambiguous' };
   if (ownerMatch) {
-    const ownerKind = ownerMatch[1].toLowerCase();
+    const ownerKind = ownerMatch[1].trim().replace(/\.$/, '').toLowerCase();
     if (!OWNER_KINDS.includes(ownerKind)) return { kind: 'invalid', reason: 'unknown value' };
     return { kind: 'owner', ownerKind, why };
   }
   if (decideMatch) {
-    const decision = decideMatch[1].toLowerCase();
+    const decision = decideMatch[1].trim().replace(/\.$/, '').toLowerCase();
     if (!DECISIONS.includes(decision)) return { kind: 'invalid', reason: 'unknown value' };
     return { kind: 'decide', decision, why };
   }
