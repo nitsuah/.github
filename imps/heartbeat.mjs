@@ -21,6 +21,7 @@ import { loopBudget, activeCooldowns, configNumber } from './lib.mjs';
 import { outcomeWindow, isStalled, noticeOwed, lastNotice, circuitLine, OUTCOME_HOURS, STALLED_MARK, RECOVERED_MARK } from './outcomes.mjs';
 import { readCircuit } from './circuit.mjs';
 import { servedLine } from './switch-recover.mjs';
+import { findHeartbeatIssue } from './heartbeat-lookup.mjs';
 
 const dry = process.argv.includes('--dry-run');
 const config = (() => {
@@ -101,14 +102,7 @@ if (dry) {
 }
 
 // Reuse this machine's issue if it exists; one per machine keeps the list short.
-const found = gh(['issue', 'list', '-R', repo, '--state', 'open', '--search', `"${title}" in:title`, '--json', 'number,title', '--limit', '20']);
-const match = (() => {
-    try {
-        return JSON.parse(found.stdout || '[]').find((i) => i.title === title);
-    } catch {
-        return null;
-    }
-})();
+const match = findHeartbeatIssue(gh, repo, title);
 
 // Edit the existing issue body instead of appending a comment so issue-list
 // queries for heartbeat bodies always show current status.
