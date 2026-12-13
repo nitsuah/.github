@@ -110,9 +110,11 @@ test('guardPinsDue runs at most once per 7 days, with kill switches', async () =
     assert.equal(guardPinsDue({ now, config: { guardPins: true }, lastRunMs: now - W - 1 }), true);
 });
 
-test('main skips repos the token cannot read and exits 0', async () => {
+// execFileSync('gh') does not resolve a .cmd shim on Windows, so the fake-gh run is POSIX only; the pure parts are covered above.
+test('main skips repos the token cannot read and exits 0', { skip: process.platform === 'win32' }, async () => {
     const { mkdtempSync, writeFileSync, chmodSync } = await import('node:fs');
     const { tmpdir } = await import('node:os');
+    const { fileURLToPath } = await import('node:url');
     const { join, delimiter } = await import('node:path');
     const { spawnSync } = await import('node:child_process');
     const dir = mkdtempSync(join(tmpdir(), 'ghfake-'));
@@ -129,10 +131,9 @@ else if (a.includes('risk-guard-app.yml')) { console.error('HTTP 404: Not Found'
 else if (a.includes('nitsuah/open/')) out(JSON.stringify({ sha: 'x', content: Buffer.from('uses: nitsuah/.github/.github/workflows/risk-guard.yml@${OLD}').toString('base64') }));
 else { console.error('unexpected: ' + a); process.exit(1); }
 `);
-    const shim = process.platform === 'win32' ? 'gh.cmd' : 'gh';
-    writeFileSync(join(dir, shim), process.platform === 'win32' ? `@node "%~dp0gh.mjs" %*\r\n` : `#!/bin/sh\nexec node "$(dirname "$0")/gh.mjs" "$@"\n`);
-    if (process.platform !== 'win32') chmodSync(join(dir, shim), 0o755);
-    const r = spawnSync(process.execPath, [new URL('./guard-pins.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')], { encoding: 'utf8', env: { ...process.env, PATH: dir + delimiter + process.env.PATH } });
+    writeFileSync(join(dir, 'gh'), `#!/bin/sh\nexec node "$(dirname "$0")/gh.mjs" "$@"\n`);
+    chmodSync(join(dir, 'gh'), 0o755);
+    const r = spawnSync(process.execPath, [fileURLToPath(new URL('./guard-pins.mjs', import.meta.url))], { encoding: 'utf8', env: { ...process.env, PATH: dir + delimiter + process.env.PATH } });
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /nitsuah\/open c34db98 behind=3/);
     assert.match(r.stdout, /nitsuah\/priv skipped/);

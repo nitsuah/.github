@@ -703,12 +703,23 @@ if (rsiDue({ flag: o.rsi, env: process.env, config: loadHomeConfig(), dispatchLi
 // Stamped before the run so a failure waits a week too. Kill switch: IMPS_GUARD_PINS=0 or config guardPins:false.
 if (!dry) {
     const stamp = join(HOME, 'guard-pins.stamp');
-    let lastRunMs = 0;
-    try { lastRunMs = statSync(stamp).mtimeMs; } catch { /* never run */ }
-    if (guardPinsDue({ env: process.env, config: loadHomeConfig(), lastRunMs })) {
-        writeFileSync(stamp, new Date().toISOString());
-        const gp = await node(['guard-pins', '--apply'], 'guards/guard-pins.mjs');
-        log({ event: 'guard-pins', code: gp.code, out: String(gp.out || '').trim().split('\n').slice(-8) });
+    const claim = `${stamp}.lock`;
+    const lastRun = () => { try { return statSync(stamp).mtimeMs; } catch { return 0; } };
+    if (guardPinsDue({ env: process.env, config: loadHomeConfig(), lastRunMs: lastRun() })) {
+        // Exclusive claim (a leftover main whose lock expired may reach here too); a crashed claim older than 2h is retaken.
+        try { if (Date.now() - statSync(claim).mtimeMs > 2 * 3600_000) rmSync(claim); } catch { /* none */ }
+        let held = false;
+        try { writeFileSync(claim, String(process.pid), { flag: 'wx' }); held = true; } catch { /* another process holds it */ }
+        if (held) {
+            try {
+                // Re-read after winning the claim: the other process may have just stamped.
+                if (guardPinsDue({ env: process.env, config: loadHomeConfig(), lastRunMs: lastRun() })) {
+                    writeFileSync(stamp, new Date().toISOString());
+                    const gp = await node(['guard-pins', '--apply'], 'guards/guard-pins.mjs');
+                    log({ event: 'guard-pins', code: gp.code, out: String(gp.out || '').trim().split('\n').slice(-8) });
+                }
+            } finally { rmSync(claim, { force: true }); }
+        }
     }
 }
 

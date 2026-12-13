@@ -139,8 +139,17 @@ function main(argv = process.argv.slice(2)) {
     let failures = 0;
     const skipped = [];
     for (const repo of listRepos()) {
+        let guards;
         try {
-            const guards = PATHS.map((path) => ({ path, ...readGuard(repo, path) })).filter((g) => g.text);
+            guards = PATHS.map((path) => ({ path, ...readGuard(repo, path) })).filter((g) => g.text);
+        } catch (e) {
+            // Only listing and reading are "unreadable"; compare and apply errors below still count as failures.
+            if (!isUnreadable(errText(e))) { failures++; console.error(`${repo}: ${errText(e).split('\n')[0]}`); continue; }
+            skipped.push(repo);
+            console.log(`${repo} skipped: not readable with this token`);
+            continue;
+        }
+        try {
             const pins = guards.flatMap((g) => parsePins(g.text));
             if (!pins.length) continue;
             // Several jobs or caller files can pin different SHAs; the oldest one decides.
@@ -148,7 +157,6 @@ function main(argv = process.argv.slice(2)) {
             console.log(`${repo} ${worst.sha.slice(0, 7)} behind=${worst.behind}`);
             if (apply && isStale(worst.behind)) applyBump(repo, guards, mainSha);
         } catch (e) {
-            if (isUnreadable(errText(e))) { skipped.push(repo); console.log(`${repo} skipped: not readable with this token`); continue; }
             failures++;
             console.error(`${repo}: ${errText(e).split('\n')[0]}`);
         }
