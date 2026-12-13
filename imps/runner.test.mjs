@@ -273,12 +273,13 @@ test('chat does not retry on TimeoutError', async () => {
     let calls = 0;
     const res = await chat({
         messages: [], model: 'test', baseUrl: 'http://x', apiKey: 'k',
-        timeoutMs: 1,
+        // Long enough that the first attempt always starts; a 1 ms deadline could expire before it.
+        timeoutMs: 50,
         fetchImpl: async (_url, opts) => {
             calls++;
             try {
                 await new Promise((r, reject) => {
-                    const timer = setTimeout(r, 100);
+                    const timer = setTimeout(r, 5000);
                     opts.signal?.addEventListener('abort', () => {
                         clearTimeout(timer);
                         reject(new DOMException('Aborted', 'AbortError'));
