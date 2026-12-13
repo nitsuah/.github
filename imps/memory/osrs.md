@@ -1,0 +1,5 @@
+- **Edits left uncommitted** (×4): imps make changes but never `git add` + `git commit`. Rule 5: always commit after RUNTEST passes; uncommitted work is lost.
+- **Tests never run** (×2): imps edit but skip the RUNTEST command from "Gate limits for this run". Rule 4/10: RUNTEST must pass before committing; a diff without a test run fails the gate.
+- **Lint failed at gate** (×1): flake8 errors block the gate. Fix all lint issues (`flake8 .`) before RUNTEST; the runtest command runs lint too.
+- **Edited outside `allow:` list** (×3): runner discards edits to `bot/checkpoint.py` and other files not in `allow:`. Only edit files explicitly listed in the brief's `allow:`.
+- **Commands denied** (×26): one allowed command per Bash call; tests only through the runtest command. Do not run `pytest`, `flake8`, or `pip` directly — they are denied.
