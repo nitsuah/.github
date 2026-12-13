@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isEpic, groomEligible, namedPaths, fetchNamedFiles } from './groom-select.mjs';
+import { isEpic, isGroomable, groomEligible, namedPaths, fetchNamedFiles } from './groom-select.mjs';
 import { ensureFinalNewlines, needsFinalNewline } from '../eol.mjs';
 
 const own = { owner: 'nitsuah' };
@@ -107,4 +107,24 @@ test('fetchRepoTree / treeExists / treeContext', async () => {
     assert.deepEqual([...cut], ['src/a.js']);
     assert.equal(cut.truncated, true);
     assert.match(calls[0][3], /truncated/);
+});
+
+test('isGroomable: refuses each never-groom label and each generated-issue marker', () => {
+    for (const l of ['parked', 'imp:epic', 'imp:split', 'imp:needs-human', 'felguard:needs-austin', 'Parked']) {
+        assert.deepEqual(isGroomable({ labels: [{ name: l }], body: 'x' }), { ok: false, reason: `label ${l.toLowerCase()}` }, l);
+    }
+    for (const m of ['<!-- felguard-digest -->', '<!-- imp-heartbeat -->']) {
+        assert.match(isGroomable({ labels: [], body: `${m}\nrebuilt each cycle` }).reason, /generated tracker/, m);
+        assert.equal(isGroomable({ labels: [], body: `\n  ${m}` }).ok, false, `${m} after whitespace`);
+    }
+    assert.equal(isGroomable({ labels: ['bug'], body: 'Mentions <!-- felguard-digest --> mid-body' }).ok, true);
+    assert.equal(isGroomable({}).ok, true);
+});
+
+test('groomEligible: #571 regression (felguard digest, labels imp:ready + parked) is refused', () => {
+    const digest = iss({ repo: 'felguard', title: 'felguard digest', body: '<!-- felguard-digest -->\n_Rebuilt by felguard each cycle_', labels: ['imp:ready', 'parked'] });
+    assert.equal(groomEligible(digest, own).ok, false);
+    // Without the imp:* label the model groomer would have drafted it; the label and marker still stop it.
+    assert.match(groomEligible({ ...digest, labels: ['parked'] }, own).reason, /parked/);
+    assert.match(groomEligible({ ...digest, labels: [] }, own).reason, /generated tracker/);
 });

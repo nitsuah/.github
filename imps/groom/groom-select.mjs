@@ -25,6 +25,26 @@ const REPORT_TITLE = /^\s*(\[?(audit|report|qa|triage|heartbeat)\b|qa fast crawl
 
 const lower = (xs = []) => xs.map((x) => String(typeof x === 'string' ? x : x?.name || '').toLowerCase()).filter(Boolean);
 
+// Labels that keep an issue away from every promote path, and the markers a kit-generated tracker issue
+// (felguard digest, imps heartbeat) opens its body with. The groomer promoted felguard's digest issue #571
+// (labels `parked`, body `<!-- felguard-digest -->`) to imp:ready on 2026-12-13 because the model groomer
+// and the dispatcher never looked at `parked`.
+export const NEVER_GROOM_LABELS = new Set(['parked', 'imp:epic', 'imp:split', 'imp:needs-human', 'felguard:needs-austin']);
+export const GENERATED_ISSUE_MARKS = ['<!-- felguard-digest -->', '<!-- imp-heartbeat -->'];
+
+/**
+ * One predicate for every promote path (model groomer, deterministic groomer, feeder, dispatch picker).
+ * Returns { ok, reason }; ok is false for a parked/epic/split/needs-human issue or a generated tracker issue.
+ */
+export function isGroomable(issue = {}) {
+    const hit = lower(issue.labels).find((l) => NEVER_GROOM_LABELS.has(l));
+    if (hit) return { ok: false, reason: `label ${hit}` };
+    const body = String(issue.body || '').replace(/^\uFEFF/, '').trimStart();
+    const mark = GENERATED_ISSUE_MARKS.find((m) => body.startsWith(m));
+    if (mark) return { ok: false, reason: `generated tracker issue (${mark})` };
+    return { ok: true, reason: '' };
+}
+
 /** True for an umbrella issue (epic, tracker, phased plan) rather than one PR's worth of work. */
 export function isEpic({ title = '', body = '', labels = [] } = {}) {
     if (lower(labels).some((l) => ['epic', 'tracking', 'parent', 'meta'].includes(l))) return true;
@@ -43,6 +63,8 @@ export function isEpic({ title = '', body = '', labels = [] } = {}) {
 export function groomEligible(issue = {}, { owner = '', trustedAuthors = [] } = {}) {
     const labels = lower(issue.labels);
     if (SKIP_REPOS.has(String(issue.repo || '').toLowerCase())) return { ok: false, reason: `repo ${issue.repo} is never groomed` };
+    const groomable = isGroomable(issue);
+    if (!groomable.ok) return groomable;
     if (labels.some((l) => l.startsWith('imp:'))) return { ok: false, reason: 'already has an imp:* label' };
     const trusted = new Set([owner, ...trustedAuthors].map((a) => String(a).toLowerCase()).filter(Boolean));
     if (!trusted.has(String(issue.author || '').toLowerCase())) return { ok: false, reason: `author ${issue.author || '(unknown)'} not trusted` };

@@ -313,3 +313,9 @@ test('cachedGh: mutating call clears cache for subsequent repo list', async () =
     await gh(['repo', 'list', 'nitsuah', '--source']);
     assert.equal(calls, 3);
 });
+
+test('skipReason: kit-generated tracker issues and never-groom labels are skipped (#571)', () => {
+    for (const l of ['parked', 'imp:epic', 'imp:split', 'imp:needs-human', 'felguard:needs-austin']) assert.ok(skipReason(issue({ labels: [{ name: l }] })), l);
+    for (const m of ['<!-- felguard-digest -->', '<!-- imp-heartbeat -->']) assert.match(skipReason(issue({ body: `${m}\nrebuilt` })), /generated tracker/, m);
+    assert.ok(skipReason(issue({ labels: [{ name: 'imp:ready' }, { name: 'parked' }], body: '<!-- felguard-digest -->\nx' })));
+});

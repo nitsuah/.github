@@ -12,7 +12,7 @@ import { BRIEF_MARK, briefFromComments, parseBrief, briefRepoName, repoSlug, res
 import { lintBrief } from '../brieflint.mjs';
 import { promotionVerdict } from './groom-promote.mjs';
 import { rankByWsjf, wsjfOn } from '../wsjf.mjs';
-import { groomEligible, isEpic, namedPaths, fetchRepoTree, treeExists, SKIP_REPOS } from './groom-select.mjs';
+import { groomEligible, isGroomable, isEpic, namedPaths, fetchRepoTree, treeExists, SKIP_REPOS } from './groom-select.mjs';
 import { recentBrief } from './groom-lib.mjs';
 import { rateGate } from '../rate-gate.mjs';
 import { ghCache, withCache } from '../gh-cache.mjs';
@@ -64,6 +64,8 @@ export function skipReason(issue = {}) {
     if (labels.some((l) => l.startsWith('imp:'))) return 'already has an imp:* label';
     const bad = labels.find((l) => SKIP_LABEL.test(l));
     if (bad) return `label ${bad}`;
+    const groomable = isGroomable(issue);
+    if (!groomable.ok) return groomable.reason;
     if (SKIP_REPOS.has(String(issue.repo || '').toLowerCase())) return `repo ${issue.repo} is never groomed`;
     if (BOOKKEEPING.test(issue.title || '')) return 'bookkeeping issue';
     if (AUSTIN_ONLY.test(`${issue.title}\n${issue.body || ''}`)) return "needs Austin's machine, account or money";
