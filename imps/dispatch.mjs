@@ -21,6 +21,7 @@ import { dayCapped } from './attempts.mjs';
 import { repoSigCooling } from './run-signature.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
 import { rsiDue } from './rsi/rsi-lib.mjs';
+import { guardPinsDue } from './guards/guard-pins.mjs';
 
 // Process-wide state (args, config, HOME, machine, log, gh) lives in dispatch-ctx.mjs so this script can be split into modules.
 import { startFeeder } from './feed-trigger.mjs';
@@ -695,6 +696,19 @@ if (rsiDue({ flag: o.rsi, env: process.env, config: loadHomeConfig(), dispatchLi
     } else {
         const rsi = await node(['rsi', ...(dry ? ['--dry-run'] : [])], 'rsi.mjs');
         log({ event: 'rsi', code: rsi.code, out: rsi.out.trim().split('\n').slice(-5) });
+    }
+}
+
+// Weekly, from this machine's gh login (write access, no CI secret): open bump PRs for stale risk-guard pins (#650).
+// Stamped before the run so a failure waits a week too. Kill switch: IMPS_GUARD_PINS=0 or config guardPins:false.
+if (!dry) {
+    const stamp = join(HOME, 'guard-pins.stamp');
+    let lastRunMs = 0;
+    try { lastRunMs = statSync(stamp).mtimeMs; } catch { /* never run */ }
+    if (guardPinsDue({ env: process.env, config: loadHomeConfig(), lastRunMs })) {
+        writeFileSync(stamp, new Date().toISOString());
+        const gp = await node(['guard-pins', '--apply'], 'guards/guard-pins.mjs');
+        log({ event: 'guard-pins', code: gp.code, out: String(gp.out || '').trim().split('\n').slice(-8) });
     }
 }
 
