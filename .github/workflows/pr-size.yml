@@ -9,7 +9,7 @@ name: PR size
 # tests the script below.
 # Other repos call it with:
 #   on: { pull_request: { types: [opened, synchronize, reopened, labeled, unlabeled] } }
-#   jobs: { size: { uses: nitsuah/.github/.github/workflows/pr-size.yml@main } }
+#   jobs: { size: { uses: nitsuah/.github/.github/workflows/pr-size.yml@<40-char commit sha> } }  # pin to a commit; bump by PR
 # Escape hatch: the owner adds the `size:ok` label (logged in the job output).
 
 on:

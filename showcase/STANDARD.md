@@ -80,8 +80,10 @@ name: showcase-locked
 on: pull_request
 jobs:
   locked:
-    uses: nitsuah/.github/.github/workflows/showcase-locked.yml@main
+    uses: nitsuah/.github/.github/workflows/showcase-locked.yml@<40-char commit sha>  # pin; bump by PR
 ```
+
+Callers pin reusable kit workflows to a commit, never a branch.
 
 For partial updates, `/promo <repo> fix <cells>` clears only the named showcase-board cells and leaves every spot alone.
 
