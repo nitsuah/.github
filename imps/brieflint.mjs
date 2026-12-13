@@ -147,6 +147,17 @@ export function lintBrief(text, { exists, read } = {}) {
     if (exists) {
         for (const p of (meta.allow || '').split(',').map((s) => s.trim()).filter(Boolean)) if (!exists(p)) warnings.push(`allow path not on origin/main (new file?): ${p}`);
         for (const m of (meta.test || '').matchAll(/--config\s+(\S+)/g)) if (!exists(m[1])) problems.push(`test config not on origin/main: ${m[1]}`);
+        // Test files explicitly named in the test command must exist on origin/main;
+        // a command like "vitest run tests/new.test.mjs" fails if the file doesn't exist.
+        const testCmd = String(meta.test || '');
+        const testFileMatches = testCmd.matchAll(/([\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?)/g);
+        for (const m of testFileMatches) {
+            const f = m[1];
+            // Skip if it's inside a --config value (already checked above)
+            const before = testCmd.slice(0, m.index);
+            if (/(?:^|\s)--config\s+\S*$/.test(before) || /(?:^|\s)-c\s+\S*$/.test(before)) continue;
+            if (!exists(f)) problems.push(`test file not on origin/main: ${f}`);
+        }
     }
     if (read) {
         const testCmd = String(meta.test || '');
