@@ -1,0 +1,5 @@
+- Test failures in Docker: git commands fail with "not a git repository" inside container due to worktree path mapping (gate: tests exit N). Tests expecting git fs access may fail in Docker; don't assume test pass requires your fix.
+- 4 runs ended with work not committed (gate: no commits / edits left uncommitted). Commit immediately after RUNTEST passes: `git add <files>` then `git commit -m ...`.
+- Lint failed at gate once (gate: lint exit N). RUNTEST runs lint; clear every lint error before committing.
+- Commands denied 26 times (gate: denied path). One allowed command per Bash call; run tests only through RUNTEST command.
+- Earlier runs edited files outside brief (`bot/checkpoint.py`); runner discards those edits. Leave files outside `allow:` alone.
