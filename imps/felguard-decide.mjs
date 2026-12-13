@@ -9,10 +9,8 @@ export function judgePrompt({ ref, title, body, comments = [] }) {
     'message — a message sent in the owner\'s name',
     'machine — a step on a machine felguard cannot verify'
   ].join('\n');
-
   const bodyCut = body.length > 4000 ? body.slice(0, 4000) : body;
   const lastComments = comments.slice(-3).map(c => c.length > 600 ? c.slice(0, 600) : c);
-
   return `Ref: ${ref}
 Title: ${title}
 Body:
@@ -27,73 +25,45 @@ Also: pick OWNER only when the issue itself needs one of the five kinds; a list 
 }
 
 export function parseJudge(text) {
-  if (!text || typeof text !== 'string' || !text.trim()) {
-    return { kind: 'invalid', reason: 'empty' };
-  }
-
+  if (!text || typeof text !== 'string' || !text.trim()) return { kind: 'invalid', reason: 'empty' };
   const ownerMatch = text.match(/^\s*OWNER\s*:\s*([A-Za-z-]+)/im);
   const decideMatch = text.match(/^\s*DECIDE\s*:\s*([A-Za-z-]+)/im);
   const whyMatch = text.match(/^\s*WHY\s*:\s*(.+)$/im);
-
-  if (!whyMatch) {
-    return { kind: 'invalid', reason: 'no why' };
-  }
-
+  if (!whyMatch) return { kind: 'invalid', reason: 'no why' };
   const why = whyMatch[1].trim().slice(0, 300);
-
-  if (ownerMatch && decideMatch) {
-    return { kind: 'invalid', reason: 'ambiguous' };
-  }
-
+  if (ownerMatch && decideMatch) return { kind: 'invalid', reason: 'ambiguous' };
   if (ownerMatch) {
     const ownerKind = ownerMatch[1].toLowerCase();
-    if (!OWNER_KINDS.includes(ownerKind)) {
-      return { kind: 'invalid', reason: 'unknown value' };
-    }
+    if (!OWNER_KINDS.includes(ownerKind)) return { kind: 'invalid', reason: 'unknown value' };
     return { kind: 'owner', ownerKind, why };
   }
-
   if (decideMatch) {
     const decision = decideMatch[1].toLowerCase();
-    if (!DECISIONS.includes(decision)) {
-      return { kind: 'invalid', reason: 'unknown value' };
-    }
+    if (!DECISIONS.includes(decision)) return { kind: 'invalid', reason: 'unknown value' };
     return { kind: 'decide', decision, why };
   }
-
   return { kind: 'invalid', reason: 'no decision' };
 }
 
 export function decisionRecord({ ref, decision, why, evidence = '', at }) {
-  if (!DECISIONS.includes(decision)) {
-    throw new Error('unknown decision');
-  }
-  if (typeof ref !== 'string' || !ref.trim()) {
-    throw new Error('ref required');
-  }
-
+  if (!DECISIONS.includes(decision)) throw new Error('unknown decision');
+  if (typeof ref !== 'string' || !ref.trim()) throw new Error('ref required');
   const undoText = {
     rescope: 'reopen this issue and close the child issue it links',
     park: 'remove the `parked` label',
     close: 'reopen the issue'
   }[decision];
-
   const lines = [
     `<!-- felguard-decision {"ref":"${ref}","decision":"${decision}","at":"${at}"} -->`,
     `**Felguard decided:** ${decision}`,
     `**Why:** ${why}`
   ];
-
-  if (evidence) {
-    lines.push(`**Evidence:** ${evidence}`);
-  }
-
+  if (evidence) lines.push(`**Evidence:** ${evidence}`);
   lines.push(
     `**When:** ${at}`,
     `**Undo:** ${undoText}`,
     `Veto within 7 days: reopen the issue, remove \`felguard:decided\` or \`parked\`, or comment \`veto\`.`
   );
-
   return lines.join('\n');
 }
 
@@ -101,7 +71,6 @@ export function verifyMachineItem({ text, env = {}, config = {} }) {
   const asks = [];
   const secretPattern = /SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE|API_?KEY/i;
   let hasSecret = false;
-
   const envRegex = /`([A-Z][A-Z0-9_]{1,})=([^`]+)`/g;
   let envMatch;
   while ((envMatch = envRegex.exec(text)) !== null) {
@@ -113,7 +82,6 @@ export function verifyMachineItem({ text, env = {}, config = {} }) {
     const ok = String(env[key] ?? '').toLowerCase() === String(want).toLowerCase();
     asks.push({ type: 'env', key, want, ok });
   }
-
   const keyRegex = /"([a-zA-Z][A-Za-z0-9_]*)":\s*/g;
   let keyMatch;
   while ((keyMatch = keyRegex.exec(text)) !== null) {
@@ -141,15 +109,11 @@ export function verifyMachineItem({ text, env = {}, config = {} }) {
     const ok = JSON.stringify(config[key]) === JSON.stringify(want);
     asks.push({ type: 'config', key, want, ok });
   }
-
   const done = asks.length > 0 && asks.every(a => a.ok) && !hasSecret;
-
-  const evidenceParts = asks
+  const evidence = asks
     .filter(a => a.ok)
-    .map(a => a.type === 'env' ? `\`${a.key}=${a.want}\`` : `"${a.key}": ${JSON.stringify(a.want)}`);
-
-  const evidence = evidenceParts.join(', ');
-
+    .map(a => a.type === 'env' ? `\`${a.key}=${a.want}\`` : `"${a.key}": ${JSON.stringify(a.want)}`)
+    .join(', ');
   return { asks, done, evidence };
 }
 
