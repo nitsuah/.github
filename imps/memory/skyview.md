@@ -5,9 +5,10 @@ metadata:
   type: project
 ---
 
-- 4 runs ended with no commits: stage allowed files and commit with three `-m` lines (scope, `Fixes #<issue>`, Co-Authored-By) immediately after RUNTEST passes (rule 5).
-- 3 runs failed tests at gate: run the runtest command before committing and read its output to the end (rule 4/10).
-- Lint failed 2 times: the runtest command runs lint too; clear every lint error before committing.
-- 3 runs over size cap: change only what "The fix" names; write only the test scenarios it lists.
-- Edit missed `old_string` 7 times: re-Read the file and copy `old_string` exactly before editing (rule 2).
-- Files outside brief (`scripts/conversion-tracking.js`, `scripts/ab-testing.js`) were edited; runner throws those away — leave them alone.
+- Browser tests (`tests/visual-docs`, `tests/journeys`) need the Playwright image matching `@playwright/test`; plain `node:22` has no browsers (skyview#253). Visual/CSS changes are session work, not imp work.
+- Auth tests mock exact SQL strings: change the code to emit the expected statement, not the test (skyview#234).
+- Commit with three `-m` lines (scope, `Fixes #<issue>`, Co-Authored-By) right after RUNTEST passes (rule 5); 4 runs lost uncommitted work.
+- Run RUNTEST before committing and read to the end; it runs lint too (3 gate test fails, 2 lint fails).
+- Change only what "The fix" names; 3 runs went over the size cap.
+- Edit missed `old_string` 7 times: re-Read and copy it exactly (rule 2).
+- Never edit `scripts/conversion-tracking.js` or `scripts/ab-testing.js` unless the brief allows; out-of-scope edits are thrown away.
