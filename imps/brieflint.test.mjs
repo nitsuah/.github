@@ -1,6 +1,7 @@
 // node --test imps/brieflint.test.mjs   (no deps)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { codeLines, extractBriefInput, globToRegExp, lintBrief, testIncludeGlobs } from './brieflint.mjs';
 import { briefFromComments, validateBriefMeta } from './lib.mjs';
 
@@ -327,9 +328,10 @@ test('vitest config wins over vite config whatever the extension; brace and char
 test('cd with a quoted directory resolves the vitest config there (#640)', () => {
     const b = '---\nrepo: r\nissue: 1\ntest: sh -c \'cd "my app" && npx vitest run lib/a.test.mjs\'\nmaxLines: 100\nallow: a.js\n---\n## Issue o/r#1\nDo the thing in a.js.\n';
     const seen = [];
-    const read = (p) => { seen.push(p); return p === 'my app/vitest.config.mjs' ? "export default { test: { include: ['test/**'] } }" : null; };
+    const expectedConfig = join('my app', 'vitest.config.mjs');
+    const read = (p) => { seen.push(p); return p === expectedConfig ? "export default { test: { include: ['test/**'] } }" : null; };
     assert.ok(lintBrief(b, { read }).problems.some((p) => p.includes('lib/a.test.mjs')));
-    assert.ok(seen.includes('my app/vitest.config.mjs'));
+    assert.ok(seen.includes(expectedConfig));
 });
 
 test('include arrays with spreads or extglobs skip the check instead of misjudging (#640)', () => {
@@ -352,7 +354,7 @@ test('review round 5 evidence: ** stays fast, arrays of objects in nested blocks
     const b = '---\nrepo: r\nissue: 1\ntest: sh -c "cd app&&npx vitest run lib/a.test.mjs"\nmaxLines: 100\nallow: a.js\n---\n## Issue o/r#1\nDo the thing in a.js.\n';
     const seen = [];
     lintBrief(b, { read: (p) => { seen.push(p); return null; } });
-    assert.ok(seen.includes('app/vitest.config.ts'));
+    assert.ok(seen.includes(join('app', 'vitest.config.ts')));
 });
 
 test('review round 6: defineConfig, comments, test-level spreads and escaped globs (#640)', () => {
