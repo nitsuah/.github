@@ -89,12 +89,6 @@ export function pendingDecisions(log, now) {
   }
 
   // Filter out those with a veto after the decision
-  const vetoes = new Set(
-    log
-      .filter(row => row.event === 'veto')
-      .map(row => `${row.ref}|${row.decision}|${row.at}`)
-  );
-
   const result = [];
   for (const d of byRef.values()) {
     const hasVeto = log.some(v => v.event === 'veto' && v.ref === d.ref && v.decision === d.decision && Date.parse(v.at) >= Date.parse(d.at) && Date.parse(v.at) <= now);
