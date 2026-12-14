@@ -286,6 +286,13 @@ test('test file not on origin/main is a problem (skyview#326, kryptos#449, motor
     // .spec files also caught
     const b5 = brief('test: docker run x sh -c "npx vitest run tests/b.spec.ts"\n');
     assert.ok(lintBrief(b5, { exists }).problems.some((p) => p.includes('test file not on origin/main: tests/b.spec.ts')));
+    // -t test-name values are not files
+    const b6 = brief('test: docker run x sh -c "npx vitest run tests/a.test.mjs -t missing.test.mjs"\n');
+    assert.deepEqual(lintBrief(b6, { exists }).problems, []);
+    // bare names are vitest substring filters: warning, not a problem
+    const r7 = lintBrief(brief('test: docker run x sh -c "npx vitest run a.test.mjs"\n'), { exists });
+    assert.deepEqual(r7.problems, []);
+    assert.ok(r7.warnings.some((w) => w.includes('substring filter') && w.includes('a.test.mjs')));
 });
 
 test('vitest config with no include array skips the check', () => {
