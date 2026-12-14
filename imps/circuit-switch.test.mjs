@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
-import { nextCircuit, confirmSwitch, circuitKinds, switchBreakerOn, routerHealth, STALL_KINDS, CIRCUIT_BASE_MS } from './circuit.mjs';
+import { nextCircuit, confirmSwitch, circuitKinds, switchBreakerOn, routerHealth, STALL_KINDS, CIRCUIT_BASE_MS, probeReason } from './circuit.mjs';
 import { circuitLine } from './outcomes.mjs';
 import { infraRuns } from './lib.mjs';
 
@@ -78,4 +78,15 @@ test('dispatch feeds the probe and the switch-aware kinds into the breaker', () 
     const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
     assert.match(src('./dispatch-router.mjs'), /confirmSwitch\(nextCircuit\(\{ rows: readLedger\(\), prev, machine: MACHINE, kinds: circuitKinds\(\) \}\), lastRouterHealth\)/);
     assert.match(src('./dispatch.mjs'), /^refreshCircuit\(\);\r?$/m);
+});
+
+test('rate-limit stall is a STALL_KIND and triggers circuit breaker after threshold', () => {
+    // rate-limit should be in STALL_KINDS
+    assert.ok(STALL_KINDS.has('rate-limit'));
+    // Three rate-limit stalls across issues should open the circuit
+    const rl = (i, issue = i) => ({ id: `r${i}`, repo: 'ats-fill', issue, startedAt: at(i), endedAt: 'x', machine: 'YOKAI', infra: 'rate-limit' });
+    const rows = [rl(1), rl(2), rl(3)];
+    const c = nextCircuit({ rows, now, machine: 'YOKAI', kinds: circuitKinds({}) });
+    assert.equal(c.open, true);
+    assert.match(c.reason, /consecutive router stalls \(rate-limit\)/);
 });

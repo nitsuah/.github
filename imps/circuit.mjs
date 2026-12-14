@@ -8,7 +8,7 @@ export const CIRCUIT_THRESHOLD = 3;
 export const CIRCUIT_BASE_MS = 15 * 60_000;
 export const CIRCUIT_MAX_MS = 60 * 60_000;
 // Ledger `infra` kinds that mean the model route itself stalled (not a model-switch park or a GitHub blip).
-export const STALL_KINDS = new Set(['router-stall', 'silent-timeout', 'transport', 'api-error']);
+export const STALL_KINDS = new Set(['router-stall', 'silent-timeout', 'transport', 'api-error', 'rate-limit']);
 // A mid-run model switch (nemotron-3-ultra -> nano-omni) aborts the run too (.github#538): it counts toward the breaker,
 // and the circuit then stays shut until a probe is served by the model the runs started on. Kill switch: IMPS_CIRCUIT_SWITCH=0.
 export const SWITCH_KIND = 'model-switch';

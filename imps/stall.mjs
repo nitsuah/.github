@@ -2,6 +2,7 @@
 // served `?`, then were posted as brief failures). Pure helpers so runner.mjs and dispatch.mjs share
 // one definition, plus a tiny stderr ring buffer so the CLI's own retry/429 lines are kept.
 import { redactSecrets } from './lib.mjs';
+import { isRateLimitError } from './infra.mjs';
 
 // Defaults are generous: measured ultra turns take up to ~5 min each (.github#500), so a first reply
 // inside 6 min and a gap under 8 min between events are both normal. 0 turns a check off.
@@ -28,7 +29,7 @@ export function watchdogLimits(env = process.env, config = {}) {
  * `lastEventAt` is the latest model-side event (assistant or tool result); `pendingTools` counts tool calls with no
  * result yet (the idle limit waits for them). Returns null or { kind, sec }.
  */
-export function stallVerdict({ now, startedAt, firstReplyAt = null, lastEventAt = null, pendingTools = 0, firstReplySec = FIRST_REPLY_SEC, idleSec = IDLE_SEC }) {
+export function stallVerdict({ now, startedAt, firstReplyAt = null, lastEventAt = null, pendingTools = 0, firstReplySec = FIRST_REPLY_SEC, idleSec = IDLE_SEC, stderrTail = '' }) {
     if (firstReplyAt == null) {
         if (firstReplySec > 0 && now - startedAt >= firstReplySec * 1000) return { kind: 'first-reply', sec: firstReplySec };
         return null;
@@ -37,6 +38,8 @@ export function stallVerdict({ now, startedAt, firstReplyAt = null, lastEventAt 
     if (pendingTools > 0) return null;
     const last = lastEventAt ?? firstReplyAt;
     if (idleSec > 0 && now - last >= idleSec * 1000) return { kind: 'idle', sec: idleSec };
+    // Rate-limit detection: if the router is throttling, the CLI stderr shows 429/rate-limit patterns.
+    if (isRateLimitError(stderrTail)) return { kind: 'rate-limit', sec: idleSec };
     return null;
 }
 
@@ -53,8 +56,8 @@ export function stderrForLedger(tail, max = 2000) {
     return plain.length > max ? plain.slice(plain.length - max) : plain;
 }
 
-// transientText lives in lib.mjs (isApiInfraError uses it); re-exported here for the watchdog's callers.
-export { transientText } from './lib.mjs';
+// transientText lives in infra.mjs; re-exported here for the watchdog's callers.
+export { transientText } from './infra.mjs';
 
 /** Why a run has no served model, or null when one served it. Pure; reads runner metrics. */
 export function noModelReason(m = {}) {
