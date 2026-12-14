@@ -42,7 +42,7 @@ export function detectVeto({ record, issue, now, owner }) {
       if (!comment || !comment.body || !comment.author || !comment.createdAt) continue;
       const commentTime = Date.parse(comment.createdAt);
       if (isNaN(commentTime)) continue;
-      if (commentTime <= recordTime) continue;
+      if (commentTime <= recordTime || commentTime > now) continue;
       if (String(comment.author).toLowerCase() !== ownerLower) continue;
       if (/^\s*veto\b/i.test(comment.body)) {
         return { vetoed: true, how: 'comment', at: comment.createdAt };
@@ -97,7 +97,7 @@ export function pendingDecisions(log, now) {
 
   const result = [];
   for (const d of byRef.values()) {
-    const hasVeto = log.some(v => v.event === 'veto' && v.ref === d.ref && v.decision === d.decision && Date.parse(v.at) >= Date.parse(d.at));
+    const hasVeto = log.some(v => v.event === 'veto' && v.ref === d.ref && v.decision === d.decision && Date.parse(v.at) >= Date.parse(d.at) && Date.parse(v.at) <= now);
     if (!hasVeto) {
       result.push(d);
     }

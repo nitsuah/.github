@@ -228,3 +228,15 @@ test('future-dated decisions are rejected', () => {
   deepEqual(detectVeto({ record: { decision: 'close', at: future }, issue, now, owner: 'owner' }), { vetoed: false });
   strictEqual(pendingDecisions([{ event: 'decision', ref: 'a#1', decision: 'park', at: future }], now).length, 0);
 });
+
+test('veto evidence dated after now is ignored', () => {
+  const now = Date.parse('2026-12-15T10:00:00.000Z');
+  const record = { decision: 'close', at: '2026-12-13T10:00:00.000Z' };
+  const issue = { state: 'CLOSED', labels: ['felguard:decided'], comments: [{ body: 'veto', author: 'owner', createdAt: '2026-12-16T10:00:00.000Z' }] };
+  deepEqual(detectVeto({ record, issue, now, owner: 'owner' }), { vetoed: false });
+  const log = [
+    { event: 'decision', ref: 'a#1', decision: 'park', at: '2026-12-13T10:00:00.000Z' },
+    { event: 'veto', ref: 'a#1', decision: 'park', at: '2026-12-16T10:00:00.000Z' }
+  ];
+  strictEqual(pendingDecisions(log, now).length, 1);
+});
