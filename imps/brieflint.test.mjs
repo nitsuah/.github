@@ -270,7 +270,7 @@ test('no read callback skips vitest include check', () => {
 });
 
 test('test file not on origin/main is a problem (skyview#326, kryptos#449, motor-pool#348/349)', () => {
-    const exists = (p) => p === 'a.js' || p === 'tests/a.test.mjs';
+    const exists = (p) => p === 'a.js' || p === 'tests/a.test.mjs' || p === 'config.mjs';
     const b = brief('test: docker run x sh -c "npx vitest run tests/new.test.mjs"\n');
     const r = lintBrief(b, { exists });
     assert.ok(r.problems.some((p) => p.includes('test file not on origin/main: tests/new.test.mjs')));
