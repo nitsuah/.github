@@ -220,3 +220,11 @@ test('mayDecide', () => {
   strictEqual(mayDecide('park', null), true);
   strictEqual(mayDecide('park', undefined), true);
 });
+
+test('future-dated decisions are rejected', () => {
+  const now = Date.parse('2026-12-15T10:00:00.000Z');
+  const future = '2026-12-16T10:00:00.000Z';
+  const issue = { state: 'CLOSED', labels: [], comments: [{ body: 'veto', author: 'owner', createdAt: '2026-12-17T10:00:00.000Z' }] };
+  deepEqual(detectVeto({ record: { decision: 'close', at: future }, issue, now, owner: 'owner' }), { vetoed: false });
+  strictEqual(pendingDecisions([{ event: 'decision', ref: 'a#1', decision: 'park', at: future }], now).length, 0);
+});

@@ -30,7 +30,7 @@ export function detectVeto({ record, issue, now, owner }) {
   const recordTime = Date.parse(record.at);
   if (isNaN(recordTime)) return { vetoed: false };
 
-  if (now - recordTime > VETO_DAYS * 24 * 60 * 60 * 1000) {
+  if (recordTime > now || now - recordTime > VETO_DAYS * 24 * 60 * 60 * 1000) {
     return { vetoed: false };
   }
 
@@ -74,7 +74,7 @@ export function pendingDecisions(log, now) {
     .filter(row => row.event === 'decision')
     .filter(row => {
       const time = Date.parse(row.at);
-      return !isNaN(time) && now - time <= VETO_DAYS * 24 * 60 * 60 * 1000;
+      return !isNaN(time) && time <= now && now - time <= VETO_DAYS * 24 * 60 * 60 * 1000;
     });
 
   // Keep only newest decision per ref
