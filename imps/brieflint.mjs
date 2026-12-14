@@ -147,6 +147,18 @@ export function lintBrief(text, { exists, read } = {}) {
     if (exists) {
         for (const p of (meta.allow || '').split(',').map((s) => s.trim()).filter(Boolean)) if (!exists(p)) warnings.push(`allow path not on origin/main (new file?): ${p}`);
         for (const m of (meta.test || '').matchAll(/--config\s+(\S+)/g)) if (!exists(m[1])) problems.push(`test config not on origin/main: ${m[1]}`);
+        // Test files explicitly named in the test command must exist on origin/main;
+        // a command like "vitest run tests/new.test.mjs" fails on the unchanged base if the file doesn't exist.
+        // Same argv rules as the vitest include check below: a flag without = may take the next token as its value
+        // (-t name, --config x, -c x), so that token is skipped; a bare name (no /) is a substring filter, so only warn.
+        const toks = String(meta.test || '').replace(/["']/g, ' ').split(/\s+|&&|\|\||[;|\x60]/).filter(Boolean);
+        for (let i = 0; i < toks.length; i++) {
+            if (toks[i].startsWith('-')) { if (!toks[i].includes('=') && toks[i + 1] && !toks[i + 1].startsWith('-')) i++; continue; }
+            const f = toks[i];
+            if (!/^[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?$/.test(f) || exists(f)) continue;
+            if (f.includes('/')) problems.push('test file not on origin/main: ' + f);
+            else warnings.push('test file not on origin/main (bare name is a substring filter; check it matches a path): ' + f);
+        }
     }
     if (read) {
         const testCmd = String(meta.test || '');

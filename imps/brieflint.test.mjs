@@ -269,6 +269,32 @@ test('no read callback skips vitest include check', () => {
     assert.deepEqual(r.problems, []);
 });
 
+test('test file not on origin/main is a problem (skyview#326, kryptos#449, motor-pool#348/349)', () => {
+    const exists = (p) => p === 'a.js' || p === 'tests/a.test.mjs' || p === 'config.mjs';
+    const b = brief('test: docker run x sh -c "npx vitest run tests/new.test.mjs"\n');
+    const r = lintBrief(b, { exists });
+    assert.ok(r.problems.some((p) => p.includes('test file not on origin/main: tests/new.test.mjs')));
+    // Existing test files pass
+    const b2 = brief('test: docker run x sh -c "npx vitest run tests/a.test.mjs"\n');
+    assert.deepEqual(lintBrief(b2, { exists }).problems, []);
+    // --config values are not treated as test files (already checked above)
+    const b3 = brief('test: docker run x sh -c "npx vitest run --config config.mjs tests/a.test.mjs"\n');
+    assert.deepEqual(lintBrief(b3, { exists }).problems, []);
+    // -c config values are not treated as test files
+    const b4 = brief('test: docker run x sh -c "npx vitest run -c config.mjs tests/a.test.mjs"\n');
+    assert.deepEqual(lintBrief(b4, { exists }).problems, []);
+    // .spec files also caught
+    const b5 = brief('test: docker run x sh -c "npx vitest run tests/b.spec.ts"\n');
+    assert.ok(lintBrief(b5, { exists }).problems.some((p) => p.includes('test file not on origin/main: tests/b.spec.ts')));
+    // -t test-name values are not files
+    const b6 = brief('test: docker run x sh -c "npx vitest run tests/a.test.mjs -t missing.test.mjs"\n');
+    assert.deepEqual(lintBrief(b6, { exists }).problems, []);
+    // bare names are vitest substring filters: warning, not a problem
+    const r7 = lintBrief(brief('test: docker run x sh -c "npx vitest run a.test.mjs"\n'), { exists });
+    assert.deepEqual(r7.problems, []);
+    assert.ok(r7.warnings.some((w) => w.includes('substring filter') && w.includes('a.test.mjs')));
+});
+
 test('vitest config with no include array skips the check', () => {
     const testBrief = brief(
         'test: docker run x sh -c "npx vitest run dashboard/tests/a.test.mjs"\n',
