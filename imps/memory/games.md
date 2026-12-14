@@ -3,3 +3,4 @@
 - **Edit misses `old_string`** (×5 ledger): exact match fails. Re-Read file and copy `old_string` exactly from `Read` output.
 - **Missing paths in tool calls** (×5 ledger): `C:\...` backslashes fail in Bash. Use forward-slash repo-relative paths; Glob before Read when unsure.
 - **Chained commands denied** (×7 ledger): `a && b` or pipes blocked. One allowed command per Bash call; split operations.
+- **Edits outside brief scope** (×1 gate, ledger): imps edit `app/next-env.d.ts`, `.github/workflows/ci-cd.yml` — denied by allowlist. Change only files in "Gate limits for this run".
