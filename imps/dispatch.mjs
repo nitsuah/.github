@@ -9,6 +9,7 @@
 // `imp:working`, then `imp:pr` (PR opened), `imp:failed` (gate reasons commented),
 // or an unlabelled non-consuming `commit-recovery-failed` outcome. Defaults: imps/defaults.mjs. Contract: STANDARD.md.
 import { readFileSync, writeFileSync, existsSync, rmSync, statSync, openSync, readSync, closeSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { readLock, lockOwnedBy, acquireLock, releaseLock, writeLockAtomic } from './locks.mjs';
 import { hostname, uptime } from 'node:os';
 import { join } from 'node:path';
@@ -373,6 +374,7 @@ const codeRoot = resolveImpsCodeRoot();
 const queued = [];
 const missingCheckoutRepos = new Set();
 const clonedRepos = new Set();
+const CLONE_TIMEOUT_MS = 5 * 60 * 1000;
 for (const i of queuedRaw) {
     const target = targetCheckout(i.repo, { codeRoot, exists: existsSync, originOf: originUrl });
     if (target.checkedOut || clonedRepos.has(i.repo)) {
@@ -382,8 +384,15 @@ for (const i of queuedRaw) {
     // A repo the dispatcher can see but this runner never cloned (e.g. a Nitsuah-Labs repo): clone it once per cycle.
     if (!dry && !missingCheckoutRepos.has(i.repo)) {
         const ok = cloneMissingCheckout(i.repo, target, {
-            // gh() returns normally for a signal-killed child (status null), so success means the .git marker is really there.
-            clone: (slug, path) => { try { gh(['repo', 'clone', slug, path, '--', '-q']); } catch { return { code: 1 }; } return { code: existsSync(join(path, '.git')) ? 0 : 1 }; },
+            // Bounded (a hung clone must not stall the preflight) and only a zero exit with a .git marker counts; a failed or
+            // timed-out clone removes the directory it created so the next cycle starts clean.
+            clone: (slug, path) => {
+                const fresh = !existsSync(path);
+                const r = spawnSync('gh', ['repo', 'clone', slug, path, '--', '-q'], { encoding: 'utf8', windowsHide: true, timeout: CLONE_TIMEOUT_MS });
+                const ok = r.status === 0 && !r.error && existsSync(join(path, '.git'));
+                if (!ok && fresh) try { rmSync(path, { recursive: true, force: true }); } catch { /* best effort */ }
+                return { code: ok ? 0 : 1 };
+            },
         });
         log({ event: 'clone-missing-checkout', repo: i.repo, ok });
         if (ok) {
