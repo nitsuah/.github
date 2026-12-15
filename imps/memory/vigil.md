@@ -4,6 +4,3 @@
 - Edit only `allow:` files; runner discards others (app/HomeDashboard.tsx, package.json, scratch logs).
 - One allowed command per Bash call; tests only through RUNTEST (71 denials).
 - Read full RUNTEST output; once passes, `git add <files>` and `git commit` right away (8 runs uncommitted).
-- Repo-relative forward-slash paths; Glob before Read. Re-Read before Edit, copy old_string exactly.
-- Change only what "The fix" names; write only tests under "## Tests" (5 runs over size cap); update stale assertions in allowed test files.
-- Clear all lint errors before committing; lint fails gate too (2 failures).
