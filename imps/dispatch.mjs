@@ -387,9 +387,9 @@ for (const i of queuedRaw) {
             // Bounded (a hung clone must not stall the preflight), and cloned into a temp dir that is renamed into place only
             // after a zero exit with a .git marker: a killed dispatcher or failed cleanup never leaves a partial checkout at path.
             clone: (slug, path) => {
-                const tmp = path + '.imp-cloning';
+                // Unique per attempt, so cleanup only ever removes this attempt's own directory (never a sibling or a parallel cycle's).
+                const tmp = path + '.imp-cloning-' + process.pid + '-' + Date.now();
                 try {
-                    rmSync(tmp, { recursive: true, force: true });
                     const r = spawnSync('gh', ['repo', 'clone', slug, tmp, '--', '-q'], { encoding: 'utf8', windowsHide: true, timeout: CLONE_TIMEOUT_MS });
                     if (r.status !== 0 || r.error || !existsSync(join(tmp, '.git')) || existsSync(path)) return { code: 1 };
                     renameSync(tmp, path);
