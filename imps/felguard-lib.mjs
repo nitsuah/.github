@@ -14,6 +14,9 @@ export const LADDERS = {
     'slow-explore': ['rebrief-focus', 'rebrief-agent', 'split', 'kit-proposal', 'digest'],
     'missing-path': ['rebrief-focus', 'rebrief-agent', 'split', 'kit-proposal', 'digest'],
     'brief-broken': ['rebrief-focus', 'split', 'kit-proposal'],
+    // The dispatcher rejected the brief's front matter before any run (imp-invalid-brief note): fix the brief, never split
+    // (nitsuah-io#680: a 20-line brief went to imp:split over depends: []).
+    'brief-invalid': ['rebrief-focus', 'kit-proposal'],
     'test-fail': ['requeue', 'rebrief-focus', 'rebrief-agent', 'split', 'digest'],
     'too-big': ['rebrief-agent', 'split', 'kit-proposal', 'digest'],
     // The imp needed one more file than allow: listed (merman#54: a parser test that had to touch the parser).
@@ -83,6 +86,7 @@ export function classify(ev = {}) {
     if (/live acceptance|verify (?:it )?live|no repo-side implementation remains/i.test(recent)) return { cls: 'verify', why: 'only live verification remains' };
     if (/^\s*research\b|\bprimary sources?\b/i.test(ev.title || '')) return { cls: 'research', why: 'source research needs web access, which imps do not have' };
     if (/\block ?file|dependabot|npm audit|maintainer-only|\bbump\b.*\bto\b \d/i.test(text)) return { cls: 'lockfile', why: 'dependency/lockfile change: deterministic lane' };
+    if (has(/<!-- imp-invalid-brief -->/)) return { cls: 'brief-invalid', why: "the brief's front matter failed brieflint, so no run started" };
     if (has(/<!-- imp-brief-broken -->|<!-- imp-script-failed -->/)) return { cls: 'brief-broken', why: "the brief's test command fails on the unchanged base" };
     if (has(/<!-- imp-rate-limit -->|imp-router-switch/)) return { cls: 'infra', why: 'router rate limit or model switch' };
     const r = lastImpRun(comments);

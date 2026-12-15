@@ -13,6 +13,7 @@ const TARGETS = {
     'gate-artifact': ['imps/imp.mjs, imps/imp-worktree.mjs, imps/lib.mjs', 'a gate fix: the work was committed and green, so make the gate stop failing it'],
     'slow-explore': ['imps/PREAMBLE.md', 'a prompt tweak: one PREAMBLE rule that gets the imp to its first edit sooner'],
     'missing-path': ['imps/brieflint.mjs, imps/PREAMBLE.md', 'a brieflint check (or PREAMBLE rule) that catches briefs naming paths that do not exist'],
+    'brief-invalid': ['imps/brieflint.mjs, imps/brief.mjs', 'a brieflint/dispatcher agreement fix so a brief that lints clean is not rejected as invalid'],
     'brief-broken': ['imps/brieflint.mjs', 'a brieflint check that catches this broken test command before a brief is posted'],
     'test-fail': ['imps/PREAMBLE.md, imps/FIX.md', 'a prompt tweak: one lesson from the failing tests'],
     'too-big': ['imps/PREAMBLE.md, imps/STANDARD.md', 'a brief-sizing rule so work is split before it is briefed'],
