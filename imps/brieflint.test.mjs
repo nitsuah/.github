@@ -199,6 +199,12 @@ test('an unparseable depends: is a problem, a note after ; is fine', () => {
     assert.deepEqual(lintBrief(brief('depends: #444; must merge first\n')).problems, []);
 });
 
+test('depends: [] (empty YAML list) means no dependency', () => {
+    assert.deepEqual(lintBrief(brief('depends: []\n')).problems, []);
+    assert.deepEqual(lintBrief(brief('depends: [ ]\n')).problems, []);
+    assert.match(lintBrief(brief('depends: "fire#444"\n')).problems.join(), /no parseable reference/);
+});
+
 test('test: and lint: must be docker commands', () => {
     // npm test should fail
     const r1 = lintBrief(brief('test: npm test\n'));
