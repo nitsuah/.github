@@ -8,12 +8,13 @@
 // BRIEF_MARK in lib.mjs; Opus triage / rsi.mjs write them). Each issue moves to
 // `imp:working`, then `imp:pr` (PR opened), `imp:failed` (gate reasons commented),
 // or an unlabelled non-consuming `commit-recovery-failed` outcome. Defaults: imps/defaults.mjs. Contract: STANDARD.md.
-import { readFileSync, writeFileSync, existsSync, rmSync, statSync, openSync, readSync, closeSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, rmSync, statSync, openSync, readSync, closeSync, renameSync, mkdtempSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { readLock, lockOwnedBy, acquireLock, releaseLock, writeLockAtomic } from './locks.mjs';
 import { hostname, uptime } from 'node:os';
 import { join } from 'node:path';
 import { isGroomable } from './groom/groom-select.mjs';
-import { isPidAlive, touchDeadPid, overflowWasEmpty, overflowBackedOff, sharedLanes, sweepTickOn, tailSweepDue, sweepDue, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, infraCooling, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, staleClaim, STALE_ON_CLOSE, lockIsStale, parseClaim, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, NO_BRIEF_MARK, validateBriefMeta, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, repoSlug, refDirName } from './lib.mjs';
+import { isPidAlive, touchDeadPid, overflowWasEmpty, overflowBackedOff, sharedLanes, sweepTickOn, tailSweepDue, sweepDue, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, infraCooling, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, staleClaim, STALE_ON_CLOSE, lockIsStale, parseClaim, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, cloneMissingCheckout, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, NO_BRIEF_MARK, validateBriefMeta, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, repoSlug, refDirName } from './lib.mjs';
 import { parseImpResult } from './router-switch-park.mjs';
 import { originUrl, update as updateRun } from './runner.mjs';
 import { DEFAULTS } from './defaults.mjs';
@@ -372,11 +373,42 @@ const queuedRaw = discoverQueueCandidates(queueRows, [...excludedRepos], o.only)
 const codeRoot = resolveImpsCodeRoot();
 const queued = [];
 const missingCheckoutRepos = new Set();
+const clonedRepos = new Set();
+const CLONE_TIMEOUT_MS = 5 * 60 * 1000;
 for (const i of queuedRaw) {
     const target = targetCheckout(i.repo, { codeRoot, exists: existsSync, originOf: originUrl });
-    if (target.checkedOut) {
+    if (target.checkedOut || clonedRepos.has(i.repo)) {
         queued.push(i);
         continue;
+    }
+    // A repo the dispatcher can see but this runner never cloned (e.g. a Nitsuah-Labs repo): clone it once per cycle.
+    if (!dry && !missingCheckoutRepos.has(i.repo)) {
+        const ok = cloneMissingCheckout(i.repo, target, {
+            // Bounded (a hung clone must not stall the preflight), and cloned into a temp dir that is renamed into place only
+            // after a zero exit with a .git marker: a killed dispatcher or failed cleanup never leaves a partial checkout at path.
+            clone: (slug, path) => {
+                // mkdtempSync creates this attempt's own directory exclusively; cleanup only ever removes that directory.
+                let own = null;
+                try {
+                    own = mkdtempSync(path + '.imp-cloning-');
+                    const tmp = join(own, 'repo');
+                    const r = spawnSync('gh', ['repo', 'clone', slug, tmp, '--', '-q'], { encoding: 'utf8', windowsHide: true, timeout: CLONE_TIMEOUT_MS });
+                    if (r.status !== 0 || r.error || !existsSync(join(tmp, '.git')) || existsSync(path)) return { code: 1 };
+                    renameSync(tmp, path);
+                    return { code: existsSync(join(path, '.git')) ? 0 : 1 };
+                } catch {
+                    return { code: 1 };
+                } finally {
+                    if (own) try { rmSync(own, { recursive: true, force: true }); } catch { /* best effort */ }
+                }
+            },
+        });
+        log({ event: 'clone-missing-checkout', repo: i.repo, ok });
+        if (ok) {
+            clonedRepos.add(i.repo);
+            queued.push(i);
+            continue;
+        }
     }
     if (!missingCheckoutRepos.has(i.repo)) {
         log({ event: 'skip-missing-checkout', repo: i.repo, path: target.path });
