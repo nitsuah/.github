@@ -382,7 +382,8 @@ for (const i of queuedRaw) {
     // A repo the dispatcher can see but this runner never cloned (e.g. a Nitsuah-Labs repo): clone it once per cycle.
     if (!dry && !missingCheckoutRepos.has(i.repo)) {
         const ok = cloneMissingCheckout(i.repo, target, {
-            clone: (slug, path) => { try { gh(['repo', 'clone', slug, path, '--', '-q']); return { code: 0 }; } catch { return { code: 1 }; } },
+            // gh() returns normally for a signal-killed child (status null), so success means the .git marker is really there.
+            clone: (slug, path) => { try { gh(['repo', 'clone', slug, path, '--', '-q']); } catch { return { code: 1 }; } return { code: existsSync(join(path, '.git')) ? 0 : 1 }; },
         });
         log({ event: 'clone-missing-checkout', repo: i.repo, ok });
         if (ok) {
