@@ -86,6 +86,8 @@ export function classify(ev = {}) {
     if (/live acceptance|verify (?:it )?live|no repo-side implementation remains/i.test(recent)) return { cls: 'verify', why: 'only live verification remains' };
     if (/^\s*research\b|\bprimary sources?\b/i.test(ev.title || '')) return { cls: 'research', why: 'source research needs web access, which imps do not have' };
     if (/\block ?file|dependabot|npm audit|maintainer-only|\bbump\b.*\bto\b \d/i.test(text)) return { cls: 'lockfile', why: 'dependency/lockfile change: deterministic lane' };
+    // The runner had no clone of the target repo (imp.mjs 'missing checkout'); the dispatcher clones it now (#826), so requeue.
+    if (/\bmissing checkout\b/i.test(recent)) return { cls: 'infra', why: 'the target repo was not cloned on the runner' };
     if (has(/<!-- imp-invalid-brief -->/)) return { cls: 'brief-invalid', why: "the brief's front matter failed brieflint, so no run started" };
     if (has(/<!-- imp-brief-broken -->|<!-- imp-script-failed -->/)) return { cls: 'brief-broken', why: "the brief's test command fails on the unchanged base" };
     if (has(/<!-- imp-rate-limit -->|imp-router-switch/)) return { cls: 'infra', why: 'router rate limit or model switch' };

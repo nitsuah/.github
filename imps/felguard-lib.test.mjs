@@ -147,3 +147,11 @@ test('an invalid-brief dispatcher note means fix the brief, never split (#821)',
     const later = { ...ev, comments: [note, run({ phase: 'explore', end: 'killed-timeout', toolTurns: 0, firstEditTurn: null })] };
     assert.equal(classify(later).cls, 'infra');
 });
+
+test('a missing-checkout failure is infra (requeue), not split or a brief fix (#822)', () => {
+    const note = 'The imp failed before a run.\n\nError: missing checkout C:\\Users\\x\\code\\nitsuah-io. Setup clones nitsuah/.github into IMPS_CODE/.github';
+    const ev = { kind: 'issue', repo: 'Nitsuah-Labs/nitsuah-io', number: 680, title: 'ci(journeys): bump', labels: ['imp', 'imp:failed'], comments: [note], kitRepo: '.github' };
+    const c = classify(ev);
+    assert.equal(c.cls, 'infra');
+    assert.equal(LADDERS[c.cls][0], 'requeue');
+});
