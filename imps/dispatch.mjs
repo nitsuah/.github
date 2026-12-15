@@ -8,7 +8,7 @@
 // BRIEF_MARK in lib.mjs; Opus triage / rsi.mjs write them). Each issue moves to
 // `imp:working`, then `imp:pr` (PR opened), `imp:failed` (gate reasons commented),
 // or an unlabelled non-consuming `commit-recovery-failed` outcome. Defaults: imps/defaults.mjs. Contract: STANDARD.md.
-import { readFileSync, writeFileSync, existsSync, rmSync, statSync, openSync, readSync, closeSync, renameSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, rmSync, statSync, openSync, readSync, closeSync, renameSync, mkdtempSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { readLock, lockOwnedBy, acquireLock, releaseLock, writeLockAtomic } from './locks.mjs';
 import { hostname, uptime } from 'node:os';
@@ -387,15 +387,19 @@ for (const i of queuedRaw) {
             // Bounded (a hung clone must not stall the preflight), and cloned into a temp dir that is renamed into place only
             // after a zero exit with a .git marker: a killed dispatcher or failed cleanup never leaves a partial checkout at path.
             clone: (slug, path) => {
-                // Unique per attempt, so cleanup only ever removes this attempt's own directory (never a sibling or a parallel cycle's).
-                const tmp = path + '.imp-cloning-' + process.pid + '-' + Date.now();
+                // mkdtempSync creates this attempt's own directory exclusively; cleanup only ever removes that directory.
+                let own = null;
                 try {
+                    own = mkdtempSync(path + '.imp-cloning-');
+                    const tmp = join(own, 'repo');
                     const r = spawnSync('gh', ['repo', 'clone', slug, tmp, '--', '-q'], { encoding: 'utf8', windowsHide: true, timeout: CLONE_TIMEOUT_MS });
                     if (r.status !== 0 || r.error || !existsSync(join(tmp, '.git')) || existsSync(path)) return { code: 1 };
                     renameSync(tmp, path);
                     return { code: existsSync(join(path, '.git')) ? 0 : 1 };
+                } catch {
+                    return { code: 1 };
                 } finally {
-                    try { rmSync(tmp, { recursive: true, force: true }); } catch { /* best effort */ }
+                    if (own) try { rmSync(own, { recursive: true, force: true }); } catch { /* best effort */ }
                 }
             },
         });
