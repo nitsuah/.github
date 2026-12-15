@@ -15,6 +15,10 @@ export function parseBrief(text) {
         const kv = line.match(/^(\w+):\s*(.*)$/);
         if (kv) meta[kv[1]] = kv[2].trim();
     }
+    // `allow: ["a.js", "b.js"]` (a YAML flow list) means `allow: a.js, b.js`. Every consumer splits on
+    // commas, so a raw `[".github/x"` entry slipped past the denied-path check and the scope revert.
+    const flow = typeof meta.allow === 'string' && meta.allow.match(/^\[(.*)\]$/);
+    if (flow) meta.allow = flow[1].split(',').map((x) => x.trim().replace(/^(['"])(.*)\1$/, '$2')).filter(Boolean).join(', ');
     return { meta, body: text.slice(m[0].length) };
 }
 

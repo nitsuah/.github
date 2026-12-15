@@ -225,3 +225,15 @@ test('validateBriefMeta rejects allow with denied path', async () => {
     const brief = `---\nrepo: fire\nissue: 5\ntest: npm test\nallow: .github/workflows/x.yml\n---\n## Goal\nx`;
     assert.match(validateBriefMeta(brief, 'fire', 5), /always denies/);
 });
+
+test('parseBrief: a YAML flow-list allow is read as a comma list', () => {
+    const b = '---\nrepo: games\nissue: 465\nallow: [".github/workflows/journeys.yml", \'src/a.js\']\n---\nbody';
+    assert.equal(parseBrief(b).meta.allow, '.github/workflows/journeys.yml, src/a.js');
+    assert.equal(parseBrief('---\nallow: []\n---\n').meta.allow, '');
+    assert.equal(parseBrief('---\nallow: src/a.js, src/b.js\n---\n').meta.allow, 'src/a.js, src/b.js');
+});
+
+test('allowProblem: a denied path in a flow-list allow is caught', () => {
+    const { meta } = parseBrief('---\nrepo: games\nissue: 465\nallow: [".github/workflows/journeys.yml"]\n---\n');
+    assert.match(allowProblem(meta), /gate always denies/);
+});
