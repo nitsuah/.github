@@ -229,11 +229,16 @@ test('validateBriefMeta rejects allow with denied path', async () => {
 test('parseBrief: a YAML flow-list allow is read as a comma list', () => {
     const b = '---\nrepo: games\nissue: 465\nallow: [".github/workflows/journeys.yml", \'src/a.js\']\n---\nbody';
     assert.equal(parseBrief(b).meta.allow, '.github/workflows/journeys.yml, src/a.js');
-    assert.equal(parseBrief('---\nallow: []\n---\n').meta.allow, '');
     assert.equal(parseBrief('---\nallow: src/a.js, src/b.js\n---\n').meta.allow, 'src/a.js, src/b.js');
 });
 
 test('allowProblem: a denied path in a flow-list allow is caught', () => {
     const { meta } = parseBrief('---\nrepo: games\nissue: 465\nallow: [".github/workflows/journeys.yml"]\n---\n');
     assert.match(allowProblem(meta), /gate always denies/);
+});
+
+test('parseBrief: an empty or comma-quoted flow-list allow is rejected, not widened', () => {
+    assert.match(allowProblem(parseBrief('---\nallow: []\n---\n').meta), /is empty/);
+    assert.match(allowProblem(parseBrief('---\nallow: ["src/report, tests/, final.js"]\n---\n').meta), /containing a comma/);
+    assert.equal(allowProblem(parseBrief('---\nallow: ["src/a.js", "src/b.js"]\n---\n').meta), null);
 });
