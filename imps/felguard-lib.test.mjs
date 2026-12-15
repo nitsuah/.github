@@ -154,4 +154,8 @@ test('a missing-checkout failure is infra (requeue), not split or a brief fix (#
     const c = classify(ev);
     assert.equal(c.cls, 'infra');
     assert.equal(LADDERS[c.cls][0], 'requeue');
+    // Before the lockfile lane: a dependency bump that never ran is still a checkout problem.
+    assert.equal(classify({ ...ev, title: 'chore(deps): bump vite from 6.1.0 to 6.2.0' }).cls, 'infra');
+    // A newer invalid-brief note supersedes the checkout failure.
+    assert.equal(classify({ ...ev, comments: [note, '<!-- imp-invalid-brief -->\nInvalid brief'] }).cls, 'brief-invalid');
 });
