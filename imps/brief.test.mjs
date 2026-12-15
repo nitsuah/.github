@@ -203,6 +203,12 @@ test('briefProblem rejects __init__.py in test:', async () => {
     assert.equal(briefProblem(fm('docker run --rm x pytest tests/test_a.py') + '## Goal\nAdd test\n'), null);
 });
 
+test('allowProblem: depends: [] means no dependency, like none', () => {
+    assert.equal(allowProblem({ depends: '[]' }), null);
+    assert.equal(allowProblem({ depends: '[ ]' }), null);
+    assert.match(allowProblem({ depends: '"fire#444"' }), /no parseable reference/);
+});
+
 test('allowProblem: deny-listed paths are rejected', () => {
     assert.match(allowProblem({ allow: 'src/a.js,.github/workflows/ci.yml' }), /\.github\/workflows\/ci\.yml/);
     assert.match(allowProblem({ allow: 'package-lock.json' }), /always denies/);

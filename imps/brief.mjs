@@ -294,7 +294,7 @@ export function allowProblem(meta = {}) {
         if (/^\.\/|^\/|^[A-Za-z]:|\\/.test(p)) return `Brief \`allow:\` entry must be a repo-relative POSIX path without ./, a leading / or backslashes: ${p}`;
     }
     const dep = String(meta.depends || '').trim();
-    if (dep && !/^(none|n\/a|-)\s*(;|$)/i.test(dep) && !parseDepends(dep, meta.repo || '').length) {
+    if (dep && !/^(none|n\/a|-|\[\s*\])\s*(;|$)/i.test(dep) && !parseDepends(dep, meta.repo || '').length) {
         return `Brief \`depends:\` has no parseable reference (start with #N or repo#N, no quotes; notes go after a ;): ${dep}`;
     }
     return null;
