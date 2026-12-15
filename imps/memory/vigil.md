@@ -1,8 +1,6 @@
-- TypeScript: add `tsc --noEmit` to the brief's `test:`; vitest can pass while tsc fails CI (vigil#320).
-- Brief metadata needs the exact keys `repo:`, `issue:`, `test:`, `allow:`, `maxLines:`; brieflint counts a renamed key as missing.
-- Open the file "The fix" names and edit it within your first few turns (turn-cap and no-edit stops).
-- Edit only files in `allow:`; the runner discards others (e.g. app/HomeDashboard.tsx, package.json, scratch logs).
-- One allowed command per Bash call; tests only through RUNTEST (65 denials).
-- Read the full RUNTEST output; once it passes, `git add <files>` and `git commit` right away (8 runs ended uncommitted).
-- Repo-relative forward-slash paths; Glob before Read. Re-Read before Edit and copy old_string exactly.
-- Change only what "The fix" names and write only the tests listed under "## Tests" (3 runs over the size cap); you may update stale assertions in allowed test files.
+- TypeScript: add `tsc --noEmit` to `test:`; vitest passes while tsc fails CI (vigil#320).
+- Brief metadata needs exact keys `repo:`, `issue:`, `test:`, `allow:`, `maxLines:`; brieflint counts renamed key as missing.
+- Open the file "The fix" names and edit within first few turns (turn-cap and no-edit stops).
+- Edit only `allow:` files; runner discards others (app/HomeDashboard.tsx, package.json, scratch logs).
+- One allowed command per Bash call; tests only through RUNTEST (71 denials).
+- Read full RUNTEST output; once passes, `git add <files>` and `git commit` right away (8 runs uncommitted).
