@@ -136,3 +136,14 @@ test('widenAllow adds a missing in-repo path once and refuses denied, many or al
     assert.equal(widenAllow(brief, []), null);
     assert.equal(widenAllow('no front matter', ['a.ts']), null);
 });
+
+test('an invalid-brief dispatcher note means fix the brief, never split (#821)', () => {
+    const note = '<!-- imp-invalid-brief -->\nInvalid brief:\n\ndepends: has no parseable reference';
+    const ev = { kind: 'issue', repo: 'nitsuah-io', number: 680, title: 'ci(journeys): bump', labels: ['imp', 'imp:failed'], comments: [note], kitRepo: '.github' };
+    assert.equal(classify(ev).cls, 'brief-invalid');
+    assert.equal(LADDERS['brief-invalid'].includes('split'), false);
+    assert.equal(LADDERS['brief-invalid'][0], 'rebrief-focus');
+    // A run after the note means the brief was fixed; that run's own failure decides.
+    const later = { ...ev, comments: [note, run({ phase: 'explore', end: 'killed-timeout', toolTurns: 0, firstEditTurn: null })] };
+    assert.equal(classify(later).cls, 'infra');
+});
