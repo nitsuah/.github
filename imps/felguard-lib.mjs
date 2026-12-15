@@ -85,6 +85,13 @@ export function classify(ev = {}) {
     if (hasAny(/<!-- imp-visual -->/) || labels.has('ux-review')) return { cls: 'visual', why: 'visual work (screenshots/promo) an agent session with a browser can do' };
     if (/live acceptance|verify (?:it )?live|no repo-side implementation remains/i.test(recent)) return { cls: 'verify', why: 'only live verification remains' };
     if (/^\s*research\b|\bprimary sources?\b/i.test(ev.title || '')) return { cls: 'research', why: 'source research needs web access, which imps do not have' };
+    // The runner had no clone of the target repo (imp.mjs 'missing checkout'); the dispatcher clones it now (#826), so requeue.
+    // Only when it is the newest failure note: a later run record or brief note supersedes it.
+    const lastIdx = (re) => comments.reduce((n, c, i) => (re.test(String(c)) ? i : n), -1);
+    const missing = lastIdx(/\bmissing checkout\b/i);
+    if (missing >= comments.length - 3 && missing > lastIdx(/<!-- imp-(?:run \{|invalid-brief|brief-broken|script-failed|rate-limit)|imp-router-switch/)) {
+        return { cls: 'infra', why: 'the target repo was not cloned on the runner' };
+    }
     if (/\block ?file|dependabot|npm audit|maintainer-only|\bbump\b.*\bto\b \d/i.test(text)) return { cls: 'lockfile', why: 'dependency/lockfile change: deterministic lane' };
     if (has(/<!-- imp-invalid-brief -->/)) return { cls: 'brief-invalid', why: "the brief's front matter failed brieflint, so no run started" };
     if (has(/<!-- imp-brief-broken -->|<!-- imp-script-failed -->/)) return { cls: 'brief-broken', why: "the brief's test command fails on the unchanged base" };

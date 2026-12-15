@@ -147,3 +147,15 @@ test('an invalid-brief dispatcher note means fix the brief, never split (#821)',
     const later = { ...ev, comments: [note, run({ phase: 'explore', end: 'killed-timeout', toolTurns: 0, firstEditTurn: null })] };
     assert.equal(classify(later).cls, 'infra');
 });
+
+test('a missing-checkout failure is infra (requeue), not split or a brief fix (#822)', () => {
+    const note = 'The imp failed before a run.\n\nError: missing checkout C:\\Users\\x\\code\\nitsuah-io. Setup clones nitsuah/.github into IMPS_CODE/.github';
+    const ev = { kind: 'issue', repo: 'Nitsuah-Labs/nitsuah-io', number: 680, title: 'ci(journeys): bump', labels: ['imp', 'imp:failed'], comments: [note], kitRepo: '.github' };
+    const c = classify(ev);
+    assert.equal(c.cls, 'infra');
+    assert.equal(LADDERS[c.cls][0], 'requeue');
+    // Before the lockfile lane: a dependency bump that never ran is still a checkout problem.
+    assert.equal(classify({ ...ev, title: 'chore(deps): bump vite from 6.1.0 to 6.2.0' }).cls, 'infra');
+    // A newer invalid-brief note supersedes the checkout failure.
+    assert.equal(classify({ ...ev, comments: [note, '<!-- imp-invalid-brief -->\nInvalid brief'] }).cls, 'brief-invalid');
+});
