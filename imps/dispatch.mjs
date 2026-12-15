@@ -8,7 +8,7 @@
 // BRIEF_MARK in lib.mjs; Opus triage / rsi.mjs write them). Each issue moves to
 // `imp:working`, then `imp:pr` (PR opened), `imp:failed` (gate reasons commented),
 // or an unlabelled non-consuming `commit-recovery-failed` outcome. Defaults: imps/defaults.mjs. Contract: STANDARD.md.
-import { readFileSync, writeFileSync, existsSync, rmSync, statSync, openSync, readSync, closeSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, rmSync, statSync, openSync, readSync, closeSync, renameSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { readLock, lockOwnedBy, acquireLock, releaseLock, writeLockAtomic } from './locks.mjs';
 import { hostname, uptime } from 'node:os';
@@ -384,14 +384,19 @@ for (const i of queuedRaw) {
     // A repo the dispatcher can see but this runner never cloned (e.g. a Nitsuah-Labs repo): clone it once per cycle.
     if (!dry && !missingCheckoutRepos.has(i.repo)) {
         const ok = cloneMissingCheckout(i.repo, target, {
-            // Bounded (a hung clone must not stall the preflight) and only a zero exit with a .git marker counts; a failed or
-            // timed-out clone removes the directory it created so the next cycle starts clean.
+            // Bounded (a hung clone must not stall the preflight), and cloned into a temp dir that is renamed into place only
+            // after a zero exit with a .git marker: a killed dispatcher or failed cleanup never leaves a partial checkout at path.
             clone: (slug, path) => {
-                const fresh = !existsSync(path);
-                const r = spawnSync('gh', ['repo', 'clone', slug, path, '--', '-q'], { encoding: 'utf8', windowsHide: true, timeout: CLONE_TIMEOUT_MS });
-                const ok = r.status === 0 && !r.error && existsSync(join(path, '.git'));
-                if (!ok && fresh) try { rmSync(path, { recursive: true, force: true }); } catch { /* best effort */ }
-                return { code: ok ? 0 : 1 };
+                const tmp = path + '.imp-cloning';
+                try {
+                    rmSync(tmp, { recursive: true, force: true });
+                    const r = spawnSync('gh', ['repo', 'clone', slug, tmp, '--', '-q'], { encoding: 'utf8', windowsHide: true, timeout: CLONE_TIMEOUT_MS });
+                    if (r.status !== 0 || r.error || !existsSync(join(tmp, '.git')) || existsSync(path)) return { code: 1 };
+                    renameSync(tmp, path);
+                    return { code: existsSync(join(path, '.git')) ? 0 : 1 };
+                } finally {
+                    try { rmSync(tmp, { recursive: true, force: true }); } catch { /* best effort */ }
+                }
             },
         });
         log({ event: 'clone-missing-checkout', repo: i.repo, ok });
