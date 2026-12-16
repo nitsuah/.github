@@ -242,3 +242,12 @@ test('parseBrief: an empty or comma-quoted flow-list allow is rejected, not wide
     assert.match(allowProblem(parseBrief('---\nallow: ["src/report, tests/, final.js"]\n---\n').meta), /containing a comma/);
     assert.equal(allowProblem(parseBrief('---\nallow: ["src/a.js", "src/b.js"]\n---\n').meta), null);
 });
+
+test('parseBrief: flow-list allow rejects malformed quoting and keeps only nonempty scopes', () => {
+    assert.match(allowProblem(parseBrief('---\nallow: ["src/a.js"x, "b.js"]\n---\n').meta), /malformed/);
+    assert.match(allowProblem(parseBrief('---\nallow: ["src/a.js]\n---\n').meta), /malformed/);
+    assert.match(allowProblem(parseBrief('---\nallow: [src/"a.js"]\n---\n').meta), /malformed/);
+    assert.match(allowProblem(parseBrief('---\nallow: ["a\\"b.js"]\n---\n').meta), /malformed/);
+    assert.match(allowProblem(parseBrief('---\nallow: ["  ", ""]\n---\n').meta), /is empty/);
+    assert.equal(parseBrief('---\nallow: ["  src/a.js ", "", b.js]\n---\n').meta.allow, 'src/a.js, b.js');
+});

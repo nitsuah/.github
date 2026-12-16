@@ -19,14 +19,43 @@ export function parseBrief(text) {
     // commas, so a raw `[".github/x"` entry slipped past the denied-path check and the scope revert.
     const flow = typeof meta.allow === 'string' && meta.allow.match(/^\[(.*)\]$/);
     if (flow) {
-        const items = [...flow[1].matchAll(/\s*(?:"([^"]*)"|'([^']*)'|([^,'"]*?))\s*(?:,|$)/g)]
-            .map((m) => m[1] ?? m[2] ?? m[3]).filter((x) => x !== undefined && x !== '');
-        // A quoted path holding a comma has no comma-list form, and an empty list would read as "no scope".
-        if (items.some((x) => x.includes(','))) meta.allowInvalid = 'Brief `allow:` has a quoted entry containing a comma, which the kit cannot scope; list paths without commas.';
-        else if (!items.length) meta.allowInvalid = 'Brief `allow: []` is empty, which would remove the scope check; list the files to change or drop the line.';
-        else meta.allow = items.join(', ');
+        const items = flowItems(flow[1]);
+        const scopes = (items || []).filter(Boolean);
+        // Malformed quoting, a quoted path holding a comma (no comma-list form), or an empty list (reads as "no scope").
+        if (!items) meta.allowInvalid = 'Brief `allow:` list has malformed or escaped quoting; write plain paths, optionally in matching quotes.';
+        else if (scopes.some((x) => x.includes(','))) meta.allowInvalid = 'Brief `allow:` has a quoted entry containing a comma, which the kit cannot scope; list paths without commas.';
+        else if (!scopes.length) meta.allowInvalid = 'Brief `allow: []` is empty, which would remove the scope check; list the files to change or drop the line.';
+        else meta.allow = scopes.join(', ');
     }
     return { meta, body: text.slice(m[0].length) };
+}
+
+/** Entries of a YAML flow list body (between the brackets), trimmed; null when quoting is malformed or escaped. */
+function flowItems(raw) {
+    const items = [];
+    let i = 0;
+    const ws = () => { while (raw[i] === ' ' || raw[i] === '\t') i++; };
+    while (i < raw.length) {
+        ws();
+        let item;
+        if (raw[i] === '"' || raw[i] === "'") {
+            const end = raw.indexOf(raw[i], i + 1);
+            if (end < 0) return null;
+            item = raw.slice(i + 1, end);
+            if (item.includes('\\')) return null;
+            i = end + 1;
+            ws();
+            if (i < raw.length && raw[i] !== ',') return null;
+        } else {
+            const end = raw.indexOf(',', i);
+            item = raw.slice(i, end < 0 ? raw.length : end);
+            if (/['"]/.test(item)) return null;
+            i = end < 0 ? raw.length : end;
+        }
+        i++; // past the comma
+        items.push(item.trim());
+    }
+    return items;
 }
 
 /**
