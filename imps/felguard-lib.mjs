@@ -30,6 +30,8 @@ export const LADDERS = {
     visual: ['route-visual'],
     verify: ['route-verify'],
     kit: ['kit-link', 'rebrief-focus', 'rebrief-agent', 'kit-proposal'],
+    // Journey runs with infra failures but no imp run record (e.g., harness failures, container issues).
+    'journey-infra': ['requeue', 'rebrief-focus', 'kit-proposal'],
     unknown: ['rebrief-focus', 'rebrief-agent', 'split', 'kit-proposal', 'digest'],
     human: ['digest'],
     session: ['route-session'],
@@ -96,6 +98,8 @@ export function classify(ev = {}) {
     if (has(/<!-- imp-invalid-brief -->/)) return { cls: 'brief-invalid', why: "the brief's front matter failed brieflint, so no run started" };
     if (has(/<!-- imp-brief-broken -->|<!-- imp-script-failed -->/)) return { cls: 'brief-broken', why: "the brief's test command fails on the unchanged base" };
     if (has(/<!-- imp-rate-limit -->|imp-router-switch/)) return { cls: 'infra', why: 'router rate limit or model switch' };
+    // Journey runs with infra failures but no imp run record (e.g., harness failures, container issues).
+    if (!labels.has('imp:failed') && /journey|harness/i.test(text)) return { cls: 'journey-infra', why: 'journey run failed in harness/infra with no imp run record' };
     const r = lastImpRun(comments);
     if (!r) return isKit ? { cls: 'kit', why: 'a kit change' } : { cls: 'unknown', why: 'no run record' };
     // A mid-run model switch is the router's doing, whatever turn it hit (kryptos#383 was re-briefed for it).

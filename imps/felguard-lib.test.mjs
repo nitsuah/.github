@@ -26,6 +26,16 @@ test('Dec 1 failures: 0-1 turn kills are infra, green-but-dirty is a gate artifa
     assert.equal(classify(failed({}, { comments: [green, park] })).cls, 'infra');
 });
 
+test('journey-infra: journey/harness failures with no imp run record get journey-infra class', () => {
+    // No imp:failed label, no run record, journey/harness in title/body -> journey-infra
+    const ji = (title, body) => ({ kind: 'issue', repo: 'r', number: 1, title, body, labels: [], comments: [], kitRepo: '.github' });
+    assert.equal(classify(ji('[journey] journey run › (harness): infra', 'some body')).cls, 'journey-infra');
+    assert.equal(classify(ji('ci(journeys): bump Playwright container to v1.66.0', 'no run record')).cls, 'journey-infra');
+    assert.equal(classify(ji('[journey] journey run › (harness): infra', '')).cls, 'journey-infra');
+    // If it has imp:failed label, it should NOT be journey-infra
+    assert.equal(classify({ ...ji('[journey] journey run › (harness): infra', 'x'), labels: ['imp:failed'] }).cls, 'unknown');
+});
+
 test('needs-human items: only machine, billing, destructive, credential and outreach reach Austin', () => {
     const nh = (title, body, comments = []) => ({ kind: 'issue', repo: 'r', title, body, labels: ['imp:needs-human'], comments, kitRepo: '.github' });
     const yokai = classify(nh('imps: YOKAI-side follow-ups', 'These steps only Austin can do on YOKAI.'));
