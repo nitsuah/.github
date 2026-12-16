@@ -251,3 +251,38 @@ test('parseBrief: flow-list allow rejects malformed quoting and keeps only nonem
     assert.match(allowProblem(parseBrief('---\nallow: ["  ", ""]\n---\n').meta), /is empty/);
     assert.equal(parseBrief('---\nallow: ["  src/a.js ", "", b.js]\n---\n').meta.allow, 'src/a.js, b.js');
 });
+
+test('parseBrief: ambiguous bare name in flow-list allow is rejected (slug)', () => {
+    const fm = (allow) => '---\nrepo: x\nissue: 1\nallow: ' + allow + '\n---\nbody';
+    const meta = parseBrief(fm('[slug]')).meta;
+    assert.ok(meta.allowInvalid && meta.allowInvalid.includes('ambiguous'), JSON.stringify(meta));
+    assert.equal(allowProblem(meta), meta.allowInvalid);
+});
+
+test('parseBrief: ambiguous bare name in flow-list allow is rejected (...id)', () => {
+    const fm = (allow) => '---\nrepo: x\nissue: 1\nallow: ' + allow + '\n---\nbody';
+    const meta = parseBrief(fm('[...id]')).meta;
+    assert.ok(meta.allowInvalid && meta.allowInvalid.includes('ambiguous'), JSON.stringify(meta));
+    assert.equal(allowProblem(meta), meta.allowInvalid);
+});
+
+test('parseBrief: [a.js] -> meta.allow === a.js, no allowInvalid', () => {
+    const fm = (allow) => '---\nrepo: x\nissue: 1\nallow: ' + allow + '\n---\nbody';
+    const meta = parseBrief(fm('[a.js]')).meta;
+    assert.equal(meta.allow, 'a.js');
+    assert.equal(meta.allowInvalid, undefined);
+});
+
+test('parseBrief: ["slug"] -> meta.allow === slug, no allowInvalid', () => {
+    const fm = (allow) => '---\nrepo: x\nissue: 1\nallow: ' + allow + '\n---\nbody';
+    const meta = parseBrief(fm('["slug"]')).meta;
+    assert.equal(meta.allow, 'slug');
+    assert.equal(meta.allowInvalid, undefined);
+});
+
+test('parseBrief: [src/a.js, src/b.js] -> meta.allow === src/a.js, src/b.js', () => {
+    const fm = (allow) => '---\nrepo: x\nissue: 1\nallow: ' + allow + '\n---\nbody';
+    const meta = parseBrief(fm('[src/a.js, src/b.js]')).meta;
+    assert.equal(meta.allow, 'src/a.js, src/b.js');
+    assert.equal(meta.allowInvalid, undefined);
+});
