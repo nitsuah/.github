@@ -27,7 +27,6 @@ export function parseBrief(text) {
         else if (!scopes.length) meta.allowInvalid = 'Brief `allow: []` is empty, which would remove the scope check; list the files to change or drop the line.';
         else if (!flow[1].includes('"') && !flow[1].includes("'") && !flow[1].includes(',') && /^(\.\.\.)?[A-Za-z0-9_-]+$/.test(flow[1].trim())) {
             meta.allowInvalid = 'Brief `allow: [' + flow[1].trim() + ']` is ambiguous: a one-item list or a literal bracketed route segment. Write the full file path (e.g. app/[slug]/page.tsx) or quote the item ("slug").';
-            meta.allow = scopes.join(', ');
         }
         else meta.allow = scopes.join(', ');
     }
