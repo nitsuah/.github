@@ -25,6 +25,8 @@ export function parseBrief(text) {
         if (!items) meta.allowInvalid = 'Brief `allow:` list has malformed or escaped quoting; write plain paths, optionally in matching quotes.';
         else if (scopes.some((x) => x.includes(','))) meta.allowInvalid = 'Brief `allow:` has a quoted entry containing a comma, which the kit cannot scope; list paths without commas.';
         else if (!scopes.length) meta.allowInvalid = 'Brief `allow: []` is empty, which would remove the scope check; list the files to change or drop the line.';
+        else if (!flow[1].includes('"') && !flow[1].includes("'") && !flow[1].includes(',') && /^(\.\.\.)?[A-Za-z0-9_-]+$/.test(flow[1].trim()))
+            meta.allowInvalid = 'Brief `allow: [' + flow[1].trim() + ']` is ambiguous: a one-item list or a literal bracketed route segment. Write the full file path (e.g. app/[slug]/page.tsx) or quote the item ("slug").';
         else meta.allow = scopes.join(', ');
     }
     return { meta, body: text.slice(m[0].length) };
