@@ -15,7 +15,47 @@ export function parseBrief(text) {
         const kv = line.match(/^(\w+):\s*(.*)$/);
         if (kv) meta[kv[1]] = kv[2].trim();
     }
+    // `allow: ["a.js", "b.js"]` (a YAML flow list) means `allow: a.js, b.js`. Every consumer splits on
+    // commas, so a raw `[".github/x"` entry slipped past the denied-path check and the scope revert.
+    const flow = typeof meta.allow === 'string' && meta.allow.match(/^\[(.*)\]$/);
+    if (flow) {
+        const items = flowItems(flow[1]);
+        const scopes = (items || []).filter(Boolean);
+        // Malformed quoting, a quoted path holding a comma (no comma-list form), or an empty list (reads as "no scope").
+        if (!items) meta.allowInvalid = 'Brief `allow:` list has malformed or escaped quoting; write plain paths, optionally in matching quotes.';
+        else if (scopes.some((x) => x.includes(','))) meta.allowInvalid = 'Brief `allow:` has a quoted entry containing a comma, which the kit cannot scope; list paths without commas.';
+        else if (!scopes.length) meta.allowInvalid = 'Brief `allow: []` is empty, which would remove the scope check; list the files to change or drop the line.';
+        else meta.allow = scopes.join(', ');
+    }
     return { meta, body: text.slice(m[0].length) };
+}
+
+/** Entries of a YAML flow list body (between the brackets), trimmed; null when quoting is malformed or escaped. */
+function flowItems(raw) {
+    const items = [];
+    let i = 0;
+    const ws = () => { while (raw[i] === ' ' || raw[i] === '\t') i++; };
+    while (i < raw.length) {
+        ws();
+        let item;
+        if (raw[i] === '"' || raw[i] === "'") {
+            const end = raw.indexOf(raw[i], i + 1);
+            if (end < 0) return null;
+            item = raw.slice(i + 1, end);
+            if (item.includes('\\')) return null;
+            i = end + 1;
+            ws();
+            if (i < raw.length && raw[i] !== ',') return null;
+        } else {
+            const end = raw.indexOf(',', i);
+            item = raw.slice(i, end < 0 ? raw.length : end);
+            if (/['"]/.test(item)) return null;
+            i = end < 0 ? raw.length : end;
+        }
+        i++; // past the comma
+        items.push(item.trim());
+    }
+    return items;
 }
 
 /**
@@ -289,6 +329,7 @@ export function unmetDepends(deps = [], { isOpen, rows = [] }) {
 
 /** An `allow:` entry the gate can never accept, or a `depends:` that parses to nothing. Returns an error string or null. */
 export function allowProblem(meta = {}) {
+    if (meta.allowInvalid) return meta.allowInvalid;
     for (const p of String(meta.allow || '').split(',').map((x) => x.trim()).filter(Boolean)) {
         if (isDeniedPath(p)) return `Brief \`allow:\` names ${p}, which the gate always denies (.github/, .env*, secrets/, lockfiles, CODEOWNERS, imps/defaults.mjs): no imp can change it. Remove it; a human makes that change.`;
         if (/^\.\/|^\/|^[A-Za-z]:|\\/.test(p)) return `Brief \`allow:\` entry must be a repo-relative POSIX path without ./, a leading / or backslashes: ${p}`;
