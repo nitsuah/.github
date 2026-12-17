@@ -116,7 +116,7 @@ export function fit(row, max = 110) {
 export function conciseRows({ d, bugbot = null, vuln = null, swarm, cache = null, lanes = 3, color = true, now = Date.now() }) {
     const stages = stageCounts({ d, swarm, cache, now });
     const cap = Math.max(lanes + swarm.leads, stages.build.n);
-    const loopAge = d?.health?.lastCycle ? now - d.health.lastCycle : Infinity;
+    const loopAge = d?.health?.lastCycle ? now - d.health.lastCycle : 0;
     const running = d?.running || [];
     const vulnTick = vuln?.lastTick?.t ? now - Date.parse(vuln.lastTick.t) : 0;
     const vulnBusy = !!vuln && ((vuln.open || 0) + (vuln.running || 0) > 0);
