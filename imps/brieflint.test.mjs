@@ -89,6 +89,23 @@ test('a body that talks about a dependency needs a `depends:` line', () => {
     assert.deepEqual(lintBrief(brief('depends: #318\n', body)).warnings, []);
 });
 
+test('body describes move but no move: true warns (kryptos#488)', () => {
+    const body = '## Issue o/r#1\nMove helperA from a.js into a2.js.\n';
+    const r = lintBrief(brief('', body));
+    assert.ok(r.warnings.some((w) => w.includes('move: true')));
+});
+
+test('body describes move with move: true has no move warning', () => {
+    const body = '## Issue o/r#1\nMove helperA from a.js into a2.js.\n';
+    const r = lintBrief(brief('move: true\n', body));
+    assert.ok(!r.warnings.some((w) => w.includes('move: true')));
+});
+
+test('default body has no move warning', () => {
+    const r = lintBrief(brief(''));
+    assert.ok(!r.warnings.some((w) => w.includes('move: true')));
+});
+
 test('a full marker-first comment extracts and preserves the brief body', () => {
     const source = brief('depends: none\n', '## Issue o/r#1\nPreserve this body exactly.\n');
     const comment = '<!-- imp-brief -->\n' + '\x60\x60\x60markdown\n' + source.trim() + '\n' + '\x60\x60\x60\n';

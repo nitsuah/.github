@@ -16,6 +16,10 @@ export const SIZE_FACTOR = 2.5;
 // A hedged target ("or equivalent") makes the imp search for the real one until the no-edit watchdog stops it (fire#547, fire#679).
 export const HEDGED_TARGET = /\bor equivalent\b|\bor similar\b|\bor whichever\b|\bor wherever\b|\bor the like\b/i;
 
+// A body that describes moving code between files but lacks move: true in front matter
+// counts every moved line twice against maxLines (kryptos#488).
+export const MOVE_WORDS = /\b(?:move|moves|moving|relocate|extract)\b[^\n]{0,80}\b(?:into|to|out of)\b/i;
+
 // A lint command that scans the whole repo: `npm run lint`, `eslint .`, `ruff check .`. The gate runs it on every change, so any
 // error in a file outside allow: fails the run and no imp can fix it (motor-pool#149). Scanned as tokens per shell segment, not
 // one regex, so the check stays linear on any input (CodeQL js/redos) and `.` cannot hide behind options or a chained command.
@@ -134,6 +138,7 @@ export function lintBrief(text, { exists, read } = {}) {
     if (!meta.depends && /depends on|has not merged|not merged yet|must be merged|after #\d+ (?:is )?merged|child \d of \d/i.test(body)) {
         warnings.push('the body mentions a dependency but the front matter has no `depends:` line (e.g. `depends: #318`); without it the dispatcher can run this issue before its dependency has merged');
     }
+    if (!/^true$/i.test(String(meta.move || '').trim()) && MOVE_WORDS.test(body)) warnings.push('the body describes moving code between files but the front matter has no move: true; without it the gate counts every moved line twice against maxLines (kryptos#488). Add move: true and maxMovedLines:');
     // The gate matches `allow` with startsWith on repo-relative paths and always denies some paths (friction #29: a brief that
     // named .env.example could never pass). Catch both before an attempt is spent.
     for (const p of (meta.allow || '').split(',').map((x) => x.trim()).filter(Boolean)) {
