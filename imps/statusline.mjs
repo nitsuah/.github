@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// One Claude Code statusLine for everything that runs unattended on this machine
-// (Claude Code allows a single statusLine command). Fixed groups, same shape every time:
+// One Claude Code statusLine for everything that runs unattended on this machine.
+// Default (concise, see statusline-pipe.mjs): pipeline row, agents row, attention row only when needed.
+// --verbose prints the older per-agent rows below. Fixed groups, same shape every time:
 //
 //   ● warlock  ok · cycle 2m ago · lanes 1/3 · queue 4 · 24h 7 pr / 12 fail
 //     ■ fire#712    4m02s t12 e0 Edit            one row per running imp (max 3)
@@ -16,7 +17,7 @@
 // Read-only: no network, no writes, no child processes. A missing or broken vuln
 // checkout never breaks or delays the other rows.
 //
-//   node imps/statusline.mjs [--no-color] [--home <imps home>] [--vuln <security-program/vuln dir>]
+//   node imps/statusline.mjs [--verbose] [--no-color] [--home <imps home>] [--vuln <security-program/vuln dir>]
 //
 // settings.json: { "statusLine": { "type": "command",
 //   "command": "node C:/Users/<you>/AppData/Local/imps-runner/imps/statusline.mjs", "refreshInterval": 5 } }
@@ -29,6 +30,7 @@ import { pathToFileURL } from 'node:url';
 import { collect, tailLines } from './watch.mjs';
 import { bugbotSummary, bugbotActive } from './bugbot-lib.mjs';
 import { findBottlenecks } from './bottleneck.mjs';
+import { conciseRows, readPrCache, swarmState } from './statusline-pipe.mjs';
 
 const COLOR = { green: 32, yellow: 33, red: 31, cyan: 36, grey: 90, dim: 2, bold: 1 };
 const paint = (color) => (name, t) => (color ? `\u001b[${COLOR[name]}m${t}\u001b[0m` : t);
@@ -194,26 +196,30 @@ export function layout({ d, events = [], runs = [], bugbot = null, vuln = null, 
     return rows;
 }
 
-export async function statusRows({ home, vuln, color = true } = {}) {
+export async function statusRows({ home, vuln, color = true, verbose = false } = {}) {
     let d = null;
     try { d = collect(home); } catch { d = null; }
     const events = readTail(join(home, 'dispatch.jsonl'), 512 * 1024);
     const merged = new Map();
     for (const r of readTail(join(home, 'runs.jsonl'), 512 * 1024)) if (r.id) merged.set(r.id, { ...merged.get(r.id), ...r });
     const v = vuln ? await vulnState(vuln) : null;
-    return layout({ d, events, runs: [...merged.values()], bugbot: bugbotState(home), vuln: v, color }).join('\n');
+    const bugbot = bugbotState(home);
+    if (verbose) return layout({ d, events, runs: [...merged.values()], bugbot, vuln: v, color }).join('\n');
+    const lanes = [...events].reverse().find((e) => e.event === 'lanes')?.lanes ?? 3;
+    const swarm = swarmState({ swarm: join(home, 'swarm'), pmo: join(home, 'pmo', 'swarm') });
+    return conciseRows({ d, bugbot, vuln: v, swarm, cache: readPrCache(home), lanes, color }).join('\n');
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
     const o = (() => {
         try {
-            return parseArgs({ options: { home: { type: 'string' }, vuln: { type: 'string' }, 'no-color': { type: 'boolean' } }, strict: false }).values;
+            return parseArgs({ options: { home: { type: 'string' }, vuln: { type: 'string' }, verbose: { type: 'boolean' }, 'no-color': { type: 'boolean' } }, strict: false }).values;
         } catch { return {}; }
     })();
     const color = !o['no-color'] && !process.env.NO_COLOR;
     const home = o.home || process.env.IMPS_HOME || join(homedir(), '.imps');
     // Claude Code pipes session JSON on stdin; nothing here reads it, so nothing blocks.
-    const text = await statusRows({ home, vuln: vulnDir(o), color });
+    const text = await statusRows({ home, vuln: vulnDir(o), color, verbose: !!o.verbose });
     try { writeSync(1, `${text}\n`); } catch { /* closed pipe */ }
     process.exit(0);
 }

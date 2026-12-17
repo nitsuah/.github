@@ -1,0 +1,96 @@
+// node --test imps/statusline-pipe.test.mjs   (no deps)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { conciseRows, pipelineRow, agentsRow, attentionRow, fit, readPrCache, swarmState, stageCounts } from './statusline-pipe.mjs';
+
+const MIN = 60_000;
+const now = Date.parse('2026-12-16T12:00:00Z');
+const swarm = { leads: 4, queued: 1, runners: 3, merged: 12, failed: 0, oldest: 20 * MIN };
+const d = { now, lock: null, health: { state: 'ok', lastCycle: now - 10 * MIN }, running: [{ t0: now - 5 * MIN }], prs: [], cycle: { queued: 3, picked: [] }, day: { pr: 2, fail: 3 } };
+const pr = (stage, ageMin, extra = {}) => ({ ref: `r#${ageMin}`, stage, since: now - ageMin * MIN, ...extra });
+const cache = (prs) => ({ at: now, prs });
+const strip = (s) => s.replace(/\u001b\[[0-9;]*m/g, '');
+const rows = (o) => conciseRows({ d, swarm, color: false, now, ...o });
+
+test('all healthy: pipeline and agents rows only, no attention row', () => {
+    const out = rows({ cache: cache([pr('gate', 2), pr('review', 5), pr('ci', 8), pr('ci', 9), pr('merge', 1)]) });
+    assert.equal(out.length, 2);
+    assert.equal(out[0], '⛭ queue 4 → build 4/7 → gate 1 → review 1 → ci 2 → merge 1 ▸ 24h 12✓ 3✗');
+    assert.equal(out[1], '● warlock ● imps ○ bugbot ● swarm 4·3');
+});
+
+test('the stage with the oldest over-limit item is the bottleneck, amber then red; empty stages are dim', () => {
+    const stages = stageCounts({ d, swarm, cache: cache([pr('ci', 41), pr('review', 35), pr('merge', 3)]), now });
+    assert.match(pipelineRow({ stages, color: false, now }), /ci 1 → merge 1 ▸ .*\[bottleneck: ci 41m\]$/);
+    const amber = pipelineRow({ stages, color: true, now });
+    assert.ok(amber.includes('\u001b[33mci 1\u001b[0m') && amber.includes('\u001b[33m[bottleneck: ci 41m]'));
+    const red = stageCounts({ d, swarm, cache: cache([pr('ci', 75)]), now });
+    assert.ok(pipelineRow({ stages: red, color: true, now }).includes('\u001b[31m[bottleneck: ci 75m]'));
+    const none = pipelineRow({ stages: stageCounts({ d, swarm, cache: cache([pr('ci', 3)]), now }), color: true, now });
+    assert.ok(!none.includes('bottleneck') && none.includes('\u001b[2mgate 0'));
+});
+
+test('missing cache: PR stages show a dash and never name a bottleneck', () => {
+    const out = rows({ cache: null });
+    assert.match(out[0], /gate – → review – → ci – → merge – ▸/);
+    assert.ok(!out[0].includes('bottleneck'));
+    assert.equal(readPrCache(mkdtempSync(join(tmpdir(), 'sl-'))), null);
+});
+
+test('a stale agent is red: warlock cycle older than 2 h, bugbot erroring, vuln train stopped', () => {
+    const stale = { ...d, health: { state: 'stale', lastCycle: now - 3 * 3600e3 }, running: [] };
+    const bug = { errorsLastHour: 3, blocked: [], lastAt: null };
+    const vuln = { open: 2, running: 0, attention: [], lastTick: { t: new Date(now - 3 * 3600e3).toISOString() } };
+    const out = rows({ d: stale, bugbot: bug, vuln });
+    assert.equal(out[1], '✖ warlock ○ imps ✖ bugbot ✖ vuln ● swarm 4·3');
+    assert.ok(agentsRow([{ name: 'warlock', state: 'error' }, { name: 'imps', state: 'work' }], { color: true }).includes('\u001b[31m✖'));
+    assert.equal(rows({ d: { ...stale, lock: { startedAt: now } } })[1].slice(0, 9), '● warlock');
+});
+
+test('attention row: count, first two refs, +N, and aggregated error counts', () => {
+    const c = cache([pr('ci', 70), pr('ci', 80), pr('review', 5, { need: 'you', ref: 'stash#9' })]);
+    const dd = { ...d, prs: [{ repo: 'ats-fill', pr: 373, needsYou: true }, { repo: '.github', pr: 836, needsYou: true }] };
+    const bug = { errorsLastHour: 1, blocked: [{ pr: 'vigil#3', why: '2 blocking' }], lastAt: now };
+    const out = rows({ d: dd, cache: c, bugbot: bug });
+    assert.equal(out[2], '⚠ 4 need you: ats-fill#373 .github#836 +2 · 2 stale CI · 1 bugbot err/h');
+    assert.equal(attentionRow({ you: [], errors: [{ n: 0, what: 'x' }] }), null);
+    assert.equal(strip(attentionRow({ you: [], errors: [{ n: 2, what: 'stale CI' }] })), '⚠ 2 stale CI');
+});
+
+test('fit: cuts to the visible width with an ellipsis and closes colour; short rows untouched', () => {
+    const long = `\u001b[32m${'a'.repeat(150)}\u001b[0m tail`;
+    const cut = fit(long, 110);
+    assert.equal(strip(cut).length, 110);
+    assert.ok(strip(cut).endsWith('…') && cut.endsWith('\u001b[0m'));
+    assert.equal(fit('short', 110), 'short');
+    assert.ok(rows({ cache: cache([]), d: { ...d, prs: Array.from({ length: 9 }, (_, i) => ({ repo: 'x'.repeat(30), pr: i, needsYou: true })) } }).every((r) => r.length <= 110));
+});
+
+test('swarmState: leads from running:, runners without summary or exit= inside 3 h, 24 h ledger totals', () => {
+    const h = mkdtempSync(join(tmpdir(), 'sl-swarm-'));
+    const pmo = join(h, 'pmo');
+    mkdirSync(join(h, 'swarm'));
+    mkdirSync(pmo);
+    writeFileSync(join(h, 'swarm', 'QUEUE.md'), 'running: fire (2), vigil, stash\nnext (approved): a, b\n');
+    writeFileSync(join(h, 'swarm', 'ledger.jsonl'), [
+        { date: '2026-12-16', merged: 4, runner_fail: 1 }, { date: '2026-12-16', merged: 3, runner_fail: 0 }, { date: '2026-12-01', merged: 9, runner_fail: 9 },
+    ].map((e) => JSON.stringify(e)).join('\n') + '\n');
+    const mk = (name, { log, summary, ageH = 0 }) => {
+        writeFileSync(join(pmo, `${name}.prompt.md`), 'p');
+        if (log != null) writeFileSync(join(pmo, `${name}.log`), log);
+        if (summary) writeFileSync(join(pmo, `${name}.summary.md`), 's');
+        const t = new Date(now - ageH * 3600e3);
+        utimesSync(join(pmo, `${name}.prompt.md`), t, t);
+    };
+    mk('live', { log: 'working' });
+    mk('nolog', {});
+    mk('done', { log: 'x exit=0' });
+    mk('sum', { log: 'x', summary: true });
+    mk('old', { log: 'x', ageH: 4 });
+    const s = swarmState({ swarm: join(h, 'swarm'), pmo, now });
+    assert.deepEqual([s.leads, s.queued, s.runners, s.merged, s.failed], [3, 2, 2, 7, 1]);
+    assert.deepEqual(swarmState({ swarm: join(h, 'none'), pmo: join(h, 'none'), now }), { leads: 0, queued: 0, runners: 0, merged: 0, failed: 0, oldest: 0 });
+});
