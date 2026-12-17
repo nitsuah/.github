@@ -38,7 +38,7 @@ test('gate ratchet: crossing the limit, or growing an over-limit file past the a
     assert.equal(r.length, 3);
     assert.match(r[0], /^split first: src\/a\.js would grow 640 -> 660 lines, past the 650-line limit/);
     assert.match(r[1], /^split first: src\/big2\.js is already 1076 lines and grew by 24 \(max 20/);
-    assert.match(r[2], /src\/new\.js would grow 0 -> 900/);
+    assert.match(r[2], /^split first: src\/new\.js would grow 0 -> 900/);
     assert.deepEqual(ratchetReasons([{ path: 'src/a.js', before: 790, after: 805 }], { threshold: 1000, growth: 20 }), []);
 });
 
