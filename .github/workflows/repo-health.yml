@@ -11,7 +11,7 @@ on:
       max-lines:
         description: Flag source files longer than this many lines
         type: number
-        default: 500
+        default: 650
       min-severity:
         description: CVSS score at or above which an advisory opens the issue
         type: number
@@ -25,6 +25,10 @@ jobs:
   health:
     name: Repo health
     runs-on: ubuntu-latest
+    # Scheduled and manual runs must not race on the standing LoC issue; never cancel a run in flight.
+    concurrency:
+      group: repo-health-${{ github.repository }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -44,12 +48,14 @@ jobs:
           python-version: "3.11"
 
       - name: LOC hotspots and root hygiene
+        env:
+          MAX_LINES: ${{ inputs.max-lines }}
         run: |
           K=.repo-health-kit/repo-health
           {
             echo "# Repo health: ${GITHUB_REPOSITORY#*/}"
             echo
-            python3 "$K/loc.py" . --max-lines "${{ inputs.max-lines }}"
+            python3 "$K/loc.py" . --max-lines "$MAX_LINES" --issue-body "$RUNNER_TEMP/loc-issue.md"
             echo
             python3 "$K/root_hygiene.py" .
             echo
@@ -57,6 +63,8 @@ jobs:
 
       - name: Dependency advisories (osv-scanner)
         id: osv
+        env:
+          MIN_SEVERITY: ${{ inputs.min-severity }}
         run: |
           # Allow repositories without package manifests/lockfiles to produce a valid
           # empty result. Keep scanner operational errors separate from findings.
@@ -76,7 +84,7 @@ jobs:
 
           set +e
           python3 .repo-health-kit/repo-health/osv_summary.py osv.json "${GITHUB_REPOSITORY#*/}" \
-            --min-severity "${{ inputs.min-severity }}" >> health.md
+            --min-severity "$MIN_SEVERITY" >> health.md
           summary_status=$?
           set -e
           case "$summary_status" in
@@ -110,3 +118,37 @@ jobs:
           if [ -n "$num" ]; then
             gh issue close "$num" --comment "No HIGH/CRITICAL advisories on $(date -u +%F). Closing."
           fi
+
+      # Runs last and always, so a LoC issue failure can never suppress the advisory scan above, and a
+      # failed scan step can never be mistaken for a clean LoC result: only an explicit "clean" verdict
+      # from loc.py closes the issue, and only issues this workflow made (label AND title) are touched.
+      - name: Open, refresh or close the LoC issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MAX_LINES: ${{ inputs.max-lines }}
+        run: |
+          status=$(cat "$RUNNER_TEMP/loc-issue.md.status" 2>/dev/null || echo missing)
+          prefix="repo-health: source files over"
+          title="$prefix ${MAX_LINES} lines"
+          nums=$(gh issue list --state open --label bot:loc --limit 100 --json number,title \
+            --jq "[.[] | select(.title | startswith(\"$prefix\"))] | sort_by(.number) | .[].number")
+          first=$(echo "$nums" | head -n1)
+          case "$status" in
+            over)
+              if [ -n "$first" ]; then
+                gh issue edit "$first" --title "$title" --body-file "$RUNNER_TEMP/loc-issue.md"
+              else
+                gh label create bot:loc --color BFD4F2 --description "Opened by the repo-health LoC check" 2>/dev/null || true
+                gh issue create --title "$title" --label bot:loc --body-file "$RUNNER_TEMP/loc-issue.md"
+              fi
+              for n in $(echo "$nums" | tail -n +2); do
+                gh issue close "$n" --comment "Duplicate of #$first. Closing."
+              done ;;
+            clean)
+              for n in $nums; do
+                gh issue close "$n" --comment "No source file is over ${MAX_LINES} lines on $(date -u +%F). Closing."
+              done ;;
+            *)
+              echo "::warning::LoC scan status is '$status'; leaving the LoC issue as it is." ;;
+          esac

@@ -27,7 +27,7 @@ test('only source code is sized: tests, docs, data, vendored office validators a
 
 test('gate ratchet: crossing the limit, or growing an over-limit file past the allowance, says split first', () => {
     const r = ratchetReasons([
-        { path: 'src/a.js', before: 790, after: 805 },
+        { path: 'src/a.js', before: 640, after: 660 },
         { path: 'src/big.js', before: 1076, after: 1090 },
         { path: 'src/big2.js', before: 1076, after: 1100 },
         { path: 'src/new.js', before: null, after: 900 },
@@ -36,9 +36,9 @@ test('gate ratchet: crossing the limit, or growing an over-limit file past the a
         { path: 'src/shrunk.js', before: 1500, after: 1200 },
     ]);
     assert.equal(r.length, 3);
-    assert.match(r[0], /^split first: src\/a\.js would grow 790 -> 805 lines, past the 800-line limit/);
+    assert.match(r[0], /^split first: src\/a\.js would grow 640 -> 660 lines, past the 650-line limit/);
     assert.match(r[1], /^split first: src\/big2\.js is already 1076 lines and grew by 24 \(max 20/);
-    assert.match(r[2], /src\/new\.js would grow 0 -> 900/);
+    assert.match(r[2], /^split first: src\/new\.js would grow 0 -> 900/);
     assert.deepEqual(ratchetReasons([{ path: 'src/a.js', before: 790, after: 805 }], { threshold: 1000, growth: 20 }), []);
 });
 
@@ -56,12 +56,12 @@ test('changedSizes reads base and head from git without touching the worktree', 
     const g = (...a) => spawnSync('git', a, { cwd: d, encoding: 'utf8' });
     try {
         g('init', '-q'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't');
-        writeFileSync(join(d, 'a.js'), 'x\n'.repeat(795)); writeFileSync(join(d, 'n.md'), 'x\n'); g('add', '.'); g('commit', '-qm', 'base');
+        writeFileSync(join(d, 'a.js'), 'x\n'.repeat(640)); writeFileSync(join(d, 'n.md'), 'x\n'); g('add', '.'); g('commit', '-qm', 'base');
         const base = g('rev-parse', 'HEAD').stdout.trim();
-        writeFileSync(join(d, 'a.js'), 'x\n'.repeat(810)); writeFileSync(join(d, 'b.js'), 'y\n'); g('add', '.'); g('commit', '-qm', 'head');
+        writeFileSync(join(d, 'a.js'), 'x\n'.repeat(660)); writeFileSync(join(d, 'b.js'), 'y\n'); g('add', '.'); g('commit', '-qm', 'head');
         const sizes = changedSizes(d, base, 'HEAD', ['a.js', 'b.js', 'n.md']);
-        assert.deepEqual(sizes, [{ path: 'a.js', before: 795, after: 810 }, { path: 'b.js', before: null, after: 1 }]);
-        assert.match(ratchetReasons(sizes)[0], /a\.js would grow 795 -> 810/);
+        assert.deepEqual(sizes, [{ path: 'a.js', before: 640, after: 660 }, { path: 'b.js', before: null, after: 1 }]);
+        assert.match(ratchetReasons(sizes)[0], /a\.js would grow 640 -> 660/);
     } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
@@ -76,7 +76,7 @@ test('a split-first failure is phase size, and felguard names the file to split'
 test('switches and tuning', () => {
     assert.equal(ratchetOn({}), true);
     assert.equal(ratchetOn({ IMPS_SIZE_RATCHET: '0' }), false);
-    assert.deepEqual(ratchetLimits({}), { threshold: 800, growth: 20 });
+    assert.deepEqual(ratchetLimits({}), { threshold: 650, growth: 20 });
     assert.deepEqual(ratchetLimits({ IMPS_SIZE_THRESHOLD: '1000', IMPS_SIZE_GROWTH: 'x' }), { threshold: 1000, growth: 20 });
     const imp = readFileSync(join(ROOT, 'imps', 'imp.mjs'), 'utf8');
     assert.match(imp, /if \(ratchetOn\(\)\) \{\s*const named = git\(r\.worktree, 'diff', '--name-only', '-z', '--no-renames', `\$\{r\.baseSha\}\.\.\$\{impHead\}`\)\.out\.split\('\\0'\)\.filter\(Boolean\);[^\n]*\n\s*const split = ratchetReasons\(changedSizes\(r\.worktree, r\.baseSha, impHead, named\.length \? named : g\.files \|\| \[\]\), ratchetLimits\(\)\);/);
@@ -94,4 +94,11 @@ test('C and C++ sources are sized; a repo scan that cannot list files fails inst
     for (const p of ['src/parser.cpp', 'lib/x.cts', 'a.c', 'b.cc', 'inc/x.h', 'inc/y.hpp']) assert.equal(isSizedSource(p), true, p);
     const notRepo = mkdtempSync(join(tmpdir(), 'size-norepo-'));
     try { assert.throws(() => repoSizes(join(notRepo, 'missing')), /git ls-files failed/); } finally { rmSync(notRepo, { recursive: true, force: true }); }
+});
+
+test('default boundary: a new file at 650 lines passes, 651 is rejected, an over file may grow only 20', () => {
+    assert.deepEqual(ratchetReasons([{ path: 'src/new.js', before: null, after: 650 }]), []);
+    assert.equal(ratchetReasons([{ path: 'src/new.js', before: null, after: 651 }]).length, 1);
+    assert.deepEqual(ratchetReasons([{ path: 'src/a.js', before: 660, after: 680 }]), []);
+    assert.equal(ratchetReasons([{ path: 'src/a.js', before: 660, after: 681 }]).length, 1);
 });
