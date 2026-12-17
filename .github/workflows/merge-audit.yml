@@ -39,7 +39,7 @@ jobs:
             gh pr comment "$PR" -R "$REPO" --body "$2"
           }
           message=$(gh api "repos/$REPO/commits/$SHA" --jq .commit.message | tr -d '\r')
-          if ! grep -Eq '^Merged-by-agent: (ChatGPT|Claude|Grok|imp-[A-Za-z0-9._-]+) *$' <<<"$message"; then
+          if ! grep -Eq '^Merged-by-agent: (ChatGPT|Claude|Grok|grokbot-box|imp-[A-Za-z0-9._-]+) *$' <<<"$message"; then
             flag merge:unattributed '⚠️ unattributed merge: the merge commit has no `Merged-by-agent:` trailer.'
           fi
           files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')
