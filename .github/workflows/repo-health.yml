@@ -49,7 +49,7 @@ jobs:
           {
             echo "# Repo health: ${GITHUB_REPOSITORY#*/}"
             echo
-            python3 "$K/loc.py" . --max-lines "${{ inputs.max-lines }}" --issue-body "$RUNNER_TEMP/loc-issue.md"
+            python3 "$K/loc.py" . --max-lines "$MAX_LINES" --issue-body "$RUNNER_TEMP/loc-issue.md"
             echo
             python3 "$K/root_hygiene.py" .
             echo
