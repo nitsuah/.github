@@ -64,7 +64,29 @@ describe('playwright-pin.mjs', () => {
     assert.ok(r.stderr.includes('@playwright/test not found in lockfile'));
   });
 
-  it('handles lockfile v3 format (dependencies field)', () => {
+  it('reads the version from a realistic lockfile v3 packages map', () => {
+    const lockfile = join(TEST_DIR, 'package-lock.json');
+    writeFileSync(lockfile, JSON.stringify({
+      name: 'caller', version: '1.0.0', lockfileVersion: 3, requires: true,
+      packages: {
+        '': { name: 'caller', version: '1.0.0', devDependencies: { '@playwright/test': '^1.66.0' } },
+        'node_modules/@playwright/test': {
+          version: '1.66.0', resolved: 'https://registry.npmjs.org/@playwright/test/-/test-1.66.0.tgz',
+          dev: true, license: 'Apache-2.0', dependencies: { playwright: '1.66.0' }, bin: { playwright: 'cli.js' }
+        },
+        'node_modules/playwright': { version: '1.66.0', resolved: 'https://registry.npmjs.org/playwright/-/playwright-1.66.0.tgz', dev: true }
+      }
+    }));
+    const r = spawnSync('node', [join(HERE, 'playwright-pin.mjs'), '--image', 'mcr.microsoft.com/playwright:v1.66.0-noble', '--lockfile', lockfile], {
+      cwd: HERE,
+      encoding: 'utf8',
+      timeout: 10000,
+    });
+    assert.strictEqual(r.status, 0, `should pass v3 packages map: ${r.stderr}`);
+    assert.ok(r.stdout.includes('OK: @playwright/test 1.66.0 matches workflow image 1.66.0'));
+  });
+
+  it('falls back to the legacy top-level dependencies field', () => {
     const lockfile = join(TEST_DIR, 'package-lock.json');
     writeFileSync(lockfile, JSON.stringify({
       dependencies: { '@playwright/test': '1.66.0' }
@@ -74,6 +96,21 @@ describe('playwright-pin.mjs', () => {
       encoding: 'utf8',
       timeout: 10000,
     });
-    assert.strictEqual(r.status, 0, `should pass v3: ${r.stderr}`);
+    assert.strictEqual(r.status, 0, `should pass legacy dependencies: ${r.stderr}`);
+  });
+
+  it('fails with a clear message for a prerelease package version', () => {
+    const lockfile = join(TEST_DIR, 'package-lock.json');
+    writeFileSync(lockfile, JSON.stringify({
+      packages: { 'node_modules/@playwright/test': { name: '@playwright/test', version: '1.67.0-beta.1' } }
+    }));
+    const r = spawnSync('node', [join(HERE, 'playwright-pin.mjs'), '--image', 'mcr.microsoft.com/playwright:v1.67.0-noble', '--lockfile', lockfile], {
+      cwd: HERE,
+      encoding: 'utf8',
+      timeout: 10000,
+    });
+    assert.strictEqual(r.status, 1, `should fail: ${r.stdout}`);
+    assert.ok(r.stderr.includes('prerelease'), r.stderr);
+    assert.ok(!r.stderr.includes('NaN'), r.stderr);
   });
 });

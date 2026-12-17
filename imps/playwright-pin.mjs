@@ -28,14 +28,11 @@ if (!existsSync(lockfilePath)) {
 const lock = JSON.parse(readFileSync(lockfilePath, 'utf8'));
 let pwVersion = null;
 
-// Lockfile v2 (packages object) - find @playwright/test
+// Lockfile v2/v3 (packages map, keyed by install path; entries carry no `name`) - find @playwright/test
 if (lock.packages) {
-    for (const [, pkg] of Object.entries(lock.packages)) {
-        if (pkg.name === '@playwright/test' && pkg.version) {
-            pwVersion = pkg.version;
-            break;
-        }
-    }
+    const entry = lock.packages['node_modules/@playwright/test']
+        ?? Object.values(lock.packages).find((pkg) => pkg.name === '@playwright/test');
+    if (entry?.version) pwVersion = entry.version;
 }
 // Lockfile v3 (dependencies) - find @playwright/test
 if (!pwVersion && lock.dependencies && lock.dependencies['@playwright/test']) {
@@ -55,8 +52,18 @@ if (!imageMatch) {
 }
 const imageVersion = imageMatch[1];
 
-// Compare major.minor.patch
-const pwParts = pwVersion.split('.').map(Number);
+// Compare major.minor.patch. Prerelease package versions (1.67.0-beta.1) have no matching browser image,
+// so they fail with a clear message instead of comparing NaN.
+const pwMatch = pwVersion.match(/^(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.-]+)?/);
+if (!pwMatch) {
+    console.error(`ERROR: could not parse @playwright/test version from lockfile: ${pwVersion}`);
+    process.exit(1);
+}
+if (pwMatch[4]) {
+    console.error(`LOCKSTEP FAIL: @playwright/test in lockfile is prerelease ${pwVersion}; no browser image matches a prerelease`);
+    process.exit(1);
+}
+const pwParts = pwMatch.slice(1, 4).map(Number);
 const imgParts = imageVersion.split('.').map(Number);
 
 if (pwParts[0] !== imgParts[0] || pwParts[1] !== imgParts[1] || pwParts[2] !== imgParts[2]) {
