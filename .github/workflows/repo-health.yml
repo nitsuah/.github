@@ -77,6 +77,8 @@ jobs:
 
       - name: Dependency advisories (osv-scanner)
         id: osv
+        env:
+          MIN_SEVERITY: ${{ inputs.min-severity }}
         run: |
           # Allow repositories without package manifests/lockfiles to produce a valid
           # empty result. Keep scanner operational errors separate from findings.
@@ -96,7 +98,7 @@ jobs:
 
           set +e
           python3 .repo-health-kit/repo-health/osv_summary.py osv.json "${GITHUB_REPOSITORY#*/}" \
-            --min-severity "${{ inputs.min-severity }}" >> health.md
+            --min-severity "$MIN_SEVERITY" >> health.md
           summary_status=$?
           set -e
           case "$summary_status" in
