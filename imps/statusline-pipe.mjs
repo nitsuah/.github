@@ -112,19 +112,24 @@ export function fit(row, max = 110) {
     return out;
 }
 
-// Felguard runs inside the hourly dispatch tick (:07), so a healthy log has an entry within 2 intervals.
-export const FELGUARD_INTERVAL_MS = 3600_000;
+// Felguard runs inside the hourly dispatch tick (:07) and only writes felguard.jsonl when it acts, so a quiet hour or a
+// sleeping machine is not a fault. Red needs evidence: the newest felguard.jsonl row is an error, or the newest dispatch
+// felguard event is a non-zero run ('felguard-error'; dispatch logs it instead of querying the scheduled task).
+export const FELGUARD_ACTIVE_MS = 2 * 3600_000;
 
-/** Felguard dot from felguard.jsonl rows: idle (no rows), error (last row an error or older than 2 intervals), else work. */
-export function felguardState(events = [], now = Date.now(), intervalMs = FELGUARD_INTERVAL_MS) {
-    const last = [...events].reverse().find((e) => e && Number.isFinite(Date.parse(e.at)));
+/** Felguard dot: error (newest row an error, or the newest dispatch run failed), work (acted within 2 h), else idle. */
+export function felguardState(rows = [], now = Date.now(), dispatch = []) {
+    const at = (e) => Date.parse(e?.at);
+    const last = [...rows].reverse().find((e) => Number.isFinite(at(e)));
+    const run = [...dispatch].reverse().find((e) => /^felguard(-error)?$/.test(e?.event || '') && Number.isFinite(at(e)));
+    if (run?.event === 'felguard-error' && (!last || at(run) >= at(last))) return 'error';
     if (!last) return 'idle';
     if (last.status === 'error' || last.event === 'error') return 'error';
-    return now - Date.parse(last.at) <= 2 * intervalMs ? 'work' : 'error';
+    return now - at(last) <= FELGUARD_ACTIVE_MS ? 'work' : 'idle';
 }
 
 /** The three rows from already-collected sources (every source optional). */
-export function conciseRows({ d, bugbot = null, vuln = null, felguard = null, swarm, cache = null, lanes = 3, color = true, now = Date.now() }) {
+export function conciseRows({ d, bugbot = null, vuln = null, felguard = null, dispatch = [], swarm, cache = null, lanes = 3, color = true, now = Date.now() }) {
     const stages = stageCounts({ d, swarm, cache, now });
     const cap = Math.max(lanes + swarm.leads, stages.build.n);
     const loopAge = d?.health?.lastCycle ? now - d.health.lastCycle : 0;
@@ -132,9 +137,9 @@ export function conciseRows({ d, bugbot = null, vuln = null, felguard = null, sw
     const vulnTick = vuln?.lastTick?.t ? now - Date.parse(vuln.lastTick.t) : 0;
     const vulnBusy = !!vuln && ((vuln.open || 0) + (vuln.running || 0) > 0);
     const agents = [
-        { name: 'warlock', state: !d || (!d.lock && loopAge > 2 * 3600_000) ? 'error' : d.lock || running.length ? 'work' : 'idle' },
+        { name: 'warlock', state: !d || (!d.lock && loopAge > 2 * 3600_000 && d.health?.skip) ? 'error' : d.lock || running.length ? 'work' : 'idle' },
         { name: 'imps', state: running.length ? 'work' : 'idle' },
-        ...(felguard ? [{ name: 'felguard', state: felguardState(felguard, now) }] : []),
+        ...(felguard ? [{ name: 'felguard', state: felguardState(felguard, now, dispatch) }] : []),
         { name: 'bugbot', state: !bugbot ? 'idle' : bugbot.errorsLastHour >= 3 ? 'error' : bugbotActive(bugbot, now) ? 'work' : 'idle' },
         ...(vuln ? [{ name: 'vuln', state: vulnBusy && vulnTick > 2 * 3600_000 ? 'error' : vulnBusy ? 'work' : 'idle' }] : []),
         { name: 'swarm', state: swarm.leads + swarm.runners ? 'work' : 'idle', extra: `${swarm.leads}·${swarm.runners}` },
