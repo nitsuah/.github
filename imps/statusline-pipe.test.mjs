@@ -40,8 +40,8 @@ test('missing cache: PR stages show a dash and never name a bottleneck', () => {
     assert.equal(readPrCache(mkdtempSync(join(tmpdir(), 'sl-'))), null);
 });
 
-test('a stale agent is red: warlock cycle older than 2 h, bugbot erroring, vuln train stopped', () => {
-    const stale = { ...d, health: { state: 'stale', lastCycle: now - 3 * 3600e3 }, running: [] };
+test('a stale agent is red: warlock cycle older than 2 h with a skip reason, bugbot erroring, vuln train stopped', () => {
+    const stale = { ...d, health: { state: 'stale', lastCycle: now - 3 * 3600e3, skip: '9router not up after 10 min' }, running: [] };
     const bug = { errorsLastHour: 3, blocked: [], lastAt: null };
     const vuln = { open: 2, running: 0, attention: [], lastTick: { t: new Date(now - 3 * 3600e3).toISOString() } };
     const out = rows({ d: stale, bugbot: bug, vuln });
@@ -95,15 +95,27 @@ test('swarmState: leads from running:, runners without summary or exit= inside 3
     assert.deepEqual(swarmState({ swarm: join(h, 'none'), pmo: join(h, 'none'), now }), { leads: 0, queued: 0, runners: 0, merged: 0, failed: 0, oldest: 0 });
 });
 
-test('felguard dot: green within 2 hourly intervals, red when stale or the last row is an error, dim with no rows', () => {
+test('a quiet or sleeping warlock is dim, not red: stale with no skip reason', () => {
+    const quiet = { ...d, health: { state: 'down', lastCycle: now - 9 * 3600e3, skip: null }, running: [] };
+    assert.equal(strip(rows({ d: quiet })[1]), '○ warlock ○ imps ○ bugbot ● swarm 4·3');
+});
+
+test('felguard dot: green if it acted within 2 h, red only on an error row or a failed run, dim otherwise', () => {
     const at = (min) => new Date(now - min * MIN).toISOString();
+    const fg = (min, event = 'triage', status) => ({ at: at(min), event, ...(status ? { status } : {}) });
+    const run = (min, event) => ({ at: at(min), event });
     assert.equal(felguardState([], now), 'idle');
-    assert.equal(felguardState([{ at: at(90), event: 'triage' }], now), 'work');
-    assert.equal(felguardState([{ at: at(121), event: 'triage' }], now), 'error');
-    assert.equal(felguardState([{ at: at(5), event: 'remedy', status: 'applied' }, { at: at(1), event: 'remedy', status: 'error' }], now), 'error');
-    assert.equal(felguardState([{ at: at(1), event: 'remedy', status: 'error' }, { at: at(0), event: 'outcome' }], now), 'work');
+    assert.equal(felguardState([fg(90)], now), 'work');
+    assert.equal(felguardState([fg(121)], now), 'idle');
+    assert.equal(felguardState([fg(600)], now, [run(5, 'felguard')]), 'idle');
+    assert.equal(felguardState([fg(5, 'remedy', 'applied'), fg(1, 'remedy', 'error')], now), 'error');
+    assert.equal(felguardState([fg(1, 'remedy', 'error'), fg(0, 'outcome')], now), 'work');
+    assert.equal(felguardState([fg(30)], now, [run(10, 'felguard-error')]), 'error');
+    assert.equal(felguardState([fg(30)], now, [run(10, 'felguard-error'), run(3, 'felguard')]), 'work');
+    assert.equal(felguardState([fg(5)], now, [run(50, 'felguard-error')]), 'work');
+    assert.equal(felguardState([], now, [run(10, 'felguard-error')]), 'error');
     assert.equal(felguardState([{ at: 'garbage' }], now), 'idle');
-    assert.equal(strip(rows({ felguard: [{ at: at(5), event: 'triage' }] })[1]), '● warlock ● imps ● felguard ○ bugbot ● swarm 4·3');
-    assert.equal(strip(rows({ felguard: [{ at: at(300), event: 'triage' }] })[1]), '● warlock ● imps ✖ felguard ○ bugbot ● swarm 4·3');
-    assert.equal(strip(rows({ felguard: [] })[1]), '● warlock ● imps ○ felguard ○ bugbot ● swarm 4·3');
+    assert.equal(strip(rows({ felguard: [fg(5)] })[1]), '● warlock ● imps ● felguard ○ bugbot ● swarm 4·3');
+    assert.equal(strip(rows({ felguard: [fg(300)] })[1]), '● warlock ● imps ○ felguard ○ bugbot ● swarm 4·3');
+    assert.equal(strip(rows({ felguard: [fg(300)], dispatch: [run(2, 'felguard-error')] })[1]), '● warlock ● imps ✖ felguard ○ bugbot ● swarm 4·3');
 });
