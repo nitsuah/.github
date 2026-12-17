@@ -108,6 +108,24 @@ diff --git a/b.js b/b.js
 +}
 `;
 
+const diffMoveWithWhitespace = `diff --git a/a.js b/a.js
+--- a/a.js
++++ b/a.js
+@@ -1,10 +0,0 @@
+-function foo() {
+-  console.log("hello world");
+-}
+-
+diff --git a/b.js b/b.js
+--- a/b.js
++++ b/b.js
+@@ -0,0 +1,10 @@
++function foo() {
++	console.log("hello world");
++}
++
+`;
+
 describe('movedLines', () => {
   test('pure move of 300 lines counts as moved', () => {
     const count = movedLines(diff300Move);
@@ -132,6 +150,12 @@ describe('movedLines', () => {
   test('line deleted twice and added once counts once', () => {
     const count = movedLines(diffDeletedTwiceAddedOnce);
     assert.equal(count, 1);
+  });
+
+  test('move with whitespace differences (tabs vs spaces) counts as moved', () => {
+    const count = movedLines(diffMoveWithWhitespace);
+    // 2 non-blank lines (function foo() { and console.log(...))
+    assert.equal(count, 2);
   });
 });
 // Gate wiring (.github#610): a split brief with `move: true`.
