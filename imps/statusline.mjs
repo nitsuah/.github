@@ -209,7 +209,7 @@ export async function statusRows({ home, vuln, color = true, verbose = false } =
     refreshIfStale(home); // detached and lock-guarded; the render never waits on it
     const lanes = [...events].reverse().find((e) => e.event === 'lanes')?.lanes ?? 3;
     const swarm = swarmState({ swarm: join(home, 'swarm'), pmo: join(home, 'pmo', 'swarm') });
-    return conciseRows({ d, bugbot, vuln: v, swarm, cache: readPrCache(home), lanes, color }).join('\n');
+    return conciseRows({ d, bugbot, vuln: v, felguard: readTail(join(home, 'felguard.jsonl'), 64 * 1024), swarm, cache: readPrCache(home), lanes, color }).join('\n');
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

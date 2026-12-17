@@ -112,8 +112,19 @@ export function fit(row, max = 110) {
     return out;
 }
 
+// Felguard runs inside the hourly dispatch tick (:07), so a healthy log has an entry within 2 intervals.
+export const FELGUARD_INTERVAL_MS = 3600_000;
+
+/** Felguard dot from felguard.jsonl rows: idle (no rows), error (last row an error or older than 2 intervals), else work. */
+export function felguardState(events = [], now = Date.now(), intervalMs = FELGUARD_INTERVAL_MS) {
+    const last = [...events].reverse().find((e) => e && Number.isFinite(Date.parse(e.at)));
+    if (!last) return 'idle';
+    if (last.status === 'error' || last.event === 'error') return 'error';
+    return now - Date.parse(last.at) <= 2 * intervalMs ? 'work' : 'error';
+}
+
 /** The three rows from already-collected sources (every source optional). */
-export function conciseRows({ d, bugbot = null, vuln = null, swarm, cache = null, lanes = 3, color = true, now = Date.now() }) {
+export function conciseRows({ d, bugbot = null, vuln = null, felguard = null, swarm, cache = null, lanes = 3, color = true, now = Date.now() }) {
     const stages = stageCounts({ d, swarm, cache, now });
     const cap = Math.max(lanes + swarm.leads, stages.build.n);
     const loopAge = d?.health?.lastCycle ? now - d.health.lastCycle : 0;
@@ -123,6 +134,7 @@ export function conciseRows({ d, bugbot = null, vuln = null, swarm, cache = null
     const agents = [
         { name: 'warlock', state: !d || (!d.lock && loopAge > 2 * 3600_000) ? 'error' : d.lock || running.length ? 'work' : 'idle' },
         { name: 'imps', state: running.length ? 'work' : 'idle' },
+        ...(felguard ? [{ name: 'felguard', state: felguardState(felguard, now) }] : []),
         { name: 'bugbot', state: !bugbot ? 'idle' : bugbot.errorsLastHour >= 3 ? 'error' : bugbotActive(bugbot, now) ? 'work' : 'idle' },
         ...(vuln ? [{ name: 'vuln', state: vulnBusy && vulnTick > 2 * 3600_000 ? 'error' : vulnBusy ? 'work' : 'idle' }] : []),
         { name: 'swarm', state: swarm.leads + swarm.runners ? 'work' : 'idle', extra: `${swarm.leads}·${swarm.runners}` },
