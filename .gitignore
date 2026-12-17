@@ -5,3 +5,7 @@ node_modules/
 # QA crawl output and installs
 qa/out/
 qa/node_modules/
+
+# Python bytecode
+__pycache__/
+*.pyc

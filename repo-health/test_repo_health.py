@@ -34,9 +34,29 @@ def test_issue_body_lists_over_limit_files_and_clears_when_none(tmp_path, monkey
     out = tmp_path / "issue.md"
     monkeypatch.setattr("sys.argv", ["loc.py", str(tmp_path), "--issue-body", str(out)])
     loc.main()
-    assert out.exists()
+    status = tmp_path / "issue.md.status"
+    assert out.exists() and status.read_text().strip() == "over"
     (tmp_path / "big.py").write_text("x\n")
     loc.main()
+    assert not out.exists() and status.read_text().strip() == "clean"
+
+
+def test_unreadable_file_makes_a_clean_scan_incomplete(tmp_path, monkeypatch):
+    (tmp_path / "ok.py").write_text("x\n")
+    real_open = open
+
+    def flaky(path, *a, **k):
+        if str(path).endswith("bad.py"):
+            raise PermissionError(path)
+        return real_open(path, *a, **k)
+
+    (tmp_path / "bad.py").write_text("x\n" * 900)
+    monkeypatch.setattr("builtins.open", flaky)
+    out = tmp_path / "issue.md"
+    monkeypatch.setattr("sys.argv", ["loc.py", str(tmp_path), "--issue-body", str(out)])
+    loc.main()
+    monkeypatch.undo()
+    assert (tmp_path / "issue.md.status").read_text().strip() == "incomplete"
     assert not out.exists()
 
 

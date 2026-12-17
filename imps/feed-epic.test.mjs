@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { lintBrief } from './brieflint.mjs';
 import { briefProblem, parseBrief } from './brief.mjs';
-import { SENSITIVE } from './groom/groom-promote.mjs';
 import { epicFiles, epicFinished, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
+import { promotionVerdict, sensitiveTerm } from './groom/groom-promote.mjs';
 
 const owner = 'nitsuah';
 const run = (cmd) => `docker run --rm -v "{wt}:/app" -v imp-nm-fire:/app/node_modules -w /app node:22 sh -c "npm ci && ${cmd}"`;
@@ -111,7 +111,10 @@ test('moveBrief is a move brief the kit accepts, with the recipe commands and th
     assert.deepEqual(lintBrief(b).problems, []);
 });
 
-test('moveBrief template never trips the owner-keyword hold (it once said "signature")', () => {
+test('moveBrief passes promotionVerdict with ownerKeywordHold: true (no "signature" trigger)', () => {
     const b = moveBrief({ repo: 'fire', issue: 812, src, m, recipe });
-    assert.equal(SENSITIVE.test(b.replace(/`[^`]*`/g, '')), false);
+    const issue = { number: 812, title: 'refactor: split files over 1,000 lines', body: '', author: 'Nitsuah', labels: [{ name: 'imp:epic' }], repo: 'fire' };
+    const verdict = promotionVerdict({ briefText: b, issue, owner: 'nitsuah', trustedAuthors: ['nitsuah'], ownerKeywordHold: true, maxLines: 180, enabled: true, poster: 'nitsuah', briefAuthors: ['nitsuah'], exists: () => true, read: () => '' });
+    assert.ok(!sensitiveTerm(b), 'brief contains no sensitive terms');
+    assert.ok(verdict.promote, `brief should be promotable: ${verdict.reasons.join(', ')}`);
 });

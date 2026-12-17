@@ -95,3 +95,10 @@ test('C and C++ sources are sized; a repo scan that cannot list files fails inst
     const notRepo = mkdtempSync(join(tmpdir(), 'size-norepo-'));
     try { assert.throws(() => repoSizes(join(notRepo, 'missing')), /git ls-files failed/); } finally { rmSync(notRepo, { recursive: true, force: true }); }
 });
+
+test('default boundary: a new file at 650 lines passes, 651 is rejected, an over file may grow only 20', () => {
+    assert.deepEqual(ratchetReasons([{ path: 'src/new.js', before: null, after: 650 }]), []);
+    assert.equal(ratchetReasons([{ path: 'src/new.js', before: null, after: 651 }]).length, 1);
+    assert.deepEqual(ratchetReasons([{ path: 'src/a.js', before: 660, after: 680 }]), []);
+    assert.equal(ratchetReasons([{ path: 'src/a.js', before: 660, after: 681 }]).length, 1);
+});

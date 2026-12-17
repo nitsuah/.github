@@ -2,7 +2,8 @@
 
 Usage: python loc.py <repo-dir> [--max-lines 650] [--top 15] [--issue-body PATH]
 Prints markdown. Always exits 0: hotspots are advice, not a gate.
---issue-body writes the over-limit table to PATH, or deletes PATH when no file is over, so the workflow can keep one issue open.
+--issue-body writes the over-limit table to PATH and the verdict to PATH.status: "over", "clean", or "incomplete"
+(some file could not be read, so a clean result cannot be trusted and the workflow must leave the issue alone).
 """
 import argparse
 import os
@@ -18,17 +19,22 @@ EXCLUDE_DIRS = {
 }
 
 
+UNREADABLE = []
+
+
 def count_lines(path):
     try:
         with open(path, encoding="utf-8", errors="ignore") as f:
             return sum(1 for _ in f)
     except OSError:
+        UNREADABLE.append(path)
         return 0
 
 
 def scan(root):
     """Return [(relative path, lines)] for source files, largest first."""
     out = []
+    del UNREADABLE[:]
     for dirpath, dirs, files in os.walk(root):
         dirs[:] = [d for d in dirs if d not in EXCLUDE_DIRS]
         for name in files:
@@ -81,13 +87,16 @@ def main():
     print(render(files, args.max_lines, args.top), end="")
     if args.issue_body:
         body = issue_body(files, args.max_lines, args.top)
-        if body is None:
-            if os.path.exists(args.issue_body):
-                os.remove(args.issue_body)
-        else:
+        if body is not None:
+            status = "over"
             with open(args.issue_body, "w", encoding="utf-8") as f:
                 f.write(body)
-
+        else:
+            status = "incomplete" if UNREADABLE else "clean"
+            if os.path.exists(args.issue_body):
+                os.remove(args.issue_body)
+        with open(args.issue_body + ".status", "w", encoding="utf-8") as f:
+            f.write(status + "\n")
 
 if __name__ == "__main__":
     main()

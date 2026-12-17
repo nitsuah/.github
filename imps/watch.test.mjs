@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collect, render, prNeedsYou } from './watch.mjs';
 
+process.env.IMPS_STATUSLINE_REFRESH = '0'; // tests must not start the gh refresher
 const WATCH = join(dirname(fileURLToPath(import.meta.url)), 'watch.mjs');
 const NOW = Date.parse('2026-10-28T22:10:00Z');
 const at = (min) => new Date(NOW - min * 60000).toISOString();
@@ -180,7 +181,7 @@ test('README statusLine snippet: no raw CR/LF in the command, and it runs agains
     const h = home();
     put(h, 'kit-path.txt', `${dirname(dirname(WATCH))}\r\n`);
     const r = spawnSync(bash, ['-c', command], { encoding: 'utf8', timeout: 10000, env: { ...process.env, IMPS_HOME: h } });
-    assert.match(r.stdout, /warlock.*idle/, r.stderr);
+    assert.match(r.stdout, /warlock.*imps/, r.stderr);
     rmSync(h, { recursive: true });
 });
 
