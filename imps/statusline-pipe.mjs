@@ -1,0 +1,143 @@
+// The concise status line: pipeline row, agents row, and (only when something needs action) an attention row.
+// Pure renderers plus small local-file readers; nothing here touches the network or spawns a process.
+// PR stage counts come from ~/.imps/statusline-prs.json (written by a detached refresher), never fetched here.
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { tailLines } from './watch.mjs';
+import { bugbotActive } from './bugbot-lib.mjs';
+
+const COLOR = { green: 32, amber: 33, red: 31, dim: 2, bold: 1 };
+const paint = (on) => (name, t) => (on ? `\u001b[${COLOR[name]}m${t}\u001b[0m` : t);
+const MIN = 60_000;
+/** Oldest-item age that makes a stage the bottleneck (red at twice this). */
+export const STAGE_LIMIT = { build: 60 * MIN, gate: 15 * MIN, review: 30 * MIN, ci: 30 * MIN, merge: 15 * MIN };
+export const STAGES = ['queue', 'build', 'gate', 'review', 'ci', 'merge'];
+const mins = (ms) => (ms >= 90 * MIN ? `${Math.round(ms / 60 / MIN)}h` : `${Math.round(ms / MIN)}m`);
+const readJson = (f) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return null; } };
+const names = (line) => (line || '').replace(/\([^)]*\)/g, '').split(',').map((s) => s.trim()).filter((s) => s && !/^(none|-)$/i.test(s));
+
+/** PR stage cache: { at, prs: [{ ref, stage: gate|review|ci|merge, since, need? }] }, or null when absent. */
+export function readPrCache(home) {
+    const j = readJson(join(home, 'statusline-prs.json'));
+    return j && Array.isArray(j.prs) ? j : null;
+}
+
+/** Swarm leads, queued repos, running runners (3 h window) and 24 h ledger totals, from local files only. */
+export function swarmState({ swarm, pmo, now = Date.now() }) {
+    const s = { leads: 0, queued: 0, runners: 0, merged: 0, failed: 0, oldest: 0 };
+    try {
+        const q = readFileSync(join(swarm, 'QUEUE.md'), 'utf8');
+        s.leads = names(q.match(/^running:(.*)$/m)?.[1]).length;
+        s.queued = names(q.match(/^next[^:\n]*:(.*)$/m)?.[1]).length;
+    } catch { /* no queue file */ }
+    try {
+        for (const f of readdirSync(pmo).filter((n) => n.endsWith('.prompt.md'))) {
+            const base = join(pmo, f.slice(0, -'.prompt.md'.length));
+            const age = now - statSync(join(pmo, f)).mtimeMs;
+            if (age > 3 * 3600_000 || existsSync(`${base}.summary.md`)) continue;
+            if (tailLines(`${base}.log`, 4096).some((l) => l.includes('exit='))) continue;
+            s.runners++;
+            s.oldest = Math.max(s.oldest, age);
+        }
+    } catch { /* no runner dir */ }
+    try {
+        for (const l of readFileSync(join(swarm, 'ledger.jsonl'), 'utf8').split('\n')) {
+            const e = l.trim() ? JSON.parse(l) : null;
+            if (e && now - Date.parse(`${e.date}T23:59:59Z`) <= 24 * 3600_000) { s.merged += e.merged || 0; s.failed += e.runner_fail || 0; }
+        }
+    } catch { /* no ledger or a torn line */ }
+    return s;
+}
+
+/** Per-stage { n, oldest } from the sources; PR stages are null (unknown) while the cache is missing. */
+export function stageCounts({ d, swarm, cache, now }) {
+    const picked = Array.isArray(d?.cycle?.picked) ? d.cycle.picked.length : 0;
+    const run = d?.running || [];
+    const out = {
+        queue: { n: Math.max(0, (Number(d?.cycle?.queued) || 0) - picked) + swarm.queued, oldest: 0 },
+        build: { n: run.length + swarm.runners, oldest: Math.max(swarm.oldest, ...run.map((r) => now - r.t0), 0) },
+    };
+    for (const st of ['gate', 'review', 'ci', 'merge']) {
+        const items = (cache?.prs || []).filter((p) => p.stage === st);
+        out[st] = cache ? { n: items.length, oldest: Math.max(0, ...items.map((p) => now - p.since)) } : null;
+    }
+    return out;
+}
+
+/** Row 1: queue → build → gate → review → ci → merge ▸ 24h, with the slowest over-limit stage tagged. */
+export function pipelineRow({ stages, cap = 3, merged = 0, failed = 0, color = true, now = Date.now() }) {
+    const c = paint(color);
+    let slow = null;
+    for (const st of Object.keys(STAGE_LIMIT)) {
+        const s = stages[st];
+        if (s && s.oldest > STAGE_LIMIT[st] && (!slow || s.oldest > stages[slow].oldest)) slow = st;
+    }
+    const cell = (st) => {
+        const s = stages[st];
+        const label = st === 'build' ? `${st} ${s.n}/${cap}` : `${st} ${s ? s.n : '–'}`;
+        if (!s || !s.n) return c('dim', label);
+        return c(st === slow ? (s.oldest > 2 * STAGE_LIMIT[st] ? 'red' : 'amber') : 'green', label);
+    };
+    const tail = `${c('bold', '▸')} 24h ${c('green', `${merged}✓`)} ${failed ? c('red', `${failed}✗`) : c('dim', '0✗')}`;
+    const tag = slow ? `   ${c(stages[slow].oldest > 2 * STAGE_LIMIT[slow] ? 'red' : 'amber', `[bottleneck: ${slow} ${mins(stages[slow].oldest)}]`)}` : '';
+    return `${c('bold', '⛭')} ${STAGES.map(cell).join(c('dim', ' → '))} ${tail}${tag}`;
+}
+
+/** Row 2: one dot per agent. state is work | idle | error. */
+export function agentsRow(agents, { color = true } = {}) {
+    const c = paint(color);
+    const dot = { work: c('green', '●'), idle: c('dim', '○'), error: c('red', '✖') };
+    return agents.map((a) => `${dot[a.state] || dot.idle} ${a.state === 'error' ? c('red', a.name) : a.state === 'idle' ? c('dim', a.name) : a.name}${a.extra ? ` ${a.extra}` : ''}`).join(' ');
+}
+
+/** Row 3, or null: needs-you refs (first two, +N) and aggregated error counts. */
+export function attentionRow({ you = [], errors = [] }, { color = true } = {}) {
+    const bits = errors.filter((e) => e.n > 0).map((e) => `${e.n} ${e.what}`);
+    if (!you.length && !bits.length) return null;
+    const c = paint(color);
+    const refs = you.length ? `${you.length} need you: ${you.slice(0, 2).join(' ')}${you.length > 2 ? ` +${you.length - 2}` : ''}` : '';
+    return `${c('amber', '⚠')} ${[refs, ...bits.map((b) => c('red', b))].filter(Boolean).join(c('dim', ' · '))}`;
+}
+
+/** Cut a row to `max` visible characters (ANSI-aware), closing any open colour. */
+export function fit(row, max = 110) {
+    let seen = 0;
+    let out = '';
+    for (const part of row.split(/(\u001b\[[0-9;]*m)/)) {
+        if (part.startsWith('\u001b[')) { out += part; continue; }
+        if (seen + part.length > max) return `${out}${part.slice(0, Math.max(0, max - seen - 1))}…\u001b[0m`;
+        out += part;
+        seen += part.length;
+    }
+    return out;
+}
+
+/** The three rows from already-collected sources (every source optional). */
+export function conciseRows({ d, bugbot = null, vuln = null, swarm, cache = null, lanes = 3, color = true, now = Date.now() }) {
+    const stages = stageCounts({ d, swarm, cache, now });
+    const cap = Math.max(lanes + swarm.leads, stages.build.n);
+    const loopAge = d?.health?.lastCycle ? now - d.health.lastCycle : 0;
+    const running = d?.running || [];
+    const vulnTick = vuln?.lastTick?.t ? now - Date.parse(vuln.lastTick.t) : 0;
+    const vulnBusy = !!vuln && ((vuln.open || 0) + (vuln.running || 0) > 0);
+    const agents = [
+        { name: 'warlock', state: !d || (!d.lock && loopAge > 2 * 3600_000) ? 'error' : d.lock || running.length ? 'work' : 'idle' },
+        { name: 'imps', state: running.length ? 'work' : 'idle' },
+        { name: 'bugbot', state: !bugbot ? 'idle' : bugbot.errorsLastHour >= 3 ? 'error' : bugbotActive(bugbot, now) ? 'work' : 'idle' },
+        ...(vuln ? [{ name: 'vuln', state: vulnBusy && vulnTick > 2 * 3600_000 ? 'error' : vulnBusy ? 'work' : 'idle' }] : []),
+        { name: 'swarm', state: swarm.leads + swarm.runners ? 'work' : 'idle', extra: `${swarm.leads}·${swarm.runners}` },
+    ];
+    const you = [
+        ...(d?.prs || []).filter((p) => p.needsYou).map((p) => `${p.repo}#${p.pr}`),
+        ...(bugbot?.blocked || []).map((b) => b.pr),
+        ...(vuln?.attention || []).map(({ r }) => `${String(r?.repo || '').split('/').pop()}#${r?.number}`),
+        ...(cache?.prs || []).filter((p) => p.need === 'you').map((p) => p.ref),
+    ];
+    const staleCi = (cache?.prs || []).filter((p) => p.stage === 'ci' && now - p.since > 2 * STAGE_LIMIT.ci).length;
+    const rows = [
+        pipelineRow({ stages, cap, merged: swarm.merged, failed: (d?.day?.fail || 0) + swarm.failed, color, now }),
+        agentsRow(agents, { color }),
+        attentionRow({ you: [...new Set(you)], errors: [{ n: staleCi, what: 'stale CI' }, { n: bugbot?.errorsLastHour || 0, what: 'bugbot err/h' }] }, { color }),
+    ];
+    return rows.filter(Boolean).map((r) => fit(r));
+}
