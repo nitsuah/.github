@@ -1,7 +1,8 @@
 """Line-count hotspots for one repo (deterministic replacement for the eng-loc Phase 0/1 report).
 
-Usage: python loc.py <repo-dir> [--max-lines 500] [--top 15]
+Usage: python loc.py <repo-dir> [--max-lines 650] [--top 15] [--issue-body PATH]
 Prints markdown. Always exits 0: hotspots are advice, not a gate.
+--issue-body writes the over-limit table to PATH, or deletes PATH when no file is over, so the workflow can keep one issue open.
 """
 import argparse
 import os
@@ -54,13 +55,38 @@ def render(files, max_lines, top):
     return "\n".join(lines) + "\n"
 
 
+def issue_body(files, max_lines, top):
+    """Markdown for the standing LoC issue, or None when no file is over the limit."""
+    over = [(p, n) for p, n in files if n > max_lines]
+    if not over:
+        return None
+    lines = [f"{len(over)} source file(s) are over {max_lines} lines. Split each by responsibility, "
+             "moving whole functions verbatim into a new module and re-exporting, so no caller changes.", "",
+             "| File | Lines |", "|---|---|"]
+    lines += [f"| `{p}` | {n} |" for p, n in over[:top]]
+    if len(over) > top:
+        lines.append(f"\n...and {len(over) - top} more.")
+    lines += ["", "Refreshed weekly by the repo-health workflow; closed when no file is over the limit."]
+    return "\n".join(lines) + "\n"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("repo")
-    ap.add_argument("--max-lines", type=int, default=500)
+    ap.add_argument("--max-lines", type=int, default=650)
     ap.add_argument("--top", type=int, default=15)
+    ap.add_argument("--issue-body")
     args = ap.parse_args()
-    print(render(scan(args.repo), args.max_lines, args.top), end="")
+    files = scan(args.repo)
+    print(render(files, args.max_lines, args.top), end="")
+    if args.issue_body:
+        body = issue_body(files, args.max_lines, args.top)
+        if body is None:
+            if os.path.exists(args.issue_body):
+                os.remove(args.issue_body)
+        else:
+            with open(args.issue_body, "w", encoding="utf-8") as f:
+                f.write(body)
 
 
 if __name__ == "__main__":

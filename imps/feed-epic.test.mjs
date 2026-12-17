@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { lintBrief } from './brieflint.mjs';
 import { briefProblem, parseBrief } from './brief.mjs';
+import { SENSITIVE } from './groom/groom-promote.mjs';
 import { epicFiles, epicFinished, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
 
 const owner = 'nitsuah';
@@ -108,4 +109,9 @@ test('moveBrief is a move brief the kit accepts, with the recipe commands and th
     assert.match(b, /from `\.\/side-gig-ebay`/);
     assert.equal(briefProblem(b), null);
     assert.deepEqual(lintBrief(b).problems, []);
+});
+
+test('moveBrief template never trips the owner-keyword hold (it once said "signature")', () => {
+    const b = moveBrief({ repo: 'fire', issue: 812, src, m, recipe });
+    assert.equal(SENSITIVE.test(b.replace(/`[^`]*`/g, '')), false);
 });

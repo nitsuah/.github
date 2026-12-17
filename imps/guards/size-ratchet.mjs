@@ -5,13 +5,13 @@
 //   - gate (imp.mjs): ratchetReasons() on each changed file's line counts at base vs head. Kill switch: IMPS_SIZE_RATCHET=0.
 //   - CI (size-guard.test.mjs, or `node imps/size-ratchet.mjs [root]`): every tracked source file against
 //     imps/guards/size-baseline.json. Files over the threshold are allowed only at or below their baseline size.
-// Tuning: IMPS_SIZE_THRESHOLD (default 800), IMPS_SIZE_GROWTH (default 20 lines for an already-over file).
+// Tuning: IMPS_SIZE_THRESHOLD (default 650), IMPS_SIZE_GROWTH (default 20 lines for an already-over file).
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const SIZE_DEFAULTS = { threshold: 800, growth: 20 };
+export const SIZE_DEFAULTS = { threshold: 650, growth: 20 };
 export const SPLIT_MARK = 'split first:';
 // Source code only: tests, docs, data, styles-as-data, lockfiles, generated and vendored files don't count.
 const SOURCE = /\.(m?[jt]sx?|cts|cjs|py|go|rs|rb|java|kt|cs|php|sh|ps1|vue|svelte|c|cc|cpp|h|hpp)$/i;

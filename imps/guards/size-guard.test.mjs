@@ -27,7 +27,7 @@ test('only source code is sized: tests, docs, data, vendored office validators a
 
 test('gate ratchet: crossing the limit, or growing an over-limit file past the allowance, says split first', () => {
     const r = ratchetReasons([
-        { path: 'src/a.js', before: 790, after: 805 },
+        { path: 'src/a.js', before: 640, after: 660 },
         { path: 'src/big.js', before: 1076, after: 1090 },
         { path: 'src/big2.js', before: 1076, after: 1100 },
         { path: 'src/new.js', before: null, after: 900 },
@@ -36,7 +36,7 @@ test('gate ratchet: crossing the limit, or growing an over-limit file past the a
         { path: 'src/shrunk.js', before: 1500, after: 1200 },
     ]);
     assert.equal(r.length, 3);
-    assert.match(r[0], /^split first: src\/a\.js would grow 790 -> 805 lines, past the 800-line limit/);
+    assert.match(r[0], /^split first: src\/a\.js would grow 640 -> 660 lines, past the 650-line limit/);
     assert.match(r[1], /^split first: src\/big2\.js is already 1076 lines and grew by 24 \(max 20/);
     assert.match(r[2], /src\/new\.js would grow 0 -> 900/);
     assert.deepEqual(ratchetReasons([{ path: 'src/a.js', before: 790, after: 805 }], { threshold: 1000, growth: 20 }), []);
@@ -76,7 +76,7 @@ test('a split-first failure is phase size, and felguard names the file to split'
 test('switches and tuning', () => {
     assert.equal(ratchetOn({}), true);
     assert.equal(ratchetOn({ IMPS_SIZE_RATCHET: '0' }), false);
-    assert.deepEqual(ratchetLimits({}), { threshold: 800, growth: 20 });
+    assert.deepEqual(ratchetLimits({}), { threshold: 650, growth: 20 });
     assert.deepEqual(ratchetLimits({ IMPS_SIZE_THRESHOLD: '1000', IMPS_SIZE_GROWTH: 'x' }), { threshold: 1000, growth: 20 });
     const imp = readFileSync(join(ROOT, 'imps', 'imp.mjs'), 'utf8');
     assert.match(imp, /if \(ratchetOn\(\)\) \{\s*const named = git\(r\.worktree, 'diff', '--name-only', '-z', '--no-renames', `\$\{r\.baseSha\}\.\.\$\{impHead\}`\)\.out\.split\('\\0'\)\.filter\(Boolean\);[^\n]*\n\s*const split = ratchetReasons\(changedSizes\(r\.worktree, r\.baseSha, impHead, named\.length \? named : g\.files \|\| \[\]\), ratchetLimits\(\)\);/);
