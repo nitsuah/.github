@@ -44,6 +44,8 @@ jobs:
           python-version: "3.11"
 
       - name: LOC hotspots and root hygiene
+        env:
+          MAX_LINES: ${{ inputs.max-lines }}
         run: |
           K=.repo-health-kit/repo-health
           {
