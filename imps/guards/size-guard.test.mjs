@@ -56,12 +56,12 @@ test('changedSizes reads base and head from git without touching the worktree', 
     const g = (...a) => spawnSync('git', a, { cwd: d, encoding: 'utf8' });
     try {
         g('init', '-q'); g('config', 'user.email', 't@t'); g('config', 'user.name', 't');
-        writeFileSync(join(d, 'a.js'), 'x\n'.repeat(795)); writeFileSync(join(d, 'n.md'), 'x\n'); g('add', '.'); g('commit', '-qm', 'base');
+        writeFileSync(join(d, 'a.js'), 'x\n'.repeat(640)); writeFileSync(join(d, 'n.md'), 'x\n'); g('add', '.'); g('commit', '-qm', 'base');
         const base = g('rev-parse', 'HEAD').stdout.trim();
-        writeFileSync(join(d, 'a.js'), 'x\n'.repeat(810)); writeFileSync(join(d, 'b.js'), 'y\n'); g('add', '.'); g('commit', '-qm', 'head');
+        writeFileSync(join(d, 'a.js'), 'x\n'.repeat(660)); writeFileSync(join(d, 'b.js'), 'y\n'); g('add', '.'); g('commit', '-qm', 'head');
         const sizes = changedSizes(d, base, 'HEAD', ['a.js', 'b.js', 'n.md']);
-        assert.deepEqual(sizes, [{ path: 'a.js', before: 795, after: 810 }, { path: 'b.js', before: null, after: 1 }]);
-        assert.match(ratchetReasons(sizes)[0], /a\.js would grow 795 -> 810/);
+        assert.deepEqual(sizes, [{ path: 'a.js', before: 640, after: 660 }, { path: 'b.js', before: null, after: 1 }]);
+        assert.match(ratchetReasons(sizes)[0], /a\.js would grow 640 -> 660/);
     } finally { rmSync(d, { recursive: true, force: true }); }
 });
 
