@@ -32,3 +32,15 @@ test('always starts with the marker', () => {
     assert.ok(result1.startsWith('<!-- imp-brief-broken -->'), 'result1 starts with marker');
     assert.ok(result2.startsWith('<!-- imp-brief-broken -->'), 'result2 starts with marker');
 });
+
+test('returns Playwright-specific guidance when why mentions Playwright without browsers', () => {
+    const why = 'the test command runs Playwright without its browsers installed (use mcr.microsoft.com/playwright:<version>, or install them into the configured PLAYWRIGHT_BROWSERS_PATH)';
+    const id = 'run-pw';
+    const result = briefBrokenNote(id, why);
+
+    assert.ok(result.startsWith('<!-- imp-brief-broken -->'), 'starts with marker');
+    assert.ok(result.includes('mcr.microsoft.com/playwright:v<ver>-noble'), 'contains Playwright image guidance');
+    assert.ok(result.includes('Do not split the issue'), 'contains do not split guidance');
+    assert.ok(result.includes(`run \`${id}\``), 'contains run id');
+    assert.ok(result.includes(why), 'contains why');
+});
