@@ -283,6 +283,36 @@ try {
     }
 }
 
+// ── swarm topology ────────────────────────────────────────────────────────
+const swarmHome = join(HOME, 'swarm');
+const swarmLock = join(HOME, 'swarm.lock');
+const swarmLead = join(swarmHome, 'LEAD.md');
+const swarmQueue = join(swarmHome, 'QUEUE.md');
+const swarmLedger = join(swarmHome, 'ledger.jsonl');
+if (existsSync(swarmHome)) {
+    const swarmLockSt = readLock(swarmLock);
+    check('swarm lock not stale', !swarmLockSt || lockIsStale(swarmLockSt), swarmLockSt ? `held ${Math.round((Date.now() - (swarmLockSt.mtimeMs || Date.parse(swarmLockSt.startedAt || 0))) / 60_000)}m` : 'idle');
+    check('swarm LEAD.md exists', existsSync(swarmLead), existsSync(swarmLead) ? 'present' : 'missing — run swarm.mjs to create');
+    check('swarm QUEUE.md exists', existsSync(swarmQueue), existsSync(swarmQueue) ? 'present' : 'missing — run swarm.mjs to create');
+    const ledgerBody = read(swarmLedger);
+    check('swarm ledger readable', ledgerBody !== null, ledgerBody ? `${ledgerBody.split('\n').filter(Boolean).length} run(s)` : 'missing');
+} else {
+    check('swarm topology', true, 'not initialized (run swarm.mjs to create)');
+}
+
+// ── vuln worker topology ──────────────────────────────────────────────────
+const vulnRuns = join(HOME.replace('.imps', ''), 'code', 'security-program', 'vuln', 'runs');
+if (existsSync(vulnRuns)) {
+    const items = readdirSync(vulnRuns).filter(n => !n.startsWith('.')).length;
+    check('vuln runs dir', true, `${items} work item(s)`);
+    const queue = join(vulnRuns, '..', 'queue.json');
+    check('vuln queue.json', existsSync(queue), existsSync(queue) ? 'present' : 'missing — run vuln_queue.py --write');
+    const hints = join(vulnRuns, '..', 'hints.json');
+    check('vuln hints.json', existsSync(hints), existsSync(hints) ? 'present' : 'missing');
+} else {
+    check('vuln worker topology', true, 'not initialized (security-program/vuln not set up)');
+}
+
 // ── report ────────────────────────────────────────────────────────────────
 const failed = results.filter((r) => !r.ok);
 if (process.argv.includes('--json')) {

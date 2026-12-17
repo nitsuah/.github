@@ -189,9 +189,20 @@ export function widenAllow(brief = '', paths = []) {
 }
 
 /** The one consolidated "needs Austin" digest: each item with its exact ask. */
-export function digestBody(items = [], { at = new Date().toISOString(), resolved = 0 } = {}) {
-    const lines = ['<!-- felguard-digest -->', `_Rebuilt by felguard each cycle (${at}). It resolved ${resolved} item(s) on its own this cycle; only what truly needs you is listed._`, ''];
+export function digestBody(items = [], { at = new Date().toISOString(), resolved = 0, decided = 0 } = {}) {
+    const lines = ['<!-- felguard-digest -->', `_Rebuilt by felguard each cycle (${at}). It resolved ${resolved} item(s) on its own this cycle; ${decided} item(s) decided for you (see below); only what truly needs you is listed._`, ''];
     if (!items.length) lines.push('Nothing needs you right now.');
     for (const i of items) lines.push(`- [ ] **${i.ref}**: ${i.title ? `${i.title.slice(0, 90)}. ` : ''}Needs ${i.ask}. Ask: ${i.exact || 'do the step, then remove `imp:needs-human`'}.`);
+    return lines.join('\n');
+}
+
+/** The "Decided for you" section showing items felguard auto-closed/parked. */
+export function decidedBody(decided = [], { at = new Date().toISOString() } = {}) {
+    if (!decided.length) return '';
+    const lines = ['', '---', '### Decided for you', `_These items were auto-handled by felguard this cycle (${at}). Veto within 7 days: reopen, remove \`felguard:decided\`/\`parked\`, or comment \`veto\`._`, ''];
+    for (const d of decided) {
+        const label = d.outcome === 'parked' ? '🟡 Parked' : '🟢 Closed';
+        lines.push(`- ${label} **${d.ref}**: ${d.why || 'no reason given'}`);
+    }
     return lines.join('\n');
 }
