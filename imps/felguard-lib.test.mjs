@@ -159,3 +159,22 @@ test('a missing-checkout failure is infra (requeue), not split or a brief fix (#
     // A newer invalid-brief note supersedes the checkout failure.
     assert.equal(classify({ ...ev, comments: [note, '<!-- imp-invalid-brief -->\nInvalid brief'] }).cls, 'brief-invalid');
 });
+
+test('not-imp: journey run with no imp markers is classified as not-imp', () => {
+    const ev = { kind: 'issue', repo: 'games', number: 465, title: '[journey] journey run › (harness): infra', labels: [], comments: [], kitRepo: '.github' };
+    assert.equal(classify(ev).cls, 'not-imp');
+});
+
+test('not-imp: same title with imp-brief marker stays unknown', () => {
+    const ev = { kind: 'issue', repo: 'games', number: 465, title: '[journey] journey run › (harness): infra', labels: [], comments: ['<!-- imp-brief -->\nbrief'], kitRepo: '.github' };
+    assert.equal(classify(ev).cls, 'unknown');
+});
+
+test('not-imp: same title with imp-claim marker stays unknown', () => {
+    const ev = { kind: 'issue', repo: 'games', number: 465, title: '[journey] journey run › (harness): infra', labels: [], comments: ['<!-- imp-claim -->'], kitRepo: '.github' };
+    assert.equal(classify(ev).cls, 'unknown');
+});
+
+test('LADDERS not-imp is an empty array', () => {
+    assert.deepEqual(LADDERS['not-imp'], []);
+});

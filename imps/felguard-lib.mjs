@@ -33,6 +33,7 @@ export const LADDERS = {
     unknown: ['rebrief-focus', 'rebrief-agent', 'split', 'kit-proposal', 'digest'],
     human: ['digest'],
     session: ['route-session'],
+    'not-imp': [],
 };
 
 // Only these reach Austin. Each has a pattern over the item's text and a one-line ask.
@@ -97,7 +98,12 @@ export function classify(ev = {}) {
     if (has(/<!-- imp-brief-broken -->|<!-- imp-script-failed -->/)) return { cls: 'brief-broken', why: "the brief's test command fails on the unchanged base" };
     if (has(/<!-- imp-rate-limit -->|imp-router-switch/)) return { cls: 'infra', why: 'router rate limit or model switch' };
     const r = lastImpRun(comments);
-    if (!r) return isKit ? { cls: 'kit', why: 'a kit change' } : { cls: 'unknown', why: 'no run record' };
+    if (!r) {
+        if (isKit) return { cls: 'kit', why: 'a kit change' };
+        const hasImpMarker = comments.some((c) => /<!-- imp-(?:brief|claim|run \{)/.test(String(c)));
+        if (!hasImpMarker) return { cls: 'not-imp', why: 'no imp brief, claim or run record: not imp work' };
+        return { cls: 'unknown', why: 'no run record' };
+    }
     // A mid-run model switch is the router's doing, whatever turn it hit (kryptos#383 was re-briefed for it).
     if (r.phase === 'router') return { cls: 'infra', why: `the router switched models mid-run (${r.end || 'aborted'})` };
     if (r.phase === 'scope') {
