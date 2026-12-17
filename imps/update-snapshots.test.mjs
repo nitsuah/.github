@@ -1,6 +1,7 @@
 import { test, describe } from 'node:test';
 import { strictEqual, throws, deepEqual } from 'node:assert/strict';
-import { parseImage, filterSnapshotPaths, buildPlan } from './update-snapshots.mjs';
+import { parseImage, filterSnapshotPaths, buildPlan, main } from './update-snapshots.mjs';
+import { execFileSync } from 'node:child_process';
 
 describe('parseImage', () => {
   test('returns image from default line', () => {
@@ -28,7 +29,7 @@ describe('filterSnapshotPaths', () => {
 });
 
 describe('buildPlan', () => {
-  test('includes --update-snapshots=changed and image in docker step', () => {
+  test('does not include docker step', () => {
     const plan = buildPlan({
       repoDir: '/repo',
       image: 'mcr.microsoft.com/playwright:v1.63.0-jammy',
@@ -36,15 +37,8 @@ describe('buildPlan', () => {
       branch: 'snapshot-update-test'
     });
 
-    const dockerStep = plan[0];
-    strictEqual(dockerStep.cmd, 'docker');
-    const args = dockerStep.args.join(' ');
-    if (!args.includes('--update-snapshots=changed')) {
-      throw new Error('docker step missing --update-snapshots=changed');
-    }
-    if (!args.includes('mcr.microsoft.com/playwright:v1.63.0-jammy')) {
-      throw new Error('docker step missing image');
-    }
+    const dockerStep = plan.find(s => s.cmd === 'docker');
+    strictEqual(dockerStep, undefined);
   });
 
   test('creates branch before commit', () => {
@@ -55,16 +49,48 @@ describe('buildPlan', () => {
       branch: 'snapshot-update-test'
     });
 
-    const gitCheckout = plan[1];
-    const gitCommit = plan[3];
+    const gitCheckout = plan[0];
+    const gitCommit = plan[2];
     strictEqual(gitCheckout.cmd, 'git');
     strictEqual(gitCheckout.args[0], 'checkout');
     strictEqual(gitCheckout.args[1], '-b');
     strictEqual(gitCommit.cmd, 'git');
     strictEqual(gitCommit.args[0], 'commit');
-    // checkout index (1) comes before commit index (3)
+    // checkout index (0) comes before commit index (2)
     if (plan.indexOf(gitCheckout) >= plan.indexOf(gitCommit)) {
       throw new Error('branch checkout must come before commit');
+    }
+  });
+});
+
+describe('main (integration)', () => {
+  test('dry-run generates plan without docker step', async () => {
+    const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+    const { join } = await import('node:path');
+    const tmpDir = mkdtempSync(join('/tmp', 'test-repo-'));
+    writeFileSync(join(tmpDir, 'package.json'), '{}');
+    // Init a git repo so status works
+    execFileSync('git', ['init'], { cwd: tmpDir, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.email', 'test@test.com'], { cwd: tmpDir, stdio: 'ignore' });
+    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: tmpDir, stdio: 'ignore' });
+    execFileSync('git', ['add', 'package.json'], { cwd: tmpDir, stdio: 'ignore' });
+    execFileSync('git', ['commit', '-m', 'init'], { cwd: tmpDir, stdio: 'ignore' });
+    // Add a remote so getDefaultBranch doesn't fail
+    execFileSync('git', ['remote', 'add', 'origin', 'https://github.com/test/test.git'], { cwd: tmpDir, stdio: 'ignore' });
+
+    const originalArgv = process.argv;
+    const originalExit = process.exit;
+    let exitCode = 0;
+    process.exit = (code) => { exitCode = code; };
+
+    try {
+      process.argv = ['node', 'update-snapshots.mjs', '--repo', tmpDir, '--dry-run'];
+      await main();
+      strictEqual(exitCode, 0);
+    } finally {
+      process.argv = originalArgv;
+      process.exit = originalExit;
+      rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

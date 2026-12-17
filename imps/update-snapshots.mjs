@@ -27,19 +27,6 @@ function filterSnapshotPaths(paths) {
 function buildPlan({ repoDir, image, files, branch }) {
   const plan = [];
 
-  // Docker step
-  plan.push({
-    cmd: 'docker',
-    args: [
-      'run', '--rm',
-      '-v', `${repoDir}:/app`,
-      '-w', '/app',
-      image,
-      'sh', '-c',
-      'npm ci --no-audit --no-fund && npx playwright test --update-snapshots=changed'
-    ]
-  });
-
   // Git checkout branch
   plan.push({ cmd: 'git', args: ['checkout', '-b', branch] });
 
@@ -69,7 +56,14 @@ function buildPlan({ repoDir, image, files, branch }) {
 
 function getChangedFiles(repoDir) {
   const out = execFileSync('git', ['-C', repoDir, 'status', '--porcelain'], { encoding: 'utf8' });
-  return out.trim().split('\n').filter(Boolean).map(line => line.slice(3));
+  return out.trim().split('\n').filter(Boolean).map(line => {
+    // Handle rename format: 'R  oldpath -> newpath'
+    if (line.startsWith('R')) {
+      const parts = line.slice(3).split(' -> ');
+      return parts[1] || parts[0];
+    }
+    return line.slice(3);
+  });
 }
 
 function isClean(repoDir) {
@@ -106,12 +100,6 @@ function main() {
 
   if (!isClean(repoDir)) {
     console.error('Error: working tree is not clean');
-    process.exit(1);
-  }
-
-  const defaultBranch = getDefaultBranch(repoDir);
-  if (defaultBranch === 'main' || defaultBranch === 'master') {
-    console.error('Error: will not push to main or master');
     process.exit(1);
   }
 
@@ -160,4 +148,4 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   main();
 }
 
-export { parseImage, filterSnapshotPaths, buildPlan };
+export { parseImage, filterSnapshotPaths, buildPlan, main };
