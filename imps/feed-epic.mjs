@@ -95,7 +95,7 @@ export function moveBrief({ repo, issue, src, m, recipe }) {
         '', '## Steps',
         `1. Create \`${m.create}\` with the imports the moved code needs (copy them from \`${src}\`), then the moved declarations exactly as they are, each exported.`,
         `2. Delete them from \`${src}\`, import them back from \`./${m.create.split('/').pop().replace(/\.[cm]?[jt]sx?$/, '')}\` if \`${src}\` still uses them, and re-export every moved name from \`${src}\` so no caller changes. Drop imports \`${src}\` no longer uses.`,
-        `3. Do not change any logic, name or signature. Do not touch other files. Do not explore beyond these three files.`,
+        `3. Do not change any logic, name or parameters. Do not touch other files. Do not explore beyond these three files.`,
         '', '## Tests', `${'`'}${m.test}${'`'} must pass unchanged. If it imports a moved name from \`${src}\`, leave it: the re-export keeps it working.`,
         '', '## Done when', 'The commands above pass and only the files in `allow:` change. No dependency or CHANGELOG edits.'].join('\n');
 }
