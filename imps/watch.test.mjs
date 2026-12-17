@@ -8,6 +8,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collect, render, prNeedsYou } from './watch.mjs';
 
+process.env.IMPS_STATUSLINE_REFRESH = '0'; // tests must not start the gh refresher
 const WATCH = join(dirname(fileURLToPath(import.meta.url)), 'watch.mjs');
 const NOW = Date.parse('2026-10-28T22:10:00Z');
 const at = (min) => new Date(NOW - min * 60000).toISOString();

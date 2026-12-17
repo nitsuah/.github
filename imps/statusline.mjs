@@ -31,6 +31,7 @@ import { collect, tailLines } from './watch.mjs';
 import { bugbotSummary, bugbotActive } from './bugbot-lib.mjs';
 import { findBottlenecks } from './bottleneck.mjs';
 import { conciseRows, readPrCache, swarmState } from './statusline-pipe.mjs';
+import { refreshIfStale } from './statusline-prs.mjs';
 
 const COLOR = { green: 32, yellow: 33, red: 31, cyan: 36, grey: 90, dim: 2, bold: 1 };
 const paint = (color) => (name, t) => (color ? `\u001b[${COLOR[name]}m${t}\u001b[0m` : t);
@@ -205,6 +206,7 @@ export async function statusRows({ home, vuln, color = true, verbose = false } =
     const v = vuln ? await vulnState(vuln) : null;
     const bugbot = bugbotState(home);
     if (verbose) return layout({ d, events, runs: [...merged.values()], bugbot, vuln: v, color }).join('\n');
+    refreshIfStale(home); // detached and lock-guarded; the render never waits on it
     const lanes = [...events].reverse().find((e) => e.event === 'lanes')?.lanes ?? 3;
     const swarm = swarmState({ swarm: join(home, 'swarm'), pmo: join(home, 'pmo', 'swarm') });
     return conciseRows({ d, bugbot, vuln: v, swarm, cache: readPrCache(home), lanes, color }).join('\n');
