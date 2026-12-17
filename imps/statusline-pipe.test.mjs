@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { conciseRows, pipelineRow, agentsRow, attentionRow, fit, readPrCache, swarmState, stageCounts } from './statusline-pipe.mjs';
+import { felguardState, conciseRows, pipelineRow, agentsRow, attentionRow, fit, readPrCache, swarmState, stageCounts } from './statusline-pipe.mjs';
 
 const MIN = 60_000;
 const now = Date.parse('2026-12-16T12:00:00Z');
@@ -93,4 +93,17 @@ test('swarmState: leads from running:, runners without summary or exit= inside 3
     const s = swarmState({ swarm: join(h, 'swarm'), pmo, now });
     assert.deepEqual([s.leads, s.queued, s.runners, s.merged, s.failed], [3, 2, 2, 7, 1]);
     assert.deepEqual(swarmState({ swarm: join(h, 'none'), pmo: join(h, 'none'), now }), { leads: 0, queued: 0, runners: 0, merged: 0, failed: 0, oldest: 0 });
+});
+
+test('felguard dot: green within 2 hourly intervals, red when stale or the last row is an error, dim with no rows', () => {
+    const at = (min) => new Date(now - min * MIN).toISOString();
+    assert.equal(felguardState([], now), 'idle');
+    assert.equal(felguardState([{ at: at(90), event: 'triage' }], now), 'work');
+    assert.equal(felguardState([{ at: at(121), event: 'triage' }], now), 'error');
+    assert.equal(felguardState([{ at: at(5), event: 'remedy', status: 'applied' }, { at: at(1), event: 'remedy', status: 'error' }], now), 'error');
+    assert.equal(felguardState([{ at: at(1), event: 'remedy', status: 'error' }, { at: at(0), event: 'outcome' }], now), 'work');
+    assert.equal(felguardState([{ at: 'garbage' }], now), 'idle');
+    assert.equal(strip(rows({ felguard: [{ at: at(5), event: 'triage' }] })[1]), '● warlock ● imps ● felguard ○ bugbot ● swarm 4·3');
+    assert.equal(strip(rows({ felguard: [{ at: at(300), event: 'triage' }] })[1]), '● warlock ● imps ✖ felguard ○ bugbot ● swarm 4·3');
+    assert.equal(strip(rows({ felguard: [] })[1]), '● warlock ● imps ○ felguard ○ bugbot ● swarm 4·3');
 });
