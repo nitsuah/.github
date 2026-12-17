@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { vulnActive, vulnRow, vulnDir, statusRows, layout, warlockRows } from './statusline.mjs';
 import { collect, compact, tiles, loopHealth } from './watch.mjs';
 
+process.env.IMPS_STATUSLINE_REFRESH = '0'; // tests must not start the gh refresher
 const HERE = dirname(fileURLToPath(import.meta.url));
 const nl = String.fromCharCode(10);
 const home = () => mkdtempSync(join(tmpdir(), 'imps-statusline-'));
