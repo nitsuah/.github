@@ -1,6 +1,6 @@
 - Commit right after RUNTEST passes: `git add <files>` then `git commit -m ...`. Four osrs runs (osrs#83, #84, #86) ended with work uncommitted or no commits.
 - RUNTEST is the only way to run tests. Direct pytest, ruff or docker calls are denied (26 denials in recent runs). Send one allowed command per Bash call.
 - RUNTEST runs lint too. Clear every lint error before committing (osrs#86: lint exit 1 at the gate).
-- Before editing, confirm the test target exists. RUNTEST exit 4 (no tests selected) or exit 2 on the unchanged base means the brief names the wrong file: make no edit and end the run with that reason (osrs#95, #97).
+- Before editing, confirm the test target exists. RUNTEST exit 4 (no tests selected) means the brief names the wrong file; exit 2 on the unchanged base may be test or lint failure — check which command failed and read its output before deciding the target is wrong (osrs#95, #97).
 - Edit only files in `allow:`. Edits to `bot/checkpoint.py` and `imps/gate.mjs` were discarded or flagged as denied (osrs#84, #86).
 - Inside Docker, git fails with "not a git repository" because of worktree path mapping. If a test fails only with that error, it is not your code: do not change code to fix it.
