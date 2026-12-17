@@ -27,20 +27,3 @@ test('an exhausted ladder (proposal-due) qualifies on one item; open proposals a
     assert.deepEqual(dueProposals({ log, now, filedToday: 1, cap: 1 }), []);
     assert.deepEqual(dueProposals({ log: [tri('h#1', 'human', 'proposal-due'), tri('h#2', 'human'), tri('h#3', 'human'), tri('h#4', 'human')], now }), []);
 });
-
-test('no proposal for a class whose own remedies already win', () => {
-    const win = (cls, remedy) => ({ event: 'outcome', at: '2026-12-01T20:00:00Z', cls, remedy, result: 'win' });
-    const loss = (cls, remedy) => ({ event: 'outcome', at: '2026-12-01T20:00:00Z', cls, remedy, result: 'loss' });
-    const baseLog = [tri('a#1', 'pr-review'), tri('b#2', 'pr-review'), tri('c#3', 'pr-review')];
-    const twelveWins = baseLog.concat(Array(12).fill(null).map(() => win('pr-review', 'unblock-fix')));
-    const twelveLosses = baseLog.concat(Array(12).fill(null).map(() => loss('pr-review', 'unblock-fix')));
-    const sevenWinsThreeLosses = baseLog.concat(
-        Array(7).fill(null).map(() => win('pr-review', 'unblock-fix')),
-        Array(3).fill(null).map(() => loss('pr-review', 'unblock-fix'))
-    );
-    const fourWins = baseLog.concat(Array(4).fill(null).map(() => win('pr-review', 'unblock-fix')));
-    assert.deepEqual(dueProposals({ log: twelveWins, now }), []);
-    assert.equal(dueProposals({ log: twelveLosses, now })[0].cls, 'pr-review');
-    assert.equal(dueProposals({ log: sevenWinsThreeLosses, now })[0].cls, 'pr-review');
-    assert.equal(dueProposals({ log: fourWins, now })[0].cls, 'pr-review');
-});

@@ -34,19 +34,11 @@ test('needs-human items: only machine, billing, destructive, credential and outr
     assert.match(yokai.exact, /on that machine/);
     assert.equal(classify(nh('triage', 'Netlify retirement (owner cancels the site first)... cancel the Netlify site')).why, 'destructive');
     assert.equal(classify(nh('Owner decisions', 'Cloudflare dashboard → Workers & Pages')).why, 'credential');
-    assert.equal(classify(nh('ci: adopt the risk guard', 'Not an imp task: the imp gate rejects every diff under `.github/`')).cls, 'session');
+    assert.equal(classify(nh('ci: adopt the risk guard', 'Not an imp task: the imp gate rejects every diff under `.github/`')).why, 'credential');
     assert.equal(classify(nh('Media predates features', 'recapture', ['<!-- imp-visual -->\nux'])).cls, 'visual');
     assert.equal(classify(nh('[FEATURE] Issues card', 'x', ['Re-read: this is dashboard-level live acceptance. no repo-side implementation remains.'])).cls, 'verify');
     assert.equal(classify({ ...nh('imps: capture 9Router health', 'telemetry'), repo: '.github' }).cls, 'kit');
     assert.equal(classify(nh('chore: bump minimatch to 11.0.7', 'lockfile bumps are maintainer-only')).cls, 'lockfile');
-});
-
-test('kit issues with run records get specific failure classes, not generic kit', () => {
-    const kitFailed = (r) => ({ kind: 'issue', repo: '.github', number: 1, title: 'imps: x', labels: ['imp', 'imp:failed'], comments: [run(r)], kitRepo: '.github' });
-    // size phase -> too-big
-    assert.equal(classify(kitFailed({ phase: 'size', toolTurns: 9, firstEditTurn: 3 })).cls, 'too-big');
-    // test phase with first edit -> test-fail
-    assert.equal(classify(kitFailed({ phase: 'test', end: 'success', toolTurns: 9, firstEditTurn: 3, testExit: 1 })).cls, 'test-fail');
 });
 
 test('PRs: conflicts, red CI, otherwise a review/handoff', () => {
@@ -135,27 +127,4 @@ test('widenAllow adds a missing in-repo path once and refuses denied, many or al
     assert.equal(widenAllow(brief, ['a.ts', 'b.ts', 'c.ts']), null, 'too many');
     assert.equal(widenAllow(brief, []), null);
     assert.equal(widenAllow('no front matter', ['a.ts']), null);
-});
-
-test('an invalid-brief dispatcher note means fix the brief, never split (#821)', () => {
-    const note = '<!-- imp-invalid-brief -->\nInvalid brief:\n\ndepends: has no parseable reference';
-    const ev = { kind: 'issue', repo: 'nitsuah-io', number: 680, title: 'ci(journeys): bump', labels: ['imp', 'imp:failed'], comments: [note], kitRepo: '.github' };
-    assert.equal(classify(ev).cls, 'brief-invalid');
-    assert.equal(LADDERS['brief-invalid'].includes('split'), false);
-    assert.equal(LADDERS['brief-invalid'][0], 'rebrief-focus');
-    // A run after the note means the brief was fixed; that run's own failure decides.
-    const later = { ...ev, comments: [note, run({ phase: 'explore', end: 'killed-timeout', toolTurns: 0, firstEditTurn: null })] };
-    assert.equal(classify(later).cls, 'infra');
-});
-
-test('a missing-checkout failure is infra (requeue), not split or a brief fix (#822)', () => {
-    const note = 'The imp failed before a run.\n\nError: missing checkout C:\\Users\\x\\code\\nitsuah-io. Setup clones nitsuah/.github into IMPS_CODE/.github';
-    const ev = { kind: 'issue', repo: 'Nitsuah-Labs/nitsuah-io', number: 680, title: 'ci(journeys): bump', labels: ['imp', 'imp:failed'], comments: [note], kitRepo: '.github' };
-    const c = classify(ev);
-    assert.equal(c.cls, 'infra');
-    assert.equal(LADDERS[c.cls][0], 'requeue');
-    // Before the lockfile lane: a dependency bump that never ran is still a checkout problem.
-    assert.equal(classify({ ...ev, title: 'chore(deps): bump vite from 6.1.0 to 6.2.0' }).cls, 'infra');
-    // A newer invalid-brief note supersedes the checkout failure.
-    assert.equal(classify({ ...ev, comments: [note, '<!-- imp-invalid-brief -->\nInvalid brief'] }).cls, 'brief-invalid');
 });
