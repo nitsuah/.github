@@ -160,7 +160,9 @@ export function lintBrief(text, { exists, read } = {}) {
         for (let i = 0; i < toks.length; i++) {
             if (toks[i].startsWith('-')) { if (!toks[i].includes('=') && toks[i + 1] && !toks[i + 1].startsWith('-')) i++; continue; }
             const f = toks[i];
-            if (!/^[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?$/.test(f) || exists(f)) continue;
+            const isJsTsTest = /^[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?$/.test(f);
+            const isPyTest = /^[\w./-]*test_[\w/-]+\.py$/.test(f) || /^[\w./-]+_test\.py$/.test(f);
+            if (!(isJsTsTest || isPyTest) || exists(f)) continue;
             if (f.includes('/')) problems.push('test file not on origin/main: ' + f);
             else warnings.push('test file not on origin/main (bare name is a substring filter; check it matches a path): ' + f);
         }
