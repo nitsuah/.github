@@ -2,7 +2,8 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { HERE, HOME } from './dispatch-ctx.mjs';
+import { HERE, HOME, HOME_CONFIG, log } from './dispatch-ctx.mjs';
+import { stepTimeoutMs, watchStep } from './dispatch-quiet.mjs';
 
 export function killWorkerTree(w) {
     try {
@@ -19,7 +20,9 @@ export const node = (args, script) => new Promise((done) => {
     let out = '';
     p.stdout.on('data', (d) => (out += d));
     p.stderr.on('data', (d) => (out += d));
-    p.on('close', (code) => { liveWorkers.delete(p); done({ code, out }); });
+    // A sibling-script step is time-boxed (dispatch-quiet.mjs) so one stuck step cannot hold the cycle lock; its duration is logged when slow.
+    const step = watchStep(p, { script, limit: stepTimeoutMs(script, process.env, HOME_CONFIG), kill: killWorkerTree, emit: log });
+    p.on('close', (code) => { liveWorkers.delete(p); done(step.finish(code, out)); });
 });
 // The ledger is read fresh each time it is needed: a fix round appended rows
 // while this cycle was running. A missing file is an empty ledger, not a crash.

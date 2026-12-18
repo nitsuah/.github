@@ -31,7 +31,7 @@ import { lastRouterHealth, routerCheck, routerUp, waitForRouter, circuit, refres
 import { searchOwners, relabel, comment, leasedSlugs } from './dispatch-github.mjs';
 import { killWorkerTree, liveWorkers, node, readLedger } from './dispatch-proc.mjs';
 import { readDeadPids, writeDeadPids, markThisDispatcherDead, releaseStrandedClaims } from './dispatch-claims.mjs';
-import { requeueRouterSwitchParks, clearStaleLabels } from './dispatch-sweeps.mjs';
+import { requeueRouterSwitchParks, clearStaleLabels, blockedDep, degradedCycle } from './dispatch-sweeps.mjs';
 import { work } from './dispatch-work.mjs';
 
 // ── one cycle at a time ───────────────────────────────────────────────────
@@ -163,6 +163,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
 const router = sweepOnly ? { up: (await routerUp()) !== false, attempts: 1, waitedMs: 0 } : await waitForRouter();
 if (!router.up) {
     log({ event: 'skip', reason: sweepOnly ? '9router not up (sweep tick)' : '9router not up after 10 min', attempts: router.attempts, waitedMs: router.waitedMs, probe: lastRouterHealth });
+    if (!sweepOnly && !overflow) await degradedCycle(); // the steps that need no model still run (dispatch-quiet.mjs)
     process.exit(0);
 }
 if (router.attempts > 1) log({ event: 'router-up', attempts: router.attempts, waitedMs: router.waitedMs });
@@ -596,10 +597,7 @@ ${fails} imp attempts on this issue failed or were killed without a PR, so the d
             }
         },
     });
-    if (blockers.length) {
-        log({ event: 'blocked-dep', repo: i.repo, number: i.number, on: blockers.map((b) => `${b.owner ? b.owner + '/' : ''}${b.repo}#${b.number}`) });
-        continue;
-    }
+    if (blockers.length) { blockedDep(i, blockers); continue; } // logs on a state change only (dispatch-quiet.mjs)
     // Skip if another machine has a live claim on this issue
     if (foreignLiveClaim(comments, MACHINE, Date.now()) || liveCommitRecoveryClaim(comments)) {
         log({ event: 'skip-foreign-claim', repo: i.repo, number: i.number });
