@@ -20,6 +20,7 @@ import { REBRIEF_MAX, REBRIEF_RUNG } from './rebrief.mjs';
 import { rateGate } from './rate-gate.mjs';
 import { withLeases } from './lease.mjs';
 import { roleGate } from './roles.mjs';
+import { deadPrTrigger, deadPrEnabled, rebriefDeadPr } from './felguard-dead-pr.mjs';
 import { decideItem, decideEnabled, findVetoes } from './felguard-act.mjs';
 import { suspendedKinds, pendingDecisions } from './felguard-veto.mjs';
 import { classify, chooseRemedy, remedyStats, signature, judgeOutcome, focusBrief, widenAllow, digestBody, FELGUARD_MARK, LADDERS } from './felguard-lib.mjs';
@@ -80,7 +81,7 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
         if (triaged >= max) break;
         const ref = `${it.repo}#${it.number}`;
         const slug = repoSlug(it.repo);
-        const fields = it.kind === 'pr' ? 'title,body,labels,comments,mergeStateStatus,statusCheckRollup,headRefName' : 'title,body,labels,comments';
+        const fields = it.kind === 'pr' ? 'title,body,labels,comments,mergeStateStatus,statusCheckRollup,headRefName,commits' : 'title,body,labels,comments';
         const v = gh([it.kind, 'view', String(it.number), '-R', slug, '--json', fields]);
         if (v.code) continue;
         const j = parse(v.out, {});
@@ -88,6 +89,22 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
         const ev = { kind: it.kind, repo: it.repo, number: it.number, title: j.title, body: j.body, kitRepo: kitName,
             labels: (j.labels || []).map((l) => l.name), comments: comments.map((c) => c.body || ''), mergeState: j.mergeStateStatus,
             checks: { failed: (j.statusCheckRollup || []).filter((c) => ['FAILURE', 'ERROR', 'TIMED_OUT'].includes(c.conclusion || c.state)).length } };
+        // A dead imp PR (failed fix rounds, quiet for 2 h) is closed and its issue re-briefed (felguard-dead-pr.mjs). Checked before the
+        // signature skip because "quiet for 2 h" changes without the PR changing. `skipped` falls through to the normal ladder.
+        if (it.kind === 'pr' && deadPrEnabled() && triaged < max) {
+            const dead = deadPrTrigger({ labels: ev.labels, headRefName: j.headRefName, comments, commits: j.commits }, { now, leased: excluded.has(it.repo.toLowerCase()) || excluded.has(slug.toLowerCase()) });
+            if (dead.dead) {
+                const r = rebriefDeadPr({ gh, slug, pr: it.number, prData: j, dry });
+                if (r.status !== 'skipped') {
+                    triaged++;
+                    write({ event: 'dead-imp-rebrief', ref, repo: it.repo, number: it.number, why: dead.why, ...r });
+                    human.delete(ref);
+                    if (r.status === 'applied') resolved++;
+                    continue;
+                }
+                write({ event: 'dead-imp-skip', ref, why: r.why });
+            }
+        }
         const sig = signature(ev);
         if (lastSig.get(ref) === sig) { if (human.get(ref)?.cls !== 'human') human.delete(ref); continue; }
         const c = classify(ev);
