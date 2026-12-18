@@ -87,7 +87,7 @@ test('digestBody lists what was decided for the owner', () => {
 
 test('runFelguard: an exhausted-ladder issue is parked by the judge and leaves the digest', async () => {
     const home = mkdtempSync(join(tmpdir(), 'fg-'));
-    const tried = ['rebrief-focus', 'split', 'kit-proposal'].map((remedy) => ({ event: 'remedy', ref: 'nitsuah/games#9', remedy, at: '2026-12-10T00:00:00Z' }));
+    const tried = ['rebrief-focus', 'split', 'kit-proposal'].map((remedy) => ({ event: 'remedy', ref: 'games#9', remedy, status: 'skipped', at: '2026-12-10T00:00:00Z' }));
     writeFileSync(join(home, 'felguard.jsonl'), tried.map((r) => JSON.stringify(r)).join('\n') + '\n');
     const calls = [];
     const issue = { title: 'Stuck thing', body: 'x', labels: [{ name: 'imp:failed' }, { name: 'imp:needs-human' }], comments: [{ body: '<!-- imp-brief -->\nbrief' }] };
