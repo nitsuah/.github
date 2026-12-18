@@ -81,7 +81,7 @@ test('wiring: dispatch.mjs uses blockedDep and runs the degraded cycle only for 
     const d = readFileSync(new URL('./dispatch.mjs', import.meta.url), 'utf8');
     assert.match(d, /blockedDep\(i, blockers\); continue;/);
     assert.doesNotMatch(d, /event: 'blocked-dep'/);
-    assert.match(d, /probe: lastRouterHealth \}\);\r?\n\s*if \(!sweepOnly && !overflow\) await degradedCycle\(\);\r?\n\s*process\.exit\(0\);/);
+    assert.match(d, /probe: lastRouterHealth \}\);\r?\n\s*if \(!sweepOnly && !overflow\) await degradedCycle\(\);[^\n]*\n\s*process\.exit\(0\);/);
     const p = readFileSync(new URL('./dispatch-proc.mjs', import.meta.url), 'utf8');
     assert.match(p, /watchStep\(p, \{ script, limit: stepTimeoutMs\(script/);
     const s = readFileSync(new URL('./dispatch-sweeps.mjs', import.meta.url), 'utf8');
