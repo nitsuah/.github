@@ -246,6 +246,7 @@ export function failurePoint(row = {}) {
     if (modelSwitch && !explained)
         return { phase: 'router', why: `served ${served.join(' → ') || '?'}` };
     if (has(/^(denied path|outside scope|diff \d+ lines)/)) return { phase: 'scope', why: reasons.filter((r) => /^(denied path|outside scope|diff )/.test(r)).join('; ') };
+    if (has(/^guard:/)) return { phase: 'guard', why: reasons.filter((r) => /^guard:/.test(r)).join('; ').slice(0, 300) };
     if (has(/^split first:/)) return { phase: 'size', why: reasons.filter((r) => /^split first:/.test(r)).join('; ').slice(0, 300) };
     // No Edit/Write and no commit evidence: a run that committed through Bash falls through to test/lint below.
     if (m.firstEditTurn == null && !edits && (!reasons.length || has(/^no commits$/))) {

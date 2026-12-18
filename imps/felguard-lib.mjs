@@ -19,6 +19,8 @@ export const LADDERS = {
     'brief-invalid': ['rebrief-focus', 'kit-proposal'],
     'test-fail': ['requeue', 'rebrief-focus', 'rebrief-agent', 'split', 'digest'],
     'too-big': ['rebrief-agent', 'split', 'kit-proposal', 'digest'],
+    // A gate v2 guard (guards/gate-v2.mjs: deleted logic, baseline edit, second module, unloadable import): re-brief it.
+    guard: ['rebrief-agent', 'rebrief-focus', 'split', 'digest'],
     // The imp needed one more file than allow: listed (merman#54: a parser test that had to touch the parser).
     scope: ['widen-allow', 'rebrief-focus', 'rebrief-agent', 'split', 'digest'],
     // Imps have no web access (WebFetch/WebSearch denied): source research only burns runs (kryptos#383/#384: 0 of 12).
@@ -114,6 +116,7 @@ export function classify(ev = {}) {
     const killed = ['killed-timeout', 'no-result', 'router-stall'].includes(r.end) || /^exit-/.test(r.end || '');
     if (noEdit && killed && (r.toolTurns ?? 0) <= 1) return { cls: 'infra', why: `${r.end} at turn ${r.toolTurns ?? 0}: the router never answered` };
     if (r.phase === 'commit' && r.testExit === 0 && (r.lintExit === 0 || r.lintExit == null)) return { cls: 'gate-artifact', why: 'committed and green but the tree was dirty (test artifacts, fixed in #504)' };
+    if (r.phase === 'guard') return { cls: 'guard', why: `the gate's v2 guard stopped it (${String((recent.match(/guard: ([^\n]+)/) || [])[1] || 'see the run comment').slice(0, 160)}): re-brief to add the change without that` };
     if (r.phase === 'size') {
         // The gate's size ratchet (size-ratchet.mjs): the file itself is too big, so the split is of the file, not the brief.
         // Read the path from the comment that carries the selected run record, not an older failure's.

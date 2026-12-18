@@ -79,7 +79,10 @@ test('switches and tuning', () => {
     assert.deepEqual(ratchetLimits({}), { threshold: 650, growth: 20 });
     assert.deepEqual(ratchetLimits({ IMPS_SIZE_THRESHOLD: '1000', IMPS_SIZE_GROWTH: 'x' }), { threshold: 1000, growth: 20 });
     const imp = readFileSync(join(ROOT, 'imps', 'imp.mjs'), 'utf8');
-    assert.match(imp, /if \(ratchetOn\(\)\) \{\s*const named = git\(r\.worktree, 'diff', '--name-only', '-z', '--no-renames', `\$\{r\.baseSha\}\.\.\$\{impHead\}`\)\.out\.split\('\\0'\)\.filter\(Boolean\);[^\n]*\n\s*const split = ratchetReasons\(changedSizes\(r\.worktree, r\.baseSha, impHead, named\.length \? named : g\.files \|\| \[\]\), ratchetLimits\(\)\);/);
+    // The gate's ratchet now runs from gate v2 (guards/gate-v2.mjs), which reads the same files and limits.
+    assert.match(imp, /gateV2Reasons\(\{ wt: r\.worktree, base: r\.baseSha, head: impHead, files: g\.files/);
+    const v2 = readFileSync(join(ROOT, 'imps', 'guards', 'gate-v2.mjs'), 'utf8');
+    assert.match(v2, /if \(ratchetOn\(env\)\) \{[^]*?const named = spawnSync\('git', \['diff', '--name-only', '-z', '--no-renames'[^]*?ratchetReasons\(changedSizes\(wt, base, head, named\.length \? named : files\), ratchetLimits\(env\)\)/);
 });
 
 test('felguard: a size failure wins over the no-edit fallback and names the file from the latest run', () => {
