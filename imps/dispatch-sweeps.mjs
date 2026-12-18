@@ -8,8 +8,14 @@ import { routerSwitchRequeueAt, ROUTER_SWITCH_REQUEUED_MARK } from './router-swi
 import { requeueCap } from './circuit.mjs';
 import { labelCleanupDue } from './search-pace.mjs';
 import { HOME, HOME_CONFIG, dry, log, gh, ghJson } from './dispatch-ctx.mjs';
+import { node } from './dispatch-proc.mjs';
+import { noteBlocked, runDegradedCycle, hitRepo } from './dispatch-quiet.mjs';
 import { circuit } from './dispatch-router.mjs';
 import { searchOwners, relabel, note } from './dispatch-github.mjs';
+
+// Bound to the dispatcher's state for dispatch.mjs (dispatch-quiet.mjs holds the logic).
+export const blockedDep = (issue, blockers) => noteBlocked(issue, blockers, { file: join(HOME, 'blocked-dep.json'), emit: log, dry });
+export const degradedCycle = () => runDegradedCycle({ node, dry, emit: log });
 
 // Router-switch failures are infrastructure, not brief failures. Park them briefly, then
 // automatically return them to the queue even if no human rewrites the brief.
@@ -18,7 +24,9 @@ export async function requeueRouterSwitchParks() {
     for (const label of ['imp:failed', 'imp:working']) {
         try {
             for (const issue of searchOwners('issues', ['--state', 'open', '--label', label, '--limit', '100', '--json', 'repository,number,labels'])) {
-                candidates.set(String(issue.repo) + '#' + String(issue.number), issue);
+                const repo = hitRepo(issue);
+                if (!repo) { log({ event: 'router-requeue-skip', number: issue.number, reason: 'search hit has no repo' }); continue; }
+                candidates.set(`${repo}#${issue.number}`, { ...issue, repo });
             }
         } catch (e) {
             log({ event: 'router-requeue-scan-error', label, error: e.message });
