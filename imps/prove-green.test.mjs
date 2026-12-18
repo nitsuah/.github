@@ -35,9 +35,9 @@ function fakeGh({ runs = {}, files = { 'unit.yml': UNIT, 'visual.yml': PUSH_ONLY
         calls.push(args);
         const [a, b] = args;
         if (a === 'pr') return { code: 0, out: JSON.stringify({ headRefName: 'imp/1', headRefOid: 'abc' }) };
+        if (a === 'api' && /workflows\/\d+\/runs\?head_sha=/.test(b)) return { code: 0, out: JSON.stringify({ workflow_runs: runs[Number(b.match(/workflows\/(\d+)\//)[1])] || [] }) };
         if (a === 'api' && /actions\/workflows/.test(b)) return { code: 0, out: JSON.stringify({ workflows: Object.keys(files).map((f) => ({ id: ids[f], name: f, path: `.github/workflows/${f}`, state: 'active' })) }) };
         if (a === 'api') return { code: 0, out: JSON.stringify({ content: b64(files[b.match(/workflows\/([^?]+)\?/)[1]]) }) };
-        if (a === 'run') { const id = Number(args[args.indexOf('--workflow') + 1]); return { code: 0, out: JSON.stringify(runs[id] || []) }; }
         if (a === 'workflow') return { code: 0, out: '' };
         return { code: 1, out: '' };
     };
@@ -76,7 +76,7 @@ test('CLI: --wait polls until the run completes; exit codes follow the verdict',
     const files = { 'fill.yml': PATHS };
     let n = 0;
     const base = fakeGh({ files });
-    const run = (args) => { if (args[0] === 'run') return { code: 0, out: JSON.stringify([{ event: 'workflow_dispatch', status: ++n < 3 ? 'in_progress' : 'completed', conclusion: 'success' }]) }; return base.run(args); };
+    const run = (args) => { if (/workflows\/\d+\/runs/.test(args[1] || '')) return { code: 0, out: JSON.stringify({ workflow_runs: [{ event: 'workflow_dispatch', status: ++n < 3 ? 'in_progress' : 'completed', conclusion: 'success' }] }) }; return base.run(args); };
     const out = [];
     assert.equal(await main(['o/r', '7', '--wait'], { run, print: (s) => out.push(s), sleep: async () => {} }), 0);
     assert.equal(JSON.parse(out.at(-1)).state, 'pass');

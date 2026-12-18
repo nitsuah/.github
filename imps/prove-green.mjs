@@ -73,8 +73,9 @@ export function proveGreen({ run = gh, repo, pr, dry = false } = {}) {
         if (!file?.content) continue;
         const t = triggers(Buffer.from(file.content, 'base64').toString('utf8'));
         if (!t.push) continue;
-        const runs = json(run, ['run', 'list', '-R', repo, '--workflow', String(w.id), '--commit', view.headRefOid, '--json', 'databaseId,status,conclusion,event', '--limit', '20']);
-        if (!runs) return open('run lookup failed');
+        const found = json(run, ['api', `repos/${repo}/actions/workflows/${w.id}/runs?head_sha=${view.headRefOid}&per_page=20`]); // REST: works on every gh version
+        if (!found) return open('run lookup failed');
+        const runs = found.workflow_runs || [];
         const dispatched = runs.filter((r) => r.event === 'workflow_dispatch');
         if (runs.some((r) => r.event !== 'workflow_dispatch')) continue; // it already ran on the PR
         const last = dispatched[0];
