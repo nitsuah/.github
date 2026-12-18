@@ -4,7 +4,7 @@
 // Unknown repos default to T3. .github is T1.
 // Usage: node imps/tiers.mjs --order <repo...> for swarm queue CLI.
 
-import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, renameSync } from "node:fs"; 
 import { homedir, hostname } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -76,8 +76,7 @@ function writeCache(tiers, source) {
     const tmp = CACHE_FILE + ".tmp";
     writeFileSync(tmp, JSON.stringify({ tiers, source, savedAt: new Date().toISOString() }, null, 2));
     // Atomic rename - use sync to avoid async issues in tests
-    const fs = require("node:fs");
-    fs.renameSync(tmp, CACHE_FILE);
+    renameSync(tmp, CACHE_FILE);
   } catch {
     // Non-fatal: cache write failure just means next run re-fetches
   }
