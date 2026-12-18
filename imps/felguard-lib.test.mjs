@@ -160,9 +160,10 @@ test('a missing-checkout failure is infra (requeue), not split or a brief fix (#
     assert.equal(classify({ ...ev, comments: [note, '<!-- imp-invalid-brief -->\nInvalid brief'] }).cls, 'brief-invalid');
 });
 
-test('not-imp: journey run with no imp markers is classified as not-imp', () => {
+test('journey-no-run: journey run with no imp markers is classified as journey-no-run', () => {
     const ev = { kind: 'issue', repo: 'games', number: 465, title: '[journey] journey run › (harness): infra', labels: [], comments: [], kitRepo: '.github' };
-    assert.equal(classify(ev).cls, 'not-imp');
+    assert.equal(classify(ev).cls, 'journey-no-run');
+    assert.equal(LADDERS['journey-no-run'][0], 'requeue');
 });
 
 test('not-imp: same title with imp-brief marker stays unknown', () => {
@@ -173,6 +174,26 @@ test('not-imp: same title with imp-brief marker stays unknown', () => {
 test('not-imp: same title with imp-claim marker stays unknown', () => {
     const ev = { kind: 'issue', repo: 'games', number: 465, title: '[journey] journey run › (harness): infra', labels: [], comments: ['<!-- imp-claim -->'], kitRepo: '.github' };
     assert.equal(classify(ev).cls, 'unknown');
+});
+
+test('journey-no-run: skyview#335 journey run with no run record', () => {
+    const ev = { kind: 'issue', repo: 'skyview', number: 335, title: '[journey] journey run › (harness): infra', labels: [], comments: [], kitRepo: '.github' };
+    assert.equal(classify(ev).cls, 'journey-no-run');
+});
+
+test('journey-no-run: motor-pool#359 journey run with no run record', () => {
+    const ev = { kind: 'issue', repo: 'motor-pool', number: 359, title: '[journey] journey run › (harness): infra', labels: [], comments: [], kitRepo: '.github' };
+    assert.equal(classify(ev).cls, 'journey-no-run');
+});
+
+test('journey-no-run: security-program#130 vuln repos.json covers 5 repos', () => {
+    const ev = { kind: 'issue', repo: 'security-program', number: 130, title: 'vuln: repos.json covers 5 repos; vhs, skyview, kryptos, gcp, bb-mcp have advisor', labels: [], comments: [], kitRepo: '.github' };
+    assert.equal(classify(ev).cls, 'journey-no-run');
+});
+
+test('journey-no-run: Nitsuah-Labs/nitsuah-io#680 ci(journeys): bump Playwright container', () => {
+    const ev = { kind: 'issue', repo: 'nitsuah-io', number: 680, title: 'ci(journeys): bump Playwright container to v1.66.0 to match @playwright/test', labels: [], comments: [], kitRepo: '.github' };
+    assert.equal(classify(ev).cls, 'journey-no-run');
 });
 
 test('LADDERS not-imp is an empty array', () => {

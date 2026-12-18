@@ -36,6 +36,9 @@ export const LADDERS = {
     human: ['digest'],
     session: ['route-session'],
     'not-imp': [],
+    // Journey run items with no imp run record (e.g., games#465, skyview#335, motor-pool#359,
+    // security-program#130, Nitsuah-Labs/nitsuah-io#680): requeue to let dispatcher try again.
+    'journey-no-run': ['requeue', 'rebrief-focus', 'kit-proposal'],
 };
 
 // Only these reach Austin. Each has a pattern over the item's text and a one-line ask.
@@ -103,7 +106,13 @@ export function classify(ev = {}) {
     if (!r) {
         if (isKit) return { cls: 'kit', why: 'a kit change' };
         const hasImpMarker = comments.some((c) => /<!-- imp-(?:brief|claim|run \{)/.test(String(c)));
-        if (!hasImpMarker) return { cls: 'not-imp', why: 'no imp brief, claim or run record: not imp work' };
+        if (!hasImpMarker) {
+            // Journey run items with no run record and no imp markers: requeue so dispatcher can try again.
+            if (/^\[journey\] journey run\b/.test(ev.title || '') || /^ci\(journeys\):/i.test(ev.title || '')) {
+                return { cls: 'journey-no-run', why: 'journey run with no imp run record' };
+            }
+            return { cls: 'not-imp', why: 'no imp brief, claim or run record: not imp work' };
+        }
         return { cls: 'unknown', why: 'no run record' };
     }
     // A mid-run model switch is the router's doing, whatever turn it hit (kryptos#383 was re-briefed for it).
