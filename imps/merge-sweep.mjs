@@ -5,7 +5,8 @@
 //     is mergeable and no non-bot review thread is unresolved;
 //   - a stale CodeRabbit CHANGES_REQUESTED whose threads are all resolved gets one `@coderabbitai approve` (25/hour/repo);
 //   - a failing `risk:high needs risk-ack` check is handed to the risk-ack generator hook (none yet: logged as needed);
-//   - swarm/* branches pushed in the last 2 h are left to their lead; leased repos are skipped.
+//   - swarm/* branches pushed in the last 2 h are left to their lead; leased repos are skipped;
+//   - before a merge, prove-green.mjs runs the main-only and path-filtered workflows on the PR branch (IMPS_PROVE_GREEN=0 turns it off).
 // Never --admin, never --auto. One merge per repo per run (the base moved; the next run re-reads the rest).
 // Usage: node imps/merge-sweep.mjs [--dry-run] [--owner nitsuah] [--max 10]. Log: ~/.imps/merge-sweep.jsonl.
 // Hourly from the dispatcher (dispatch-sweeps.mjs). Kill switch: IMPS_MERGE_SWEEP=0.
@@ -21,6 +22,7 @@ import { roleGate, homeConfig } from './roles.mjs';
 import { resolveQueueOwners } from './checkout.mjs';
 import { withLeases, isSwarmBranch } from './lease.mjs';
 import { machineName } from './runner.mjs';
+import { proveGreen } from './prove-green.mjs';
 
 export const SWARM_QUIET_MS = 2 * 3600_000;
 export const APPROVE_CAP = 25; // CodeRabbit's `approve` command, per repo per hour
@@ -84,7 +86,7 @@ export function fetchThreads(slug, number, run = gh) {
 }
 
 /** Runs the sweep. Everything external is injectable; returns the log rows. */
-export async function sweep({ run = gh, repos, tiers = {}, dry = true, max = 10, now = Date.now(), history = [], log = (r) => r, riskAck = null, machine = machineName() } = {}) {
+export async function sweep({ run = gh, repos, tiers = {}, dry = true, max = 10, now = Date.now(), history = [], log = (r) => r, riskAck = null, machine = machineName(), prove = null } = {}) {
     const rows = [];
     const ordered = [...repos].sort((a, b) => getTier(a.split('/')[1], tiers) - getTier(b.split('/')[1], tiers) || a.localeCompare(b));
     let merged = 0;
@@ -103,13 +105,14 @@ export async function sweep({ run = gh, repos, tiers = {}, dry = true, max = 10,
             try { if (pr.detailFailed) throw new Error('could not read PR details'); plan = planPr(pr, { now, mergedHere, approvalsLastHour: approvals + asked, threads: () => fetchThreads(slug, pr.number, run) }); }
             catch (e) { plan = { action: 'skip', reason: e.message }; }
             const row = { repo: slug, pr: pr.number, ...plan, dry };
-            if (plan.action === 'merge' && merged >= max) { row.action = 'skip'; row.reason = `merge cap ${max} reached this run`; }
-            else if (!dry && plan.action === 'merge') {
+            if (plan.action === 'merge' && prove) { const pg = prove({ run, repo: slug, pr: pr.number, dry }); if (pg.state !== 'pass') { row.action = 'skip'; row.reason = `prove-green: ${pg.reason}`; } } // main-only workflows run on the PR branch first
+            if (row.action === 'merge' && merged >= max) { row.action = 'skip'; row.reason = `merge cap ${max} reached this run`; }
+            else if (!dry && row.action === 'merge') {
                 const body = mergedByAgentCommitBody(pr.commits, machine);
                 const res = body ? mergePr({ run, repo: slug, pr: pr.number, headSha: pr.headRefOid, body, deleteBranch: true }) : { code: 1, err: 'no machine name for the Merged-by-agent trailer' };
                 row.result = res.deferred ? 'deferred' : res.code ? 'failed' : 'merged';
                 if (res.code) row.error = String(res.err).slice(0, 200); else { merged++; mergedHere = true; }
-            } else if (plan.action === 'merge') { merged++; mergedHere = true; }
+            } else if (row.action === 'merge') { merged++; mergedHere = true; }
             if (!dry && plan.action === 'approve') { const res = run(['pr', 'comment', String(pr.number), '-R', slug, '--body', '@coderabbitai approve']); row.event = 'approve'; row.result = res.code ? 'failed' : 'asked'; asked++; }
             if (!dry && plan.action === 'risk-ack') row.result = riskAck ? riskAck({ slug, pr }) : 'needs-generator';
             rows.push(log({ event: row.event || `merge-sweep-${row.action}`, ...row }));

@@ -127,3 +127,14 @@ test('the list call asks for light fields only (commits and latestReviews blow G
     assert.equal(list[list.indexOf('--json') + 1], LIST_FIELDS);
     assert.deepEqual(f.calls.filter((c) => c[1] === 'view').map((c) => c[2]), ['1']); // only the green PR needs details
 });
+
+test('prove-green gates the merge: pending and failed proofs skip it, a pass merges, and it is not asked for other actions', async () => {
+    const at = async (state) => { const asked = []; const rows = await sweep({ run: fakeRun({ 'o/a': [pr({ number: 1 })] }).run, repos: ['o/a'], dry: true, now: NOW, machine: 'm', prove: (a) => { asked.push(a.pr); return { state, reason: 'because' }; } }); return { row: rows[0], asked }; };
+    const pending = await at('pending');
+    assert.equal(pending.row.action, 'skip');
+    assert.match(pending.row.reason, /^prove-green: because/);
+    assert.equal((await at('fail')).row.action, 'skip');
+    const pass = await at('pass');
+    assert.equal(pass.row.action, 'merge');
+    assert.deepEqual(pass.asked, [1]);
+});
