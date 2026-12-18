@@ -199,6 +199,7 @@ test('verifyMachineItem: a cut-off number such as 1e is a failed ask, not its pr
 });
 
 test('verifyMachineItem: a non-finite number (1e400) never matches a null config value', () => {
+  // Each config is what the non-finite value would serialize to, so a top-level-only check fails the nested case.
   for (const [text, delay] of [['"delay": 1e400', null], ['"delay": [1, -1e400]', [1, null]]]) {
     const r = verifyMachineItem({ text, config: { delay } });
     assert.equal(r.done, false);

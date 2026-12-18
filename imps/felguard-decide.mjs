@@ -26,11 +26,11 @@ Also: pick OWNER only when the issue itself needs one of the five kinds; a list 
 
 export function parseJudge(text) {
   if (!text || typeof text !== 'string' || !text.trim()) return { kind: 'invalid', reason: 'empty' };
-  const ownerMatch = text.match(/^\s*OWNER[ \t]*:[ \t]*([^\r\n]*)/im);
+  const ownerMatch = text.match(/^\s*OWNER[ \t]*:[ \t]*([^\r\n]*)/im); // whole value: close123 or close/park is unknown
   const decideMatch = text.match(/^\s*DECIDE[ \t]*:[ \t]*([^\r\n]*)/im);
-  const whyMatch = text.match(/^\s*WHY[ \t]*:[ \t]*([^\r\n]*)/im);
+  const whyMatch = text.match(/^\s*WHY[ \t]*:[ \t]*([^\r\n]*)/im); // same line only
   const why = whyMatch ? whyMatch[1].trim().slice(0, 300) : '';
-  if (!why) return { kind: 'invalid', reason: 'no why' };
+  if (!why) return { kind: 'invalid', reason: 'no why' }; // a whitespace-only WHY is no reason
   if (ownerMatch && decideMatch) return { kind: 'invalid', reason: 'ambiguous' };
   if (ownerMatch) {
     const ownerKind = ownerMatch[1].trim().replace(/\.$/, '').toLowerCase();
@@ -45,6 +45,7 @@ export function parseJudge(text) {
   return { kind: 'invalid', reason: 'no decision' };
 }
 
+// Free text rendered on one line with markup characters neutralized, so it cannot start a second marker or block.
 const oneLine = (v) => String(v).replace(/\s+/g, ' ').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 export function decisionRecord({ ref, decision, why, evidence = '', at }) {
@@ -57,6 +58,7 @@ export function decisionRecord({ ref, decision, why, evidence = '', at }) {
     close: 'reopen the issue'
   }[decision];
   const lines = [
+    // JSON.stringify escapes quotes, backslashes and newlines; < and > are escaped so no payload can close the comment.
     `<!-- felguard-decision ${JSON.stringify({ ref, decision, at }).replace(/</g, '\\u003c').replace(/>/g, '\\u003e')} -->`,
     `**Felguard decided:** ${decision}`,
     `**Why:** ${oneLine(why)}`
@@ -91,7 +93,7 @@ export function verifyMachineItem({ text, env = {}, config = {} }) {
     const key = keyMatch[1];
     const end = jsonValueEnd(text, keyRegex.lastIndex);
     if (end < 0) {
-      const nl = text.indexOf('\n', keyRegex.lastIndex);
+      const nl = text.indexOf('\n', keyRegex.lastIndex); // skip the rest of the line so a quoted `"k": v` inside the bad value is not read as a key
       keyRegex.lastIndex = nl < 0 ? text.length : nl;
       if (secretPattern.test(key)) hasSecret = true;
       else asks.push({ type: 'config', key, want: undefined, ok: false });
@@ -101,6 +103,7 @@ export function verifyMachineItem({ text, env = {}, config = {} }) {
     keyRegex.lastIndex = end;
     let want;
     try {
+      // 1e400 parses to Infinity, which JSON.stringify writes as null: fail the ask rather than compare it.
       want = JSON.parse(wantStr, (k, v) => { if (typeof v === 'number' && !Number.isFinite(v)) throw new Error('non-finite'); return v; });
     } catch {
       asks.push({ type: 'config', key, want: undefined, ok: false });
@@ -121,6 +124,8 @@ export function verifyMachineItem({ text, env = {}, config = {} }) {
   return { asks, done, evidence };
 }
 
+// End index of the complete JSON value starting at i (objects and arrays balanced, strings escaped), or -1.
+// -1 too past MAX_DEPTH nesting (hasSecretKey recurses per level) or for a cut-off number such as `1e`.
 const MAX_DEPTH = 64;
 function jsonValueEnd(text, i) {
   const ch = text[i];
