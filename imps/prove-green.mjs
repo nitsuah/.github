@@ -49,15 +49,16 @@ export const isDeploy = (name, path, text) => /deploy|pages|publish|release|cd\b
 
 /**
  * Why a workflow is not safe to dispatch from a PR branch, or '' when it is side-effect free (.github#896). An allowlist on the
- * file text: no secret other than GITHUB_TOKEN, no write permission, no `environment:`, no publish/deploy/push step, plus the
- * name/path denylist (`isDeploy`) as an extra guard.
+ * file text, written to fail closed because there is no YAML parser here (a flow mapping, quoted scalar, spaced expression or a
+ * comment can only cause an extra `unprovable`, never a dispatch): no secret other than GITHUB_TOKEN, no `: write` permission,
+ * no `environment:`, no publish/deploy/push step, plus the name/path denylist (`isDeploy`) as an extra guard.
  */
 export function sideEffects(name, path, text) {
-    const t = String(text).replace(/^\s*#.*$/gm, '');
-    if (isDeploy(name, path, t) || /\b(sync|gist)\b/i.test(`${name} ${path}`)) return 'deploy-style name or environment';
-    if ([...t.matchAll(/secrets\.([A-Za-z0-9_]+)/g)].some((m) => m[1].toUpperCase() !== 'GITHUB_TOKEN') || /secrets\s*:\s*inherit|toJSON\(\s*secrets\s*\)|secrets\[/.test(t)) return 'uses secrets';
-    if (/^\s*(contents|pages|packages|deployments|id-token|actions|checks|issues|pull-requests|statuses|security-events|attestations)\s*:\s*write\b|^\s*permissions\s*:\s*write-all\b/m.test(t)) return 'requests write permission';
-    if (/\b(git\s+push|npm\s+publish|pnpm\s+publish|yarn\s+publish|twine\s+upload|docker\s+push|gh\s+release|gh\s+gist|wrangler\s+(deploy|publish)|vercel\s+deploy|netlify\s+deploy|aws\s+s3\s+(sync|cp))\b|uses\s*:\s*[^\n]*(deploy|publish|release|upload-pages|gist)/i.test(t)) return 'publishes or pushes';
+    const t = String(text);
+    if (isDeploy(name, path, t) || /sync|gist/i.test(`${name} ${path}`) || /["']?\benvironment["']?\s*:/.test(t)) return 'deploy-style name or environment';
+    if (/\bsecrets\b/i.test(t.replace(/\bsecrets\s*\.\s*GITHUB_TOKEN\b/gi, ''))) return 'uses secrets';
+    if (/["']?[\w-]+["']?\s*:\s*["']?write(?:-all)?\b/i.test(t) || /\bpermissions\s*:\s*["']?write-all\b/i.test(t)) return 'requests write permission';
+    if (/\bgit\b[^\n]*\bpush\b|\b(?:npm|pnpm|yarn|bun|cargo|twine|gem|helm|docker|rsync|scp|wrangler|vercel|netlify|firebase|aws|gcloud)\b[^\n]*\b(?:publish|push|upload|deploy|release|sync|cp|put)\b|\bgh\b[^\n]*\b(?:release|gist|push|create|edit|comment|merge|close|api)\b|\buses\s*:[^\n]*(?:deploy|publish|release|pages|gist|wrangler|firebase|netlify|vercel|upload|push|rsync|ssh)/i.test(t)) return 'publishes or pushes';
     return '';
 }
 

@@ -105,10 +105,21 @@ test('side-effect allowlist: each rejection reason, and a clean workflow is allo
     assert.equal(at(`${PUSH}jobs:\n  t:\n    steps:\n      - run: git push origin HEAD\n`), 'publishes or pushes');
     assert.equal(at(`${PUSH}jobs:\n  t:\n    steps:\n      - uses: some/action-publish@v1\n`), 'publishes or pushes');
     assert.equal(at(PUSH, 'Sync Resume Gist'), 'deploy-style name or environment');
-    assert.equal(at(`${PUSH}# secrets.FOO in a comment\n`), '');
+    assert.equal(at(PUSH, 'SyncResumeGist'), 'deploy-style name or environment', 'substring, not word, match');
+    assert.equal(sideEffects('x', '.github/workflows/sync_assets.yml', PUSH), 'deploy-style name or environment');
+    // Spellings a line-based YAML scan would miss all fail closed.
+    assert.equal(at(`${PUSH}permissions: { contents: write }\n`), 'requests write permission');
+    assert.equal(at(`${PUSH}permissions:\n  contents: "write"\n`), 'requests write permission');
+    assert.equal(at(`${PUSH}permissions:\n  discussions: write\n`), 'requests write permission');
+    assert.equal(at(`${PUSH}jobs:\n  t:\n    "environment": prod\n`), 'deploy-style name or environment');
+    assert.equal(at(`${PUSH}run: echo \${{ secrets ['GIST_TOKEN'] }}\n`), 'uses secrets');
+    assert.equal(at(`${PUSH}run: echo \${{ secrets . GIST_TOKEN }}\n`), 'uses secrets');
+    assert.equal(at(`${PUSH}env:\n  PAYLOAD: |\n    # \${{ secrets.GIST_TOKEN }}\n`), 'uses secrets', 'a block scalar is not a comment');
+    assert.equal(at(`${PUSH}jobs:\n  t:\n    steps:\n      - run: git -C out push origin HEAD\n`), 'publishes or pushes');
+    assert.equal(at(`${PUSH}jobs:\n  t:\n    steps:\n      - run: npm publish\n`), 'publishes or pushes');
 });
 
-test('prove-green reports side-effect workflows unprovable and never dispatches them', () => {
+test('prove-green reports side-effect workflows unprovable and never dispatches them; they do not block the merge', () => {
     const SYNC = 'name: Sync Resume Gist\non:\n  push:\n    branches: [main]\n  workflow_dispatch:\njobs:\n  s:\n    steps:\n      - run: echo \${{ secrets.GIST_TOKEN }}\n';
     const WRITE = 'name: bump\non:\n  push:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: write\n';
     const E2E = 'name: e2e\non:\n  push:\n    branches: [main]\n  workflow_dispatch:\njobs: {}\n';
