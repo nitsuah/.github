@@ -8,7 +8,7 @@ const FAILURE_KINDS = new Set([
     'edit-miss', 'edit-unread', 'bad-tool-call', 'denied', 'missing-path', 'command-failed', 'timeout', 'other',
     'hook-fail',
     'gate-test-failure', 'gate-test-not-run', 'gate-lint-failure', 'gate-scope', 'gate-diff-size', 'gate-commit-trailer',
-    'gate-no-commits', 'gate-edits-uncommitted', 'gate-no-code-change', 'gate-manual-fail', 'gate-other',
+    'gate-no-commits', 'gate-edits-uncommitted', 'gate-no-code-change', 'gate-manual-fail', 'gate-guard', 'gate-other',
 ]);
 const MAX_FAILURES = 8;
 const MAX_COUNT = 999;
@@ -40,6 +40,7 @@ export function gateFailureSignatures(reasons = []) {
         else if (r === 'tests not run') kinds.add('gate-test-not-run');
         else if (r.startsWith('tests exit ')) kinds.add('gate-test-failure');
         else if (r.startsWith('lint exit ')) kinds.add('gate-lint-failure');
+        else if (r.startsWith('guard:')) kinds.add('gate-guard');
     }
     if (!kinds.size && reasons?.length) kinds.add('gate-other');
     return [...kinds].sort().slice(0, MAX_FAILURES).map((kind) => ({ kind, count: 1 }));

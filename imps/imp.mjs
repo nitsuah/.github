@@ -19,7 +19,7 @@
 // (the ledger), runs/<id>.jsonl (transcripts). Kit code lives in the detached
 // imps-runner checkout (see setup.ps1 / STANDARD.md § Install). Run support lives in
 // imp-support.mjs, the runner's own worktree work in imp-worktree.mjs.
-import { ratchetOn, ratchetLimits, ratchetReasons, changedSizes } from './guards/size-ratchet.mjs';
+import { gateV2Reasons } from './guards/gate-v2.mjs';
 import { spawnSync } from 'node:child_process';
 import { buildImpPrLabels } from './pr-labels.mjs';
 import { readFileSync, existsSync } from 'node:fs';
@@ -526,12 +526,9 @@ async function runGate(id) {
         move: /^true$/i.test(String(meta.move || '')),
         maxMovedLines: /^\d+$/.test(String(meta.maxMovedLines ?? '').trim()) ? Number(meta.maxMovedLines) : undefined, // 0 stays 0; absent or blank: the default
     });
-    // Size ratchet (size-ratchet.mjs): a "split first" fail felguard turns into a split brief. Kill switch: IMPS_SIZE_RATCHET=0.
-    if (ratchetOn()) {
-        const named = git(r.worktree, 'diff', '--name-only', '-z', '--no-renames', `${r.baseSha}..${impHead}`).out.split('\0').filter(Boolean); // -z: unquoted non-ASCII paths
-        const split = ratchetReasons(changedSizes(r.worktree, r.baseSha, impHead, named.length ? named : g.files || []), ratchetLimits());
-        if (split.length) { g.reasons.push(...split); g.pass = false; }
-    }
+    // Size ratchet ("split first:") plus gate v2 (guards/gate-v2.mjs: diff guards, import smoke, full suite). Kill switches: IMPS_SIZE_RATCHET=0, IMPS_GATE_V2=0.
+    const v2 = gateV2Reasons({ wt: r.worktree, base: r.baseSha, head: impHead, files: g.files, meta, fullTest: () => shell(meta.fullTest, 'test') });
+    if (v2.length) { g.reasons.push(...v2); g.pass = false; }
     // The run and any commit-recovery round both count: a recovery served by an unexpected model fails too.
     for (const sc of [r.servedCheck, (commitRecovery || r.commitRecovery)?.servedCheck])
         if (sc && sc.ok === false) g.reasons.push(auditLine(sc)), (g.pass = false);
