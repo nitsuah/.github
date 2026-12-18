@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { decideItem, findVetoes, decideEnabled } from './felguard-act.mjs';
@@ -87,6 +87,8 @@ test('digestBody lists what was decided for the owner', () => {
 
 test('runFelguard: an exhausted-ladder issue is parked by the judge and leaves the digest', async () => {
     const home = mkdtempSync(join(tmpdir(), 'fg-'));
+    const tried = ['rebrief-focus', 'split', 'kit-proposal'].map((remedy) => ({ event: 'remedy', ref: 'nitsuah/games#9', remedy, at: '2026-12-10T00:00:00Z' }));
+    writeFileSync(join(home, 'felguard.jsonl'), tried.map((r) => JSON.stringify(r)).join('\n') + '\n');
     const calls = [];
     const issue = { title: 'Stuck thing', body: 'x', labels: [{ name: 'imp:failed' }, { name: 'imp:needs-human' }], comments: [{ body: '<!-- imp-brief -->\nbrief' }] };
     const gh = (args) => {
@@ -97,12 +99,8 @@ test('runFelguard: an exhausted-ladder issue is parked by the judge and leaves t
         return { code: 0, out: '[]' };
     };
     const r = await runFelguard({ gh, home, now: NOW, config: { owner: 'nitsuah' }, judge: async () => 'DECIDE: park\nWHY: nothing left' });
-    const log = readFileSync(join(home, 'felguard.jsonl'), 'utf8');
-    const parkedByJudge = calls.some((c) => c.includes('parked'));
-    if (parkedByJudge) {
-        assert.match(log, /"event":"decision"/);
-        assert.equal(r.human, 0);
-    } else {
-        assert.ok(r.triaged >= 0); // the ladder still had a rung: the judge only sees exhausted ladders
-    }
+    assert.ok(calls.some((c) => c[1] === 'edit' && c.includes('parked')), 'the issue was labelled parked');
+    assert.match(readFileSync(join(home, 'felguard.jsonl'), 'utf8'), /"event":"decision"/);
+    assert.equal(r.human, 0);
+    assert.match(r.digest, /Decided for you/);
 });
