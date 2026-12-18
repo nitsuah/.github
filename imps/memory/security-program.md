@@ -1,0 +1,6 @@
+- **Edits left uncommitted** (×5 gate failures): imps make changes but never `git add` + `git commit`. Rule 5: always commit after RUNTEST passes; uncommitted work is lost.
+- **Tests not run before commit** (×10 gate failures): imps commit without running RUNTEST. Rule 4/10: always run RUNTEST and read output to end before committing.
+- **Edit misses `old_string`** (×8 ledger entries): exact match fails on Windows paths. Re-Read file and copy `old_string` exactly from `Read` output before editing.
+- **Commands chained/denied** (×8 ledger entries): `a && b` or pipes blocked in Bash. One allowed command per Bash call; split operations.
+- **Changes exceed size cap** (×4 gate failures): imps edit beyond what brief names. Change only files in `allow:`; write only test scenarios the brief lists.
+- **Kit source file size baseline test fails** (PR #910, #911): "CI: no kit source file is over the limit unless baselined, and none grew past its baseline" — do not add lines to tracked kit files without updating their baseline.
