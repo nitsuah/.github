@@ -1,6 +1,6 @@
-- **Commit after RUNTEST passes** — 2 runs lost work by not committing. Rule 5: `git add <files>` then `git commit` with three `-m` lines immediately after tests pass.
-- **Run RUNTEST before committing** — 5 runs failed tests at gate. Rule 4/10: always run `{runtest}` and read full output before staging.
-- **Don't edit outside `allow:` paths** — runs edited `config/vitest.setup.ts` which runner discards. Only touch `imps/memory/farm-3j.md` per this brief.
-- **One command per Bash call** — 44 commands denied for chaining (`&&`, pipes). Run each allowed command in a separate Bash call.
-- **Use repo-relative forward-slash paths** — 5 tool calls failed on Windows backslash paths. In Bash, use `imps/memory/farm-3j.md` not `C:\...`.
-- **Open the target file first** — 3 runs hit turn cap without editing. Read the file "The fix" names within first few turns.
+- **Lint failures on CI** — 3 gate runs failed lint. Rule: run `{runtest}` (runs lint too) and fix every lint error before committing.
+- **Test failures on CI** — 5 gate runs failed tests (`tests exit N`). Rule: run `{runtest}`, read full output, fix failures before staging.
+- **Edit misses `old_string`** — 8 ledger failures from exact-match mismatch. Rule: re-Read file, copy `old_string` exactly from `Read` output before Edit.
+- **Commands chained/denied** — 44 commands blocked for `&&` or pipes. Rule: one allowed command per Bash call; split operations.
+- **Changes exceed size cap** — 2 gate runs over diff limit. Rule: only edit `imps/memory/farm-3j.md` per this brief; no other files.
+- **Edits outside brief scope** — 2 runs edited `config/vitest.setup.ts` (runner discards). Rule: only touch files in `allow:`.
