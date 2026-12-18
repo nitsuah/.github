@@ -1,0 +1,6 @@
+- **Edits left uncommitted** — imps make changes but never `git add` + `git commit`. Rule 5: always commit after RUNTEST passes; uncommitted work is lost. (×5 gate failures)
+- **Tests not run before commit** — imps commit without running RUNTEST. Rule 4/10: always run RUNTEST and read output to end before committing. (×10 gate failures)
+- **Edit misses `old_string`** — exact match fails on `Edit` calls. Re-Read file and copy `old_string` exactly from `Read` output. (×8 ledger entries)
+- **Commands chained/denied** — `a && b` or pipes blocked. One allowed command per Bash call; split operations. (×8 ledger entries)
+- **Changes exceed size cap** — imps edit beyond what brief names. Change only files in `allow:`; write only the test scenarios the brief lists. (×4 gate failures)
+- **Edits outside brief scope** — imps edit denied files like `imps/circuit-switch.test.mjs`. Change only files in "Gate limits for this run". (×2 gate failures)
