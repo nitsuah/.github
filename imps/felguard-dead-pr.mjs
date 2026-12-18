@@ -53,7 +53,10 @@ export const linkedIssue = (body = '') => Number((String(body).match(/\b(?:close
 export function collectFindings({ prComments = [], issueComments = [], threads = [] } = {}) {
     const lines = [];
     const review = [...prComments].reverse().find((c) => String(c.body || '').includes('<!-- imp-review -->'));
-    for (const m of String(review?.body || '').matchAll(/^\|\s*\*\*(blocker|major)\*\*\s*\|\s*(.+?)\s*\|\s*`?([^`|]*)`?\s*\|\s*$/gm)) lines.push(`Review (${m[1]}): ${cut(m[2], 300)}${m[3] ? ` (${m[3]})` : ''}`);
+    for (const m of String(review?.body || '').matchAll(/^\|\s*\*\*(blocker|major)\*\*\s*\|(.*)\|\s*$/gm)) {
+        const [title, where] = m[2].split(/(?<!\\)\|/).map((x) => x.trim().replace(/^`|`$/g, ''));
+        lines.push(`Review (${m[1]}): ${cut(title, 300)}${where ? ` (${where})` : ''}`);
+    }
     for (const t of threads.filter((x) => !x.isResolved).slice(0, 8)) lines.push(`Open thread${t.path ? ` on ${t.path}` : ''}: ${cut(t.body, 300)}`);
     const gate = [...prComments, ...issueComments].reverse().find((c) => /didn't pass the gate|Fix round \d+ failed/.test(String(c.body || '')));
     let gateCap = null;
@@ -74,7 +77,7 @@ export function rewriteBrief(brief = '', { pr, findings = [], gateCap = null } =
     if (!m) return null;
     let meta = m[2];
     const have = Number(meta.match(/^maxLines:\s*(\d+)/m)?.[1]) || 0;
-    if (gateCap) { const next = Math.ceil((have || gateCap) * 1.25); meta = have ? meta.replace(/^maxLines:.*$/m, `maxLines: ${next}`) : `${meta}\nmaxLines: ${next}`; }
+    if (gateCap) { const next = Math.ceil(Math.max(have, gateCap) * 1.25); meta = have ? meta.replace(/^maxLines:.*$/m, `maxLines: ${next}`) : `${meta}\nmaxLines: ${next}`; }
     // Inner code fences in a brief are ~~~, never three backticks, so findings cannot close the brief's own fence.
     const safe = findings.map((f) => `- ${f.replace(/```/g, '~~~')}`);
     const section = `### Known pitfalls (from PR #${pr})\nThe last attempt did not land. Avoid what stopped it:\n${safe.join('\n') || '- (no details recorded)'}\n`;
@@ -112,18 +115,20 @@ export function rebriefDeadPr({ gh, slug, pr, prData, dry = false } = {}) {
     const capped = n >= DEAD_PR_MAX_REBRIEFS && !has;
     const next = capped ? null : rewriteBrief(brief, { pr, findings: lines, gateCap });
     if (!capped && !has && (!next || lintBrief(next).problems.length)) return { status: 'skipped', why: 'rewritten brief failed lint' };
-    const out = { issue, rebriefs: has ? n : n + 1, findings: lines.length, maxLines: gateCap ? Math.ceil(gateCap * 1.25) : null };
+    const out = { issue, rebriefs: has ? n : n + 1, findings: lines.length, maxLines: gateCap ? Math.ceil(Math.max(Number(brief.match(/^maxLines:\s*(\d+)/m)?.[1]) || 0, gateCap) * 1.25) : null };
     if (dry) return { status: capped ? 'needs-human' : 'applied', ...out };
     const edit = (add, remove) => gh(['issue', 'edit', String(issue), '-R', slug, ...add.flatMap((l) => ['--add-label', l]), ...remove.flatMap((l) => ['--remove-label', l])]).code === 0;
     const closeNote = capped
         ? `${TRIAGE_MARK}\nClosing this PR: it stalled after the fix rounds, and #${issue} already has ${n} re-briefs, so it is marked \`imp:needs-human\` for a person.`
         : `${TRIAGE_MARK}\nClosing this PR: it stalled after the fix rounds. #${issue} is back in the queue with a sharper brief that lists what stopped this attempt.`;
-    // Brief first (a repeat finds its marker and does not post again), then close the PR, then free the issue.
+    // Brief first (a repeat finds its marker and does not post again), then the labels, then close the PR last: a failed close is
+    // retried next cycle (the PR is still scanned), while a failed label edit after a close could not be.
     if (!capped && !has) {
         const body = `${BRIEF_MARK}\n\`\`\`markdown\n${next.trim()}\n\`\`\`\n<!-- dead-pr-rebrief ${JSON.stringify({ pr, n: n + 1 })} -->`;
         if (gh(['issue', 'comment', String(issue), '-R', slug, '--body', body]).code) return { status: 'error', why: 'brief comment failed', ...out };
     }
+    const labelled = capped ? edit(['imp:needs-human'], ['imp:pr', 'imp:ready', 'imp:failed']) : edit(['imp:ready'], ['imp:pr', 'imp:failed', 'imp:needs-human']);
+    if (!labelled) return { status: 'error', why: 'label failed', ...out };
     if (gh(['pr', 'close', String(pr), '-R', slug, '--comment', closeNote]).code) return { status: 'error', why: 'close failed', ...out };
-    if (capped) return edit(['imp:needs-human'], ['imp:pr', 'imp:ready', 'imp:failed']) ? { status: 'needs-human', ...out } : { status: 'error', why: 'label failed', ...out };
-    return edit(['imp:ready'], ['imp:pr', 'imp:failed', 'imp:needs-human']) ? { status: 'applied', ...out } : { status: 'error', why: 'label failed', ...out };
+    return { status: capped ? 'needs-human' : 'applied', ...out };
 }

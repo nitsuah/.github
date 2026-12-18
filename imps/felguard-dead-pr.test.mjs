@@ -54,6 +54,8 @@ test('brief rewrite: pitfalls appended, maxLines +25%, inserted from the gate ca
     assert.match(next, /### Known pitfalls \(from PR #12\)\n.*\n- Gate: diff 100 lines > 80\n- a ~~~code~~~ b\n$/s);
     assert.match(next, /^repo: kryptos$/m);
     assert.match(rewriteBrief(BRIEF.replace('maxLines: 80\n', ''), { pr: 1, gateCap: 60 }), /^maxLines: 75$/m);
+    assert.match(rewriteBrief(BRIEF.replace('maxLines: 80', 'maxLines: 200'), { pr: 1, gateCap: 80 }), /^maxLines: 250$/m, 'the larger of the brief and the gate cap');
+    assert.match(rewriteBrief(BRIEF, { pr: 1, gateCap: 180 }), /^maxLines: 225$/m, 'the gate floors small caps at 180');
     assert.match(rewriteBrief(BRIEF, { pr: 1, findings: ['x'] }), /^maxLines: 80$/m, 'no gate cap, no bump');
     assert.equal(rewriteBrief('no front matter', { pr: 1 }), null);
     assert.deepEqual(rebriefCount([c('<!-- dead-pr-rebrief {"pr":5,"n":1} -->'), c('<!-- dead-pr-rebrief {"pr":9,"n":2} -->')], 9), { n: 2, has: true });
@@ -141,3 +143,22 @@ test('no brief or closed issue falls through to the normal ladder; the kill swit
         assert.ok(!b.calls.some((x) => x[0] === 'pr' && x[1] === 'close'));
     } finally { delete process.env.IMPS_DEAD_PR_REBRIEF; }
 }));
+
+test('no linked issue, a closed issue, or a brief that fails lint is skipped without touching anything', () => {
+    const slug = 'nitsuah/kryptos';
+    const data = { body: 'Fixes #384', comments: ROUNDS };
+    const closed = fakeGh({ issueState: 'CLOSED' });
+    assert.deepEqual(rebriefDeadPr({ gh: closed.gh, slug, pr: 12, prData: data }), { status: 'skipped', why: 'issue is closed' });
+    assert.equal(rebriefDeadPr({ gh: closed.gh, slug, pr: 12, prData: { body: 'nothing', comments: [] } }).why, 'no linked issue');
+    const bad = fakeGh({ issueComments: [c(briefComment.replace('test: ', 'tset: '))] });
+    assert.equal(rebriefDeadPr({ gh: bad.gh, slug, pr: 12, prData: data }).why, 'rewritten brief failed lint');
+    for (const f of [closed, bad]) assert.ok(!f.calls.some((x) => (x[0] === 'pr' && x[1] === 'close') || (x[0] === 'issue' && ['comment', 'edit'].includes(x[1]))));
+});
+
+test('a failed label edit leaves the PR open so the next cycle retries', () => {
+    const f = fakeGh();
+    const gh = (args) => (args[0] === 'issue' && args[1] === 'edit' ? { code: 1, out: '' } : f.gh(args));
+    const r = rebriefDeadPr({ gh, slug: 'nitsuah/kryptos', pr: 12, prData: { body: 'Fixes #384', comments: ROUNDS } });
+    assert.equal(r.status, 'error');
+    assert.ok(!f.calls.some((x) => x[0] === 'pr' && x[1] === 'close'));
+});
