@@ -81,7 +81,7 @@ export function fetchThreads(slug, number, run = gh) {
 }
 
 /** Runs the sweep. Everything external is injectable; returns the log rows. */
-export async function sweep({ run = gh, repos, tiers = {}, dry = true, max = 10, now = Date.now(), history = [], log = () => {}, riskAck = null, machine = machineName() } = {}) {
+export async function sweep({ run = gh, repos, tiers = {}, dry = true, max = 10, now = Date.now(), history = [], log = (r) => r, riskAck = null, machine = machineName() } = {}) {
     const rows = [];
     const ordered = [...repos].sort((a, b) => getTier(a.split('/')[1], tiers) - getTier(b.split('/')[1], tiers) || a.localeCompare(b));
     let merged = 0;
