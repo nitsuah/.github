@@ -73,13 +73,11 @@ function readCache() {
 function writeCache(tiers, source) {
   try {
     mkdirSync(HOME, { recursive: true });
-    const tmp = CACHE_FILE + '.tmp';
+    const tmp = CACHE_FILE + ".tmp";
     writeFileSync(tmp, JSON.stringify({ tiers, source, savedAt: new Date().toISOString() }, null, 2));
-    // Atomic rename
-    import('node:fs').then(({ renameSync }) => renameSync(tmp, CACHE_FILE)).catch(() => {
-      // Fallback for older Node
-      import('node:fs/promises').then(({ rename }) => rename(tmp, CACHE_FILE));
-    });
+    // Atomic rename - use sync to avoid async issues in tests
+    const fs = require("node:fs");
+    fs.renameSync(tmp, CACHE_FILE);
   } catch {
     // Non-fatal: cache write failure just means next run re-fetches
   }
