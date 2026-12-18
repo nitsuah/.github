@@ -104,6 +104,10 @@ export function classify(ev = {}) {
         if (isKit) return { cls: 'kit', why: 'a kit change' };
         const hasImpMarker = comments.some((c) => /<!-- imp-(?:brief|claim|run \{)/.test(String(c)));
         if (!hasImpMarker) return { cls: 'not-imp', why: 'no imp brief, claim or run record: not imp work' };
+        // Automated/system-generated items that got imp markers but aren't imp work: journey runs, CI bumps, vuln scans.
+        if (/^\[journey\] journey run/i.test(ev.title || '') || /^ci\(journeys\): bump/i.test(ev.title || '') || /^vuln:/i.test(ev.title || '')) {
+            return { cls: 'not-imp', why: 'automated item (journey run / CI bump / vuln scan): not imp work' };
+        }
         return { cls: 'unknown', why: 'no run record' };
     }
     // A mid-run model switch is the router's doing, whatever turn it hit (kryptos#383 was re-briefed for it).

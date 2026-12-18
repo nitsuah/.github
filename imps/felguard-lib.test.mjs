@@ -165,14 +165,24 @@ test('not-imp: journey run with no imp markers is classified as not-imp', () => 
     assert.equal(classify(ev).cls, 'not-imp');
 });
 
-test('not-imp: same title with imp-brief marker stays unknown', () => {
+test('not-imp: journey run with imp-brief marker is now not-imp (automated item)', () => {
     const ev = { kind: 'issue', repo: 'games', number: 465, title: '[journey] journey run › (harness): infra', labels: [], comments: ['<!-- imp-brief -->\nbrief'], kitRepo: '.github' };
-    assert.equal(classify(ev).cls, 'unknown');
+    assert.equal(classify(ev).cls, 'not-imp');
 });
 
-test('not-imp: same title with imp-claim marker stays unknown', () => {
+test('not-imp: journey run with imp-claim marker is now not-imp (automated item)', () => {
     const ev = { kind: 'issue', repo: 'games', number: 465, title: '[journey] journey run › (harness): infra', labels: [], comments: ['<!-- imp-claim -->'], kitRepo: '.github' };
-    assert.equal(classify(ev).cls, 'unknown');
+    assert.equal(classify(ev).cls, 'not-imp');
+});
+
+test('not-imp: CI journeys bump with imp-brief marker is not-imp (automated item)', () => {
+    const ev = { kind: 'issue', repo: 'Nitsuah-Labs/nitsuah-io', number: 680, title: 'ci(journeys): bump Playwright container to v1.66.0', labels: [], comments: ['<!-- imp-brief -->\nbrief'], kitRepo: '.github' };
+    assert.equal(classify(ev).cls, 'not-imp');
+});
+
+test('not-imp: vuln scan with imp-claim marker is not-imp (automated item)', () => {
+    const ev = { kind: 'issue', repo: 'security-program', number: 130, title: 'vuln: repos.json covers 5 repos', labels: [], comments: ['<!-- imp-claim -->'], kitRepo: '.github' };
+    assert.equal(classify(ev).cls, 'not-imp');
 });
 
 test('LADDERS not-imp is an empty array', () => {
