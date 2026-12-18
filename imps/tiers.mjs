@@ -7,7 +7,7 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, statSync, renameSync } from "node:fs"; 
 import { homedir, hostname } from 'node:os';
 import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -123,7 +123,7 @@ export function orderByTier(repos, tiers, ages = {}) {
 }
 
 /** CLI: node imps/tiers.mjs --order <repo...> */
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const args = process.argv.slice(2);
   const orderIdx = args.indexOf('--order');
   if (orderIdx >= 0 && orderIdx + 1 < args.length) {

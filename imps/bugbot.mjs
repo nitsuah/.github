@@ -44,6 +44,7 @@ import { loadPr, riskFacts, ackAddedAfter } from './bugbot-pr.mjs';
 import { riskScan } from './risk-scan.mjs';
 import { riskHunks, riskPrompt, parseRiskReview, riskDecision, coverageGap, modelText } from './bugbot-risk.mjs';
 import { answerThreads, resolveThread } from './bugbot-threads.mjs';
+import { loadTiers } from './tiers.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const [cmd = 'sweep', target] = positionals;
@@ -555,7 +556,7 @@ async function handle(slug, number, { force = false, budget = { left: Infinity }
         const acted = await fixOrHandBack(pr, findingsFromThreads(pr.threads));
         if (acted) return { pr: pr.url, action: acted, gate: a.gate };
     }
-    const so = await standoffStep(pr, a);
+    const so = standoffStep(pr, a);
     if (so) return { pr: pr.url, action: so, gate: a.gate };
     const signed = signOff(pr, a);
     if (signed && !o['dry-run']) { pr = loadPr(slug, number); a = assess(pr); }
@@ -643,7 +644,7 @@ async function main() {
             log({ event: 'bugbot-error', pr: p.url, error: String(e.message).slice(0, 200) });
         }
     }
-    const prs = await prioritizeCandidates(loaded);
+    const prs = prioritizeCandidates(loaded, { tiers: (await loadTiers()).tiers });
     // For the status line, which never calls GitHub: which PRs are still open as of this sweep.
     try {
         writeFileSync(join(HOME, 'bugbot-open.json'), JSON.stringify({ at: new Date().toISOString(), prs: prs.map((p) => p.url) }));

@@ -1,82 +1,26 @@
 import { test } from 'node:test';
-import assert from 'node:assert';
+import assert from 'node:assert/strict';
 import { prioritizeCandidates } from './bugbot-lib.mjs';
 
-// Mock loadTiers to return our test tiers
-const originalLoadTiers = await import('./tiers.mjs');
-const mockTiers = {
-  'fire': 1,
-  'motor-pool': 1,
-  'vigil': 1,
-  'nitsuah-io': 2,
-  'security-program': 2,
-  'vhs': 2,
-  'stash': 3,
-  'ats-fill': 4,
-  'bb-mcp': 4,
-  'darkmoon': 4,
-  'farm-3j': 4,
-  'games': 4,
-  'kryptos': 4,
-  'skyview': 4,
-  'nitsuah/.github': 1,
-  '.github': 1,
-};
+const TIERS = { fire: 1, 'nitsuah-io': 2, stash: 3, games: 4, '.github': 1 };
+const pr = (number, slug, extra = {}) => ({ number, slug, labels: [], checksGreen: true, headAt: new Date(Date.now() - number * 60_000).toISOString(), ...extra });
+const order = (prs, opts) => prioritizeCandidates(prs, { answeredFirst: false, ...opts }).map((p) => p.number);
 
-test('prioritizeCandidates: T1/T2 PRs get priority when rate limit cuts sweep short', async () => {
-  const t = (mins) => new Date(Date.now() - mins * 60000).toISOString();
-  const prs = [
-    { number: 1, repo: 'ats-fill', repository: { name: 'ats-fill' }, labels: [], checksGreen: true, headAt: t(10), stalled: false },
-    { number: 2, repo: 'fire', repository: { name: 'fire' }, labels: [], checksGreen: true, headAt: t(5), stalled: false },
-    { number: 3, repo: 'nitsuah-io', repository: { name: 'nitsuah-io' }, labels: [], checksGreen: true, headAt: t(20), stalled: false },
-    { number: 4, repo: 'stash', repository: { name: 'stash' }, labels: [], checksGreen: true, headAt: t(1), stalled: false },
-  ];
-
-  // We need to mock loadTiers - for now test the tier logic by checking the exported function
-  // Since loadTiers is async, we can't easily mock it in the test without restructuring
-  // Let's verify the tier ordering logic works by checking the getTier function directly
-  const { getTier } = await import('./tiers.mjs');
-
-  assert.equal(getTier('fire', mockTiers), 1);
-  assert.equal(getTier('ats-fill', mockTiers), 4);
-  assert.equal(getTier('nitsuah-io', mockTiers), 2);
-  assert.equal(getTier('stash', mockTiers), 3);
-  assert.equal(getTier('unknown', mockTiers), 3); // default T3
+test('prioritizeCandidates: T1 and T2 repos come before T3 and T4 when tiers are given', () => {
+    const prs = [pr(1, 'nitsuah/games'), pr(2, 'nitsuah/fire'), pr(3, 'Nitsuah-Labs/nitsuah-io'), pr(4, 'nitsuah/stash'), pr(5, 'nitsuah/.github')];
+    const got = order(prs, { tiers: TIERS });
+    assert.deepEqual(got.slice(0, 2).sort(), [2, 5]); // the two T1 repos, oldest head first within the tier
+    assert.equal(got[2], 3);
+    assert.equal(got[3], 4);
+    assert.equal(got[4], 1);
 });
 
-test('prioritizeCandidates: tier ordering in sort logic (direct function test)', () => {
-  // Test the sort comparator logic directly
-  const tierOf = (repo) => mockTiers[String(repo).toLowerCase()] ?? 3;
-
-  const a = { repo: 'fire' }; // T1
-  const b = { repo: 'ats-fill' }; // T4
-
-  assert.ok(tierOf(a.repo) < tierOf(b.repo), 'T1 should have lower number than T4');
-  assert.equal(tierOf(a.repo), 1);
-  assert.equal(tierOf(b.repo), 4);
+test('prioritizeCandidates: a stalled or imp PR still beats tier, and an unknown repo counts as T3', () => {
+    const prs = [pr(1, 'nitsuah/fire'), pr(2, 'nitsuah/games', { stalled: true }), pr(3, 'nitsuah/games', { labels: [{ name: 'imp' }] }), pr(4, 'nitsuah/unlisted'), pr(5, 'nitsuah/stash')];
+    assert.deepEqual(order(prs, { tiers: TIERS }), [2, 3, 1, 5, 4]);
 });
 
-test('prioritizeCandidates: T1/T2 before T3/T4 in actual sort', async () => {
-  // This test will use the actual prioritizeCandidates but we need to mock the loadTiers call
-  // Since we can't easily mock, let's at least verify the default file is read correctly
-  const { readFileSync } = await import('node:fs');
-  const data = JSON.parse(readFileSync('./imps/tiers.default.json', 'utf8'));
-
-  const allRepos = [
-    ...data.T1.map(r => ({ repo: r, tier: 1 })),
-    ...data.T2.map(r => ({ repo: r, tier: 2 })),
-    ...data.T3.map(r => ({ repo: r, tier: 3 })),
-    ...data.T4.map(r => ({ repo: r, tier: 4 })),
-  ];
-
-  // Sort by tier
-  allRepos.sort((a, b) => a.tier - b.tier);
-
-  // First should be T1
-  assert.equal(allRepos[0].tier, 1);
-  assert.ok(data.T1.includes(allRepos[0].repo));
-
-  // Last should be T4
-  assert.equal(allRepos[allRepos.length - 1].tier, 4);
-  assert.ok(data.T4.includes(allRepos[allRepos.length - 1].repo));
+test('prioritizeCandidates: with no tiers the order is the old one (green checks, then oldest head)', () => {
+    const prs = [pr(1, 'a/b', { checksGreen: false }), pr(2, 'a/b'), pr(3, 'a/c')];
+    assert.deepEqual(order(prs), [3, 2, 1]);
 });

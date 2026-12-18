@@ -15,7 +15,6 @@ import { hostname, uptime } from 'node:os';
 import { join } from 'node:path';
 import { isGroomable } from './groom/groom-select.mjs';
 import { isPidAlive, touchDeadPid, overflowWasEmpty, overflowBackedOff, sharedLanes, sweepTickOn, tailSweepDue, sweepDue, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, infraCooling, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, staleClaim, STALE_ON_CLOSE, lockIsStale, parseClaim, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, cloneMissingCheckout, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, NO_BRIEF_MARK, validateBriefMeta, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, repoSlug, refDirName } from './lib.mjs';
-import { loadTiers, orderByTier } from './tiers.mjs';
 import { parseImpResult } from './router-switch-park.mjs';
 import { originUrl, update as updateRun } from './runner.mjs';
 import { DEFAULTS } from './defaults.mjs';
@@ -456,9 +455,6 @@ const cooldownEvidence = (repo, issue) => {
     return evidenceCache.get(key);
 };
 const budget = loopBudget(readLedger(), Date.now(), { kit: PROVENANCE.kitSha, evidence: cooldownEvidence, cooldownMs: configNumber(HOME_CONFIG, 'cooldownMs', DEFAULTS.cooldownMs) });
-// Load tiers for tier-aware priority ordering
-const { tiers } = await loadTiers();
-
 // The other cycle's accepted-but-unstarted picks have no ledger row yet; count them so main and overflow
 // together never exceed the daily cap.
 budget.runsLast24h += pendingPicks(otherLock(), readLedger());
@@ -474,7 +470,7 @@ function* pickable() {
             repos: Object.fromEntries(Object.entries(repos).map(([k, v]) => [k, { ...v, impPRs: (v.impPRs || 0) + taken(k) }])),
             // wip is not reduced here: the impPRs bump above already counts what is picked.
             max: Number(o.max) - picked.length, cycleMax: Number(o.max), wip: Number(o.wip), perRepo,
-            dailyCap: Number(o['daily-cap']) - picked.length, ...budget, tiers,
+            dailyCap: Number(o['daily-cap']) - picked.length, ...budget,
         });
         if (!batch.length) return;
         pool = pool.filter((c) => !batch.includes(c));
