@@ -45,6 +45,7 @@ import { riskHunks, riskPrompt, parseRiskReview, riskDecision, coverageGap, mode
 import { answerThreads, resolveThread } from './bugbot-threads.mjs';
 import { loadTiers } from './tiers.mjs';
 import { applyAutoFix } from './bugbot-fixrun.mjs';
+import { isSwarmBranch } from './lease.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const [cmd = 'sweep', target] = positionals;
@@ -242,7 +243,7 @@ async function unjam(pr, a) {
         otherChecksGreen: pr.otherChecksGreen, ...facts, labels: pr.labels, ackedHeads,
         trustedAuthor: [owner, ...trustedAuthors()].some((x) => x.toLowerCase() === pr.author.toLowerCase()),
         crossRepository: pr.crossRepository, humanBlocks: pr.humanBlocks, conflicting: pr.conflicting,
-        baseRef: pr.baseRef, defaultBranch: pr.defaultBranch,
+        baseRef: pr.baseRef, defaultBranch: pr.defaultBranch, headRef: pr.headRef,
         ackAddedAfterHead: ackedHeads.length && ackedHeads.at(-1) !== pr.headSha ? ackAddedAfter(pr) : false,
         historyComplete: pr.reviewHistoryComplete && pr.commentsComplete,
     };
@@ -295,6 +296,7 @@ function postHandoff(pr, findings, reason) {
 }
 
 async function fixOrHandBack(pr, findings) {
+    if (isSwarmBranch(pr.headRef)) return null; // reviewed, never pushed to: the swarm lead owns swarm/* branches
     if (alreadyHandedBack(pr.comments, pr.headSha) && autofixAttempts(events(), pr.url, pr.headSha).thisHead) return null;
     const paths = fetchPrPaths(pr.slug, pr.number, { run: gh, base: pr.baseRef, head: pr.headSha });
     const def = (gh(['api', `repos/${pr.slug}`, '--jq', '.default_branch']).out || '').trim();

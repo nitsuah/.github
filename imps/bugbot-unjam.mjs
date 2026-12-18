@@ -3,6 +3,7 @@
 
 import { stackedOnBranch } from './stack.mjs';
 import { bugbotPassed } from './bugbot-marks.mjs';
+import { isSwarmBranch } from './lease.mjs';
 
 /** Written on the decision record, so a later sweep knows which head the kit's own `risk-ack` covers. */
 export const UNJAM_MARK = (sha) => `<!-- bugbot-unjam sha=${sha} -->`;
@@ -38,7 +39,7 @@ export function planUnjam({
     enabled = true, headSha, crStatus, bugbot, openThreads = 0, checksGreen = false, otherChecksGreen = false,
     risk = 'high', holdReason = null, riskReview = null, labels = [], ackedHeads = [], ownerAcked = false,
     trustedAuthor = false, crossRepository = true, humanBlocks = false, historyComplete = false, conflicting = false, ackAddedAfterHead = false,
-    baseRef = '', defaultBranch = '', env = process.env,
+    baseRef = '', defaultBranch = '', env = process.env, headRef = '',
 } = {}) {
     const no = (reason) => ({ action: 'none', reason });
     const names = labels.map((l) => (typeof l === 'string' ? l : l?.name));
@@ -51,6 +52,7 @@ export function planUnjam({
     // CodeRabbit approving the head is enough to reach the ack; only a stall opens the merge path.
     if (!crStatus?.stalled && !(crStatus?.state === 'approved' && risk === 'high' && !ownerAcked)) return no(`CodeRabbit is ${crStatus?.state || 'unknown'} on the head`);
     if (crossRepository || !trustedAuthor) return no('not a same-repository PR by the owner');
+    if (isSwarmBranch(headRef)) return no('swarm branch: its lead merges it');
     const held = UNJAM_HOLD_LABELS.find((l) => names.includes(l));
     if (held) return no(`held by the ${held} label`);
     if (humanBlocks) return no('a person requested changes');

@@ -2,6 +2,7 @@
 // Deterministic, no LLM. Runs on schedule or PR event.
 
 import { execSync } from 'node:child_process';
+import { isSwarmBranch } from './lease.mjs';
 
 const GH = 'gh';
 
@@ -17,7 +18,8 @@ function getDirtyPRs(repo) {
   const prs = JSON.parse(out).flatMap((page) => page.data.repository.pullRequests.nodes);
   return prs
     .filter(p => ['DIRTY', 'BEHIND', 'UNSTABLE', 'BLOCKED'].includes(p.mergeStateStatus))
-    .map(p => ({ number: p.number, branch: p.headRefName, state: p.mergeStateStatus }));
+    .map(p => ({ number: p.number, branch: p.headRefName, state: p.mergeStateStatus }))
+    .filter(p => !isSwarmBranch(p.branch)); // the swarm lead owns swarm/* branches
 }
 
 function updateBranch(repo, number) {

@@ -18,6 +18,7 @@ import { dueProposals, PROPOSAL_MARK } from './felguard-rsi.mjs';
 import { SPLIT_LABEL } from './feed-slice.mjs';
 import { REBRIEF_MAX, REBRIEF_RUNG } from './rebrief.mjs';
 import { rateGate } from './rate-gate.mjs';
+import { withLeases } from './lease.mjs';
 import { decideItem, decideEnabled, findVetoes } from './felguard-act.mjs';
 import { suspendedKinds, pendingDecisions } from './felguard-veto.mjs';
 import { classify, chooseRemedy, remedyStats, signature, judgeOutcome, focusBrief, widenAllow, digestBody, FELGUARD_MARK, LADDERS } from './felguard-lib.mjs';
@@ -195,9 +196,10 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     if (process.env.IMPS_FELGUARD === '0') process.exit(0);
     const { values: o } = parseArgs({ options: { 'dry-run': { type: 'boolean' }, max: { type: 'string' } } });
     const { HOME, sh } = await import('./runner.mjs');
-    const config = parse((() => { try { return readFileSync(join(HOME, 'config.json'), 'utf8'); } catch { return ''; } })(), {});
-    if (config.felguard === false) process.exit(0);
+    const baseConfig = parse((() => { try { return readFileSync(join(HOME, 'config.json'), 'utf8'); } catch { return ''; } })(), {});
+    if (baseConfig.felguard === false) process.exit(0);
     const gh = (args) => { const r = sh('gh', args); return { code: r.code, out: r.out }; };
+    const config = withLeases(baseConfig, gh, { owners: resolveQueueOwners(baseConfig, null, DEFAULTS.owner) }); // leased repos join excludeRepos
     const gate = process.env.IMPS_RATE_GATE === '0' ? { skip: false } : rateGate(gh, { min: Number(config.minCoreRemaining) || undefined });
     if (gate.skip) { console.log(`felguard: skipped, ${gate.why}`); process.exit(0); }
     const max = Number(o.max ?? process.env.IMPS_FELGUARD_MAX ?? config.felguardMax ?? 6) || 6;

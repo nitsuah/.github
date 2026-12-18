@@ -28,7 +28,7 @@ import { guardPinsDue } from './guards/guard-pins.mjs';
 import { startFeeder } from './feed-trigger.mjs';
 import { HERE, HOME, HOME_CONFIG, loadHomeConfig, o, queueOwners, excludedRepos, briefAuthors, perRepo, dry, LOG, MACHINE, PROVENANCE, log, gh, ghJson } from './dispatch-ctx.mjs';
 import { lastRouterHealth, routerCheck, routerUp, waitForRouter, circuit, refreshCircuit } from './dispatch-router.mjs';
-import { searchOwners, relabel, comment } from './dispatch-github.mjs';
+import { searchOwners, relabel, comment, leasedSlugs } from './dispatch-github.mjs';
 import { killWorkerTree, liveWorkers, node, readLedger } from './dispatch-proc.mjs';
 import { readDeadPids, writeDeadPids, markThisDispatcherDead, releaseStrandedClaims } from './dispatch-claims.mjs';
 import { requeueRouterSwitchParks, clearStaleLabels } from './dispatch-sweeps.mjs';
@@ -364,7 +364,7 @@ if (!overflow && process.env.IMPS_GROOM !== '0' && HOME_CONFIG.groom !== false &
 }
 const queueRows = queueOwners.flatMap((owner) => ghJson(['search', 'issues', '--owner', owner, '--state', 'open', '--label', 'imp:ready', '--limit', '100',
     '--json', 'repository,number,labels,createdAt,title']).map((issue) => ({ ...issue, searchedOwner: owner })));
-const queuedRaw = discoverQueueCandidates(queueRows, [...excludedRepos], o.only)
+const queuedRaw = discoverQueueCandidates(queueRows, [...excludedRepos, ...leasedSlugs()], o.only)
     // Main and overflow dispatchers must never claim the same repo concurrently.
     .filter((issue) => !otherBusy().includes(issue.repo));
 
