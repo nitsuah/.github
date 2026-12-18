@@ -98,7 +98,7 @@ const parse = (s, d) => { try { return JSON.parse(s || ''); } catch { return d; 
 const THREADS_QUERY = 'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:50){nodes{isResolved comments(first:1){nodes{body path}}}}}}}';
 
 /**
- * Run the remedy for one dead PR. gh(args) -> { code, out }. Returns { status: 'applied' | 'needs-human' | 'skipped' | 'error', ... };
+ * Run the remedy for one dead PR. gh(args) -> { code, out }. Returns { status: 'applied' | 'needs-human' | 'skipped' | 'error' | 'dry' (with `would`), ... };
  * `skipped` means nothing was changed and the normal ladder may handle it. `dry` changes nothing.
  */
 export function rebriefDeadPr({ gh, slug, pr, prData, dry = false } = {}) {
@@ -119,7 +119,7 @@ export function rebriefDeadPr({ gh, slug, pr, prData, dry = false } = {}) {
     const next = capped ? null : rewriteBrief(brief, { pr, findings: lines, gateCap });
     if (!capped && !has && (!next || lintBrief(next).problems.length)) return { status: 'skipped', why: 'rewritten brief failed lint' };
     const out = { issue, rebriefs: has ? n : n + 1, findings: lines.length, maxLines: bumpedMaxLines(brief, gateCap) };
-    if (dry) return { status: capped ? 'needs-human' : 'applied', ...out };
+    if (dry) return { status: 'dry', would: capped ? 'needs-human' : 'applied', ...out };
     const edit = (add, remove) => gh(['issue', 'edit', String(issue), '-R', slug, ...add.flatMap((l) => ['--add-label', l]), ...remove.flatMap((l) => ['--remove-label', l])]).code === 0;
     const closeNote = capped
         ? `${TRIAGE_MARK}\nClosing this PR: it stalled after the fix rounds, and #${issue} already has ${n} re-briefs, so it is marked \`imp:needs-human\` for a person.`
