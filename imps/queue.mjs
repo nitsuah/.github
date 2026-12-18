@@ -113,13 +113,14 @@ export function pickIssues({
     candidates, repos,
     max = DEFAULTS.max, wip = DEFAULTS.wip, perRepo = 1,
     quietHours = DEFAULTS.quietHours, dailyCap = Infinity,
-    runsLast24h = 0, cooldown = {}, wsjf = wsjfOn(), tiers = REPO_TIERS,
+    runsLast24h = 0, cooldown = {}, wsjf = wsjfOn(), tiers = {},
     cycleMax = max, // the whole cycle's --max: the .github cap is sized from it, `max` only bounds this batch
 }) {
     const openImp = Object.values(repos).reduce((n, r) => n + (r.impPRs || 0), 0);
     const room = Math.max(0, Math.min(max, wip - openImp, dailyCap - runsLast24h));
     const kind = (i) => { const l = labelNames(i.labels); return l.includes('bot:review') ? 0 : l.includes('bug') ? 1 : 2; }; // labels may be gh objects or names
-    const score = (i) => (wsjf ? wsjfScore(i, tiers) : 0); // WSJF: wsjf.mjs, repo-tiers.json
+    const score = (i) => (wsjf ? wsjfScore(i, REPO_TIERS) : 0); // WSJF: wsjf.mjs, repo-tiers.json
+    const tierOf = (repo) => tiers[String(repo).toLowerCase()] ?? 3; // T1=1, T2=2, T3=3, T4=4, unknown=3
     const busy = (r) => (r.humanPRs || 0) * 10 + ((r.lastCommitHours ?? 99) < quietHours ? 20 : 0);
     const byRepo = new Map();
     for (const i of candidates) {
@@ -129,13 +130,18 @@ export function pickIssues({
     }
     const picks = [];
     for (const [repo, list] of byRepo) {
-        list.sort((a, b) => score(b) - score(a) || kind(a) - kind(b) || (a.createdAt < b.createdAt ? -1 : 1));
+        // Sort within repo: tier first (T1 first), then WSJF score, then kind, then age
+        list.sort((a, b) => tierOf(a.repo) - tierOf(b.repo) || score(b) - score(a) || kind(a) - kind(b) || (a.createdAt < b.createdAt ? -1 : 1));
         picks.push(...list.slice(0, perRepo - ((repos[repo] || {}).impPRs || 0)));
     }
-    // A repo a human is working in still waits (their commits would collide); within each group the best WSJF score goes first.
-    const sorted = picks.sort((a, b) => Number(busy(repos[a.repo] || {}) > 0) - Number(busy(repos[b.repo] || {}) > 0) || score(b) - score(a)
-        || busy(repos[a.repo] || {}) - busy(repos[b.repo] || {}) || kind(a) - kind(b) || (a.createdAt < b.createdAt ? -1 : 1));
-    return (wsjf ? applyBudget(sorted, { repos, max: cycleMax, cfg: tiers, pool: [...byRepo.values()].flat() }) : sorted).slice(0, room);
+    // A repo a human is working in still waits (their commits would collide); within each group the best tier+WSJF score goes first.
+    const sorted = picks.sort((a, b) => Number(busy(repos[a.repo] || {}) > 0) - Number(busy(repos[b.repo] || {}) > 0)
+        || tierOf(a.repo) - tierOf(b.repo)
+        || score(b) - score(a)
+        || busy(repos[a.repo] || {}) - busy(repos[b.repo] || {})
+        || kind(a) - kind(b)
+        || (a.createdAt < b.createdAt ? -1 : 1));
+    return (wsjf ? applyBudget(sorted, { repos, max: cycleMax, cfg: REPO_TIERS, pool: [...byRepo.values()].flat() }) : sorted).slice(0, room);
 }
 
 /**

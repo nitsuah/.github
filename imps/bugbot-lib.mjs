@@ -15,6 +15,7 @@ import { parseJsonLenient, lastJsonObject } from './lib.mjs';
 // CodeRabbit comment readers live in coderabbit.mjs; re-exported so `import … from './bugbot-lib.mjs'` keeps working.
 export * from './coderabbit.mjs';
 import { CR_STALL_TEXT, crCleanCommit, crSkippedCommit, isCodeRabbit } from './coderabbit.mjs';
+import { loadTiers, getTier } from './tiers.mjs';
 export * from './bugbot-diff.mjs';
 export * from './bugbot-findings.mjs';
 export * from './bugbot-autofix.mjs';
@@ -314,8 +315,11 @@ export const isImpPr = (labels = []) => (labels || []).some((l) => {
 });
 
 /** Stalled first (so a CodeRabbit stall is reviewed this sweep), then imp PRs, green checks, oldest head. */
-export function prioritizeCandidates(prs = [], { answeredFirst = answeredFirstOn() } = {}) {
+export async function prioritizeCandidates(prs = [], { answeredFirst = answeredFirstOn() } = {}) {
     const age = (p) => ts(p.headAt) || Number.POSITIVE_INFINITY;
+    // Load tiers for tier-aware priority (cached)
+    const { tiers } = await loadTiers();
+    const tierOf = (p) => getTier(p.repository?.name || p.repo, tiers);
     // A reply waiting on a bugbot thread is a cheap judgement that can unblock a PR at once, while a new
     // review takes minutes. Answered PRs go first so a long sweep doesn't leave them for the next cycle
     // (.github#520 waited 55 min after its threads were answered, Dec 2). Kill switch: IMPS_BUGBOT_ANSWERED_FIRST=0.
@@ -329,6 +333,10 @@ export function prioritizeCandidates(prs = [], { answeredFirst = answeredFirstOn
         if (imp) return imp;
         const green = !!b.checksGreen - !!a.checksGreen;
         if (green) return green;
+        // Tier-aware: T1/T2 PRs get priority when rate limit cuts sweep short
+        const tierA = tierOf(a);
+        const tierB = tierOf(b);
+        if (tierA !== tierB) return tierA - tierB;
         return age(a) - age(b) || (a.number || 0) - (b.number || 0);
     });
 }
