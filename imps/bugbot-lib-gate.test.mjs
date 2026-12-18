@@ -86,7 +86,7 @@ test('shouldReviewHead: always mode reviews a CodeRabbit-reviewed head; fallback
     assert.equal(shouldReviewHead({ bugbot: null, crStatus: reviewed, always: false, force: true }), true);
 });
 
-test('prioritizeCandidates: imp PRs, then green checks, then oldest head', () => {
+test('prioritizeCandidates: imp PRs, then green checks, then oldest head', async () => {
     const t = (mins) => minsAgo(mins);
     const prs = [
         { number: 1, labels: [], checksGreen: false, headAt: t(10) },
@@ -95,14 +95,14 @@ test('prioritizeCandidates: imp PRs, then green checks, then oldest head', () =>
         { number: 4, labels: [], checksGreen: true, headAt: t(30) },
         { number: 5, labels: [{ name: 'imp' }], checksGreen: true, headAt: t(20) },
     ];
-    assert.deepEqual(prioritizeCandidates(prs).map((p) => p.number), [5, 3, 2, 4, 1]);
+    assert.deepEqual((await prioritizeCandidates(prs)).map((p) => p.number), [5, 3, 2, 4, 1]);
     assert.equal(isImpPr([{ name: 'imp:working' }]), true);
     assert.equal(isImpPr([{ name: 'bug' }]), false);
     const mixed = [
         { number: 1, labels: [{ name: 'imp' }], checksGreen: true, headAt: t(30), stalled: false },
         { number: 9, labels: [], checksGreen: false, headAt: t(1), stalled: true },
     ];
-    assert.deepEqual(prioritizeCandidates(mixed).map((p) => p.number), [9, 1]);
+    assert.deepEqual((await prioritizeCandidates(mixed)).map((p) => p.number), [9, 1]);
 });
 
 test('shouldApproveInPlace: approve plus dismiss only on a stalled, fully approved head', () => {
