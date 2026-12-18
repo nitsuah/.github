@@ -101,3 +101,32 @@ describe('dry run', () => {
     }
   });
 });
+
+describe('CLI', () => {
+  const cli = (args) => {
+    try {
+      return { code: 0, out: execFileSync(process.execPath, [new URL('./update-snapshots.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) };
+    } catch (e) { return { code: e.status, out: String(e.stdout), err: String(e.stderr) }; }
+  };
+  test('--dry-run prints one docker step on a feature branch and refuses on the default branch', () => {
+    const dir = tmpRepo();
+    try {
+      const journeys = join(dir, 'journeys.yml');
+      writeFileSync(journeys, `default: ${IMG}\n`);
+      git(dir, 'add', 'journeys.yml');
+      git(dir, 'commit', '-q', '-m', 'journeys');
+      git(dir, 'remote', 'add', 'origin', 'https://example.invalid/x.git');
+      git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+      git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+      const onMain = cli(['--repo', dir, '--journeys', journeys, '--dry-run']);
+      strictEqual(onMain.code, 1);
+      ok(/default branch/.test(onMain.err));
+      git(dir, 'checkout', '-q', '-b', 'feature');
+      const r = cli(['--repo', dir, '--journeys', journeys, '--dry-run']);
+      strictEqual(r.code, 0);
+      strictEqual(JSON.parse(r.out).filter((s) => s.cmd === 'docker').length, 1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
