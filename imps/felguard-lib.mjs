@@ -10,6 +10,7 @@ export const FELGUARD_MARK = '<!-- felguard';
 export const LADDERS = {
     infra: ['requeue', 'rebrief-focus', 'kit-proposal'],
     'gate-artifact': ['requeue', 'kit-proposal'],
+    'journey-infra': ['requeue', 'kit-proposal'],
     // rebrief-agent (rebrief.mjs) may run up to REBRIEF_MAX times; a ladder that still has not landed the issue ends with the owner.
     'slow-explore': ['rebrief-focus', 'rebrief-agent', 'split', 'kit-proposal', 'digest'],
     'missing-path': ['rebrief-focus', 'rebrief-agent', 'split', 'kit-proposal', 'digest'],
@@ -103,7 +104,12 @@ export function classify(ev = {}) {
     if (!r) {
         if (isKit) return { cls: 'kit', why: 'a kit change' };
         const hasImpMarker = comments.some((c) => /<!-- imp-(?:brief|claim|run \{)/.test(String(c)));
-        if (!hasImpMarker) return { cls: 'not-imp', why: 'no imp brief, claim or run record: not imp work' };
+        if (!hasImpMarker) {
+            if (/^\[journey\] journey run/i.test(ev.title || '') || /^ci\(journeys\):/i.test(ev.title || '')) {
+                return { cls: 'journey-infra', why: 'journey harness failure before imp run' };
+            }
+            return { cls: 'not-imp', why: 'no imp brief, claim or run record: not imp work' };
+        }
         return { cls: 'unknown', why: 'no run record' };
     }
     // A mid-run model switch is the router's doing, whatever turn it hit (kryptos#383 was re-briefed for it).

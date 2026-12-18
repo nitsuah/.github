@@ -160,9 +160,10 @@ test('a missing-checkout failure is infra (requeue), not split or a brief fix (#
     assert.equal(classify({ ...ev, comments: [note, '<!-- imp-invalid-brief -->\nInvalid brief'] }).cls, 'brief-invalid');
 });
 
-test('not-imp: journey run with no imp markers is classified as not-imp', () => {
+test('journey-infra: journey run with no imp markers is classified as journey-infra', () => {
     const ev = { kind: 'issue', repo: 'games', number: 465, title: '[journey] journey run › (harness): infra', labels: [], comments: [], kitRepo: '.github' };
-    assert.equal(classify(ev).cls, 'not-imp');
+    assert.equal(classify(ev).cls, 'journey-infra');
+    assert.equal(LADDERS['journey-infra'][0], 'requeue');
 });
 
 test('not-imp: same title with imp-brief marker stays unknown', () => {
