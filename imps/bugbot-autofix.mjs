@@ -9,10 +9,13 @@ export const AUTOFIX_MAX_LINES = 120;
 export function patchStats(patch = '') {
     const files = [];
     let lines = 0;
+    let inHunk = false; // inside a hunk every +/- line is content, even one that reads like a file header
     for (const raw of String(patch).split('\n')) {
+        if (raw.startsWith('diff --git ')) inHunk = false;
+        else if (raw.startsWith('@@')) inHunk = true;
         const file = (raw.match(/^diff --git a\/.+ b\/(.+)$/) || raw.match(/^\+\+\+ b\/(.+)$/) || [])[1];
         if (file && file !== '/dev/null' && !files.includes(file)) files.push(file);
-        if (/^[+-]/.test(raw) && !/^[+-]{3} /.test(raw)) lines++;
+        if (/^[+-]/.test(raw) && (inHunk || !/^[+-]{3} /.test(raw))) lines++;
     }
     return { files, lines };
 }
@@ -29,9 +32,11 @@ export function canAutoFix({ fork = false, isDefaultBranch = false, findings = [
     const blocking = (findings || []).filter((f) => f.severity === 'blocker' || f.severity === 'major');
     const minor = (findings || []).filter((f) => f.severity === 'minor');
     if (!blocking.length && !minor.length) return no('no blocking findings');
-    const named = [...new Set([...blocking, ...minor].map((f) => f.file).filter(Boolean))];
-    if (!named.length) return no('findings name no file');
     const allowed = new Set(prPaths || []);
+    const fileNames = (list) => [...new Set(list.map((f) => f.file).filter(Boolean))];
+    // Minor findings ride along only when they can be fixed in this PR; one outside the diff never blocks a blocker or major.
+    const named = blocking.length ? fileNames(blocking) : fileNames(minor).filter((f) => allowed.has(f));
+    if (!named.length) return no('findings name no file');
     if (named.some((f) => !allowed.has(f))) return no('finding is outside the PR diff');
     if (named.some((f) => /(^|\/)templates\//.test(f))) return no('patch touches template sources (generated copies are not rebuilt)');
     if (patch != null) {

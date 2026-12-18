@@ -37,6 +37,9 @@ test('canAutoFix: refuses forks, the default branch, oversize patches, outside f
     // Minor-only with patch > 40 lines should be refused
     const minorBigPatch = 'diff --git a/src/a.js b/src/a.js\n+++ b/src/a.js\n' + Array.from({ length: 41 }, (_, i) => `+L${i}`).join('\n') + '\n';
     assert.equal(canAutoFix({ ...baseMinor, patch: minorBigPatch }).ok, false);
+    // A minor finding outside the diff never blocks a major one; a minor-only run still needs a file the PR touches.
+    assert.equal(canAutoFix({ ...base, findings: [finding, { severity: 'minor', file: 'docs/x.md' }] }).ok, true);
+    assert.equal(canAutoFix({ findings: [{ severity: 'minor', file: 'docs/x.md' }], prPaths: ['src/a.js'] }).reason, 'findings name no file');
     assert.equal(AUTOFIX_MAX_LINES, 120);
     assert.deepEqual(patchStats(small).files, ['src/a.js']);
     assert.equal(patchStats(small).lines, 1);
@@ -176,4 +179,10 @@ test('shouldAskCodeRabbitApproval: once per head, only when CodeRabbit reviewed 
     assert.equal(shouldAskCodeRabbitApproval({ ...base, isImpPr: true }).ok, false);
     // more than one page of comments and no marker in the page read: do not risk a second ask
     assert.equal(shouldAskCodeRabbitApproval({ ...base, historyComplete: false }).ok, false);
+});
+
+test('patchStats: a added line that reads like a file header still counts inside a hunk', () => {
+    const patch = 'diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n@@ -1 +1,2 @@\n keep\n+++ not a header\n';
+    assert.equal(patchStats(patch).lines, 1);
+    assert.equal(patchStats('diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n').lines, 0);
 });
