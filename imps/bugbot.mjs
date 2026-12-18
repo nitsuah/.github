@@ -43,6 +43,7 @@ import { loadPr, riskFacts, ackAddedAfter } from './bugbot-pr.mjs';
 import { riskScan } from './risk-scan.mjs';
 import { riskHunks, riskPrompt, parseRiskReview, riskDecision, coverageGap, modelText } from './bugbot-risk.mjs';
 import { answerThreads, resolveThread } from './bugbot-threads.mjs';
+import { loadTiers } from './tiers.mjs';
 import { applyAutoFix } from './bugbot-fixrun.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -600,7 +601,7 @@ async function main() {
             log({ event: 'bugbot-error', pr: p.url, error: String(e.message).slice(0, 200) });
         }
     }
-    const prs = prioritizeCandidates(loaded);
+    const prs = prioritizeCandidates(loaded, { tiers: (await loadTiers()).tiers });
     // For the status line, which never calls GitHub: which PRs are still open as of this sweep.
     try {
         writeFileSync(join(HOME, 'bugbot-open.json'), JSON.stringify({ at: new Date().toISOString(), prs: prs.map((p) => p.url) }));
