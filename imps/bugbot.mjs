@@ -19,18 +19,17 @@
 // Kill switch: IMPS_BUGBOT=0. Events go to ~/.imps/bugbot.jsonl. Contract: imps/STANDARD.md § Bugbot.
 // Arguments, config and gh are in bugbot-ctx.mjs, the PR snapshot in bugbot-pr.mjs, thread replies in bugbot-threads.mjs.
 import { REVIEW_ATTEMPTS } from './review-attempts.mjs';
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, sep } from 'node:path';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseReview, maxRisk } from './lib.mjs';
 import { prRisk, fetchPrPaths, fetchAckEvents, ownerAcknowledged, riskMergeGate } from './checks.mjs';
-import { HOME, sh, git, chat, rows, machineName } from './runner.mjs';
+import { HOME, chat, rows, machineName } from './runner.mjs';
 import { mergedByAgentCommitBody } from './merge-attribution.mjs';
-import { editBlocksEnabled, extractEdits, applyEdits } from './edit-blocks.mjs';
 import {
     STATUS_CONTEXT, codeRabbitStatus, bugbotVerdictFor, buildBugbotReview, shouldDismissCodeRabbit,
     reviewGate, sweepCandidates, prioritizeCandidates, shouldReviewHead, shouldApproveInPlace, isDependabot, isLockfileOnly,
-    canAutoFix, extractPatch, autofixAttempts, buildHandoffComment, alreadyHandedBack, findingsFromThreads, isImpPr, patchStats,
+    canAutoFix, autofixAttempts, buildHandoffComment, alreadyHandedBack, findingsFromThreads, actionableFindings, isImpPr,
     reviewsInLastDay, isCodeRabbit, THREAD_MARK,
     settledFindings, withoutSettled, requireEvidence, canClearVerdict, APPROVE_ASK_MARK, shouldAskCodeRabbitApproval,
     latestPassedVerdict, ownChanges, sameOwnChanges, diffPaths,
@@ -45,6 +44,7 @@ import { riskScan } from './risk-scan.mjs';
 import { riskHunks, riskPrompt, parseRiskReview, riskDecision, coverageGap, modelText } from './bugbot-risk.mjs';
 import { answerThreads, resolveThread } from './bugbot-threads.mjs';
 import { loadTiers } from './tiers.mjs';
+import { applyAutoFix } from './bugbot-fixrun.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const [cmd = 'sweep', target] = positionals;
@@ -280,65 +280,6 @@ async function unjam(pr, a) {
     return done(ghOnHead(pr, pr.headSha, ['pr', 'merge', String(pr.number), '-R', pr.slug, '--squash', '--match-head-commit', pr.headSha, '--body', mergeBody]), 'merge');
 }
 
-function cheapTests(dir, files) {
-    return [...new Set((files || []).flatMap((f) => { const s = f.replace(/\.[^.]+$/, ''); return [`${s}.test.mjs`, `${s}.test.js`]; }))].filter((rel) => existsSync(join(dir, rel)));
-}
-
-async function applyAutoFix(pr, findings, prPaths, defaultBranch) {
-    log({ event: 'bugbot-autofix-attempt', pr: pr.url, sha: pr.headSha });
-    const diff = gh(['pr', 'diff', String(pr.number), '-R', pr.slug]).out || '';
-    const list = (findings || []).filter((f) => f.severity === 'blocker' || f.severity === 'major')
-        .map((f) => `- **${f.severity}** \`${f.file}:${f.line || '?'}\` ${f.title}\n  ${String(f.detail || '').slice(0, 800)}`).join('\n');
-    const useEdits = editBlocksEnabled(); // picks both the prompt and the parser
-    const prompt = `${readFileSync(join(HERE, useEdits ? 'BUGBOT-FIX.md' : 'BUGBOT-FIX-DIFF.md'), 'utf8')}\n\n## Findings\n\n${list}\n\n## The diff (head ${pr.headSha})\n\n\`\`\`diff\n${diff.slice(0, 60_000)}\n\`\`\``;
-    const metrics = await chat({ model: o.model, maxTokens: 8000, minutes: 8, stream: true, prompt });
-    // Edit blocks first (exact SEARCH/REPLACE, applied in code); a unified diff stays accepted as the fallback.
-    const edits = useEdits && metrics.end === 'success' ? extractEdits(metrics.finalText || '') : []; // a truncated reply may stop between blocks
-    const format = edits.length ? 'edits' : 'diff';
-    let patch = edits.length || metrics.end !== 'success' ? null : extractPatch(metrics.finalText || '');
-    // A cut-off or unparseable reply has neither edits nor a patch: pass '' so it is refused as empty (null means "edits, no patch yet").
-    const check = canAutoFix({ fork: false, isDefaultBranch: false, findings, prPaths, patch: edits.length ? null : patch || '', attemptsThisHead: 0, attemptsToday: 0 });
-    if (!check.ok) {
-        log({ event: 'bugbot-autofix-failed', pr: pr.url, sha: pr.headSha, reason: check.reason, format, served: metrics.served, tokens: metrics.tokens });
-        return { ok: false, reason: check.reason };
-    }
-    if (!pr.headRef || pr.headRef === defaultBranch) return { ok: false, reason: 'default branch' };
-    const dir = mkdtempSync('/tmp/bugbot-fix-XXXXXX');
-    const fail = (reason) => { log({ event: 'bugbot-autofix-failed', pr: pr.url, sha: pr.headSha, reason, format }); return { ok: false, reason }; };
-    try {
-        const clone = gh(['repo', 'clone', pr.slug, dir, '--', '--depth', '1', '--branch', pr.headRef]);
-        if (clone.code) return fail(`clone failed: ${clone.err.slice(0, 120)}`);
-        if ((git(dir, 'rev-parse', '--abbrev-ref', 'HEAD').out || '') === defaultBranch) return fail('default branch');
-        if (edits.length) {
-            // Resolve every path and keep it inside the clone, so a symlink named like a PR file can't reach outside.
-            const root = realpathSync(dir);
-            const inClone = (f) => { try { const p = realpathSync(join(dir, f)); return p.startsWith(root + sep) ? p : null; } catch { return null; } };
-            const read = (f) => { const p = inClone(f); try { return p ? readFileSync(p, 'utf8') : null; } catch { return null; } };
-            const res = applyEdits(edits, read, { allowed: new Set(prPaths), resolve: inClone });
-            if (!res.ok) return fail(`edits not applied: ${res.reason}`);
-            for (const [f, text] of Object.entries(res.files)) { const p = inClone(f); if (!p) return fail(`edits not applied: ${f} resolves outside the clone`); writeFileSync(p, text); }
-            patch = git(dir, 'diff').out || '';
-            const after = canAutoFix({ fork: false, isDefaultBranch: false, findings, prPaths, patch, attemptsThisHead: 0, attemptsToday: 0 });
-            if (!after.ok) return fail(after.reason);
-        } else {
-            writeFileSync(join(dir, '.bugbot.patch'), patch);
-            let applied = git(dir, 'apply', '--whitespace=nowarn', '.bugbot.patch');
-            // Miscounted hunk headers are the usual "corrupt patch"; --recount rebuilds them from the body.
-            if (applied.code) applied = git(dir, 'apply', '--recount', '--whitespace=nowarn', '.bugbot.patch');
-            rmSync(join(dir, '.bugbot.patch'), { force: true });
-            if (applied.code) return fail(`apply failed: ${applied.err.slice(0, 120)}`);
-        }
-        const tests = cheapTests(dir, patchStats(patch).files);
-        if (tests.length && sh('node', ['--test', ...tests], { cwd: dir }).code) return fail('focused tests failed');
-        git(dir, 'add', '-u');
-        if (git(dir, 'commit', '-m', `fix: bugbot auto-fix on ${pr.slug}#${pr.number}`).code) return fail('nothing to commit');
-        const push = git(dir, 'push', 'origin', `HEAD:${pr.headRef}`);
-        if (push.code) return fail(`push failed: ${push.err.slice(0, 120)}`);
-        log({ event: 'bugbot-autofix', pr: pr.url, sha: pr.headSha, format, files: patchStats(patch).files, lines: patchStats(patch).lines, tests: tests.length || undefined, served: metrics.served, tokens: metrics.tokens });
-        return { ok: true };
-    } finally { try { rmSync(dir, { recursive: true, force: true }); } catch { /* best effort */ } }
-}
-
 function postHandoff(pr, findings, reason) {
     const isImp = isImpPr(pr.labels);
     const body = buildHandoffComment({ sha: pr.headSha, findings, autoFixReason: reason, isImp });
@@ -372,11 +313,19 @@ async function fixOrHandBack(pr, findings) {
 }
 
 /** The review-standoff lane (standoff-lib.mjs): follow-ups, the once-per-head record, then resolve + dismiss. */
-function standoffStep(pr, a) {
+async function standoffStep(pr, a) {
     const p = a.standoff;
     if (p.stage === 'none' && !/one per head/.test(p.reason)) return null;
     const note = (stage, extra = {}) => log({ event: 'bugbot-standoff', stage, pr: pr.url, sha: pr.headSha, reason: p.reason, classes: p.threads.map((x) => x.cls), ...extra, dryRun: o['dry-run'] || undefined });
     note(p.stage);
+    // A non-imp PR has no fix loop to own its actionable threads (fix.mjs only runs on imp PRs): bugbot fixes them itself,
+    // through the same gated auto-fix as its own findings (caps, attempt log, dry-run), or hands back once per head.
+    if (p.stage === 'route-fix' && !isImpPr(pr.labels)) {
+        const open = p.threads.filter((x) => x.cls === 'actionable-code' && !x.t.isResolved).map((x) => x.t);
+        const findings = actionableFindings(open); // nothing mappable: leave the threads alone rather than hand back an empty list
+        const acted = findings.length ? await fixOrHandBack(pr, findings) : null;
+        if (acted) return acted;
+    }
     if (o['dry-run'] || !['file-followups', 'record', 'dismiss'].includes(p.stage)) return null;
     const reply = (t, body) => !gh(['api', 'graphql', '-f', 'query=mutation($t:ID!,$b:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$t,body:$b}){comment{id}}}', '-f', `t=${t.id}`, '-f', `b=${body}`]).code;
     if (p.stage === 'file-followups') {
@@ -405,6 +354,12 @@ function standoffStep(pr, a) {
     return 'standoff-dismissed';
 }
 
+let selfLogin; // the token's login, read once per process; null when gh could not tell
+function isSelfAuthored(pr) {
+    if (selfLogin === undefined) { const r = gh(['api', 'user', '--jq', '.login']); selfLogin = r.code ? null : r.out.trim().toLowerCase(); }
+    return !!selfLogin && selfLogin === String(pr.author || '').toLowerCase();
+}
+
 /** Approve a stalled head in place of CodeRabbit, then dismiss a stale CHANGES_REQUESTED. */
 function signOff(pr, a) {
     const want = shouldApproveInPlace({
@@ -414,12 +369,14 @@ function signOff(pr, a) {
     let approved = !!pr.bugbotApprovedHead;
     if (want.ok && !approved && !o['dry-run']) {
         const body = `<!-- bugbot sha=${pr.headSha} verdict=approve scope=full -->\nBugbot approved this head in place of a stalled CodeRabbit.`;
-        const res = ghOnHead(pr, pr.headSha, ['api', `repos/${pr.slug}/pulls/${pr.number}/reviews`, '-X', 'POST', '--input', '-'], {
+        // GitHub refuses a review by the PR's own author (422): skip the call and keep the success status instead.
+        const self = isSelfAuthored(pr);
+        const res = self ? { code: 1, err: '' } : ghOnHead(pr, pr.headSha, ['api', `repos/${pr.slug}/pulls/${pr.number}/reviews`, '-X', 'POST', '--input', '-'], {
             input: JSON.stringify({ commit_id: pr.headSha, event: 'APPROVE', body }),
         });
         if (res.code) {
-            // Self-approval is often refused when bugbot posts as the PR author; the success status still stands.
-            log({ event: 'bugbot-approve-blocked', pr: pr.url, sha: pr.headSha, error: res.err.slice(0, 200) });
+            if (!self) log({ event: 'bugbot-approve-blocked', pr: pr.url, sha: pr.headSha, error: res.err.slice(0, 200) });
+            else if (!events().some((e) => e.event === 'bugbot-approve-skip-self' && e.pr === pr.url && e.sha === pr.headSha)) log({ event: 'bugbot-approve-skip-self', pr: pr.url, sha: pr.headSha });
             writeStatus(pr, 'success', statusDescription('approve', a.bugbot?.scope === 'partial'), a.bugbot?.url);
         } else {
             log({ event: 'bugbot-approve', pr: pr.url, sha: pr.headSha });
@@ -556,7 +513,7 @@ async function handle(slug, number, { force = false, budget = { left: Infinity }
         const acted = await fixOrHandBack(pr, findingsFromThreads(pr.threads));
         if (acted) return { pr: pr.url, action: acted, gate: a.gate };
     }
-    const so = standoffStep(pr, a);
+    const so = await standoffStep(pr, a);
     if (so) return { pr: pr.url, action: so, gate: a.gate };
     const signed = signOff(pr, a);
     if (signed && !o['dry-run']) { pr = loadPr(slug, number); a = assess(pr); }

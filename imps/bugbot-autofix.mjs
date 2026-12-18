@@ -5,14 +5,17 @@ import { parseJsonLenient } from './lib.mjs';
 import { THREAD_MARK, ts } from './bugbot-marks.mjs';
 
 export const HANDOFF_MARK = '<!-- bugbot-handoff';
-export const AUTOFIX_MAX_LINES = 30;
+export const AUTOFIX_MAX_LINES = 120;
 export function patchStats(patch = '') {
     const files = [];
     let lines = 0;
+    let inHunk = false; // inside a hunk every +/- line is content, even one that reads like a file header
     for (const raw of String(patch).split('\n')) {
+        if (raw.startsWith('diff --git ')) inHunk = false;
+        else if (raw.startsWith('@@')) inHunk = true;
         const file = (raw.match(/^diff --git a\/.+ b\/(.+)$/) || raw.match(/^\+\+\+ b\/(.+)$/) || [])[1];
         if (file && file !== '/dev/null' && !files.includes(file)) files.push(file);
-        if (/^[+-]/.test(raw) && !/^[+-]{3} /.test(raw)) lines++;
+        if (/^[+-]/.test(raw) && (inHunk || !/^[+-]{3} /.test(raw))) lines++;
     }
     return { files, lines };
 }
@@ -20,17 +23,20 @@ export function extractPatch(text = '') {
     const blocks = [...String(text).matchAll(/```(?:diff)?\s*\n([\s\S]*?)\n```/g)].map((m) => m[1]);
     return blocks.reverse().find((b) => /^diff --git /m.test(b) || /^\+\+\+ /m.test(b)) || '';
 }
-export function canAutoFix({ fork = false, isDefaultBranch = false, findings = [], prPaths = [], patch = null, attemptsThisHead = 0, attemptsToday = 0, maxLines = AUTOFIX_MAX_LINES, perHead = 1, perPrPerDay = 2 } = {}) {
+export function canAutoFix({ fork = false, isDefaultBranch = false, findings = [], prPaths = [], patch = null, attemptsThisHead = 0, attemptsToday = 0, maxLines = AUTOFIX_MAX_LINES, perHead = 2, perPrPerDay = 6 } = {}) {
     const no = (reason) => ({ ok: false, reason });
     if (fork) return no('fork');
     if (isDefaultBranch) return no('default branch');
     if (attemptsThisHead >= perHead) return no('already tried this head');
     if (attemptsToday >= perPrPerDay) return no(`daily auto-fix cap (${perPrPerDay})`);
     const blocking = (findings || []).filter((f) => f.severity === 'blocker' || f.severity === 'major');
-    if (!blocking.length) return no('no blocking findings');
-    const named = [...new Set(blocking.map((f) => f.file).filter(Boolean))];
-    if (!named.length) return no('findings name no file');
+    const minor = (findings || []).filter((f) => f.severity === 'minor');
+    if (!blocking.length && !minor.length) return no('no blocking findings');
     const allowed = new Set(prPaths || []);
+    const fileNames = (list) => [...new Set(list.map((f) => f.file).filter(Boolean))];
+    // Minor findings ride along only when they can be fixed in this PR; one outside the diff never blocks a blocker or major.
+    const named = blocking.length ? fileNames(blocking) : fileNames(minor).filter((f) => allowed.has(f));
+    if (!named.length) return no('findings name no file');
     if (named.some((f) => !allowed.has(f))) return no('finding is outside the PR diff');
     if (named.some((f) => /(^|\/)templates\//.test(f))) return no('patch touches template sources (generated copies are not rebuilt)');
     if (patch != null) {
@@ -39,6 +45,8 @@ export function canAutoFix({ fork = false, isDefaultBranch = false, findings = [
         if (files.some((f) => !allowed.has(f))) return no('patch touches a file outside the PR');
         if (files.some((f) => /(^|\/)templates\//.test(f))) return no('patch touches template sources (generated copies are not rebuilt)');
         if (lines > maxLines) return no(`patch is ${lines} lines (max ${maxLines})`);
+        // Allow minor findings when patch is under 40 lines
+        if (minor.length && !blocking.length && lines > 40) return no('minor-only findings need patch <= 40 lines');
     }
     return { ok: true, reason: 'eligible' };
 }
@@ -78,4 +86,15 @@ export function parseHandoffComment(body = '') {
     } catch {
         return null;
     }
+}
+/** Open actionable review threads of any author (CodeRabbit included) as findings; severity comes from the heading, `major` when it has none. */
+export function actionableFindings(threads = []) {
+    return (threads || []).flatMap((t) => {
+        const body = String(t.comments?.[0]?.body || '');
+        if (t.isResolved || !body.trim() || !t.path) return [];
+        const sev = (body.match(/\b(blocker|critical|major|minor)\b/i) || [])[1]?.toLowerCase();
+        // The heading reads "<severity> · <category> · <title>"; the markup before the first dot is left out of the title.
+        const text = (body.includes('·') ? body.split('·').slice(1).join('·') : body).replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+        return [{ severity: sev === 'critical' ? 'blocker' : sev || 'major', title: text.slice(0, 120), detail: body, file: t.path, line: t.line, quote: '' }];
+    });
 }
