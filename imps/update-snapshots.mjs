@@ -42,7 +42,6 @@ export function filterSnapshotPaths(paths) {
 export function buildPlan({ repoDir, image, files, branch }) {
   const plan = [];
 
-  // Docker step (a): run with --update-snapshots=changed
   plan.push({
     cmd: 'docker',
     args: [
@@ -55,21 +54,16 @@ export function buildPlan({ repoDir, image, files, branch }) {
     ]
   });
 
-  // Git checkout branch (b)
   plan.push({ cmd: 'git', args: ['checkout', '-b', branch] });
 
-  // Git add kept files (c)
   if (files.length > 0) {
     plan.push({ cmd: 'git', args: ['add', '--', ...files] });
   }
 
-  // Git commit (d)
   plan.push({ cmd: 'git', args: ['commit', '-m', 'test: refresh playwright snapshot baselines'] });
 
-  // Git push (e)
   plan.push({ cmd: 'git', args: ['push', '-u', 'origin', branch] });
 
-  // GH PR create (f)
   plan.push({
     cmd: 'gh',
     args: [
