@@ -165,6 +165,11 @@ test('not-imp: journey run with no imp markers is classified as not-imp', () => 
     assert.equal(classify(ev).cls, 'not-imp');
 });
 
+test('journey-infra: journey run with no imp markers is infra (no clone target)', () => {
+    const ev = { kind: 'issue', repo: 'games', number: 465, title: '[journey] journey run › (harness): infra', labels: ['imp', 'imp:failed'], comments: ['The imp failed before a run.\n\nError: missing checkout C:\\Users\\x\\code\\nitsuah-io. Setup clones nitsuah/.github into IMPS_CODE/.github'], kitRepo: '.github' };
+    assert.equal(classify(ev).cls, 'infra');
+});
+
 test('not-imp: same title with imp-brief marker stays unknown', () => {
     const ev = { kind: 'issue', repo: 'games', number: 465, title: '[journey] journey run › (harness): infra', labels: [], comments: ['<!-- imp-brief -->\nbrief'], kitRepo: '.github' };
     assert.equal(classify(ev).cls, 'unknown');
