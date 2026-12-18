@@ -15,17 +15,29 @@ test('canAutoFix: refuses forks, the default branch, oversize patches, outside f
     assert.equal(canAutoFix(base).ok, true);
     assert.equal(canAutoFix({ ...base, fork: true }).reason, 'fork');
     assert.equal(canAutoFix({ ...base, isDefaultBranch: true }).reason, 'default branch');
-    assert.equal(canAutoFix({ ...base, attemptsThisHead: 1 }).reason, 'already tried this head');
-    assert.equal(canAutoFix({ ...base, attemptsToday: 2 }).ok, false);
+    // perHead is now 2
+    assert.equal(canAutoFix({ ...base, attemptsThisHead: 2 }).reason, 'already tried this head');
+    assert.equal(canAutoFix({ ...base, attemptsThisHead: 1 }).ok, true);
+    // perPrPerDay is now 6
+    assert.equal(canAutoFix({ ...base, attemptsToday: 6 }).ok, false);
+    assert.equal(canAutoFix({ ...base, attemptsToday: 5 }).ok, true);
     assert.equal(canAutoFix({ ...base, findings: [{ ...finding, file: 'src/b.js' }] }).reason, 'finding is outside the PR diff');
     const small = 'diff --git a/src/a.js b/src/a.js\n--- a/src/a.js\n+++ b/src/a.js\n@@ -1 +1,2 @@\n keep\n+new\n';
     assert.equal(canAutoFix({ ...base, patch: small }).ok, true);
     assert.equal(canAutoFix({ ...base, patch: '' }).reason, 'empty patch');
-    const big = 'diff --git a/src/a.js b/src/a.js\n+++ b/src/a.js\n' + Array.from({ length: 31 }, (_, i) => `+L${i}`).join('\n') + '\n';
+    // AUTOFIX_MAX_LINES is now 120
+    const big = 'diff --git a/src/a.js b/src/a.js\n+++ b/src/a.js\n' + Array.from({ length: 121 }, (_, i) => `+L${i}`).join('\n') + '\n';
     assert.equal(canAutoFix({ ...base, patch: big }).ok, false);
     assert.equal(canAutoFix({ ...base, patch: 'diff --git a/src/b.js b/src/b.js\n+++ b/src/b.js\n+x\n' }).reason, 'patch touches a file outside the PR');
-    assert.equal(canAutoFix({ ...base, findings: [{ severity: 'minor', file: 'src/a.js' }] }).reason, 'no blocking findings');
-    assert.equal(AUTOFIX_MAX_LINES, 30);
+    // Minor findings are now allowed (when patch < 40 lines)
+    const minorFinding = { severity: 'minor', file: 'src/a.js', line: 10, title: 'nit' };
+    const baseMinor = { findings: [minorFinding], prPaths: ['src/a.js'] };
+    assert.equal(canAutoFix(baseMinor).ok, true);
+    assert.equal(canAutoFix({ ...baseMinor, patch: small }).ok, true);
+    // Minor-only with patch > 40 lines should be refused
+    const minorBigPatch = 'diff --git a/src/a.js b/src/a.js\n+++ b/src/a.js\n' + Array.from({ length: 41 }, (_, i) => `+L${i}`).join('\n') + '\n';
+    assert.equal(canAutoFix({ ...baseMinor, patch: minorBigPatch }).ok, false);
+    assert.equal(AUTOFIX_MAX_LINES, 120);
     assert.deepEqual(patchStats(small).files, ['src/a.js']);
     assert.equal(patchStats(small).lines, 1);
     assert.match(extractPatch('intro\n```diff\n' + small + '```\n'), /diff --git a\/src\/a\.js/);
