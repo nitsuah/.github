@@ -18,7 +18,7 @@ import { dueProposals, PROPOSAL_MARK } from './felguard-rsi.mjs';
 import { SPLIT_LABEL } from './feed-slice.mjs';
 import { REBRIEF_MAX, REBRIEF_RUNG } from './rebrief.mjs';
 import { rateGate } from './rate-gate.mjs';
-import { classify, chooseRemedy, remedyStats, signature, judgeOutcome, focusBrief, widenAllow, digestBody, FELGUARD_MARK } from './felguard-lib.mjs';
+import { classify, chooseRemedy, remedyStats, signature, judgeOutcome, focusBrief, widenAllow, digestBody, FELGUARD_MARK, LADDERS } from './felguard-lib.mjs';
 
 export const DIGEST_TITLE = 'Felguard: needs Austin';
 const LABELS = { 'felguard:triaged': '5319e7', 'felguard:requeued': '0e8a16', 'felguard:needs-austin': 'b60205', 'felguard:lane-visual': 'c5def5', 'felguard:lane-verify': 'c5def5', 'felguard:lane-session': 'c5def5', 'felguard:lockfile': 'fbca04', 'imp:needs-brief': 'fbca04', [SPLIT_LABEL]: 'fbca04' };
@@ -82,6 +82,7 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
         const sig = signature(ev);
         if (lastSig.get(ref) === sig) { if (human.get(ref)?.cls !== 'human') human.delete(ref); continue; }
         const c = classify(ev);
+        if (LADDERS[c.cls]?.length === 0) continue;
         // With the agent re-brief off, its rung counts as used up so the ladder goes on.
         const tried = [...history.filter((e) => e.event === 'remedy' && e.ref === ref).map((e) => e.remedy), ...(rebrief ? [] : Array(REBRIEF_MAX).fill(REBRIEF_RUNG))];
         const remedy = c.cls === 'human' ? 'digest' : chooseRemedy(c.cls, tried, stats);

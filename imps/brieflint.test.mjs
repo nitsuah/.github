@@ -318,6 +318,30 @@ test('test file not on origin/main is a problem (skyview#326, kryptos#449, motor
     assert.ok(r7.warnings.some((w) => w.includes('substring filter') && w.includes('a.test.mjs')));
 });
 
+test('python test files (test_*.py, *_test.py) checked for existence on origin/main', () => {
+    const exists = (p) => p === 'a.py' || p === 'tests/test_module.py' || p === 'tests/other_test.py';
+    // test_*.py pattern
+    const b1 = brief('test: docker run x sh -c "python -m pytest tests/test_new.py"\n');
+    const r1 = lintBrief(b1, { exists });
+    assert.ok(r1.problems.some((p) => p.includes('test file not on origin/main: tests/test_new.py')));
+    // *_test.py pattern
+    const b2 = brief('test: docker run x sh -c "python -m pytest tests/new_test.py"\n');
+    const r2 = lintBrief(b2, { exists });
+    assert.ok(r2.problems.some((p) => p.includes('test file not on origin/main: tests/new_test.py')));
+    // existing python test files pass
+    const b3 = brief('test: docker run x sh -c "python -m pytest tests/test_module.py"\n');
+    assert.deepEqual(lintBrief(b3, { exists }).problems, []);
+    const b4 = brief('test: docker run x sh -c "python -m pytest tests/other_test.py"\n');
+    assert.deepEqual(lintBrief(b4, { exists }).problems, []);
+    // non-test python files not checked
+    const b5 = brief('test: docker run x sh -c "python -m pytest tests/module.py"\n');
+    assert.deepEqual(lintBrief(b5, { exists }).problems, []);
+    // bare python test names are substring filters: warning, not problem
+    const r6 = lintBrief(brief('test: docker run x sh -c "python -m pytest test_something.py"\n'), { exists });
+    assert.deepEqual(r6.problems, []);
+    assert.ok(r6.warnings.some((w) => w.includes('substring filter') && w.includes('test_something.py')));
+});
+
 test('vitest config with no include array skips the check', () => {
     const testBrief = brief(
         'test: docker run x sh -c "npx vitest run dashboard/tests/a.test.mjs"\n',

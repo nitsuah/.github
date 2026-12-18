@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    reviewsInLastDay, THREAD_MARK, ACCEPTED_MARK, isDependabot, isLockfileOnly, isImpPr, canAutoFix, patchStats, extractPatch, autofixAttempts, buildHandoffComment, parseHandoffComment, alreadyHandedBack, findingsFromThreads, HANDOFF_MARK, AUTOFIX_MAX_LINES, settledFindings, matchesSettled,
+    reviewsInLastDay, THREAD_MARK, ACCEPTED_MARK, isDependabot, isLockfileOnly, isImpPr, canAutoFix, patchStats, extractPatch, autofixAttempts, buildHandoffComment, parseHandoffComment, alreadyHandedBack, findingsFromThreads, actionableFindings, HANDOFF_MARK, AUTOFIX_MAX_LINES, settledFindings, matchesSettled,
 } from './bugbot-lib.mjs';
 
 const HEAD = 'a'.repeat(40);
@@ -15,17 +15,32 @@ test('canAutoFix: refuses forks, the default branch, oversize patches, outside f
     assert.equal(canAutoFix(base).ok, true);
     assert.equal(canAutoFix({ ...base, fork: true }).reason, 'fork');
     assert.equal(canAutoFix({ ...base, isDefaultBranch: true }).reason, 'default branch');
-    assert.equal(canAutoFix({ ...base, attemptsThisHead: 1 }).reason, 'already tried this head');
-    assert.equal(canAutoFix({ ...base, attemptsToday: 2 }).ok, false);
+    // perHead is now 2
+    assert.equal(canAutoFix({ ...base, attemptsThisHead: 2 }).reason, 'already tried this head');
+    assert.equal(canAutoFix({ ...base, attemptsThisHead: 1 }).ok, true);
+    // perPrPerDay is now 6
+    assert.equal(canAutoFix({ ...base, attemptsToday: 6 }).ok, false);
+    assert.equal(canAutoFix({ ...base, attemptsToday: 5 }).ok, true);
     assert.equal(canAutoFix({ ...base, findings: [{ ...finding, file: 'src/b.js' }] }).reason, 'finding is outside the PR diff');
     const small = 'diff --git a/src/a.js b/src/a.js\n--- a/src/a.js\n+++ b/src/a.js\n@@ -1 +1,2 @@\n keep\n+new\n';
     assert.equal(canAutoFix({ ...base, patch: small }).ok, true);
     assert.equal(canAutoFix({ ...base, patch: '' }).reason, 'empty patch');
-    const big = 'diff --git a/src/a.js b/src/a.js\n+++ b/src/a.js\n' + Array.from({ length: 31 }, (_, i) => `+L${i}`).join('\n') + '\n';
+    // AUTOFIX_MAX_LINES is now 120
+    const big = 'diff --git a/src/a.js b/src/a.js\n+++ b/src/a.js\n' + Array.from({ length: 121 }, (_, i) => `+L${i}`).join('\n') + '\n';
     assert.equal(canAutoFix({ ...base, patch: big }).ok, false);
     assert.equal(canAutoFix({ ...base, patch: 'diff --git a/src/b.js b/src/b.js\n+++ b/src/b.js\n+x\n' }).reason, 'patch touches a file outside the PR');
-    assert.equal(canAutoFix({ ...base, findings: [{ severity: 'minor', file: 'src/a.js' }] }).reason, 'no blocking findings');
-    assert.equal(AUTOFIX_MAX_LINES, 30);
+    // Minor findings are now allowed (when patch < 40 lines)
+    const minorFinding = { severity: 'minor', file: 'src/a.js', line: 10, title: 'nit' };
+    const baseMinor = { findings: [minorFinding], prPaths: ['src/a.js'] };
+    assert.equal(canAutoFix(baseMinor).ok, true);
+    assert.equal(canAutoFix({ ...baseMinor, patch: small }).ok, true);
+    // Minor-only with patch > 40 lines should be refused
+    const minorBigPatch = 'diff --git a/src/a.js b/src/a.js\n+++ b/src/a.js\n' + Array.from({ length: 41 }, (_, i) => `+L${i}`).join('\n') + '\n';
+    assert.equal(canAutoFix({ ...baseMinor, patch: minorBigPatch }).ok, false);
+    // A minor finding outside the diff never blocks a major one; a minor-only run still needs a file the PR touches.
+    assert.equal(canAutoFix({ ...base, findings: [finding, { severity: 'minor', file: 'docs/x.md' }] }).ok, true);
+    assert.equal(canAutoFix({ findings: [{ severity: 'minor', file: 'docs/x.md' }], prPaths: ['src/a.js'] }).reason, 'findings name no file');
+    assert.equal(AUTOFIX_MAX_LINES, 120);
     assert.deepEqual(patchStats(small).files, ['src/a.js']);
     assert.equal(patchStats(small).lines, 1);
     assert.match(extractPatch('intro\n```diff\n' + small + '```\n'), /diff --git a\/src\/a\.js/);
@@ -164,4 +179,26 @@ test('shouldAskCodeRabbitApproval: once per head, only when CodeRabbit reviewed 
     assert.equal(shouldAskCodeRabbitApproval({ ...base, isImpPr: true }).ok, false);
     // more than one page of comments and no marker in the page read: do not risk a second ask
     assert.equal(shouldAskCodeRabbitApproval({ ...base, historyComplete: false }).ok, false);
+});
+
+test('patchStats: a added line that reads like a file header still counts inside a hunk', () => {
+    const patch = 'diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n@@ -1 +1,2 @@\n keep\n+++ not a header\n';
+    assert.equal(patchStats(patch).lines, 1);
+    assert.equal(patchStats('diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n').lines, 0);
+});
+
+test('actionableFindings: CodeRabbit and bugbot threads both become findings; resolved or file-less threads do not', () => {
+    const th = (body, extra = {}) => ({ path: 'src/a.js', line: 3, isResolved: false, comments: [{ body }], ...extra });
+    const found = actionableFindings([
+        th('<!-- coderabbit-ai-generated:v1 -->\n**<img alt=\"\"> Major** · **Functional Correctness**\n\n**Await the call.**'),
+        th('<!-- bugbot-thread --> **minor** · Missing trim'),
+        th('**Critical** · bad'),
+        th('plain note with no heading'),
+        th('Major · skipped', { isResolved: true }),
+        th('Major · no file', { path: '' }),
+    ]);
+    assert.deepEqual(found.map((f) => f.severity), ['major', 'minor', 'blocker', 'major']);
+    assert.equal(found[0].file, 'src/a.js');
+    assert.match(found[0].title, /^Functional Correctness/);
+    assert.equal(found[1].title, 'Missing trim');
 });

@@ -81,7 +81,7 @@ test('later edits see earlier edits to the same file', () => {
 test('kill switch and bugbot wiring', () => {
     assert.equal(editBlocksEnabled({}), true);
     assert.equal(editBlocksEnabled({ IMPS_EDIT_BLOCKS: '0' }), false);
-    const bot = readFileSync(new URL('./bugbot.mjs', import.meta.url), 'utf8');
+    const bot = readFileSync(new URL('./bugbot-fixrun.mjs', import.meta.url), 'utf8');
     assert.match(bot, /useEdits && metrics\.end === 'success' \? extractEdits/);
     assert.match(bot, /useEdits \? 'BUGBOT-FIX\.md' : 'BUGBOT-FIX-DIFF\.md'/);
     assert.match(bot, /realpathSync\(join\(dir, f\)\)/);
@@ -118,7 +118,7 @@ test('a PR file named like an Object key is read, and two paths to one file reje
 });
 
 test('bugbot never parses a truncated auto-fix reply', () => {
-    const src = readFileSync(new URL('./bugbot.mjs', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('./bugbot-fixrun.mjs', import.meta.url), 'utf8');
     assert.match(src, /const edits = useEdits && metrics\.end === 'success' \? extractEdits/);
     assert.match(src, /let patch = edits\.length \|\| metrics\.end !== 'success' \? null : extractPatch/);
     assert.match(src, /applyEdits\(edits, read, \{ allowed: new Set\(prPaths\), resolve: inClone \}\)/);
