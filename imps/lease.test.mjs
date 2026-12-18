@@ -57,7 +57,7 @@ test('acquire creates the issue (label, title, front matter), then another holde
     const r = acquireLease({ gh: f.gh, repo: 'nitsuah/fire', holder: 'swarm', machine: 'box', ttlMs: 6 * H, now: NOW });
     assert.equal(r.ok, true);
     assert.equal(r.lease.expiresAt, new Date(NOW + 6 * H).toISOString());
-    const create = f.calls.find((c) => c[1] === 'create');
+    const create = f.calls.find((c) => c[0] === 'issue' && c[1] === 'create');
     assert.deepEqual([create[create.indexOf('--title') + 1], create[create.indexOf('--label') + 1]], ['imps lease', LEASE_LABEL]);
     const second = acquireLease({ gh: f.gh, repo: 'nitsuah/fire', holder: 'imps', now: NOW + H });
     assert.deepEqual([second.ok, second.reason, second.lease.holder], [false, 'held', 'swarm']);
