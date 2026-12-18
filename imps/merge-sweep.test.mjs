@@ -1,0 +1,119 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { ciState, planPr, sweep, staleCodeRabbitBlock, fetchThreads, SWARM_QUIET_MS, APPROVE_CAP } from './merge-sweep.mjs';
+
+const NOW = Date.parse('2026-12-18T12:00:00Z');
+const green = [{ status: 'COMPLETED', conclusion: 'SUCCESS', name: 'test' }, { state: 'SUCCESS', context: 'CodeRabbit' }];
+const pr = (over = {}) => ({ number: 1, isDraft: false, headRefName: 'feat/x', headRefOid: 'abc', mergeable: 'MERGEABLE', reviewDecision: '', latestReviews: [], statusCheckRollup: green, commits: [{ committedDate: '2026-12-18T01:00:00Z', messageHeadline: 'feat: x', messageBody: 'Co-Authored-By: A <a@b>' }], ...over });
+const plan = (p, o) => planPr(p, { now: NOW, ...o });
+
+test('ciState: green, red, pending and none', () => {
+    assert.equal(ciState(green).state, 'green');
+    assert.deepEqual(ciState([...green, { status: 'COMPLETED', conclusion: 'FAILURE', name: 'size' }]), { state: 'red', red: ['size'] });
+    assert.equal(ciState([...green, { status: 'IN_PROGRESS', conclusion: '', name: 'x' }]).state, 'pending');
+    assert.equal(ciState([{ state: 'PENDING', context: 'CodeRabbit' }]).state, 'pending');
+    assert.equal(ciState([]).state, 'none');
+});
+
+test('merge: green, mergeable, only bot threads open', () => {
+    assert.equal(plan(pr()).action, 'merge');
+    assert.equal(plan(pr(), { threads: () => [{ isResolved: false, author: 'coderabbitai[bot]' }, { isResolved: true, author: 'bob' }] }).action, 'merge');
+});
+
+test('skips: draft, red or pending checks, no checks, conflicts, human threads, the repo already merged one', () => {
+    assert.equal(plan(pr({ isDraft: true })).reason, 'draft');
+    assert.match(plan(pr({ statusCheckRollup: [...green, { status: 'COMPLETED', conclusion: 'FAILURE', name: 'size' }] })).reason, /checks failing: size/);
+    assert.equal(plan(pr({ statusCheckRollup: [{ status: 'QUEUED', name: 't' }] })).reason, 'checks pending');
+    assert.equal(plan(pr({ statusCheckRollup: [] })).reason, 'no checks reported');
+    assert.match(plan(pr({ mergeable: 'CONFLICTING' })).reason, /not mergeable \(conflicting\)/);
+    assert.equal(plan(pr(), { threads: () => [{ isResolved: false, author: 'alice' }] }).reason, 'unresolved review threads');
+    assert.match(plan(pr(), { mergedHere: true }).reason, /already merged one/);
+});
+
+test('swarm branches: left alone for 2 h after the last push, merged after', () => {
+    const fresh = pr({ headRefName: 'swarm/875', commits: [{ committedDate: new Date(NOW - SWARM_QUIET_MS + 60_000).toISOString() }] });
+    assert.match(plan(fresh).reason, /swarm branch pushed within 2 h/);
+    const old = pr({ headRefName: 'swarm/875', commits: [{ committedDate: new Date(NOW - SWARM_QUIET_MS - 60_000).toISOString() }] });
+    assert.equal(plan(old).action, 'merge');
+    assert.match(plan(pr({ headRefName: 'swarm/875', commits: [] })).reason, /swarm branch/);
+});
+
+test('stale CodeRabbit block: all threads resolved -> one approve, respecting the hourly cap; open threads or a human block -> skip', () => {
+    const cr = { reviewDecision: 'CHANGES_REQUESTED', latestReviews: [{ state: 'CHANGES_REQUESTED', author: { login: 'coderabbitai' } }] };
+    assert.equal(plan(pr(cr), { threads: () => [{ isResolved: true, author: 'coderabbitai[bot]' }] }).action, 'approve');
+    assert.equal(plan(pr(cr)).action, 'approve');
+    assert.match(plan(pr(cr), { approvalsLastHour: APPROVE_CAP }).reason, /cap reached/);
+    assert.match(plan(pr(cr), { threads: () => [{ isResolved: false, author: 'coderabbitai[bot]' }] }).reason, /CodeRabbit threads still open/);
+    const human = { reviewDecision: 'CHANGES_REQUESTED', latestReviews: [{ state: 'CHANGES_REQUESTED', author: { login: 'alice' } }] };
+    assert.equal(plan(pr(human)).reason, 'changes requested by a human');
+    assert.equal(staleCodeRabbitBlock([]), false);
+});
+
+test('a failing risk-ack check, alone, goes to the risk-ack hook; with another red check it is just failing', () => {
+    const ack = { status: 'COMPLETED', conclusion: 'FAILURE', name: 'risk:high needs risk-ack' };
+    assert.equal(plan(pr({ statusCheckRollup: [...green, ack] })).action, 'risk-ack');
+    assert.equal(plan(pr({ statusCheckRollup: [...green, ack, { status: 'COMPLETED', conclusion: 'FAILURE', name: 'test' }] })).action, 'skip');
+});
+
+function fakeRun(prs, { threads = [] } = {}) {
+    const calls = [];
+    const run = (args) => {
+        calls.push(args);
+        if (args[0] === 'pr' && args[1] === 'list') return { code: 0, out: JSON.stringify(prs[args[args.indexOf('-R') + 1]] || []), err: '' };
+        if (args[0] === 'api') return { code: 0, out: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: threads } } } } }), err: '' };
+        return { code: 0, out: '', err: '' };
+    };
+    return { run, calls };
+}
+
+test('sweep: repos in tier order; a live run merges one PR per repo with the head match and attribution; dry-run touches nothing', async () => {
+    const prs = { 'nitsuah/vhs': [pr({ number: 5 })], 'nitsuah/fire': [pr({ number: 2 }), pr({ number: 3, headRefOid: 'def' })] };
+    const tiers = { fire: 1, vhs: 2 };
+    const dry = fakeRun(prs);
+    const dryRows = await sweep({ run: dry.run, repos: ['nitsuah/vhs', 'nitsuah/fire'], tiers, dry: true, now: NOW, machine: 'm1' });
+    assert.deepEqual(dryRows.map((r) => `${r.repo}#${r.pr} ${r.action}`), ['nitsuah/fire#2 merge', 'nitsuah/fire#3 skip', 'nitsuah/vhs#5 merge']);
+    assert.ok(!dry.calls.some((c) => c[1] === 'merge'));
+    const live = fakeRun(prs);
+    const rows = await sweep({ run: live.run, repos: ['nitsuah/vhs', 'nitsuah/fire'], tiers, dry: false, now: NOW, machine: 'm1' });
+    const merges = live.calls.filter((c) => c[0] === 'pr' && c[1] === 'merge');
+    assert.equal(merges.length, 2);
+    assert.deepEqual(merges[0].slice(0, 6), ['pr', 'merge', '2', '-R', 'nitsuah/fire', '--squash']);
+    assert.ok(merges[0].includes('--delete-branch') && merges[0].includes('--match-head-commit') && merges[0].includes('abc'));
+    assert.ok(!merges.flat().some((a) => a === '--admin' || a === '--auto'));
+    assert.match(merges[0].at(-1), /Merged-by-agent: imp-m1/);
+    assert.deepEqual(rows.map((r) => r.result).filter(Boolean), ['merged', 'merged']);
+});
+
+test('sweep: the merge cap, a thread lookup failure, an approve and a risk-ack hook', async () => {
+    const ack = { status: 'COMPLETED', conclusion: 'FAILURE', name: 'risk:high needs risk-ack' };
+    const cr = { reviewDecision: 'CHANGES_REQUESTED', latestReviews: [{ state: 'CHANGES_REQUESTED', author: { login: 'coderabbitai' } }] };
+    const prs = { 'o/a': [pr({ number: 1 })], 'o/b': [pr({ number: 2, ...cr })], 'o/c': [pr({ number: 3, statusCheckRollup: [...green, ack] })] };
+    const f = fakeRun(prs);
+    const hooked = [];
+    const rows = await sweep({ run: f.run, repos: ['o/a', 'o/b', 'o/c'], dry: false, max: 0, now: NOW, machine: 'm', riskAck: (x) => (hooked.push(x.pr.number), 'hooked') });
+    assert.match(rows[0].reason, /merge cap 0/);
+    assert.equal(rows[1].event, 'approve');
+    assert.deepEqual(f.calls.find((c) => c[1] === 'comment').slice(-2), ['--body', '@coderabbitai approve']);
+    assert.deepEqual([rows[2].action, rows[2].result, hooked], ['risk-ack', 'hooked', [3]]);
+    const bad = { run: (a) => (a[0] === 'api' ? { code: 1, out: '', err: 'x' } : fakeRun(prs).run(a)) };
+    assert.throws(() => fetchThreads('o/a', 1, bad.run), /review threads/);
+    const skipped = await sweep({ run: bad.run, repos: ['o/a'], dry: false, now: NOW, machine: 'm' });
+    assert.deepEqual([skipped[0].action, skipped[0].reason], ['skip', 'could not read review threads']);
+});
+
+test('sweep: approvals from the last hour count against the cap', async () => {
+    const cr = { reviewDecision: 'CHANGES_REQUESTED', latestReviews: [{ state: 'CHANGES_REQUESTED', author: { login: 'coderabbitai' } }] };
+    const history = Array.from({ length: APPROVE_CAP }, () => ({ event: 'approve', repo: 'o/a', at: new Date(NOW - 600_000).toISOString() }));
+    const f = fakeRun({ 'o/a': [pr({ number: 1, ...cr })] });
+    const rows = await sweep({ run: f.run, repos: ['o/a'], dry: false, now: NOW, history, machine: 'm' });
+    assert.match(rows[0].reason, /cap reached/);
+});
+
+test('wiring: the dispatcher starts the sweep hourly with the label cleanup, detached, and never merges outside mergePr', () => {
+    const d = readFileSync(new URL('./dispatch-sweeps.mjs', import.meta.url), 'utf8');
+    assert.match(d, /startMergeSweep\(\);\r?\n\s*const seen/);
+    assert.match(d, /detached: true/);
+    const m = readFileSync(new URL('./merge-sweep.mjs', import.meta.url), 'utf8');
+    assert.doesNotMatch(m, /'pr', 'merge'|--admin'|--auto'/);
+});
