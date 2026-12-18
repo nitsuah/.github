@@ -29,7 +29,7 @@ import { mergedByAgentCommitBody } from './merge-attribution.mjs';
 import {
     STATUS_CONTEXT, codeRabbitStatus, bugbotVerdictFor, buildBugbotReview, shouldDismissCodeRabbit,
     reviewGate, sweepCandidates, prioritizeCandidates, shouldReviewHead, shouldApproveInPlace, isDependabot, isLockfileOnly,
-    canAutoFix, autofixAttempts, buildHandoffComment, alreadyHandedBack, findingsFromThreads, isImpPr,
+    canAutoFix, autofixAttempts, buildHandoffComment, alreadyHandedBack, findingsFromThreads, actionableFindings, isImpPr,
     reviewsInLastDay, isCodeRabbit, THREAD_MARK,
     settledFindings, withoutSettled, requireEvidence, canClearVerdict, APPROVE_ASK_MARK, shouldAskCodeRabbitApproval,
     latestPassedVerdict, ownChanges, sameOwnChanges, diffPaths,
@@ -321,7 +321,8 @@ async function standoffStep(pr, a) {
     // through the same gated auto-fix as its own findings (caps, attempt log, dry-run), or hands back once per head.
     if (p.stage === 'route-fix' && !isImpPr(pr.labels)) {
         const open = p.threads.filter((x) => x.cls === 'actionable-code' && !x.t.isResolved).map((x) => x.t);
-        const acted = open.length ? await fixOrHandBack(pr, findingsFromThreads(open)) : null;
+        const findings = actionableFindings(open); // nothing mappable: leave the threads alone rather than hand back an empty list
+        const acted = findings.length ? await fixOrHandBack(pr, findings) : null;
         if (acted) return acted;
     }
     if (o['dry-run'] || !['file-followups', 'record', 'dismiss'].includes(p.stage)) return null;

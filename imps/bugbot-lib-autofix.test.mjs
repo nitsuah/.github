@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    reviewsInLastDay, THREAD_MARK, ACCEPTED_MARK, isDependabot, isLockfileOnly, isImpPr, canAutoFix, patchStats, extractPatch, autofixAttempts, buildHandoffComment, parseHandoffComment, alreadyHandedBack, findingsFromThreads, HANDOFF_MARK, AUTOFIX_MAX_LINES, settledFindings, matchesSettled,
+    reviewsInLastDay, THREAD_MARK, ACCEPTED_MARK, isDependabot, isLockfileOnly, isImpPr, canAutoFix, patchStats, extractPatch, autofixAttempts, buildHandoffComment, parseHandoffComment, alreadyHandedBack, findingsFromThreads, actionableFindings, HANDOFF_MARK, AUTOFIX_MAX_LINES, settledFindings, matchesSettled,
 } from './bugbot-lib.mjs';
 
 const HEAD = 'a'.repeat(40);
@@ -185,4 +185,19 @@ test('patchStats: a added line that reads like a file header still counts inside
     const patch = 'diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n@@ -1 +1,2 @@\n keep\n+++ not a header\n';
     assert.equal(patchStats(patch).lines, 1);
     assert.equal(patchStats('diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n').lines, 0);
+});
+
+test('actionableFindings: CodeRabbit and bugbot threads both become findings; resolved or file-less threads do not', () => {
+    const th = (body, extra = {}) => ({ path: 'src/a.js', line: 3, isResolved: false, comments: [{ body }], ...extra });
+    const found = actionableFindings([
+        th('<!-- coderabbit-ai-generated:v1 -->\n**<img alt=\"\"> Major** · **Functional Correctness**\n\n**Await the call.**'),
+        th('<!-- bugbot-thread --> **minor** · Missing trim'),
+        th('**Critical** · bad'),
+        th('plain note with no heading'),
+        th('Major · skipped', { isResolved: true }),
+        th('Major · no file', { path: '' }),
+    ]);
+    assert.deepEqual(found.map((f) => f.severity), ['major', 'minor', 'blocker', 'major']);
+    assert.equal(found[0].file, 'src/a.js');
+    assert.match(found[0].title, /Major · Functional Correctness/);
 });
