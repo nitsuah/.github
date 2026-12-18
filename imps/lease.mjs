@@ -56,9 +56,11 @@ export const leaseExpired = (lease, now = Date.now()) => !lease || Date.parse(le
 
 /** Open lease issues of one repo, oldest first (the oldest is the lease; later ones are duplicates from a lost race). */
 function findLeases(gh, slug) {
-    const r = gh(['issue', 'list', '-R', slug, '--label', LEASE_LABEL, '--state', 'open', '--limit', '20', '--json', 'number,body']);
+    // REST, not search: the search index lags a new issue by ~20 s, so a lease just taken would read as absent (held-check
+    // races, release that closes nothing). The issues API is consistent.
+    const r = gh(['api', `repos/${slug}/issues?labels=${encodeURIComponent(LEASE_LABEL)}&state=open&per_page=20`]);
     if (r.code) return null;
-    return parse(r.out, []).sort((a, b) => a.number - b.number).map((i) => ({ number: i.number, lease: parseLease(i.body) }));
+    return parse(r.out, []).filter((i) => !i.pull_request).sort((a, b) => a.number - b.number).map((i) => ({ number: i.number, lease: parseLease(i.body) }));
 }
 
 const bodyFor = ({ holder, machine, now, ttlMs, acquiredAt }) => renderLease({ holder, machine, acquiredAt: acquiredAt || iso(now), expiresAt: iso(now + ttlMs) });
@@ -118,7 +120,7 @@ export function releaseLease({ gh, repo, holder, force = false }) {
     return { ok: !failed.length, closed };
 }
 
-/** One search per owner: every open lease, with `expired` set. Returns null if a search failed outright. */
+/** One search per owner (the dispatch-wide view; may lag ~20 s behind a new lease): every open lease, with `expired` set. Returns null if a search failed outright. */
 export function listLeases({ gh, owners, now = Date.now() }) {
     const out = [];
     for (const owner of owners) {
@@ -153,6 +155,11 @@ export async function main(argv = process.argv.slice(2), { gh = spawnGh, now = D
     const { values: o, positionals } = parseArgs({ args: argv, allowPositionals: true, options: { holder: { type: 'string' }, ttl: { type: 'string' }, owner: { type: 'string' }, force: { type: 'boolean' } } });
     const [cmd, repo] = positionals;
     const config = (() => { try { return JSON.parse(readFileSync(join(process.env.IMPS_HOME || join(homedir(), '.imps'), 'config.json'), 'utf8')); } catch { return {}; } })();
+    if (cmd === 'list' && /^[^/\s]+\/[^/\s]+$/.test(repo || '')) { // one repo: the consistent read, not the search index
+        const found = findLeases(gh, repo);
+        print(JSON.stringify(found ? found.map((f) => ({ repo, number: f.number, ...(f.lease || {}), expired: leaseExpired(f.lease, now) })) : { ok: false, reason: 'lookup failed' }, null, 2));
+        return found ? 0 : 2;
+    }
     if (cmd === 'list') {
         const { resolveQueueOwners } = await import('./lib.mjs');
         const { DEFAULTS } = await import('./defaults.mjs');
