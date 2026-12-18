@@ -8,6 +8,7 @@ import { homedir, uptime, hostname } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { roleGate } from './roles.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const HOME = process.env.IMPS_HOME || join(homedir(), '.imps');
@@ -39,6 +40,7 @@ function lockIsStale(st) { if (!st) return true; const mtime = st.mtimeMs || Dat
 function acquire(p, info) { if (dry) return true; const st = readLock(p); if (st && !lockIsStale(st)) return false; writeFileSync(p + '.tmp', JSON.stringify({ ...info, mtimeMs: Date.now() })); try { renameSync(p + '.tmp', p); } catch { return false; } return true; }
 function release(p, info) { if (dry) return; const st = readLock(p); if (st && st.pid === info.pid) unlinkSync(p); }
 
+if (!roleGate('swarm', { name: 'swarm' })) process.exit(0);
 const lockInfo = { pid: process.pid, host: hostname(), startedAt: new Date().toISOString() };
 if (!acquire(LOCK, lockInfo)) { log({ event: 'skip', reason: 'swarm lock held by another cycle' }); process.exit(0); }
 process.on('exit', () => release(LOCK, lockInfo));

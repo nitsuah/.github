@@ -17,6 +17,7 @@ import { recentBrief } from './groom-lib.mjs';
 import { rateGate } from '../rate-gate.mjs';
 import { ghCache, withCache } from '../gh-cache.mjs';
 import { withLeases } from '../lease.mjs';
+import { roleGate } from '../roles.mjs';
 
 export const GROOM_MARK = '<!-- imp-groom';
 const SKIP_LABEL = /^(?:parked|safety-critical|ux-review|security|needs-review|blocked|wontfix|duplicate|epic|tracking|vuln:.*|bot:.*|felguard:(?:lane-.*|needs-austin|lockfile))$/i;
@@ -239,7 +240,7 @@ export async function main() {
     const { values: o } = parseArgs({ options: { 'dry-run': { type: 'boolean' }, max: { type: 'string' } } });
     const { HOME, sh } = await import('../runner.mjs');
     const baseConfig = (() => { try { return JSON.parse(readFileSync(join(HOME, 'config.json'), 'utf8')); } catch { return {}; } })();
-    if (process.env.IMPS_GROOM === '0' || baseConfig.groom === false) process.exit(0);
+    if (process.env.IMPS_GROOM === '0' || baseConfig.groom === false || !roleGate('warlocks', { name: 'groom-det', config: baseConfig })) process.exit(0);
     const baseGh = (args) => { const r = sh('gh', args); return { code: r.code, out: r.out }; };
     const gh = process.env.IMPS_GH_CACHE === '0' ? baseGh : cachedGh(baseGh, join(HOME, 'gh-cache'));
     const config = withLeases(baseConfig, baseGh, { owners: resolveQueueOwners(baseConfig, null, DEFAULTS.owner) }); // leased repos join excludeRepos

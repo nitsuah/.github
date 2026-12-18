@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve as resolvePath } from 'node:path';
 import { lastJsonObject } from './lib.mjs';
 import { fetchPrPaths } from './checks.mjs';
+import { mergePr } from './merge.mjs';
 
 const BUGBOT = fileURLToPath(new URL('./bugbot.mjs', import.meta.url));
 
@@ -328,11 +329,12 @@ function merge(rs) {
       if (why.length) { if (process.env.PMO_VERBOSE) log(`skip ${r.full}#${p.number}: ${why.join(', ')}`); continue; }
       log(`${LIVE ? 'MERGE' : '[dry-run] would merge'} ${r.full}#${p.number} ${p.title}`);
       if (LIVE) {
-        try { // another agent (ChatGPT, demonguard) may have merged it first; that is fine
-          gh(['pr', 'merge', String(p.number), '-R', r.full, '--squash', '--match-head-commit', gatedHead, '--body', TRAILER]);
-          done++;
-        } catch (e) {
-          const msg = String(e.stderr || e.message).split('\n')[0];
+        // another agent (ChatGPT, demonguard) may have merged it first; that is fine
+        const m = mergePr({ run: ghRun, repo: r.full, pr: p.number, headSha: gatedHead, body: TRAILER });
+        if (!m.code) done++;
+        else if (m.deferred) log(`merge deferred ${r.full}#${p.number}: ${m.err}`);
+        else {
+          const msg = String(m.err).split('\n')[0];
           // Another agent merging it first is fine; anything else is a failure the exit code must show.
           if (!/already merged|not open|was closed/i.test(msg)) ghFailures++;
           log(`merge failed ${r.full}#${p.number}: ${msg}`);

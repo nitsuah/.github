@@ -25,7 +25,8 @@ import { fileURLToPath } from 'node:url';
 import { parseReview, maxRisk } from './lib.mjs';
 import { prRisk, fetchPrPaths, fetchAckEvents, ownerAcknowledged, riskMergeGate } from './checks.mjs';
 import { HOME, chat, rows, machineName } from './runner.mjs';
-import { mergedByAgentCommitBody } from './merge-attribution.mjs';
+import { mergedByAgentCommitBody, mergePr } from './merge.mjs';
+import { roleGate } from './roles.mjs';
 import {
     STATUS_CONTEXT, codeRabbitStatus, bugbotVerdictFor, buildBugbotReview, shouldDismissCodeRabbit,
     reviewGate, sweepCandidates, prioritizeCandidates, shouldReviewHead, shouldApproveInPlace, isDependabot, isLockfileOnly,
@@ -260,8 +261,9 @@ async function unjam(pr, a) {
         return `would-${plan.action}`;
     }
     const done = (res, action) => {
-        log({ event: res.code ? 'bugbot-error' : `bugbot-unjam-${action}`, pr: pr.url, sha: pr.headSha, reason: plan.reason, error: res.code ? res.err.slice(0, 200) : undefined });
-        return res.code ? `unjam-${action}-failed` : `unjam-${action}`;
+        const state = res.deferred ? 'deferred' : res.code ? 'failed' : 'ok'; // deferred: no merge role here, the PR is labelled imps:merge-ready
+        log({ event: state === 'failed' ? 'bugbot-error' : `bugbot-unjam-${action}${state === 'deferred' ? '-deferred' : ''}`, pr: pr.url, sha: pr.headSha, reason: plan.reason, error: res.code ? res.err.slice(0, 200) : undefined });
+        return state === 'ok' ? `unjam-${action}` : `unjam-${action}-${state}`;
     };
     const edit = (...args) => gh(['pr', 'edit', String(pr.number), '-R', pr.slug, ...args]);
     if (plan.action === 'drop-ack') return done(edit('--remove-label', 'risk-ack'), 'drop-ack');
@@ -278,7 +280,7 @@ async function unjam(pr, a) {
     const commits = ghJson(['pr', 'view', String(pr.number), '-R', pr.slug, '--json', 'commits'])?.commits;
     const mergeBody = mergedByAgentCommitBody(commits, machineName());
     if (!mergeBody) return done({ code: 1, err: 'no machine name for the Merged-by-agent trailer' }, 'merge');
-    return done(ghOnHead(pr, pr.headSha, ['pr', 'merge', String(pr.number), '-R', pr.slug, '--squash', '--match-head-commit', pr.headSha, '--body', mergeBody]), 'merge');
+    return done(mergePr({ run: (args) => ghOnHead(pr, pr.headSha, args), repo: pr.slug, pr: pr.number, headSha: pr.headSha, body: mergeBody }), 'merge');
 }
 
 function postHandoff(pr, findings, reason) {
@@ -574,6 +576,7 @@ async function main() {
         console.log(JSON.stringify({ pr: pr.url, head: pr.headSha, ok, risk, reviewGate: a.gate, riskGate }, null, 2));
         process.exit(ok ? 0 : 3);
     }
+    if (!roleGate('bugbot', { name: `bugbot ${cmd}` })) return;
     // Without its own identity bugbot cannot tell its reviews from pasted markers, so none would ever count:
     // stop loudly instead of posting reviews that can never pass the gate.
     if (!trustedAuthors().length) {

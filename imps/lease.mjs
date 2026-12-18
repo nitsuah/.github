@@ -168,4 +168,4 @@ export async function main(argv = process.argv.slice(2), { gh = spawnGh, now = D
     return r.ok ? 0 : r.reason === 'held' ? 1 : 2;
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = await main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = await main();

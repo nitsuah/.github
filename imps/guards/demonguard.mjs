@@ -18,7 +18,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DEFAULTS } from '../defaults.mjs';
-import { mergedByAgentCommitBody } from '../merge-attribution.mjs';
+import { mergedByAgentCommitBody, mergePr } from '../merge.mjs';
 import { evaluateChecks, cleanMergesForRepo, fetchGithubSeedTrust, mayAutoMerge, prRisk, fetchPrPaths, riskMergeGate } from '../checks.mjs';
 import { bugbotVerdictFor, isCodeRabbit } from '../bugbot-lib.mjs';
 import { HOME, rows, update, sh, kitSha, machineName, applyRiskLabel } from '../runner.mjs';
@@ -153,7 +153,7 @@ export async function main() {
             const mergeBody = mergedByAgentCommitBody(pr.commits, machineName());
             if (!mergeBody) out.push(`${tag} merge refused: machine identity unavailable`);
             else {
-                const merge = gh(['pr', 'merge', r.pr, '--squash', '--delete-branch', '--match-head-commit', pr.headRefOid, '--body', mergeBody]);
+                const merge = mergePr({ run: gh, repo: slug, pr: r.pr, headSha: pr.headRefOid, body: mergeBody, deleteBranch: true });
                 if (!merge.code) update(r.id, { outcome: 'merged', mergedAt: new Date().toISOString(), autoMerged: true, mergedBy: 'demonguard' });
                 else out.push(`${tag} merge refused: ${String(merge.err).slice(0, 120)}`);
             }

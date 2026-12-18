@@ -21,6 +21,7 @@ import { BRIEF_MARK, resolveRouter, parseBriefAuthors } from '../lib.mjs';
 import { runGroom, loadGroomConfig, groomEnabled } from './groom-lib.mjs';
 import { rateGate } from '../rate-gate.mjs';
 import { withLeases } from '../lease.mjs';
+import { roleGate } from '../roles.mjs';
 
 const HOME = process.env.IMPS_HOME || join(homedir(), '.imps');
 mkdirSync(HOME, { recursive: true });
@@ -40,6 +41,8 @@ if (!groomEnabled(config, process.env)) {
     console.log(o.json ? JSON.stringify(msg) : 'groom disabled (opt-in: set IMPS_GROOM=1)');
     process.exit(0);
 }
+
+if (!roleGate('warlocks', { name: 'groom', config })) process.exit(0);
 
 const gh = (args) => {
     const r = spawnSync('gh', args, { encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 });

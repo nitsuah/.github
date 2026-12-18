@@ -133,6 +133,6 @@ test('bugbot routes every head-bound write through the stale guard and merges wi
     assert.deepEqual(writes.map((m) => m[0]), [], 'no unguarded review post, dismissal or merge');
     assert.ok((src.match(/ghOnHead\(pr, pr\.headSha, \['api', `repos\/\$\{pr\.slug\}\/pulls\/\$\{pr\.number\}\/reviews`, '-X', 'POST'/g) || []).length >= 4);
     assert.match(src, /event: 'bugbot-skip-stale'/);
-    assert.match(src, /'pr', 'merge'[^\n]*'--body', mergeBody/);
+    assert.match(src, /mergePr\(\{ run: \(args\) => ghOnHead\(pr, pr\.headSha, args\)[^\n]*body: mergeBody/);
     assert.match(src, /mergedByAgentCommitBody\(commits, machineName\(\)\)/);
 });

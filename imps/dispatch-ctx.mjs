@@ -15,6 +15,7 @@ import { ghCache, isReadOnlyCall } from './gh-cache.mjs';
 import { hasExplicitOwnerArg } from './queue-discovery.mjs';
 import { kitSha, machineName } from './runner.mjs';
 import { pacedGh } from './search-pace.mjs';
+import { roleGate } from './roles.mjs';
 
 export function loadHomeConfig() {
     try {
@@ -26,6 +27,7 @@ export function loadHomeConfig() {
 export const HERE = dirname(fileURLToPath(import.meta.url));
 export const HOME = process.env.IMPS_HOME || join(homedir(), '.imps');
 export const HOME_CONFIG = loadHomeConfig();
+if (!roleGate('dispatch', { name: 'dispatch', config: HOME_CONFIG })) process.exit(0); // machine roles (roles.mjs): default all
 export const { values: o } = parseArgs({
     options: {
         max: { type: 'string', default: String(DEFAULTS.max) },
