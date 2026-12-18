@@ -66,7 +66,7 @@ test('a dispatched run decides: failure fails, success passes, in progress is pe
 });
 
 test('nothing to prove passes; a failed lookup never blocks a merge', () => {
-    assert.equal(proveGreen({ run: fakeGh({ files: { 'unit.yml': UNIT } }).run, repo: 'o/r', pr: 1, }).state, 'pass');
+    assert.equal(proveGreen({ run: fakeGh({ files: { 'unit.yml': UNIT }, runs: { 1: [{ event: 'pull_request', status: 'completed', conclusion: 'success' }] } }).run, repo: 'o/r', pr: 1 }).state, 'pass');
     const ok = proveGreen({ run: () => ({ code: 1, out: '' }), repo: 'o/r', pr: 1 });
     assert.equal(ok.state, 'pass');
     assert.match(ok.reason, /not blocking/);
