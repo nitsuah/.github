@@ -134,6 +134,8 @@ Defaults (from `defaults.mjs`): per-repo **6**, concurrency **4**, wip **12**, d
 
 Every merge in the kit (bugbot unjam, an imp's own auto-merge, the PMO merge pass, demonguard) goes through `mergePr()` in `merge.mjs`, which needs the `merge` role. On any other machine the PR is only labelled `imps:merge-ready` and the loop logs it as deferred; the machine with the `merge` role merges it.
 
+`merge-sweep.mjs` is the deterministic merge train: hourly (started detached by the dispatcher's label-cleanup stamp, merge role only) it walks every non-archived, unleased repo in tier order and merges each open non-draft PR whose checks are all green, that is mergeable, and that has no unresolved non-bot review thread. It merges one PR per repo per run, asks `@coderabbitai approve` once for a stale CodeRabbit block whose threads are all resolved (25 per repo per hour), reports a lone failing `risk-ack` check as `needs-generator`, and leaves `swarm/*` branches pushed in the last 2 hours to their lead. Never `--admin` or `--auto`. Preview with `node imps/merge-sweep.mjs --dry-run`; log at `~/.imps/merge-sweep.jsonl`; `IMPS_MERGE_SWEEP=0` turns it off.
+
 ## Auto-merge safety
 
 After review **approve**, the runner waits until **every** check returned by `gh pr checks` is finished and green for two consecutive polls, re-checks once more, then **squash-merges immediately**. It does **not** use `gh pr merge --auto` (that only waits for *required* checks — the stash#305 failure mode).
