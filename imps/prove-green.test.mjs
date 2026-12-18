@@ -117,6 +117,7 @@ test('side-effect allowlist: each rejection reason, and a clean workflow is allo
     assert.equal(at(`${PUSH}env:\n  PAYLOAD: |\n    # \${{ secrets.GIST_TOKEN }}\n`), 'uses secrets', 'a block scalar is not a comment');
     assert.equal(at(`${PUSH}jobs:\n  t:\n    steps:\n      - run: git -C out push origin HEAD\n`), 'publishes or pushes');
     assert.equal(at(`${PUSH}jobs:\n  t:\n    steps:\n      - run: npm publish\n`), 'publishes or pushes');
+    assert.equal(at(`${PUSH}# Docker, Netlify: cp notes\njobs:\n  t:\n    steps:\n      - uses: actions/upload-artifact@v7\n      - run: npm ci\n`), '', 'comments and artifact upload are allowed');
 });
 
 test('prove-green reports side-effect workflows unprovable and never dispatches them; they do not block the merge', () => {

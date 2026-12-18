@@ -58,7 +58,9 @@ export function sideEffects(name, path, text) {
     if (isDeploy(name, path, t) || /sync|gist/i.test(`${name} ${path}`) || /["']?\benvironment["']?\s*:/.test(t)) return 'deploy-style name or environment';
     if (/\bsecrets\b/i.test(t.replace(/\bsecrets\s*\.\s*GITHUB_TOKEN\b/gi, ''))) return 'uses secrets';
     if (/["']?[\w-]+["']?\s*:\s*["']?write(?:-all)?\b/i.test(t) || /\bpermissions\s*:\s*["']?write-all\b/i.test(t)) return 'requests write permission';
-    if (/\bgit\b[^\n]*\bpush\b|\b(?:npm|pnpm|yarn|bun|cargo|twine|gem|helm|docker|rsync|scp|wrangler|vercel|netlify|firebase|aws|gcloud)\b[^\n]*\b(?:publish|push|upload|deploy|release|sync|cp|put)\b|\bgh\b[^\n]*\b(?:release|gist|push|create|edit|comment|merge|close|api)\b|\buses\s*:[^\n]*(?:deploy|publish|release|pages|gist|wrangler|firebase|netlify|vercel|upload|push|rsync|ssh)/i.test(t)) return 'publishes or pushes';
+    // Full-line comments and the run-local artifact actions cannot publish anything, so they do not count here.
+    const steps = t.replace(/^\s*#.*$/gm, '').replace(/actions\/(?:upload|download)-artifact/g, '');
+    if (/\bgit\b[^\n]*\bpush\b|\b(?:npm|pnpm|yarn|bun|cargo|twine|gem|helm|docker|rsync|scp|wrangler|vercel|netlify|firebase|aws|gcloud)\b[^\n]*\b(?:publish|push|upload|deploy|release|sync|cp|put)\b|\bgh\b[^\n]*\b(?:release|gist|push|create|edit|comment|merge|close|api)\b|\buses\s*:[^\n]*(?:deploy|publish|release|pages|gist|wrangler|firebase|netlify|vercel|upload|push|rsync|ssh)/i.test(steps)) return 'publishes or pushes';
     return '';
 }
 
