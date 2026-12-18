@@ -1,205 +1,103 @@
 import { test, describe } from 'node:test';
-import { strictEqual, throws, deepEqual, ok } from 'node:assert/strict';
-import { parseImage, filterSnapshotPaths, buildPlan, main } from './update-snapshots.mjs';
+import { strictEqual, deepEqual, throws, ok } from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { parseImage, filterSnapshotPaths, buildPlan, parsePorcelainZ, getChangedFiles, isClean, currentBranch, getDefaultBranch, dryRunPlan } from './update-snapshots.mjs';
+
+const IMG = 'mcr.microsoft.com/playwright:v1.63.0-jammy';
+const git = (dir, ...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t.test', ...a], { encoding: 'utf8' });
+
+function tmpRepo() {
+  const dir = mkdtempSync(join(tmpdir(), 'snap-'));
+  git(dir, 'init', '-q', '-b', 'main');
+  writeFileSync(join(dir, 'a.txt'), 'a');
+  git(dir, 'add', '.');
+  git(dir, 'commit', '-q', '-m', 'init');
+  return dir;
+}
 
 describe('parseImage', () => {
-  test('returns image from default line', () => {
-    const yaml = `default: mcr.microsoft.com/playwright:v1.63.0-jammy`;
-    strictEqual(parseImage(yaml), 'mcr.microsoft.com/playwright:v1.63.0-jammy');
+  test('plain, quoted and commented values', () => {
+    strictEqual(parseImage(`on:\n  inputs:\n    image:\n      default: ${IMG}\n`), IMG);
+    strictEqual(parseImage(`  default: "${IMG}"\n`), IMG);
+    strictEqual(parseImage(`    default: '${IMG}' # pinned\n`), IMG);
   });
-
-  test('returns image from default line with double quotes', () => {
-    const yaml = `default: "mcr.microsoft.com/playwright:v1.63.0-jammy"`;
-    strictEqual(parseImage(yaml), 'mcr.microsoft.com/playwright:v1.63.0-jammy');
-  });
-
-  test('returns image from default line with single quotes', () => {
-    const yaml = `default: 'mcr.microsoft.com/playwright:v1.63.0-jammy'`;
-    strictEqual(parseImage(yaml), 'mcr.microsoft.com/playwright:v1.63.0-jammy');
-  });
-
-  test('returns image from default line with inline comment', () => {
-    const yaml = `default: mcr.microsoft.com/playwright:v1.63.0-jammy # comment`;
-    strictEqual(parseImage(yaml), 'mcr.microsoft.com/playwright:v1.63.0-jammy');
-  });
-
-  test('returns image from default line with indentation', () => {
-    const yaml = `  default: mcr.microsoft.com/playwright:v1.63.0-jammy`;
-    strictEqual(parseImage(yaml), 'mcr.microsoft.com/playwright:v1.63.0-jammy');
-  });
-
-  test('throws on text with no default', () => {
-    const yaml = `image: mcr.microsoft.com/playwright:v1.63.0-jammy`;
-    throws(() => parseImage(yaml), /No default Playwright image found/);
+  test('no Playwright image is an error', () => {
+    throws(() => parseImage('default: ubuntu:22.04\n'), /No default Playwright image/);
   });
 });
 
 describe('filterSnapshotPaths', () => {
-  test('keeps snapshot png in -snapshots/ layout and drops others', () => {
-    const paths = [
+  test('keeps PNGs inside snapshot directories only', () => {
+    const { keep, dropped } = filterSnapshotPaths([
       'tests/journeys/app.spec.ts-snapshots/home-chromium-linux.png',
-      'src/app.js',
-      'tests/journeys/app.spec.ts-snapshots/notes.txt'
-    ];
-    const { keep, dropped } = filterSnapshotPaths(paths);
-    deepEqual(keep, ['tests/journeys/app.spec.ts-snapshots/home-chromium-linux.png']);
-    deepEqual(dropped, ['src/app.js', 'tests/journeys/app.spec.ts-snapshots/notes.txt']);
-  });
-
-  test('keeps snapshot png in __screenshots__/ layout and drops others', () => {
-    const paths = [
-      'tests/journeys/__screenshots__/app.spec.ts/home/home.png',
-      'src/app.js',
-      'tests/journeys/__screenshots__/app.spec.ts/notes.txt'
-    ];
-    const { keep, dropped } = filterSnapshotPaths(paths);
-    deepEqual(keep, ['tests/journeys/__screenshots__/app.spec.ts/home/home.png']);
-    deepEqual(dropped, ['src/app.js', 'tests/journeys/__screenshots__/app.spec.ts/notes.txt']);
-  });
-
-  test('keeps both layouts in mixed input', () => {
-    const paths = [
-      'tests/journeys/app.spec.ts-snapshots/home.png',
-      'tests/journeys/__screenshots__/app.spec.ts/home.png',
-      'src/app.js'
-    ];
-    const { keep, dropped } = filterSnapshotPaths(paths);
-    deepEqual(keep, [
-      'tests/journeys/app.spec.ts-snapshots/home.png',
-      'tests/journeys/__screenshots__/app.spec.ts/home.png'
+      '__screenshots__/a.png',
+      'tests/journeys/random-snapshots.png',
+      'tests/journeys/app.spec.ts-snapshots/notes.txt',
+      'src/index.js',
     ]);
-    deepEqual(dropped, ['src/app.js']);
-  });
-
-  test('drops PNG files not in snapshot directories', () => {
-    const paths = [
-      'tests/journeys/random.png',
-      'docs/screenshot.png'
-    ];
-    const { keep, dropped } = filterSnapshotPaths(paths);
-    deepEqual(keep, []);
-    deepEqual(dropped, ['tests/journeys/random.png', 'docs/screenshot.png']);
+    deepEqual(keep, ['tests/journeys/app.spec.ts-snapshots/home-chromium-linux.png', '__screenshots__/a.png']);
+    strictEqual(dropped.length, 3);
   });
 });
 
 describe('buildPlan', () => {
-  test('includes docker step as first element with correct args', () => {
-    const plan = buildPlan({
-      repoDir: '/repo',
-      image: 'mcr.microsoft.com/playwright:v1.63.0-jammy',
-      files: ['tests/journeys/app.spec.ts-snapshots/home-chromium-linux.png'],
-      branch: 'snapshot-update-test'
-    });
-
-    const dockerStep = plan[0];
-    strictEqual(dockerStep.cmd, 'docker');
-    strictEqual(dockerStep.args[0], 'run');
-    strictEqual(dockerStep.args[1], '--rm');
-    strictEqual(dockerStep.args[2], '-v');
-    strictEqual(dockerStep.args[3], '/repo:/app');
-    strictEqual(dockerStep.args[4], '-w');
-    strictEqual(dockerStep.args[5], '/app');
-    strictEqual(dockerStep.args[6], 'mcr.microsoft.com/playwright:v1.63.0-jammy');
-    strictEqual(dockerStep.args[7], 'sh');
-    strictEqual(dockerStep.args[8], '-c');
-    strictEqual(dockerStep.args[9], 'npm ci --no-audit --no-fund && npx playwright test --update-snapshots=changed');
+  const files = ['t/a.spec.ts-snapshots/x.png'];
+  const plan = buildPlan({ repoDir: '/repo', image: IMG, files, branch: 'snap' });
+  test('one docker step first, then branch, add, commit, push, draft PR', () => {
+    deepEqual(plan.map((s) => s.cmd), ['docker', 'git', 'git', 'git', 'git', 'gh']);
+    strictEqual(plan.filter((s) => s.cmd === 'docker').length, 1);
+    deepEqual(plan[0].args.slice(0, 7), ['run', '--rm', '-v', '/repo:/app', '-w', '/app', IMG]);
+    ok(plan[0].args.at(-1).includes('npm run test:journeys -- --update-snapshots=changed'));
+    deepEqual(plan[2].args, ['add', '--', ...files]);
+    ok(plan[5].args.includes('--draft'));
   });
-
-  test('creates branch before commit', () => {
-    const plan = buildPlan({
-      repoDir: '/repo',
-      image: 'mcr.microsoft.com/playwright:v1.63.0-jammy',
-      files: ['tests/journeys/app.spec.ts-snapshots/home-chromium-linux.png'],
-      branch: 'snapshot-update-test'
-    });
-
-    const gitCheckout = plan[1];
-    const gitCommit = plan[3];
-    strictEqual(gitCheckout.cmd, 'git');
-    strictEqual(gitCheckout.args[0], 'checkout');
-    strictEqual(gitCheckout.args[1], '-b');
-    strictEqual(gitCheckout.args[2], 'snapshot-update-test');
-    strictEqual(gitCommit.cmd, 'git');
-    strictEqual(gitCommit.args[0], 'commit');
-    // checkout index (1) comes before commit index (3)
-    ok(plan.indexOf(gitCheckout) < plan.indexOf(gitCommit));
-  });
-
-  test('includes all required steps in order', () => {
-    const plan = buildPlan({
-      repoDir: '/repo',
-      image: 'mcr.microsoft.com/playwright:v1.63.0-jammy',
-      files: ['tests/journeys/app.spec.ts-snapshots/home-chromium-linux.png'],
-      branch: 'snapshot-update-test'
-    });
-
-    strictEqual(plan.length, 6);
-    strictEqual(plan[0].cmd, 'docker');
-    strictEqual(plan[1].cmd, 'git'); // checkout -b
-    strictEqual(plan[2].cmd, 'git'); // add
-    strictEqual(plan[3].cmd, 'git'); // commit
-    strictEqual(plan[4].cmd, 'git'); // push
-    strictEqual(plan[5].cmd, 'gh');  // pr create
-  });
-
-  test('omits git add step when no files', () => {
-    const plan = buildPlan({
-      repoDir: '/repo',
-      image: 'mcr.microsoft.com/playwright:v1.63.0-jammy',
-      files: [],
-      branch: 'snapshot-update-test'
-    });
-
-    // Should be: docker, checkout, commit, push, gh (no add)
-    strictEqual(plan.length, 5);
-    strictEqual(plan[0].cmd, 'docker');
-    strictEqual(plan[1].cmd, 'git'); // checkout
-    strictEqual(plan[2].cmd, 'git'); // commit
-    strictEqual(plan[3].cmd, 'git'); // push
-    strictEqual(plan[4].cmd, 'gh');
+  test('no files means no add step', () => {
+    ok(!buildPlan({ repoDir: '/r', image: IMG, files: [], branch: 'b' }).some((s) => s.args[0] === 'add'));
   });
 });
 
-describe('main (integration)', () => {
-  test('dry-run generates plan with docker step', async () => {
-    const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
-    const { join } = await import('node:path');
-    const tmpDir = mkdtempSync(join('/tmp', 'test-repo-'));
-    writeFileSync(join(tmpDir, 'package.json'), '{}');
-    // Init a git repo so status works
-    execFileSync('git', ['init'], { cwd: tmpDir, stdio: 'ignore' });
-    execFileSync('git', ['config', 'user.email', 'test@test.com'], { cwd: tmpDir, stdio: 'ignore' });
-    execFileSync('git', ['config', 'user.name', 'Test'], { cwd: tmpDir, stdio: 'ignore' });
-    execFileSync('git', ['add', 'package.json'], { cwd: tmpDir, stdio: 'ignore' });
-    execFileSync('git', ['commit', '-m', 'init'], { cwd: tmpDir, stdio: 'ignore' });
-    // Set default branch to something other than main/master to avoid guard
-    execFileSync('git', ['branch', '-m', 'develop'], { cwd: tmpDir, stdio: 'ignore' });
-    // Set origin/HEAD to the local branch (for test purposes)
-    execFileSync('git', ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/heads/develop'], { cwd: tmpDir, stdio: 'ignore' });
+describe('parsePorcelainZ', () => {
+  test('keeps the leading space of an unstaged status and skips a rename origin', () => {
+    const out = [' M t/a-snapshots/home.png', 'R  new/b.png', 'old/b.png', '?? c.txt', ''].join('\0');
+    deepEqual(parsePorcelainZ(out), ['t/a-snapshots/home.png', 'new/b.png', 'c.txt']);
+  });
+});
 
-    const originalArgv = process.argv;
-    const originalExit = process.exit;
-    let exitCode = 0;
-    let consoleOutput = '';
-    const originalLog = console.log;
-    console.log = (...args) => { consoleOutput += args.join(' ') + '\n'; };
-
+describe('git helpers', () => {
+  test('isClean, getChangedFiles, currentBranch and getDefaultBranch on a real repo', () => {
+    const dir = tmpRepo();
     try {
-      process.argv = ['node', 'update-snapshots.mjs', '--repo', tmpDir, '--dry-run'];
-      process.exit = (code) => { exitCode = code; };
-      await main();
-      strictEqual(exitCode, 0);
-
-      const plan = JSON.parse(consoleOutput.trim());
-      strictEqual(plan.length, 5); // no files = no git add step
-      strictEqual(plan[0].cmd, 'docker');
-      strictEqual(plan[0].args[9], 'npm ci --no-audit --no-fund && npx playwright test --update-snapshots=changed');
+      strictEqual(isClean(dir), true);
+      mkdirSync(join(dir, 't/a.spec.ts-snapshots'), { recursive: true });
+      writeFileSync(join(dir, 't/a.spec.ts-snapshots/home.png'), 'x');
+      writeFileSync(join(dir, 'a.txt'), 'changed');
+      strictEqual(isClean(dir), false);
+      deepEqual(getChangedFiles(dir).sort(), ['a.txt', 't/a.spec.ts-snapshots/home.png']);
+      strictEqual(currentBranch(dir), 'main');
+      git(dir, 'remote', 'add', 'origin', 'https://example.invalid/x.git');
+      git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
+      git(dir, 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/main');
+      strictEqual(getDefaultBranch(dir), 'main');
     } finally {
-      process.argv = originalArgv;
-      process.exit = originalExit;
-      console.log = originalLog;
-      rmSync(tmpDir, { recursive: true, force: true });
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('dry run', () => {
+  test('the plan holds exactly one docker step', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'snapy-'));
+    try {
+      const journeys = join(dir, 'journeys.yml');
+      writeFileSync(journeys, `default: ${IMG}\n`);
+      const plan = dryRunPlan({ repoDir: dir, journeysPath: journeys });
+      strictEqual(plan.filter((s) => s.cmd === 'docker').length, 1);
+      strictEqual(plan[0].args[6], IMG);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

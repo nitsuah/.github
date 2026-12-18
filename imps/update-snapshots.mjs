@@ -3,7 +3,9 @@ import { resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync } from 'node:child_process';
 
-function parseImage(yamlText) {
+const DOCKER_CMD = 'npm ci --no-audit --no-fund && npm run test:journeys -- --update-snapshots=changed';
+
+export function parseImage(yamlText) {
   // Handle YAML variations: optional quotes, comments, indentation
   const lines = yamlText.split('\n');
   for (const line of lines) {
@@ -24,11 +26,11 @@ function parseImage(yamlText) {
   throw new Error('No default Playwright image found in journeys.yml');
 }
 
-function filterSnapshotPaths(paths) {
+export function filterSnapshotPaths(paths) {
   const keep = [];
   const dropped = [];
   for (const p of paths) {
-    if (p.endsWith('.png') && (p.includes('-snapshots/') || p.includes('__screenshots__/'))) {
+    if (p.endsWith('.png') && /(^|\/)([^/]+-snapshots|__screenshots__)\//.test(p)) {
       keep.push(p);
     } else {
       dropped.push(p);
@@ -37,7 +39,7 @@ function filterSnapshotPaths(paths) {
   return { keep, dropped };
 }
 
-function buildPlan({ repoDir, image, files, branch }) {
+export function buildPlan({ repoDir, image, files, branch }) {
   const plan = [];
 
   // Docker step (a): run with --update-snapshots=changed
@@ -49,7 +51,7 @@ function buildPlan({ repoDir, image, files, branch }) {
       '-w', '/app',
       image,
       'sh', '-c',
-      'npm ci --no-audit --no-fund && npx playwright test --update-snapshots=changed'
+      DOCKER_CMD
     ]
   });
 
@@ -80,57 +82,34 @@ function buildPlan({ repoDir, image, files, branch }) {
   return plan;
 }
 
-function getChangedFiles(repoDir) {
-  const out = execFileSync('git', [
-    '-C', repoDir,
-    'status',
-    '--porcelain=v1',
-    '-z',
-    '--untracked-files=all'
-  ], { encoding: 'utf8' });
-
-  // Parse NUL-delimited porcelain v1 output
-  // Format: XY PATH (for normal) or XY OLD_PATH -> NEW_PATH (for renames)
-  // where X = index status, Y = worktree status
-  const records = out.split('\0').filter(Boolean);
+/** Paths from `git status --porcelain=v1 -z` output: records are `XY path`, and a rename or copy is followed by one extra record holding the old path. */
+export function parsePorcelainZ(out) {
+  const records = String(out).split('\0').filter(Boolean);
   const files = [];
-
-  for (const record of records) {
-    if (record.length < 3) continue;
-    const status = record.slice(0, 2);
-    const pathData = record.slice(3);
-
-    // Handle rename: "R  oldpath -> newpath"
-    if (status[0] === 'R' || status[1] === 'R') {
-      const parts = pathData.split(' -> ');
-      if (parts.length === 2) {
-        files.push(parts[1]); // new path
-      } else {
-        files.push(pathData);
-      }
-    } else {
-      // Normal file path - may be Git-quoted
-      let path = pathData;
-      if (path.startsWith('"') && path.endsWith('"')) {
-        // Unquote Git-style escaped paths
-        path = path.slice(1, -1).replace(/\\([\\"abfnrtv])/g, (_, c) => {
-          const escapes = { '\\': '\\', '"': '"', a: '\u0007', b: '\b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v' };
-          return escapes[c] || c;
-        });
-      }
-      files.push(path);
-    }
+  for (let i = 0; i < records.length; i++) {
+    const rec = records[i];
+    if (rec.length < 4) continue;
+    files.push(rec.slice(3));
+    if (/[RC]/.test(rec.slice(0, 2))) i++;
   }
-
   return files;
 }
 
-function isClean(repoDir) {
+export function getChangedFiles(repoDir) {
+  const out = execFileSync('git', ['-C', repoDir, 'status', '--porcelain=v1', '-z', '--untracked-files=all'], { encoding: 'utf8' });
+  return parsePorcelainZ(out);
+}
+
+export function isClean(repoDir) {
   const out = execFileSync('git', ['-C', repoDir, 'status', '--porcelain'], { encoding: 'utf8' });
   return out.trim() === '';
 }
 
-function getDefaultBranch(repoDir) {
+export function currentBranch(repoDir) {
+  return execFileSync('git', ['-C', repoDir, 'branch', '--show-current'], { encoding: 'utf8' }).trim();
+}
+
+export function getDefaultBranch(repoDir) {
   const out = execFileSync('git', ['-C', repoDir, 'symbolic-ref', 'refs/remotes/origin/HEAD'], { encoding: 'utf8' });
   return out.trim().replace('refs/remotes/origin/', '');
 }
@@ -139,79 +118,64 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const DEFAULT_JOURNEYS = resolve(__dirname, '../.github/workflows/journeys.yml');
 
-function main() {
-  const args = process.argv.slice(2);
-  const opts = {};
-  for (let i = 0; i < args.length; i++) {
-    if (args[i] === '--repo') opts.repo = args[++i];
-    else if (args[i] === '--journeys') opts.journeys = args[++i];
-    else if (args[i] === '--dry-run') opts.dryRun = true;
-  }
+/** The plan `--dry-run` prints: the one docker step, then the publish steps for the files it would pick up. */
+export function dryRunPlan({ repoDir, journeysPath }) {
+  const image = parseImage(readFileSync(journeysPath, 'utf8'));
+  return buildPlan({ repoDir, image, files: [], branch: 'snapshot-update' });
+}
 
+export function main(argv = process.argv.slice(2)) {
+  const opts = {};
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--repo') opts.repo = argv[++i];
+    else if (argv[i] === '--journeys') opts.journeys = argv[++i];
+    else if (argv[i] === '--dry-run') opts.dryRun = true;
+  }
   if (!opts.repo) {
     console.error('Error: --repo <dir> is required');
     process.exit(1);
   }
-
   const repoDir = resolve(opts.repo);
   const journeysPath = opts.journeys ? resolve(opts.journeys) : DEFAULT_JOURNEYS;
-  const dryRun = !!opts.dryRun;
 
   if (!isClean(repoDir)) {
     console.error('Error: working tree is not clean');
     process.exit(1);
   }
-
-  // Guard against pushing to main/master
-  const defaultBranch = getDefaultBranch(repoDir);
-  if (defaultBranch === 'main' || defaultBranch === 'master') {
-    console.error('Error: cannot run on default branch (main/master). Create a feature branch first.');
+  if (currentBranch(repoDir) === getDefaultBranch(repoDir)) {
+    console.error('Error: this is the default branch; check out a feature branch first.');
     process.exit(1);
   }
 
-  const yamlText = readFileSync(journeysPath, 'utf8');
-  const image = parseImage(yamlText);
-
-  if (dryRun) {
-    const plan = buildPlan({ repoDir, image, files: [], branch: 'snapshot-update' });
-    console.log(JSON.stringify(plan, null, 2));
+  if (opts.dryRun) {
+    console.log(JSON.stringify(dryRunPlan({ repoDir, journeysPath }), null, 2));
     return;
   }
 
-  // Run docker step
-  execFileSync('docker', [
-    'run', '--rm',
-    '-v', `${repoDir}:/app`,
-    '-w', '/app',
-    image,
-    'sh', '-c',
-    'npm ci --no-audit --no-fund && npx playwright test --update-snapshots=changed'
-  ], { stdio: 'inherit' });
-
-  // Get changed snapshot files
-  const changed = getChangedFiles(repoDir);
-  const { keep, dropped } = filterSnapshotPaths(changed);
-
-  if (dropped.length > 0) {
-    console.error('Dropped non-snapshot files:', dropped.join(', '));
+  try {
+    execFileSync('gh', ['auth', 'status'], { stdio: 'ignore' });
+  } catch {
+    console.error('Error: the gh CLI is missing or not signed in (gh auth status); it opens the draft PR at the end.');
+    process.exit(1);
   }
 
+  const image = parseImage(readFileSync(journeysPath, 'utf8'));
+  const [docker] = buildPlan({ repoDir, image, files: [], branch: 'x' });
+  execFileSync(docker.cmd, docker.args, { stdio: 'inherit' });
+
+  const { keep, dropped } = filterSnapshotPaths(getChangedFiles(repoDir));
+  if (dropped.length > 0) console.log('Left out (not snapshot PNGs):', dropped.join(', '));
   if (keep.length === 0) {
     console.log('No snapshot files changed');
     return;
   }
-
   const branch = `snapshot-update-${Date.now()}`;
-
-  const plan = buildPlan({ repoDir, image, files: keep, branch });
-
-  for (const step of plan) {
+  // The docker step already ran above; the rest of the plan publishes the kept files.
+  for (const step of buildPlan({ repoDir, image, files: keep, branch }).slice(1)) {
     execFileSync(step.cmd, step.args, { cwd: repoDir, stdio: 'inherit' });
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main();
 }
-
-export { parseImage, filterSnapshotPaths, buildPlan, main };
