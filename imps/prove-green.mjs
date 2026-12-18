@@ -44,6 +44,9 @@ export function triggers(text) {
     return { push, pr: has('pull_request') || has('pull_request_target'), dispatch: has('workflow_dispatch') };
 }
 
+/** Workflows that publish or deploy are never dispatched from a PR branch: running them would ship unmerged code. */
+export const isDeploy = (name, path, text) => /deploy|pages|publish|release|cd\b/i.test(`${name} ${path}`) || /^\s*environment\s*:|pages\s*:\s*write|id-token\s*:\s*write/m.test(text);
+
 /** Adds `workflow_dispatch` to the workflow's `on:`; the text is returned unchanged when it already has one. */
 export function withDispatchTrigger(text) {
     if (triggers(text).dispatch) return text;
@@ -71,8 +74,9 @@ export function proveGreen({ run = gh, repo, pr, dry = false } = {}) {
     for (const w of (wf.workflows || []).filter((x) => x.state === 'active')) {
         const file = json(run, ['api', `repos/${repo}/contents/${w.path}?ref=${view.headRefOid}`]);
         if (!file?.content) continue;
-        const t = triggers(Buffer.from(file.content, 'base64').toString('utf8'));
-        if (!t.push) continue;
+        const text = Buffer.from(file.content, 'base64').toString('utf8');
+        const t = triggers(text);
+        if (!t.push || isDeploy(w.name, w.path, text)) continue;
         const found = json(run, ['api', `repos/${repo}/actions/workflows/${w.id}/runs?head_sha=${view.headRefOid}&per_page=20`]); // REST: works on every gh version
         if (!found) return open('run lookup failed');
         const runs = found.workflow_runs || [];

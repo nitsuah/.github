@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { triggers, withDispatchTrigger, proveGreen, main } from './prove-green.mjs';
+import { triggers, withDispatchTrigger, proveGreen, isDeploy, main } from './prove-green.mjs';
 
 const b64 = (s) => Buffer.from(s).toString('base64');
 const PUSH_ONLY = 'name: Visual docs\non:\n  push:\n    branches: [main]\njobs: {}\n';
@@ -81,4 +81,14 @@ test('CLI: --wait polls until the run completes; exit codes follow the verdict',
     assert.equal(await main(['o/r', '7', '--wait'], { run, print: (s) => out.push(s), sleep: async () => {} }), 0);
     assert.equal(JSON.parse(out.at(-1)).state, 'pass');
     assert.equal(await main(['bad'], { run, print: () => {} }), 2);
+});
+
+test('deploy and publish workflows are never dispatched from a PR branch', () => {
+    assert.ok(isDeploy('Deploy landing page', '.github/workflows/deploy.yml', ''));
+    assert.ok(isDeploy('Docs', '.github/workflows/docs.yml', 'jobs:\n  b:\n    environment: production\n'));
+    assert.ok(isDeploy('x', 'y.yml', 'permissions:\n  pages: write\n'));
+    assert.ok(!isDeploy('Visual docs', '.github/workflows/visual-docs.yml', 'on:\n  push:\n'));
+    const f = fakeGh({ files: { 'deploy.yml': 'name: Deploy\non:\n  push:\n    branches: [main]\n  workflow_dispatch:\n' } });
+    assert.equal(proveGreen({ run: f.run, repo: 'o/r', pr: 1 }).state, 'pass');
+    assert.ok(!f.calls.some((c) => c[0] === 'workflow'));
 });
