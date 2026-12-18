@@ -212,9 +212,13 @@ export function widenAllow(brief = '', paths = []) {
 }
 
 /** The one consolidated "needs Austin" digest: each item with its exact ask. */
-export function digestBody(items = [], { at = new Date().toISOString(), resolved = 0 } = {}) {
+export function digestBody(items = [], { at = new Date().toISOString(), resolved = 0, decided = [] } = {}) {
     const lines = ['<!-- felguard-digest -->', `_Rebuilt by felguard each cycle (${at}). It resolved ${resolved} item(s) on its own this cycle; only what truly needs you is listed._`, ''];
     if (!items.length) lines.push('Nothing needs you right now.');
     for (const i of items) lines.push(`- [ ] **${i.ref}**: ${i.title ? `${i.title.slice(0, 90)}. ` : ''}Needs ${i.ask}. Ask: ${i.exact || 'do the step, then remove `imp:needs-human`'}.`);
+    if (decided.length) {
+        lines.push('', '**Decided for you.** To undo one within 7 days: comment `veto`, reopen the issue, or remove its `felguard:decided` label.');
+        for (const d of decided) lines.push(`- ${d.ref}: ${d.decision}. ${d.why || ''}`.trim());
+    }
     return lines.join('\n');
 }

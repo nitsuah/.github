@@ -18,6 +18,8 @@ import { dueProposals, PROPOSAL_MARK } from './felguard-rsi.mjs';
 import { SPLIT_LABEL } from './feed-slice.mjs';
 import { REBRIEF_MAX, REBRIEF_RUNG } from './rebrief.mjs';
 import { rateGate } from './rate-gate.mjs';
+import { decideItem, decideEnabled, findVetoes } from './felguard-act.mjs';
+import { suspendedKinds, pendingDecisions } from './felguard-veto.mjs';
 import { classify, chooseRemedy, remedyStats, signature, judgeOutcome, focusBrief, widenAllow, digestBody, FELGUARD_MARK, LADDERS } from './felguard-lib.mjs';
 
 export const DIGEST_TITLE = 'Felguard: needs Austin';
@@ -28,7 +30,7 @@ const readJsonl = (file) => { try { return readFileSync(file, 'utf8').split(/\r?
 const parse = (s, d) => { try { return JSON.parse(s || ''); } catch { return d; } };
 
 /** One felguard cycle. gh(args) -> { code, out }. Returns { triaged, resolved, human, deferred }. */
-export async function runFelguard({ gh, home, config = {}, now = Date.now(), max = 6, dry = false, requeueCap = 3, log = () => {}, rebrief = null }) {
+export async function runFelguard({ gh, home, config = {}, now = Date.now(), max = 6, dry = false, requeueCap = 3, log = () => {}, rebrief = null, judge = null }) {
     let agentRuns = 0; // one model re-brief per cycle keeps a cycle short
     const logFile = join(home, 'felguard.jsonl');
     const write = (row) => { const r = { at: new Date(now).toISOString(), ...row }; log(r); if (!dry) appendFileSync(logFile, JSON.stringify(r) + '\n'); return r; };
@@ -51,6 +53,11 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
         const result = judgeOutcome({ at: e.at, now, state: j.state, labels, failedSince });
         if (result) write({ event: 'outcome', remedyId: e.id, ref: e.ref, cls: e.cls, remedy: e.remedy, result });
     }
+
+    // 1b. Owner vetoes of earlier decisions are logged; two inside two weeks pause that kind of decision.
+    const deciding = Boolean(judge) && decideEnabled(config, process.env);
+    if (deciding) for (const v of findVetoes({ gh, history, now, owner: config.owner || DEFAULTS.owner })) { write(v); history.push({ at: new Date(now).toISOString(), ...v }); }
+    const suspended = suspendedKinds(history, now);
 
     // 2. Scan. Issues and PRs under both labels, every queue owner, deduped.
     const owners = resolveQueueOwners(config, null, DEFAULTS.owner);
@@ -83,6 +90,7 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
         if (lastSig.get(ref) === sig) { if (human.get(ref)?.cls !== 'human') human.delete(ref); continue; }
         const c = classify(ev);
         if (LADDERS[c.cls]?.length === 0) continue;
+        if (ev.labels.includes('felguard:decided')) continue; // decided already; the owner's veto is read by findVetoes
         // With the agent re-brief off, its rung counts as used up so the ladder goes on.
         const tried = [...history.filter((e) => e.event === 'remedy' && e.ref === ref).map((e) => e.remedy), ...(rebrief ? [] : Array(REBRIEF_MAX).fill(REBRIEF_RUNG))];
         const remedy = c.cls === 'human' ? 'digest' : chooseRemedy(c.cls, tried, stats);
@@ -100,7 +108,14 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
             return label(['imp:ready', 'felguard:triaged', 'felguard:requeued'], ['imp:failed', 'imp:needs-human']) && note(`**Felguard:** ${c.why}. ${why} Back on \`imp:ready\`; this does not count against the brief.`) ? 'applied' : 'error';
         };
         let status = 'applied';
-        if (remedy === 'requeue') status = requeue('The cause is fixed or transient, so the same brief gets another run.');
+        // Only an exhausted ladder reaches the judge; items that need a credential, payment or similar (cls human) stay with the owner.
+        const decision = remedy === 'digest' && c.cls !== 'human' && it.kind === 'issue' && deciding && !dry && !history.some((e) => e.event === 'veto' && e.ref === ref)
+            ? await decideItem({ ref, slug, number: it.number, title: j.title, body: j.body, comments: ev.comments, gh, judge, suspended, now, config, env: process.env }) : null;
+        if (decision?.decision && ['closed', 'parked'].includes(decision.outcome)) {
+            write({ event: 'decision', ref, decision: decision.decision, why: decision.why, source: decision.source });
+            status = 'decided';
+        } else if (decision) write({ event: 'decide-skip', ref, outcome: decision.outcome, why: decision.why });
+        if (status === 'decided') { /* applied by decideItem */ } else if (remedy === 'requeue') status = requeue('The cause is fixed or transient, so the same brief gets another run.');
         else if (remedy === 'rebrief-focus' || remedy === 'widen-allow') {
             const brief = briefFromComments(comments);
             const next = brief && (remedy === 'widen-allow' ? widenAllow(brief, c.paths) : focusBrief(brief, c));
@@ -141,11 +156,11 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
         else status = 'proposal-due'; // kit-proposal: the RSI step below files it
         if (status === 'deferred') { triaged--; continue; }
         // A skipped rung is still "tried" (the next cycle climbs the ladder), so only applied/proposal states pin the signature.
-        write({ event: 'triage', ref, repo: it.repo, number: it.number, kind: it.kind, title: String(j.title || '').slice(0, 120), cls: c.cls, why: c.why, ask: c.ask || null, exact: c.exact || null, remedy, sig: ['applied', 'proposal-due'].includes(status) ? sig : null, status });
+        write({ event: 'triage', ref, repo: it.repo, number: it.number, kind: it.kind, title: String(j.title || '').slice(0, 120), cls: c.cls, why: c.why, ask: c.ask || null, exact: c.exact || null, remedy, sig: ['applied', 'proposal-due', 'decided'].includes(status) ? sig : null, status });
         write({ event: 'remedy', id: `${ref}@${now}`, ref, repo: it.repo, number: it.number, kind: it.kind, cls: c.cls, remedy, ...(status === 'applied' ? {} : { status }) });
         if (c.cls === 'human') human.set(ref, { ref, cls: 'human', ask: c.ask, exact: c.exact, title: j.title });
-        else if (remedy === 'digest') human.set(ref, { ref, cls: 'human', ask: `review it: ${c.why}, and ${history.filter((e) => e.event === 'remedy' && e.ref === ref && e.remedy === REBRIEF_RUNG && !e.status).length} agent re-briefs and a split did not land it`, exact: 're-scope the issue, write the brief yourself, or close it', title: j.title });
-        else { human.delete(ref); if (status === 'applied') resolved++; }
+        else if (remedy === 'digest' && status !== 'decided') human.set(ref, { ref, cls: 'human', ask: `review it: ${c.why}, and ${history.filter((e) => e.event === 'remedy' && e.ref === ref && e.remedy === REBRIEF_RUNG && !e.status).length} agent re-briefs and a split did not land it`, exact: 're-scope the issue, write the brief yourself, or close it', title: j.title });
+        else { human.delete(ref); if (status === 'applied' || status === 'decided') resolved++; }
     }
 
     // 3. RSI: recurring classes (or exhausted ladders) become kit-improvement issues with a brief, so the imps open the
@@ -168,7 +183,7 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
 
     // 4. The one digest. Rebuilt every cycle from the human items still open.
     const open = [...human.values()].filter((h) => h.cls === 'human' && items.has(h.ref));
-    const body = digestBody(open.map((h) => ({ ref: h.ref, title: h.title, ask: h.ask || 'a decision', exact: h.exact })), { at: new Date(now).toISOString(), resolved });
+    const body = digestBody(open.map((h) => ({ ref: h.ref, title: h.title, ask: h.ask || 'a decision', exact: h.exact })), { at: new Date(now).toISOString(), resolved, decided: pendingDecisions(dry ? history : readJsonl(logFile), now) });
     if (!dry) {
         const found = parse(gh(['issue', 'list', '-R', kitRepo, '--state', 'open', '--search', `"${DIGEST_TITLE}" in:title`, '--json', 'number,title']).out, []).find((i) => i.title === DIGEST_TITLE);
         gh(found ? ['issue', 'edit', String(found.number), '-R', kitRepo, '--body', body] : ['issue', 'create', '-R', kitRepo, '--title', DIGEST_TITLE, '--body', body]);
@@ -192,6 +207,8 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     const { makeRebrief } = await import('./rebrief.mjs');
     const readMemory = (name) => { try { return readFileSync(new URL(`./memory/${name}.md`, import.meta.url), 'utf8'); } catch { return ''; } };
     const rebrief = config.felguardRebrief === false || process.env.IMPS_FELGUARD_REBRIEF === '0' ? null : makeRebrief({ gh, chat, plainAnswer, readMemory });
-    const r = await runFelguard({ gh, home: HOME, config, max, dry: Boolean(o['dry-run']), log: (row) => console.log(JSON.stringify(row)), rebrief });
+    const { decideEnabled: on } = await import('./felguard-act.mjs');
+    const judge = on(config, process.env) ? (prompt) => plainAnswer(chat, { prompt, maxTokens: 600 }) : null;
+    const r = await runFelguard({ gh, home: HOME, config, max, dry: Boolean(o['dry-run']), log: (row) => console.log(JSON.stringify(row)), rebrief, judge });
     console.log(`felguard: triaged ${r.triaged}, resolved ${r.resolved}, needs Austin ${r.human}, deferred ${r.deferred.length}`);
 }
