@@ -134,6 +134,15 @@ test('dry-run: reported, nothing written to GitHub or the log', () => withHome(a
     assert.ok(!existsSync(join(home, 'felguard.jsonl')));
 }));
 
+test('dry-run at the cap: reports would needs-human and changes nothing', () => {
+    const issueComments = [c(briefComment), c('<!-- imp-brief -->\nx\n<!-- dead-pr-rebrief {"pr":3,"n":1} -->'), c('<!-- imp-brief -->\nx\n<!-- dead-pr-rebrief {"pr":7,"n":2} -->')];
+    const { gh, calls } = fakeGh({ issueComments });
+    const r = rebriefDeadPr({ gh, slug: 'nitsuah/kryptos', pr: 12, prData: { body: 'Fixes #384', comments: ROUNDS }, dry: true });
+    assert.equal(r.status, 'dry');
+    assert.equal(r.would, 'needs-human');
+    assert.ok(!calls.some((x) => (x[0] === 'pr' && x[1] === 'close') || (x[0] === 'issue' && ['comment', 'edit'].includes(x[1]))));
+});
+
 test('no brief or closed issue falls through to the normal ladder; the kill switch skips the remedy', () => withHome(async (home) => {
     const a = fakeGh({ issueComments: [] });
     await runFelguard({ gh: a.gh, home, now, max: 6 });
