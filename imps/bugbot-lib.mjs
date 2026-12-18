@@ -318,7 +318,7 @@ export const isImpPr = (labels = []) => (labels || []).some((l) => {
 export async function prioritizeCandidates(prs = [], { answeredFirst = answeredFirstOn() } = {}) {
     const age = (p) => ts(p.headAt) || Number.POSITIVE_INFINITY;
     // Load tiers for tier-aware priority (cached)
-    const { tiers } = await loadTiers();
+    const { tiers } = await getTiers();
     const tierOf = (p) => getTier(p.repository?.name || p.repo, tiers);
     // A reply waiting on a bugbot thread is a cheap judgement that can unblock a PR at once, while a new
     // review takes minutes. Answered PRs go first so a long sweep doesn't leave them for the next cycle
@@ -331,8 +331,8 @@ export async function prioritizeCandidates(prs = [], { answeredFirst = answeredF
         if (stall) return stall;
         const imp = isImpPr(b.labels) - isImpPr(a.labels);
         if (imp) return imp;
-        const green = !!b.checksGreen - !!a.checksGreen;
-        if (green) return green;
+        
+        
         // Tier-aware: T1/T2 PRs get priority when rate limit cuts sweep short
         const tierA = tierOf(a);
         const tierB = tierOf(b);
