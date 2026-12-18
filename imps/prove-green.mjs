@@ -47,6 +47,20 @@ export function triggers(text) {
 /** Workflows that publish or deploy are never dispatched from a PR branch: running them would ship unmerged code. */
 export const isDeploy = (name, path, text) => /deploy|pages|publish|release|cd\b/i.test(`${name} ${path}`) || /^\s*environment\s*:|pages\s*:\s*write|id-token\s*:\s*write/m.test(text);
 
+/**
+ * Why a workflow is not safe to dispatch from a PR branch, or '' when it is side-effect free (.github#896). An allowlist on the
+ * file text: no secret other than GITHUB_TOKEN, no write permission, no `environment:`, no publish/deploy/push step, plus the
+ * name/path denylist (`isDeploy`) as an extra guard.
+ */
+export function sideEffects(name, path, text) {
+    const t = String(text).replace(/^\s*#.*$/gm, '');
+    if (isDeploy(name, path, t) || /\b(sync|gist)\b/i.test(`${name} ${path}`)) return 'deploy-style name or environment';
+    if ([...t.matchAll(/secrets\.([A-Za-z0-9_]+)/g)].some((m) => m[1].toUpperCase() !== 'GITHUB_TOKEN') || /secrets\s*:\s*inherit|toJSON\(\s*secrets\s*\)|secrets\[/.test(t)) return 'uses secrets';
+    if (/^\s*(contents|pages|packages|deployments|id-token|actions|checks|issues|pull-requests|statuses|security-events|attestations)\s*:\s*write\b|^\s*permissions\s*:\s*write-all\b/m.test(t)) return 'requests write permission';
+    if (/\b(git\s+push|npm\s+publish|pnpm\s+publish|yarn\s+publish|twine\s+upload|docker\s+push|gh\s+release|gh\s+gist|wrangler\s+(deploy|publish)|vercel\s+deploy|netlify\s+deploy|aws\s+s3\s+(sync|cp))\b|uses\s*:\s*[^\n]*(deploy|publish|release|upload-pages|gist)/i.test(t)) return 'publishes or pushes';
+    return '';
+}
+
 /** Adds `workflow_dispatch` to the workflow's `on:`; the text is returned unchanged when it already has one. */
 export function withDispatchTrigger(text) {
     if (triggers(text).dispatch) return text;
@@ -76,7 +90,9 @@ export function proveGreen({ run = gh, repo, pr, dry = false } = {}) {
         if (!file?.content) continue;
         const text = Buffer.from(file.content, 'base64').toString('utf8');
         const t = triggers(text);
-        if (!t.push || isDeploy(w.name, w.path, text)) continue;
+        if (!t.push) continue;
+        const risky = sideEffects(w.name, w.path, text);
+        if (risky) { results.push({ workflow: w.name, status: 'unprovable', reason: risky }); continue; } // left for a human or the lead; never dispatched
         const found = json(run, ['api', `repos/${repo}/actions/workflows/${w.id}/runs?head_sha=${view.headRefOid}&per_page=20`]); // REST: works on every gh version
         if (!found) return open('run lookup failed');
         const runs = found.workflow_runs || [];
@@ -91,9 +107,11 @@ export function proveGreen({ run = gh, repo, pr, dry = false } = {}) {
     const names = (s) => results.filter((r) => r.status === s).map((r) => r.workflow).join(', ');
     if (names('fail')) return { state: 'fail', reason: `failed on the PR branch: ${names('fail')}`, results };
     if (names('needs-trigger')) return { state: 'blocked', reason: `main-only workflow without workflow_dispatch: ${names('needs-trigger')} (node imps/prove-green.mjs add-trigger <file>)`, results };
+    const proved = results.filter((r) => r.status !== 'unprovable');
     const wait = results.filter((r) => ['pending', 'would-dispatch', 'dispatch-failed'].includes(r.status));
     if (wait.length) return { state: 'pending', reason: `proving: ${wait.map((r) => `${r.workflow} (${r.status})`).join(', ')}`, results };
-    return { state: 'pass', reason: results.length ? `${results.length} main-only workflow(s) passed on the PR branch` : 'no main-only workflows to prove', results };
+    const skipped = results.length - proved.length ? `; ${results.length - proved.length} unprovable (side effects) left for a human` : '';
+    return { state: 'pass', reason: (proved.length ? `${proved.length} main-only workflow(s) passed on the PR branch` : 'no main-only workflows to prove') + skipped, results };
 }
 
 export async function main(argv = process.argv.slice(2), { run = gh, print = (s) => console.log(s), sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
