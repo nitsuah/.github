@@ -6,7 +6,7 @@ const NOW = Date.parse('2026-12-18T10:00:00Z');
 const H = 3600_000;
 
 /** A stateful stand-in for GitHub: issues per repo, search by label, create/edit/close/comment. */
-function fakeGh(seed = {}) {
+function fakeGh(seed = {}, { searchLag = false } = {}) {
     const issues = []; // { repo, number, body, state, comments: [] }
     let next = 100;
     for (const [repo, body] of Object.entries(seed)) issues.push({ repo, number: next++, body, state: 'open', comments: [] });
@@ -16,13 +16,13 @@ function fakeGh(seed = {}) {
         const val = (flag) => args[args.indexOf(flag) + 1];
         const [a, b] = args;
         if (a === 'label') return { code: 0, out: '' };
-        if (a === 'issue' && b === 'list') return { code: 0, out: JSON.stringify(issues.filter((i) => i.repo === val('-R') && i.state === 'open').map((i) => ({ number: i.number, body: i.body }))) };
+        if (a === 'api' && /\/issues\?labels=/.test(b)) { const repo = b.match(/^repos\/([^/]+\/[^/?]+)\//)[1]; return { code: 0, out: JSON.stringify(issues.filter((i) => i.repo === repo && i.state === 'open').map((i) => ({ number: i.number, body: i.body }))) }; }
         if (a === 'issue' && b === 'create') { const i = { repo: val('-R'), number: next++, body: val('--body'), state: 'open', comments: [] }; issues.push(i); return { code: 0, out: `https://github.com/${i.repo}/issues/${i.number}` }; }
         const target = () => issues.find((i) => i.repo === val('-R') && i.number === Number(args[2]));
         if (a === 'issue' && b === 'edit') { target().body = val('--body'); return { code: 0, out: '' }; }
         if (a === 'issue' && b === 'comment') { target().comments.push(val('--body')); return { code: 0, out: '' }; }
         if (a === 'issue' && b === 'close') { target().state = 'closed'; return { code: 0, out: '' }; }
-        if (a === 'search') return { code: 0, out: JSON.stringify(issues.filter((i) => i.state === 'open' && i.repo.startsWith(`${val('--owner')}/`)).map((i) => ({ repository: { name: i.repo.split('/')[1] }, number: i.number, body: i.body }))) };
+        if (a === 'search') return { code: 0, out: searchLag ? '[]' : JSON.stringify(issues.filter((i) => i.state === 'open' && i.repo.startsWith(`${val('--owner')}/`)).map((i) => ({ repository: { name: i.repo.split('/')[1] }, number: i.number, body: i.body }))) };
         return { code: 1, out: 'unexpected ' + args.join(' ') };
     };
     return { gh, issues, calls };
@@ -146,4 +146,19 @@ test('the CLI maps outcomes to exit codes: 0 acquired, 1 held, 2 bad usage', asy
     assert.equal(await run('release', 'nitsuah/fire', '--holder', 'swarm'), 0);
     assert.equal(await run('acquire', 'nofullname'), 2);
     assert.match(out[0], /"ok":true/);
+});
+
+test('search-index lag: acquire then release, renew and list <repo> still see the lease, and a second acquire is refused', async () => {
+    const f = fakeGh({}, { searchLag: true }); // the search endpoint returns [] as it does for ~20 s after an issue is created
+    const a = acquireLease({ gh: f.gh, repo: 'nitsuah/vhs', holder: 'swarm', now: NOW });
+    assert.equal(a.ok, true);
+    assert.deepEqual(f.gh(['search', 'issues', '--owner', 'nitsuah']).out, '[]');
+    assert.equal(acquireLease({ gh: f.gh, repo: 'nitsuah/vhs', holder: 'other', now: NOW + 1000 }).reason, 'held');
+    assert.equal(renewLease({ gh: f.gh, repo: 'nitsuah/vhs', holder: 'swarm', now: NOW + 2000 }).ok, true);
+    const printed = [];
+    assert.equal(await main(['list', 'nitsuah/vhs'], { gh: f.gh, now: NOW, print: (s) => printed.push(s) }), 0);
+    assert.equal(JSON.parse(printed[0]).length, 1);
+    assert.equal(releaseLease({ gh: f.gh, repo: 'nitsuah/vhs', holder: 'swarm' }).ok, true);
+    assert.equal(f.issues.filter((i) => i.state === 'open').length, 0);
+    assert.ok(!f.calls.some((c) => c[0] === 'issue' && c[1] === 'list'));
 });

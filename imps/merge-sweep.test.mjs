@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ciState, planPr, sweep, staleCodeRabbitBlock, fetchThreads, SWARM_QUIET_MS, APPROVE_CAP } from './merge-sweep.mjs';
+import { ciState, planPr, sweep, staleCodeRabbitBlock, fetchThreads, SWARM_QUIET_MS, APPROVE_CAP, LIST_FIELDS } from './merge-sweep.mjs';
 
 const NOW = Date.parse('2026-12-18T12:00:00Z');
 const green = [{ status: 'COMPLETED', conclusion: 'SUCCESS', name: 'test' }, { state: 'SUCCESS', context: 'CodeRabbit' }];
@@ -60,7 +60,8 @@ function fakeRun(prs, { threads = [] } = {}) {
     const calls = [];
     const run = (args) => {
         calls.push(args);
-        if (args[0] === 'pr' && args[1] === 'list') return { code: 0, out: JSON.stringify(prs[args[args.indexOf('-R') + 1]] || []), err: '' };
+        if (args[0] === 'pr' && args[1] === 'list') return { code: 0, out: JSON.stringify((prs[args[args.indexOf('-R') + 1]] || []).map(({ commits, latestReviews, ...light }) => light)), err: '' };
+        if (args[0] === 'pr' && args[1] === 'view') { const p = (prs[args[args.indexOf('-R') + 1]] || []).find((x) => x.number === Number(args[2])); return { code: 0, out: JSON.stringify({ commits: p.commits, latestReviews: p.latestReviews }), err: '' }; }
         if (args[0] === 'api') return { code: 0, out: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: threads } } } } }), err: '' };
         return { code: 0, out: '', err: '' };
     };
@@ -116,4 +117,13 @@ test('wiring: the dispatcher starts the sweep hourly with the label cleanup, det
     assert.match(d, /detached: true/);
     const m = readFileSync(new URL('./merge-sweep.mjs', import.meta.url), 'utf8');
     assert.doesNotMatch(m, /'pr', 'merge'|--admin'|--auto'/);
+});
+
+test('the list call asks for light fields only (commits and latestReviews blow GitHub\'s 500k-node limit); details come per PR', async () => {
+    assert.ok(!/commits|latestReviews/.test(LIST_FIELDS));
+    const f = fakeRun({ 'o/a': [pr({ number: 1 }), pr({ number: 2, isDraft: true }), pr({ number: 3, statusCheckRollup: [{ status: 'COMPLETED', conclusion: 'FAILURE', name: 'test' }] })] });
+    await sweep({ run: f.run, repos: ['o/a'], dry: true, now: NOW, machine: 'm' });
+    const list = f.calls.find((c) => c[1] === 'list');
+    assert.equal(list[list.indexOf('--json') + 1], LIST_FIELDS);
+    assert.deepEqual(f.calls.filter((c) => c[1] === 'view').map((c) => c[2]), ['1']); // only the green PR needs details
 });
