@@ -126,6 +126,9 @@ Defaults (from `defaults.mjs`): per-repo **6**, concurrency **4**, wip **12**, d
 
 `runs.jsonl` rows get `outcome` filled as PR state is observed: `open` → `merged` | `abandoned` (closed unmerged) | `closed-duplicate` (closed by the sweep). Each cycle reconciles up to 40 rows still `open`. Older rows may say `closed`. Rows also carry `authorModel` (first served model), and the PR body has an `Authored by model` line.
 
+## Repo leases (swarm and imps share repos)
+`node imps/lease.mjs acquire <owner/repo> --holder swarm --ttl 6h` takes a lease: one open issue labelled `imps:lease` (title `imps lease`) in that repo, with `holder`, `machine`, `acquiredAt` and `expiresAt` in its front matter. `renew` pushes the expiry out, `release` closes the issue, `list` shows every lease. Acquire exits 0 when taken, 1 when another holder has an unexpired lease, 2 on an error; an expired lease is taken over and a comment says so. While a lease is unexpired, dispatch (picks and PR sweeps), felguard, both groomers and the splitter skip that repo, the same way they skip `excludeRepos` (which stays as the local override); bugbot still reviews the repo's PRs but never pushes autofixes to, acks or merges a `swarm/*` branch. One search per owner per cycle; a failed lookup logs and treats nothing as leased. Kill switch: `IMPS_LEASES=0` or config `"leases": false`.
+
 ## Auto-merge safety
 
 After review **approve**, the runner waits until **every** check returned by `gh pr checks` is finished and green for two consecutive polls, re-checks once more, then **squash-merges immediately**. It does **not** use `gh pr merge --auto` (that only waits for *required* checks — the stash#305 failure mode).
