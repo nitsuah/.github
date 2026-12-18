@@ -40,7 +40,7 @@ export function deadPrTrigger(pr = {}, { now = Date.now(), leased = false, quiet
     const rounds = fixRoundsRecorded(pr.comments);
     const failed = labels.has('imp:failed') || (labels.has('imp:needs-human') && rounds >= 2);
     if (!failed) return { dead: false, why: labels.has('imp:needs-human') ? `only ${rounds} fix round(s) recorded` : 'not failed' };
-    const recent = (t) => now - Date.parse(t) < quietMs;
+    const recent = (t) => { const ms = Date.parse(t); return !Number.isFinite(ms) || now - ms < quietMs; }; // an unreadable date counts as recent: never close on a guess
     if ((pr.comments || []).some((c) => isHumanComment(c) && recent(c.createdAt))) return { dead: false, why: 'recent human comment' };
     if ((pr.commits || []).some((c) => isHumanCommit(c) && recent(c.committedDate))) return { dead: false, why: 'recent human commit' };
     return { dead: true, why: labels.has('imp:failed') ? 'imp:failed' : `imp:needs-human after ${rounds} fix rounds` };
@@ -71,13 +71,16 @@ export function collectFindings({ prComments = [], issueComments = [], threads =
     return { lines, gateCap };
 }
 
+/** The raised cap: 25% over the larger of the brief's own maxLines and the gate's cap (the gate floors small caps), or null with no gate cap. */
+export const bumpedMaxLines = (brief = '', gateCap = null) => (gateCap ? Math.ceil(Math.max(Number(String(brief).match(/^maxLines:\s*(\d+)/m)?.[1]) || 0, gateCap) * 1.25) : null);
+
 /** The brief with maxLines raised 25% (inserted from `gateCap` when the front matter has none) and a pitfalls section appended. */
 export function rewriteBrief(brief = '', { pr, findings = [], gateCap = null } = {}) {
     const m = String(brief).match(/^(---\r?\n)([\s\S]*?)(\r?\n---\r?\n?)([\s\S]*)$/);
     if (!m) return null;
     let meta = m[2];
     const have = Number(meta.match(/^maxLines:\s*(\d+)/m)?.[1]) || 0;
-    if (gateCap) { const next = Math.ceil(Math.max(have, gateCap) * 1.25); meta = have ? meta.replace(/^maxLines:.*$/m, `maxLines: ${next}`) : `${meta}\nmaxLines: ${next}`; }
+    if (gateCap) { const next = bumpedMaxLines(brief, gateCap); meta = have ? meta.replace(/^maxLines:.*$/m, `maxLines: ${next}`) : `${meta}\nmaxLines: ${next}`; }
     // Inner code fences in a brief are ~~~, never three backticks, so findings cannot close the brief's own fence.
     const safe = findings.map((f) => `- ${f.replace(/```/g, '~~~')}`);
     const section = `### Known pitfalls (from PR #${pr})\nThe last attempt did not land. Avoid what stopped it:\n${safe.join('\n') || '- (no details recorded)'}\n`;
@@ -115,7 +118,7 @@ export function rebriefDeadPr({ gh, slug, pr, prData, dry = false } = {}) {
     const capped = n >= DEAD_PR_MAX_REBRIEFS && !has;
     const next = capped ? null : rewriteBrief(brief, { pr, findings: lines, gateCap });
     if (!capped && !has && (!next || lintBrief(next).problems.length)) return { status: 'skipped', why: 'rewritten brief failed lint' };
-    const out = { issue, rebriefs: has ? n : n + 1, findings: lines.length, maxLines: gateCap ? Math.ceil(Math.max(Number(brief.match(/^maxLines:\s*(\d+)/m)?.[1]) || 0, gateCap) * 1.25) : null };
+    const out = { issue, rebriefs: has ? n : n + 1, findings: lines.length, maxLines: bumpedMaxLines(brief, gateCap) };
     if (dry) return { status: capped ? 'needs-human' : 'applied', ...out };
     const edit = (add, remove) => gh(['issue', 'edit', String(issue), '-R', slug, ...add.flatMap((l) => ['--add-label', l]), ...remove.flatMap((l) => ['--remove-label', l])]).code === 0;
     const closeNote = capped

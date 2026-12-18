@@ -24,6 +24,7 @@ test('trigger: failed, needs-human plus the round cap, and the exclusions', () =
     assert.equal(deadPrTrigger(pr({ headRefName: 'swarm/898-x' }), { now }).dead, false);
     assert.equal(deadPrTrigger(pr(), { now, leased: true }).dead, false);
     assert.equal(fixRoundsRecorded(ROUNDS), 2);
+    assert.equal(deadPrTrigger(pr({ comments: [c('hello', 'not a date')] }), { now }).dead, false, 'an unreadable date counts as recent');
 });
 
 test('trigger: a human comment or commit in the last 2 h keeps it alive; bot and marker comments do not', () => {
