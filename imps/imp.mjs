@@ -30,7 +30,7 @@ import { parseArgs } from 'node:util';
 import { gateTail } from './failure-excerpt.mjs'; import { movedCheck } from './moved-check.mjs';
 import { isNpmEnotempty, parseBrief, summarizeRun, effectiveMaxLines, effectiveMaxTestLines, checkRewrites, dirtyBreakdown, gate, humanOnlyPaths, report, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, tailOutput, deriveFormat, uniqueImpBranchName, extractFailureDiagnostic, resolveRouter, briefRepoName, brokenCommandSignature, riskClass, maxRisk, targetCheckout, refDirName, salvageEligible, SALVAGE_LABEL } from './lib.mjs';
 import { baseRedProblem } from './base-red.mjs';
-import { mergedByAgentCommitBody } from './merge-attribution.mjs';
+import { mergedByAgentCommitBody, mergePr } from './merge.mjs';
 import { expectedFamilies, mismatchLine, auditServed, auditLine, MODEL_MISMATCH_MARK } from './served-model.mjs';
 import { runWithSwitchRecovery } from './switch-recover.mjs';
 import { isComboModel, allowedRequestModels, orderRequestModels, probeCandidates, quotaPool, comboCandidates } from './model-pin.mjs';
@@ -653,7 +653,7 @@ function openPr(id, { salvage = false } = {}) {
     catch { return console.log('could not parse PR commits for squash attribution, leaving the PR open'); }
     const mergeBody = mergedByAgentCommitBody(commits, machineName());
     if (!mergeBody) return console.log('machine identity unavailable; leaving the PR open without an unattributed merge');
-    const merge = sh('gh', ['pr', 'merge', pr.out, '--squash', '--delete-branch', '--match-head-commit', pushedHead, '--body', mergeBody]);
+    const merge = mergePr({ run: (a) => sh('gh', a), repo: repoSlug, pr: pr.out, headSha: pushedHead, body: mergeBody, deleteBranch: true }); // merge role only; else labels imps:merge-ready
     if (merge.code) return console.log(`merge refused: ${merge.err}`);
     update(id, { outcome: 'merged', mergedAt: new Date().toISOString(), autoMerged: true });
     console.log('merged (squash); every check was green');
