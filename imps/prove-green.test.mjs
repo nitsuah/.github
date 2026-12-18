@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { triggers, withDispatchTrigger, proveGreen, isDeploy, main } from './prove-green.mjs';
+import { triggers, withDispatchTrigger, proveGreen, isDeploy, sideEffects, main } from './prove-green.mjs';
 
 const b64 = (s) => Buffer.from(s).toString('base64');
 const PUSH_ONLY = 'name: Visual docs\non:\n  push:\n    branches: [main]\njobs: {}\n';
@@ -91,4 +91,44 @@ test('deploy and publish workflows are never dispatched from a PR branch', () =>
     const f = fakeGh({ files: { 'deploy.yml': 'name: Deploy\non:\n  push:\n    branches: [main]\n  workflow_dispatch:\n' } });
     assert.equal(proveGreen({ run: f.run, repo: 'o/r', pr: 1 }).state, 'pass');
     assert.ok(!f.calls.some((c) => c[0] === 'workflow'));
+});
+
+test('side-effect allowlist: each rejection reason, and a clean workflow is allowed (#896)', () => {
+    const PUSH = 'on:\n  push:\n    branches: [main]\n  workflow_dispatch:\n';
+    const at = (text, name = 'Checks') => sideEffects(name, '.github/workflows/x.yml', text);
+    assert.equal(at(`${PUSH}jobs:\n  t:\n    steps:\n      - run: npm test\n        env:\n          T: \${{ secrets.GITHUB_TOKEN }}\npermissions:\n  contents: read\n`), '');
+    assert.equal(at(`${PUSH}jobs:\n  t:\n    steps:\n      - run: echo \${{ secrets.GIST_TOKEN }}\n`), 'uses secrets');
+    assert.equal(at(`${PUSH}secrets: inherit\n`), 'uses secrets');
+    assert.equal(at(`${PUSH}permissions:\n  contents: write\n`), 'requests write permission');
+    assert.equal(at(`${PUSH}permissions: write-all\n`), 'requests write permission');
+    assert.equal(at(`${PUSH}jobs:\n  t:\n    environment: prod\n`), 'deploy-style name or environment');
+    assert.equal(at(`${PUSH}jobs:\n  t:\n    steps:\n      - run: git push origin HEAD\n`), 'publishes or pushes');
+    assert.equal(at(`${PUSH}jobs:\n  t:\n    steps:\n      - uses: some/action-publish@v1\n`), 'publishes or pushes');
+    assert.equal(at(PUSH, 'Sync Resume Gist'), 'deploy-style name or environment');
+    assert.equal(at(PUSH, 'SyncResumeGist'), 'deploy-style name or environment', 'substring, not word, match');
+    assert.equal(sideEffects('x', '.github/workflows/sync_assets.yml', PUSH), 'deploy-style name or environment');
+    // Spellings a line-based YAML scan would miss all fail closed.
+    assert.equal(at(`${PUSH}permissions: { contents: write }\n`), 'requests write permission');
+    assert.equal(at(`${PUSH}permissions:\n  contents: "write"\n`), 'requests write permission');
+    assert.equal(at(`${PUSH}permissions:\n  discussions: write\n`), 'requests write permission');
+    assert.equal(at(`${PUSH}jobs:\n  t:\n    "environment": prod\n`), 'deploy-style name or environment');
+    assert.equal(at(`${PUSH}run: echo \${{ secrets ['GIST_TOKEN'] }}\n`), 'uses secrets');
+    assert.equal(at(`${PUSH}run: echo \${{ secrets . GIST_TOKEN }}\n`), 'uses secrets');
+    assert.equal(at(`${PUSH}env:\n  PAYLOAD: |\n    # \${{ secrets.GIST_TOKEN }}\n`), 'uses secrets', 'a block scalar is not a comment');
+    assert.equal(at(`${PUSH}jobs:\n  t:\n    steps:\n      - run: git -C out push origin HEAD\n`), 'publishes or pushes');
+    assert.equal(at(`${PUSH}jobs:\n  t:\n    steps:\n      - run: npm publish\n`), 'publishes or pushes');
+    assert.equal(at(`${PUSH}# Docker, Netlify: cp notes\njobs:\n  t:\n    steps:\n      - uses: actions/upload-artifact@v7\n      - run: npm ci\n`), '', 'comments and artifact upload are allowed');
+});
+
+test('prove-green reports side-effect workflows unprovable and never dispatches them; they do not block the merge', () => {
+    const SYNC = 'name: Sync Resume Gist\non:\n  push:\n    branches: [main]\n  workflow_dispatch:\njobs:\n  s:\n    steps:\n      - run: echo \${{ secrets.GIST_TOKEN }}\n';
+    const WRITE = 'name: bump\non:\n  push:\n    branches: [main]\n  workflow_dispatch:\npermissions:\n  contents: write\n';
+    const E2E = 'name: e2e\non:\n  push:\n    branches: [main]\n  workflow_dispatch:\njobs: {}\n';
+    const f = fakeGh({ files: { 'visual.yml': SYNC, 'fill.yml': WRITE, 'nightly.yml': E2E } });
+    const r = proveGreen({ run: f.run, repo: 'o/r', pr: 1, dry: true });
+    assert.deepEqual(r.results.map((x) => [x.workflow, x.status]), [['visual.yml', 'unprovable'], ['fill.yml', 'unprovable'], ['nightly.yml', 'would-dispatch']]);
+    assert.equal(proveGreen({ run: fakeGh({ files: { 'visual.yml': SYNC } }).run, repo: 'o/r', pr: 1 }).state, 'pass');
+    const g = fakeGh({ files: { 'visual.yml': SYNC, 'fill.yml': WRITE, 'nightly.yml': E2E } });
+    proveGreen({ run: g.run, repo: 'o/r', pr: 1 });
+    assert.deepEqual(g.calls.filter((c) => c[0] === 'workflow').map((c) => c[2]), ['4']);
 });
