@@ -51,13 +51,13 @@ export function splitMove({ source, spec, specifier }) {
     // The byte-identity check: every moved line, minus a leading `export `, equals the original.
     movedLines.forEach((l, i) => { const o = movedOrig[i]; if (norm(l.replace(/^export\s+/, '')) !== norm(o.replace(/^export\s+/, ''))) throw new Error(`line ${i + 1} of the moved block differs from the original`); });
     const names = decls.map((d) => d.name);
-    const values = decls.filter((d) => !d.type).map((d) => d.name), types = decls.filter((d) => d.type).map((d) => d.name);
-    const used = (n) => new RegExp(`(?<![\\w$])${n.replace(/\$/g, '\\$')}(?![\\w$])`).test(rest.join('\n'));
+    const tokens = new Set(rest.join('\n').split(/[^\w$]+/));
+    const used = (n) => tokens.has(n);
     const imports = names.filter(used), reexport = decls.filter((d) => d.exported).map((d) => d.name);
     const movedText = movedLines.join(eol) + eol;
     // Leave the remainder with an import for what it still uses and a re-export of what was public.
     const wiring = [];
-    if (imports.length) wiring.push(`import { ${imports.map((n) => (types.includes(n) && /\.tsx?$/.test(specifier) ? n : n)).join(', ')} } from '${specifier}';`);
+    if (imports.length) wiring.push(`import { ${imports.join(', ')} } from '${specifier}';`);
     if (reexport.length) wiring.push(`export { ${reexport.join(', ')} } from '${specifier}';`);
     const lastImport = rest.reduce((at, l, i) => (/^import\s.+from\s+['"].+['"];?\s*$/.test(l) ? i : at), -1);
     rest.splice(lastImport + 1, 0, ...wiring);
@@ -66,7 +66,7 @@ export function splitMove({ source, spec, specifier }) {
     // shows up as a dangling bare export. Both sides must have no `export { x }` without a binding.
     const bad = [...danglingExports(movedText).map((n) => `${n} (moved file)`), ...danglingExports(out).map((n) => `${n} (original)`)];
     if (bad.length) throw new Error(`export without a binding: ${bad.join(', ')}`);
-    return { source: out, moved: movedText, names, values };
+    return { source: out, moved: movedText, names };
 }
 
 export function main(argv = process.argv.slice(2), { print = (s) => console.log(s) } = {}) {
