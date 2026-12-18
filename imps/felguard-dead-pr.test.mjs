@@ -128,7 +128,9 @@ test('dry-run: reported, nothing written to GitHub or the log', () => withHome(a
     const seen = [];
     await runFelguard({ gh, home, now, max: 6, dry: true, log: (row) => seen.push(row) });
     assert.ok(!calls.some((x) => (x[0] === 'pr' && x[1] === 'close') || (x[0] === 'issue' && ['comment', 'edit'].includes(x[1]))));
-    assert.equal(seen.find((x) => x.event === 'dead-imp-rebrief').status, 'applied');
+    const row = seen.find((x) => x.event === 'dead-imp-rebrief');
+    assert.equal(row.status, 'dry');
+    assert.equal(row.would, 'applied');
     assert.ok(!existsSync(join(home, 'felguard.jsonl')));
 }));
 
