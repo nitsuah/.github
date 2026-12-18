@@ -1,6 +1,6 @@
-- Test failures in Docker: git commands fail with "not a git repository" inside container due to worktree path mapping (gate: tests exit non-zero). Tests that need git access may fail in Docker for that reason alone; check whether the failure is this git error before changing code.
-- 4 runs ended with work not committed (gate: no commits / edits left uncommitted). Commit immediately after RUNTEST passes: `git add <files>` then `git commit -m ...`.
-- Lint failed at gate once (gate: lint exit non-zero). RUNTEST runs lint; clear every lint error before committing.
-- Commands denied 26 times by the tool sandbox. One allowed command per Bash call; run tests only through the RUNTEST command.
-- Gate "denied path" means the committed diff touched a gate-denied file (imps/gate.mjs). Never stage or commit files on the denied list; revert them before committing.
-- Earlier runs edited files outside brief (`bot/checkpoint.py`); runner discards those edits. Leave files outside `allow:` alone.
+- Commit right after RUNTEST passes: `git add <files>` then `git commit -m ...`. Four osrs runs (osrs#83, #84, #86) ended with work uncommitted or no commits.
+- RUNTEST is the only way to run tests. Direct pytest, ruff or docker calls are denied (26 denials in recent runs). Send one allowed command per Bash call.
+- RUNTEST runs lint too. Clear every lint error before committing (osrs#86: lint exit 1 at the gate).
+- Before editing, confirm the test target exists. RUNTEST exit 4 (no tests selected) means the brief names the wrong file; exit 2 on the unchanged base may be test or lint failure — check which command failed and read its output before deciding the target is wrong (osrs#95, #97).
+- Edit only files in `allow:`. Edits to `bot/checkpoint.py` and `imps/gate.mjs` were discarded or flagged as denied (osrs#84, #86).
+- Inside Docker, git fails with "not a git repository" because of worktree path mapping. If a test fails only with that error, it is not your code: do not change code to fix it.
