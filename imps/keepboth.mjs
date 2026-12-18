@@ -22,15 +22,17 @@ const split = (t) => { const eol = t.includes('\r\n') ? '\r\n' : '\n'; const l =
 export function keepBoth(base, ours, theirs) {
     const o = split(ours), t = split(theirs), b = new Set(split(base).lines);
     const out = [...o.lines];
-    const has = new Set(out);
+    const has = new Set(out), theirSet = new Set(t.lines);
     const repeatable = (l) => l.trim() === '' || /^#{1,6}\s/.test(l) || /^[-*_]{3,}\s*$/.test(l);
     let anchor = -1; // index in `out` after which the next addition goes
     for (const line of t.lines) {
         const at = out.indexOf(line, Math.max(anchor, 0));
         if (has.has(line) && (!repeatable(line) || at !== -1)) { if (at !== -1) anchor = at; continue; }
         if (b.has(line) && !repeatable(line)) continue; // theirs kept an old line that ours dropped: ours wins
-        out.splice(anchor + 1, 0, line);
-        anchor += 1;
+        let at2 = anchor + 1;
+        while (at2 < out.length && !b.has(out[at2]) && !theirSet.has(out[at2]) && !repeatable(out[at2])) at2++; // ours' own additions at this spot come first
+        out.splice(at2, 0, line);
+        anchor = at2;
         has.add(line);
     }
     return out.join(o.eol) + o.eol;
