@@ -70,7 +70,10 @@ export function planPr(pr, { now = Date.now(), threads = () => [], approvalsLast
 
 const gh = (args) => { const r = spawnSync('gh', args, { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 }); return { code: r.status ?? 1, out: (r.stdout || '').trim(), err: (r.stderr || '').trim() }; };
 const json = (args, run) => { const r = run(args); try { return r.code ? null : JSON.parse(r.out); } catch { return null; } };
-const FIELDS = 'number,title,isDraft,headRefName,headRefOid,mergeable,reviewDecision,latestReviews,statusCheckRollup,commits';
+// The list call stays light: `commits` and `latestReviews` (author connections) push `gh pr list --limit 100` over GitHub's
+// 500,000-node GraphQL limit, so they are read per PR with `gh pr view`, only for a PR that could act or sits on a swarm branch.
+export const LIST_FIELDS = 'number,title,isDraft,headRefName,headRefOid,mergeable,reviewDecision,statusCheckRollup';
+export const DETAIL_FIELDS = 'commits,latestReviews';
 const THREADS = 'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{isResolved comments(first:1){nodes{author{login}}}}}}}}';
 
 export function fetchThreads(slug, number, run = gh) {
@@ -86,13 +89,18 @@ export async function sweep({ run = gh, repos, tiers = {}, dry = true, max = 10,
     const ordered = [...repos].sort((a, b) => getTier(a.split('/')[1], tiers) - getTier(b.split('/')[1], tiers) || a.localeCompare(b));
     let merged = 0;
     for (const slug of ordered) {
-        const prs = json(['pr', 'list', '-R', slug, '--state', 'open', '--limit', '100', '--json', FIELDS], run);
+        const prs = json(['pr', 'list', '-R', slug, '--state', 'open', '--limit', '100', '--json', LIST_FIELDS], run);
         if (!prs) { rows.push(log({ event: 'merge-sweep-error', repo: slug, error: 'pr list failed' })); continue; }
         const approvals = history.filter((e) => e.event === 'approve' && e.repo === slug && now - Date.parse(e.at) < 3600_000).length;
         let mergedHere = false, asked = 0;
         for (const pr of prs.sort((a, b) => a.number - b.number)) {
             let plan;
-            try { plan = planPr(pr, { now, mergedHere, approvalsLastHour: approvals + asked, threads: () => fetchThreads(slug, pr.number, run) }); }
+            if (!pr.isDraft && (isSwarmBranch(pr.headRefName) || ciState(pr.statusCheckRollup).state === 'green')) {
+                const d = json(['pr', 'view', String(pr.number), '-R', slug, '--json', DETAIL_FIELDS], run);
+                if (d) { pr.commits = d.commits; pr.latestReviews = d.latestReviews; }
+                else pr.detailFailed = true;
+            }
+            try { if (pr.detailFailed) throw new Error('could not read PR details'); plan = planPr(pr, { now, mergedHere, approvalsLastHour: approvals + asked, threads: () => fetchThreads(slug, pr.number, run) }); }
             catch (e) { plan = { action: 'skip', reason: e.message }; }
             const row = { repo: slug, pr: pr.number, ...plan, dry };
             if (plan.action === 'merge' && merged >= max) { row.action = 'skip'; row.reason = `merge cap ${max} reached this run`; }
