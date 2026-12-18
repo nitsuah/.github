@@ -20,18 +20,18 @@ test('tail sweep: only after a first sweep at least minGapMin old; kill switches
 
 const thread = (answered) => ({ isResolved: false, comments: [{ body: `${THREAD_MARK} finding` }, ...(answered ? [{ body: 'Fixed in abc.' }] : [])] });
 
-test('answered threads first, then the usual order; switchable', () => {
+test('answered threads first, then the usual order; switchable', async () => {
     const prs = [
         { number: 1, stalled: true, labels: [{ name: 'imp' }], checksGreen: true, headAt: '2026-12-02T07:00:00Z', threads: [] },
         { number: 2, stalled: false, labels: [], checksGreen: true, headAt: '2026-12-02T07:10:00Z', threads: [thread(true)] },
         { number: 3, stalled: true, labels: [], checksGreen: false, headAt: '2026-12-02T07:20:00Z', threads: [thread(false)] },
     ];
-    assert.deepEqual(prioritizeCandidates(prs, { answeredFirst: true }).map((p) => p.number), [2, 1, 3]);
-    assert.deepEqual(prioritizeCandidates(prs, { answeredFirst: false }).map((p) => p.number), [1, 3, 2]);
+    assert.deepEqual((await prioritizeCandidates(prs, { answeredFirst: true })).map((p) => p.number), [2, 1, 3]);
+    assert.deepEqual((await prioritizeCandidates(prs, { answeredFirst: false })).map((p) => p.number), [1, 3, 2]);
     assert.equal(answeredFirstOn({}), true);
     assert.equal(answeredFirstOn({ IMPS_BUGBOT_ANSWERED_FIRST: '0' }), false);
     const resolved = { ...prs[1], threads: [{ ...thread(true), isResolved: true }] };
-    assert.deepEqual(prioritizeCandidates([prs[0], resolved], { answeredFirst: true }).map((p) => p.number), [1, 2]);
+    assert.deepEqual((await prioritizeCandidates([prs[0], resolved], { answeredFirst: true })).map((p) => p.number), [1, 2]);
 });
 
 test('dispatch runs the tail sweep under the sweep lock, main cycle only', () => {
