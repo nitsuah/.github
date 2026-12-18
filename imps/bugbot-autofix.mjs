@@ -90,10 +90,11 @@ export function parseHandoffComment(body = '') {
 /** Open actionable review threads of any author (CodeRabbit included) as findings; severity comes from the heading, `major` when it has none. */
 export function actionableFindings(threads = []) {
     return (threads || []).flatMap((t) => {
-        const body = String(t.comments?.[0]?.body || '').replace(/<[^>]*>/g, '');
+        const body = String(t.comments?.[0]?.body || '');
         if (t.isResolved || !body.trim() || !t.path) return [];
         const sev = (body.match(/\b(blocker|critical|major|minor)\b/i) || [])[1]?.toLowerCase();
-        const text = body.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+        // The heading reads "<severity> · <category> · <title>"; the markup before the first dot is left out of the title.
+        const text = (body.includes('·') ? body.split('·').slice(1).join('·') : body).replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
         return [{ severity: sev === 'critical' ? 'blocker' : sev || 'major', title: text.slice(0, 120), detail: body, file: t.path, line: t.line, quote: '' }];
     });
 }

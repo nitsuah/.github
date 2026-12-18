@@ -199,5 +199,6 @@ test('actionableFindings: CodeRabbit and bugbot threads both become findings; re
     ]);
     assert.deepEqual(found.map((f) => f.severity), ['major', 'minor', 'blocker', 'major']);
     assert.equal(found[0].file, 'src/a.js');
-    assert.match(found[0].title, /Major · Functional Correctness/);
+    assert.match(found[0].title, /^Functional Correctness/);
+    assert.equal(found[1].title, 'Missing trim');
 });
