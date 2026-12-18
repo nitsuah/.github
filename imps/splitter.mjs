@@ -9,6 +9,7 @@ import { planItem, childIssue } from './split-plan.mjs';
 import { nextStep, planMark, planMarks, splitDue } from './split-state.mjs';
 import { DEFAULTS } from './defaults.mjs';
 import { resolveQueueOwners } from './lib.mjs';
+import { withLeases } from './lease.mjs';
 
 const parse = (out, d) => { try { return JSON.parse(out); } catch { return d; } };
 
@@ -67,13 +68,14 @@ export function runSplitter({ gh, owners, excluded = new Set(), max = 3, dry = f
 export async function main() {
     const { values: o } = parseArgs({ options: { 'dry-run': { type: 'boolean' } } });
     const { HOME, sh } = await import('./runner.mjs');
-    const config = (() => { try { return JSON.parse(readFileSync(join(HOME, 'config.json'), 'utf8')); } catch { return {}; } })();
-    if (process.env.IMPS_SPLIT === '0' || config.split === false) process.exit(0);
+    const baseConfig = (() => { try { return JSON.parse(readFileSync(join(HOME, 'config.json'), 'utf8')); } catch { return {}; } })();
+    if (process.env.IMPS_SPLIT === '0' || baseConfig.split === false) process.exit(0);
     const dry = Boolean(o['dry-run']);
     const stateFile = join(HOME, 'split.json');
     const lastAt = (() => { try { return JSON.parse(readFileSync(stateFile, 'utf8')).lastAt; } catch { return undefined; } })();
-    if (!dry && !splitDue(lastAt, Date.now(), Number(config.splitEveryMinutes) || 15)) process.exit(0);
+    if (!dry && !splitDue(lastAt, Date.now(), Number(baseConfig.splitEveryMinutes) || 15)) process.exit(0);
     const gh = (args) => { const r = sh('gh', args); return { code: r.code, out: r.out }; };
+    const config = withLeases(baseConfig, gh, { owners: resolveQueueOwners(baseConfig, null, DEFAULTS.owner) }); // leased repos join excludeRepos
     const r = runSplitter({ gh, owners: resolveQueueOwners(config, null, DEFAULTS.owner), excluded: new Set((config.excludeRepos || []).map((x) => String(x).toLowerCase())),
         dry, log: (row) => console.log(JSON.stringify(row)) });
     if (!dry) writeFileSync(stateFile, JSON.stringify({ lastAt: new Date().toISOString() }));

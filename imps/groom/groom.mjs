@@ -20,6 +20,7 @@ import { DEFAULTS } from '../defaults.mjs';
 import { BRIEF_MARK, resolveRouter, parseBriefAuthors } from '../lib.mjs';
 import { runGroom, loadGroomConfig, groomEnabled } from './groom-lib.mjs';
 import { rateGate } from '../rate-gate.mjs';
+import { withLeases } from '../lease.mjs';
 
 const HOME = process.env.IMPS_HOME || join(homedir(), '.imps');
 mkdirSync(HOME, { recursive: true });
@@ -70,6 +71,11 @@ try {
     console.error('repo list failed:', e.message);
     process.exit(1);
 }
+
+// A repo under another holder's lease (lease.mjs) is not groomed.
+const leaseGh = (args) => { try { return { code: 0, out: gh(args) }; } catch (e) { return { code: 1, out: String(e.message) }; } };
+const leasedSet = new Set((withLeases({}, leaseGh, { owners: [o.owner] }).excludeRepos || []));
+for (const name of Object.keys(repos)) if (leasedSet.has(`${o.owner}/${name}`.toLowerCase())) delete repos[name];
 
 // Check each repo for open human PRs and recent commits. Only the opt-in
 // quiet-repo filter reads these, so skip ~2 API calls per repo otherwise
