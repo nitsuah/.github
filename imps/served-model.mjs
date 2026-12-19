@@ -6,6 +6,7 @@
 // accepted: the response body `model` field, else an `x-served-model` / `x-model` header.
 // Never logs or returns prompts, keys or response content: only the two model ids.
 
+import { PROBE_MAX_TOKENS } from './router-config.mjs';
 export const SERVED_MODEL_HEADERS = ['x-served-model', 'x-model'];
 export const MODEL_MISMATCH_MARK = 'served model mismatch';
 // The Claude CLI puts this in `model` on messages it writes itself (an "API Error: 503 …" turn).
@@ -72,7 +73,7 @@ export async function probeServedModel({ baseUrl, key, model = 'MAX', expected =
         res = await fetchImpl(`${String(baseUrl).replace(/\/$/, '')}/chat/completions`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key || ''}` },
-            body: JSON.stringify({ model, messages: [{ role: 'user', content: 'ok' }], max_tokens: 1, stream: false }),
+            body: JSON.stringify({ model, messages: [{ role: 'user', content: 'ok' }], max_tokens: PROBE_MAX_TOKENS, stream: false }),
             signal: AbortSignal.timeout(timeoutMs),
         });
         body = await res.json().catch(() => ({}));

@@ -1,4 +1,5 @@
 // node --test imps/*.test.mjs
+import { PROBE_MAX_TOKENS } from './router-config.mjs';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -90,4 +91,12 @@ test('requeueCap: default 2, env beats config, 0 allowed, junk falls back', () =
     assert.equal(requeueCap({ IMPS_REQUEUE_CAP: '5' }, { requeueCap: 1 }), 5);
     assert.equal(requeueCap({}, { requeueCap: 0 }), 0);
     assert.equal(requeueCap({ IMPS_REQUEUE_CAP: 'lots' }), 2);
+});
+
+test('routerHealth probes with room to answer (a tiny cap ends reasoning models empty and 9router falls through)', async () => {
+    let body = null;
+    const fake = async (url, opts) => { if (url.endsWith('/messages')) body = JSON.parse(opts.body); return { ok: true, status: 200 }; };
+    await routerHealth({ baseUrl: 'http://x/v1', key: 'k', fetchImpl: fake });
+    assert.equal(body.max_tokens, PROBE_MAX_TOKENS);
+    assert.ok(PROBE_MAX_TOKENS >= 256);
 });
