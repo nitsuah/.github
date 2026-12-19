@@ -2,11 +2,11 @@
 name: ats-fill-lessons
 description: Repo-specific traps and rules for ats-fill imps
 metadata:
-  type: project
+type: project
 ---
 
-- **Edits left uncommitted** (×3): imps make changes but never `git add` + `git commit`. Rule 5: always commit after RUNTEST passes; uncommitted work is lost.
-- **Tests never run** (×3): imps edit but skip the RUNTEST command from "Gate limits for this run". Rule 4/10: RUNTEST must pass before committing; a diff without a test run fails the gate.
-- **Turn cap / 20 calls without an edit**: imps read/analyze but don't write. Open the file "The fix" names first and make the edit within your first few turns.
-- **Test command is the RUNTEST command in "Gate limits for this run"**: do not run `npm test`, `vitest`, or `npx`; those are denied. Run RUNTEST exactly as given there. Its path depends on where the runner is installed.
-- **Edit only the files in the brief's `allow:` list** (×4): the gate rejects any file outside that list. Do not touch `imps/lib.mjs`, the modules it re-exports, or `imps/imp*.mjs` unless `allow:` names them.
+- **Edits left uncommitted** (×3): imps modify files but never `git add` + `git commit`. Rule: always run RUNTEST, then `git add` and commit with the required three‑message trailer before finishing.
+- **Tests never run** (×3): imps edit without invoking the RUNTEST command from the gate limits. Rule: execute `node C:/Users/ajhar/AppData/Local/imps-runner/imps/runtest.mjs` and read its output to the end before committing.
+- **Turn cap / 20 calls without edit** (×1): imps spend too many steps analyzing without writing. Rule: open the file named in “The fix” first and make the edit within the first few turns.
+- **File‑path errors** (×1): using Windows back‑slashes or wrong worktree paths makes `git ls-files` fail. Rule: use repo‑relative forward‑slash paths (e.g., `imps/memory/ats-fill.md`) in all Bash commands.
+- **Outside‑scope edits** (×1): touching files not listed in `allow:` triggers “outside scope” failures. Rule: restrict changes to files under `imps/memory/ats-fill.md` only.
