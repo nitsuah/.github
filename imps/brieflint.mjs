@@ -169,6 +169,20 @@ export function lintBrief(text, { exists, read } = {}) {
             if (f.includes('/')) problems.push('test file not on origin/main: ' + f);
             else warnings.push('test file not on origin/main (bare name is a substring filter; check it matches a path): ' + f);
         }
+        // Any other file-like argument in the test command (go, rust, java, etc.) that doesn't exist
+        // on origin/main will cause the test to fail on the unchanged base (felguard brief-broken).
+        for (let i = 0; i < toks.length; i++) {
+            if (toks[i].startsWith('-')) { if (!toks[i].includes('=') && toks[i + 1] && !toks[i + 1].startsWith('-')) i++; continue; }
+            const f = toks[i];
+            // Skip tokens already handled above
+            const isJsTsTest = /^[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?$/.test(f);
+            const isPyTest = /^[\w./-]*test_[\w/-]+\.py$/.test(f) || /^[\w./-]+_test\.py$/.test(f);
+            if (isJsTsTest || isPyTest) continue;
+            // Looks like a path (has / or .ext) and doesn't exist
+            if ((f.includes('/') || /\.[a-z0-9]+$/i.test(f)) && !exists(f)) {
+                warnings.push(`test command references path not on origin/main (will fail on unchanged base): ${f}`);
+            }
+        }
     }
     if (read) {
         const testCmd = String(meta.test || '');
