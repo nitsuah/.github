@@ -138,7 +138,10 @@ export function lintBrief(text, { exists, read } = {}) {
     if (!meta.depends && /depends on|has not merged|not merged yet|must be merged|after #\d+ (?:is )?merged|child \d of \d/i.test(body)) {
         warnings.push('the body mentions a dependency but the front matter has no `depends:` line (e.g. `depends: #318`); without it the dispatcher can run this issue before its dependency has merged');
     }
-    if (!/^true$/i.test(String(meta.move || '').trim()) && MOVE_WORDS.test(body)) warnings.push('the body describes moving code between files but the front matter has no move: true; without it the gate counts every moved line twice against maxLines (~2N for N moved lines, kryptos#488). A large move should be split into pieces of 80 lines or fewer. Add move: true and maxMovedLines:');
+    // Only move: true (case-insensitive) enables moved-line accounting in the runner and gate.
+    // move: false, move: yes, etc. do not enable it. This matches the runner check (imp.mjs:526).
+    const moveEnabled = /^true$/i.test(String(meta.move || '').trim());
+    if (!moveEnabled && MOVE_WORDS.test(body)) warnings.push('the body describes moving code between files but the front matter has no move: true; without it the gate counts every moved line twice against maxLines (~2N for N moved lines, kryptos#488). A large move should be split into pieces of 80 lines or fewer. Add move: true and maxMovedLines:');
     // The gate matches `allow` with startsWith on repo-relative paths and always denies some paths (friction #29: a brief that
     // named .env.example could never pass). Catch both before an attempt is spent.
     for (const p of (meta.allow || '').split(',').map((x) => x.trim()).filter(Boolean)) {
