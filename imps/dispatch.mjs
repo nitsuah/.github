@@ -8,25 +8,30 @@
 // BRIEF_MARK in lib.mjs; Opus triage / rsi.mjs write them). Each issue moves to
 // `imp:working`, then `imp:pr` (PR opened), `imp:failed` (gate reasons commented),
 // or an unlabelled non-consuming `commit-recovery-failed` outcome. Defaults: imps/defaults.mjs. Contract: STANDARD.md.
-import { readFileSync, writeFileSync, existsSync, rmSync, statSync, openSync, readSync, closeSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, rmSync, statSync, openSync, readSync, closeSync, renameSync, mkdtempSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { readLock, lockOwnedBy, acquireLock, releaseLock, writeLockAtomic } from './locks.mjs';
 import { hostname, uptime } from 'node:os';
 import { join } from 'node:path';
-import { isPidAlive, touchDeadPid, overflowWasEmpty, sharedLanes, sweepTickOn, tailSweepDue, sweepDue, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, infraCooling, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, staleClaim, STALE_ON_CLOSE, lockIsStale, parseClaim, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, NO_BRIEF_MARK, validateBriefMeta, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, repoSlug, refDirName } from './lib.mjs';
+import { isGroomable } from './groom/groom-select.mjs';
+import { isPidAlive, touchDeadPid, overflowWasEmpty, overflowBackedOff, sharedLanes, sweepTickOn, tailSweepDue, sweepDue, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, infraCooling, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, staleClaim, STALE_ON_CLOSE, lockIsStale, parseClaim, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, cloneMissingCheckout, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, NO_BRIEF_MARK, validateBriefMeta, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, repoSlug, refDirName } from './lib.mjs';
 import { parseImpResult } from './router-switch-park.mjs';
 import { originUrl, update as updateRun } from './runner.mjs';
 import { DEFAULTS } from './defaults.mjs';
+import { dayCapped } from './attempts.mjs';
+import { repoSigCooling } from './run-signature.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
-import { rsiDue } from './rsi-lib.mjs';
+import { rsiDue } from './rsi/rsi-lib.mjs';
+import { guardPinsDue } from './guards/guard-pins.mjs';
 
 // Process-wide state (args, config, HOME, machine, log, gh) lives in dispatch-ctx.mjs so this script can be split into modules.
 import { startFeeder } from './feed-trigger.mjs';
 import { HERE, HOME, HOME_CONFIG, loadHomeConfig, o, queueOwners, excludedRepos, briefAuthors, perRepo, dry, LOG, MACHINE, PROVENANCE, log, gh, ghJson } from './dispatch-ctx.mjs';
 import { lastRouterHealth, routerCheck, routerUp, waitForRouter, circuit, refreshCircuit } from './dispatch-router.mjs';
-import { searchOwners, relabel, comment } from './dispatch-github.mjs';
+import { searchOwners, relabel, comment, leasedSlugs } from './dispatch-github.mjs';
 import { killWorkerTree, liveWorkers, node, readLedger } from './dispatch-proc.mjs';
 import { readDeadPids, writeDeadPids, markThisDispatcherDead, releaseStrandedClaims } from './dispatch-claims.mjs';
-import { requeueRouterSwitchParks, clearStaleLabels } from './dispatch-sweeps.mjs';
+import { requeueRouterSwitchParks, clearStaleLabels, blockedDep, degradedCycle } from './dispatch-sweeps.mjs';
 import { work } from './dispatch-work.mjs';
 
 // ── one cycle at a time ───────────────────────────────────────────────────
@@ -73,7 +78,8 @@ let sweepOnly = false;
 if (!acquire(LOCK, lockInfo)) {
     const main = lockState(LOCK);
     const overflowAfterMs = Number(loadHomeConfig().overflowAfterMs ?? DEFAULTS.overflowAfterMs);
-    const ok = !!main && process.env.IMPS_OVERFLOW !== '0' && !o.only && !overflowWasEmpty(tailText(LOG, 64 * 1024).split(/\r?\n/)) && mayOverflow({
+    const tail = tailText(LOG, 64 * 1024).split(/\r?\n/);
+    const ok = !!main && process.env.IMPS_OVERFLOW !== '0' && !o.only && !overflowWasEmpty(tail) && !overflowBackedOff(tail, Date.now(), configNumber(loadHomeConfig(), 'overflowEmptyCycles', 3), configNumber(loadHomeConfig(), 'overflowBackoffMs', 30 * 60_000)) && mayOverflow({
         mainText: main.text,
         mainMtimeMs: main.mtimeMs,
         overflow: existsSync(OVERFLOW_LOCK) ? OVERFLOW_LOCK : null,
@@ -157,6 +163,7 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
 const router = sweepOnly ? { up: (await routerUp()) !== false, attempts: 1, waitedMs: 0 } : await waitForRouter();
 if (!router.up) {
     log({ event: 'skip', reason: sweepOnly ? '9router not up (sweep tick)' : '9router not up after 10 min', attempts: router.attempts, waitedMs: router.waitedMs, probe: lastRouterHealth });
+    if (!sweepOnly && !overflow) await degradedCycle(); // the steps that need no model still run (dispatch-quiet.mjs)
     process.exit(0);
 }
 if (router.attempts > 1) log({ event: 'router-up', attempts: router.attempts, waitedMs: router.waitedMs });
@@ -252,7 +259,7 @@ if (!overflow) {
 
     // One PR per issue: close open imp PRs whose issue a merged imp PR already fixed.
     try {
-        const mergedImp = searchOwners('prs', ['--merged', '--label', 'imp', '--limit', '100', '--sort', 'updated', '--json', 'url,body,number,repository']);
+        const mergedImp = searchOwners('prs', ['--merged', '--label', 'imp', '--limit', '100', '--sort', 'updated', '--json', 'url,body,number,repository'], { cache: true });
         ledger = readLedger();
         for (const d of duplicateImpPrs(openImpAll, mergedImp)) {
             log({ event: 'duplicate-closed', pr: d.pr.url, mergedPr: d.mergedPr.url, issue: d.key });
@@ -343,6 +350,13 @@ if (!overflow) {
     }
 }
 
+// Slice filing (no model): the next part of each tastemaker `## Slices` plan becomes a child issue, one at a time (splitter.mjs).
+// Before groom-det so the child is groomed this cycle. Kill switch: IMPS_SPLIT=0 or config split:false.
+if (!overflow && process.env.IMPS_SPLIT !== '0' && HOME_CONFIG.split !== false && !o.only) {
+    const sp = await node(['splitter', ...(dry ? ['--dry-run'] : [])], 'splitter.mjs');
+    log(sp.code ? { event: 'split-error', code: sp.code, out: String(sp.out || '').slice(-300) } : { event: 'split', summary: (String(sp.out).match(/^split: .*$/m) || [''])[0] });
+}
+
 // Deterministic grooming (no model), every cycle and before the queue is read, so what it promotes runs this cycle:
 // unlabelled issues get a templated brief + imp:ready or imp:needs-brief with reasons. Kill switch: IMPS_GROOM=0.
 if (!overflow && process.env.IMPS_GROOM !== '0' && HOME_CONFIG.groom !== false && !o.only) {
@@ -351,7 +365,7 @@ if (!overflow && process.env.IMPS_GROOM !== '0' && HOME_CONFIG.groom !== false &
 }
 const queueRows = queueOwners.flatMap((owner) => ghJson(['search', 'issues', '--owner', owner, '--state', 'open', '--label', 'imp:ready', '--limit', '100',
     '--json', 'repository,number,labels,createdAt,title']).map((issue) => ({ ...issue, searchedOwner: owner })));
-const queuedRaw = discoverQueueCandidates(queueRows, [...excludedRepos], o.only)
+const queuedRaw = discoverQueueCandidates(queueRows, [...excludedRepos, ...leasedSlugs()], o.only)
     // Main and overflow dispatchers must never claim the same repo concurrently.
     .filter((issue) => !otherBusy().includes(issue.repo));
 
@@ -360,18 +374,49 @@ const queuedRaw = discoverQueueCandidates(queueRows, [...excludedRepos], o.only)
 const codeRoot = resolveImpsCodeRoot();
 const queued = [];
 const missingCheckoutRepos = new Set();
+const clonedRepos = new Set();
+const CLONE_TIMEOUT_MS = 5 * 60 * 1000;
 for (const i of queuedRaw) {
     const target = targetCheckout(i.repo, { codeRoot, exists: existsSync, originOf: originUrl });
-    if (target.checkedOut) {
+    if (target.checkedOut || clonedRepos.has(i.repo)) {
         queued.push(i);
         continue;
+    }
+    // A repo the dispatcher can see but this runner never cloned (e.g. a Nitsuah-Labs repo): clone it once per cycle.
+    if (!dry && !missingCheckoutRepos.has(i.repo)) {
+        const ok = cloneMissingCheckout(i.repo, target, {
+            // Bounded (a hung clone must not stall the preflight), and cloned into a temp dir that is renamed into place only
+            // after a zero exit with a .git marker: a killed dispatcher or failed cleanup never leaves a partial checkout at path.
+            clone: (slug, path) => {
+                // mkdtempSync creates this attempt's own directory exclusively; cleanup only ever removes that directory.
+                let own = null;
+                try {
+                    own = mkdtempSync(path + '.imp-cloning-');
+                    const tmp = join(own, 'repo');
+                    const r = spawnSync('gh', ['repo', 'clone', slug, tmp, '--', '-q'], { encoding: 'utf8', windowsHide: true, timeout: CLONE_TIMEOUT_MS });
+                    if (r.status !== 0 || r.error || !existsSync(join(tmp, '.git')) || existsSync(path)) return { code: 1 };
+                    renameSync(tmp, path);
+                    return { code: existsSync(join(path, '.git')) ? 0 : 1 };
+                } catch {
+                    return { code: 1 };
+                } finally {
+                    if (own) try { rmSync(own, { recursive: true, force: true }); } catch { /* best effort */ }
+                }
+            },
+        });
+        log({ event: 'clone-missing-checkout', repo: i.repo, ok });
+        if (ok) {
+            clonedRepos.add(i.repo);
+            queued.push(i);
+            continue;
+        }
     }
     if (!missingCheckoutRepos.has(i.repo)) {
         log({ event: 'skip-missing-checkout', repo: i.repo, path: target.path });
         missingCheckoutRepos.add(i.repo);
     }
 }
-const impPRs = searchOwners('prs', ['--state', 'open', '--label', 'imp', '--limit', '100', '--json', 'repository']).map((p) => p.repo);
+const impPRs = searchOwners('prs', ['--state', 'open', '--label', 'imp', '--limit', '100', '--json', 'repository'], { cache: true }).map((p) => p.repo);
 
 const repos = {};
 for (const name of new Set([...queued.map((i) => i.repo), ...impPRs])) {
@@ -425,7 +470,7 @@ function* pickable() {
             candidates: pool,
             repos: Object.fromEntries(Object.entries(repos).map(([k, v]) => [k, { ...v, impPRs: (v.impPRs || 0) + taken(k) }])),
             // wip is not reduced here: the impPRs bump above already counts what is picked.
-            max: Number(o.max) - picked.length, wip: Number(o.wip), perRepo,
+            max: Number(o.max) - picked.length, cycleMax: Number(o.max), wip: Number(o.wip), perRepo,
             dailyCap: Number(o['daily-cap']) - picked.length, ...budget,
         });
         if (!batch.length) return;
@@ -444,6 +489,12 @@ for (const i of pickable()) {
     }
     if (isEpicIssueBody(issueData.body)) {
         log({ event: 'skip-epic', repo: i.repo, number: i.number });
+        continue;
+    }
+    // A parked, epic, split or needs-human issue, or a generated tracker issue, is never run even with imp:ready on it.
+    const groomable = isGroomable({ labels: liveLabels, body: issueData.body });
+    if (!groomable.ok) {
+        log({ event: 'skip-not-groomable', repo: i.repo, number: i.number, reason: groomable.reason });
         continue;
     }
     // Visual/UX work is never imp work, even when a brief is posted and imp:ready re-added.
@@ -505,6 +556,20 @@ This issue is labelled \`ux-review\` (visual work: promo spots, screenshots), wh
         log({ event: 'infra-cooldown', repo: i.repo, number: i.number });
         continue;
     }
+    // 24-hour cap: stop picking this issue if it failed MAX_ISSUE_FAILURES_PER_24H times in the last rolling 24 hours, regardless of briefs.
+    if (dayCapped(readLedger(), i.repo, i.number, {})) {
+        log({ event: 'issue-day-cap', repo: i.repo, number: i.number });
+        continue;
+    }
+    // Repo-level pause: the last three runs here failed the same repo or toolchain way, so another issue would burn a run on the same cause.
+    // No relabel and no comment: the repo is picked again once those runs age out of the window.
+    if (process.env.IMPS_SIG_COOLING !== '0') {
+        const sc = repoSigCooling(readLedger(), i.repo, {});
+        if (sc) {
+            log({ event: 'repo-sig-cooling', repo: i.repo, number: i.number, sig: sc.sig, fix: sc.fix });
+            continue;
+        }
+    }
     const fails = issueFailures(readLedger(), i.repo, i.number, briefAt);
     if (fails >= DEFAULTS.maxIssueFailures) {
         log({ event: 'issue-cap', repo: i.repo, number: i.number, failures: fails });
@@ -532,10 +597,7 @@ ${fails} imp attempts on this issue failed or were killed without a PR, so the d
             }
         },
     });
-    if (blockers.length) {
-        log({ event: 'blocked-dep', repo: i.repo, number: i.number, on: blockers.map((b) => `${b.owner ? b.owner + '/' : ''}${b.repo}#${b.number}`) });
-        continue;
-    }
+    if (blockers.length) { blockedDep(i, blockers); continue; } // logs on a state change only (dispatch-quiet.mjs)
     // Skip if another machine has a live claim on this issue
     if (foreignLiveClaim(comments, MACHINE, Date.now()) || liveCommitRecoveryClaim(comments)) {
         log({ event: 'skip-foreign-claim', repo: i.repo, number: i.number });
@@ -664,6 +726,30 @@ if (rsiDue({ flag: o.rsi, env: process.env, config: loadHomeConfig(), dispatchLi
     } else {
         const rsi = await node(['rsi', ...(dry ? ['--dry-run'] : [])], 'rsi.mjs');
         log({ event: 'rsi', code: rsi.code, out: rsi.out.trim().split('\n').slice(-5) });
+    }
+}
+
+// Weekly, from this machine's gh login (write access, no CI secret): open bump PRs for stale risk-guard pins (#650).
+// Stamped before the run so a failure waits a week too. Kill switch: IMPS_GUARD_PINS=0 or config guardPins:false.
+if (!dry) {
+    const stamp = join(HOME, 'guard-pins.stamp');
+    const claim = `${stamp}.lock`;
+    const lastRun = () => { try { return statSync(stamp).mtimeMs; } catch { return 0; } };
+    if (guardPinsDue({ env: process.env, config: loadHomeConfig(), lastRunMs: lastRun() })) {
+        // Exclusive claim (a leftover main whose lock expired may reach here too); a crashed claim older than 2h is retaken.
+        try { if (Date.now() - statSync(claim).mtimeMs > 2 * 3600_000) rmSync(claim); } catch { /* none */ }
+        let held = false;
+        try { writeFileSync(claim, String(process.pid), { flag: 'wx' }); held = true; } catch { /* another process holds it */ }
+        if (held) {
+            try {
+                // Re-read after winning the claim: the other process may have just stamped.
+                if (guardPinsDue({ env: process.env, config: loadHomeConfig(), lastRunMs: lastRun() })) {
+                    writeFileSync(stamp, new Date().toISOString());
+                    const gp = await node(['guard-pins', '--apply'], 'guards/guard-pins.mjs');
+                    log({ event: 'guard-pins', code: gp.code, out: String(gp.out || '').trim().split('\n').slice(-8) });
+                }
+            } finally { rmSync(claim, { force: true }); }
+        }
     }
 }
 

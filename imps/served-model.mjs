@@ -6,6 +6,7 @@
 // accepted: the response body `model` field, else an `x-served-model` / `x-model` header.
 // Never logs or returns prompts, keys or response content: only the two model ids.
 
+import { PROBE_MAX_TOKENS } from './router-config.mjs';
 export const SERVED_MODEL_HEADERS = ['x-served-model', 'x-model'];
 export const MODEL_MISMATCH_MARK = 'served model mismatch';
 // The Claude CLI puts this in `model` on messages it writes itself (an "API Error: 503 …" turn).
@@ -72,7 +73,7 @@ export async function probeServedModel({ baseUrl, key, model = 'MAX', expected =
         res = await fetchImpl(`${String(baseUrl).replace(/\/$/, '')}/chat/completions`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key || ''}` },
-            body: JSON.stringify({ model, messages: [{ role: 'user', content: 'ok' }], max_tokens: 1, stream: false }),
+            body: JSON.stringify({ model, messages: [{ role: 'user', content: 'ok' }], max_tokens: PROBE_MAX_TOKENS, stream: false }),
             signal: AbortSignal.timeout(timeoutMs),
         });
         body = await res.json().catch(() => ({}));
@@ -117,7 +118,7 @@ export function auditLine(a) {
  * (e.g. the paid route then its `:free` twin), or a `<synthetic>` turn (an API error the CLI wrote
  * itself) next to a real one. `auditServed` compares families, so these read as a `match`, but the
  * ledger shows such runs pass the gate 0 to 13% of the time against 53% for a steady route
- * (imps/PIPELINE-REVIEW-2026-11-29.md). A failed gate on a switched run is the provider's failure,
+ * (imps/docs/archive/PIPELINE-REVIEW-2026-11-29.md). A failed gate on a switched run is the provider's failure,
  * not the brief's. Returns the distinct models when switched, else null.
  */
 export function modelSwitched(served = []) {

@@ -6,6 +6,13 @@ const content = readFileSync('repo-health/templates/risk-guard.yml', 'utf8').rep
 const reusable = readFileSync('.github/workflows/risk-guard-app.yml', 'utf8').replace(/\r/g, '');
 
 describe('App-backed risk-guard caller template', () => {
+    test('ships an Actions policy that unblocks pull_request_target for the guard alone', () => {
+        const policy = JSON.parse(readFileSync('repo-health/templates/risk-guard-actions-policy.json', 'utf8'));
+        assert.equal(policy.enforcement, 'active');
+        assert.deepEqual(policy.conditions.workflow_path, { include: ['.github/workflows/risk-guard.yml'], exclude: [] });
+        assert.deepEqual(policy.rules, [{ type: 'restrict_action_events', parameters: { allowed_events: ['pull_request', 'pull_request_target'] } }]);
+    });
+
     test('runs from pull_request_target and reevaluates owner-label changes', () => {
         assert.match(content, /pull_request_target:/);
         assert.match(content, /types: \[opened, synchronize, reopened, edited, labeled, unlabeled\]/);

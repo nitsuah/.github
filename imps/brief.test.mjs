@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseBrief, validateBriefMeta, withKind, deriveFormat, parseDepends, unmetDepends, validateBriefMaxLines } from './lib.mjs';
-import { lintBaseProblem } from './brief.mjs';
+import { lintBaseProblem, brokenCommandSignature, briefProblem, allowProblem } from './brief.mjs';
 
 test('parseBrief reads front matter and leaves the body', () => {
     const { meta, body } = parseBrief('---\nrepo: fire\nissue: 166\nallow: app/lib/, docs/CHANGELOG.md\n---\n## Issue\nfix it');
@@ -175,4 +175,115 @@ test('lintBaseProblem: output that names no file is not a problem', () => {
 
 test('lintBaseProblem: skips allowed files and names the first unchanged one', () => {
     assert.equal(lintBaseProblem({ status: 1, allow: ['imps/brief.mjs'], output: 'imps/brief.mjs:3: error: x\nsrc/a.py:9:1: E1\n' }), 'lint fails on the unchanged base in src/a.py, which is not in allow:');
+});
+
+test('brokenCommandSignature detects "no tests ran" and "No test files found" patterns', async () => {
+    const { brokenCommandSignature } = await import('./lib.mjs');
+    assert.match(brokenCommandSignature(5, '\n=== no tests ran in 0.10s ===\n'), /selects no tests/);
+    assert.match(brokenCommandSignature(1, 'No test files found, exiting with code 1'), /selects no tests/);
+    assert.equal(brokenCommandSignature(1, 'FAILED tests/test_x.py::test_a\n1 failed in 0.2s'), null);
+    assert.equal(brokenCommandSignature(0, 'no tests ran in 0.1s'), null);
+});
+
+test('brokenCommandSignature detects npx tsc stub and spaced pytest prefix', async () => {
+    const { brokenCommandSignature } = await import('./lib.mjs');
+    const tscOut = 'npm warn exec The following package was not found and will be installed: tsc@2.0.4\nThis is not the tsc command you are looking for';
+    assert.match(brokenCommandSignature(1, tscOut), /tsc/);
+    const pytestSpaced = 'python -m pytest: error: unrecognized arguments: --cov=. --cov-report=';
+    assert.ok(brokenCommandSignature(4, pytestSpaced));
+    const pytestSimple = 'pytest: error: unrecognized arguments: x';
+    assert.ok(brokenCommandSignature(4, pytestSimple));
+    assert.equal(brokenCommandSignature(1, 'FAIL tests/a.test.js\nAssertionError: 1 !== 2'), null);
+});
+
+test('briefProblem rejects __init__.py in test:', async () => {
+    const { briefProblem } = await import('./lib.mjs');
+    const fm = (test) => `---\nrepo: x\nissue: 1\nallow: src/a.py\ntest: ${test}\nmaxLines: 120\n---\n`;
+    assert.match(briefProblem(fm('docker run --rm x pytest tests/__init__.py') + '## Goal\nAdd test\n'), /__init__/);
+    assert.equal(briefProblem(fm('docker run --rm x pytest tests/test_a.py') + '## Goal\nAdd test\n'), null);
+});
+
+
+test('allowProblem: depends: [] means no dependency, like none', () => {
+    assert.equal(allowProblem({ depends: '[]' }), null);
+    assert.equal(allowProblem({ depends: '[ ]' }), null);
+    assert.match(allowProblem({ depends: '"fire#444"' }), /no parseable reference/);
+});
+
+test('allowProblem: deny-listed paths are rejected', () => {
+    assert.match(allowProblem({ allow: 'src/a.js,.github/workflows/ci.yml' }), /\.github\/workflows\/ci\.yml/);
+    assert.match(allowProblem({ allow: 'package-lock.json' }), /always denies/);
+    assert.match(allowProblem({ allow: 'src\\a.js' }), /backslashes/);
+    assert.match(allowProblem({ allow: './src/a.js' }), /repo-relative POSIX/);
+    assert.equal(allowProblem({ allow: 'src/a.js,docs/b.md', depends: '#12, other#3' }), null);
+    assert.match(allowProblem({ depends: '"#12"' }), /no parseable reference/);
+    assert.equal(allowProblem({ depends: 'none' }), null);
+    assert.equal(allowProblem({}), null);
+});
+
+test('validateBriefMeta rejects allow with denied path', async () => {
+    const { validateBriefMeta } = await import('./lib.mjs');
+    const brief = `---\nrepo: fire\nissue: 5\ntest: npm test\nallow: .github/workflows/x.yml\n---\n## Goal\nx`;
+    assert.match(validateBriefMeta(brief, 'fire', 5), /always denies/);
+});
+
+test('parseBrief: a YAML flow-list allow is read as a comma list', () => {
+    const b = '---\nrepo: games\nissue: 465\nallow: [".github/workflows/journeys.yml", \'src/a.js\']\n---\nbody';
+    assert.equal(parseBrief(b).meta.allow, '.github/workflows/journeys.yml, src/a.js');
+    assert.equal(parseBrief('---\nallow: src/a.js, src/b.js\n---\n').meta.allow, 'src/a.js, src/b.js');
+});
+
+test('allowProblem: a denied path in a flow-list allow is caught', () => {
+    const { meta } = parseBrief('---\nrepo: games\nissue: 465\nallow: [".github/workflows/journeys.yml"]\n---\n');
+    assert.match(allowProblem(meta), /gate always denies/);
+});
+
+test('parseBrief: an empty or comma-quoted flow-list allow is rejected, not widened', () => {
+    assert.match(allowProblem(parseBrief('---\nallow: []\n---\n').meta), /is empty/);
+    assert.match(allowProblem(parseBrief('---\nallow: ["src/report, tests/, final.js"]\n---\n').meta), /containing a comma/);
+    assert.equal(allowProblem(parseBrief('---\nallow: ["src/a.js", "src/b.js"]\n---\n').meta), null);
+});
+
+test('parseBrief: flow-list allow rejects malformed quoting and keeps only nonempty scopes', () => {
+    assert.match(allowProblem(parseBrief('---\nallow: ["src/a.js"x, "b.js"]\n---\n').meta), /malformed/);
+    assert.match(allowProblem(parseBrief('---\nallow: ["src/a.js]\n---\n').meta), /malformed/);
+    assert.match(allowProblem(parseBrief('---\nallow: [src/"a.js"]\n---\n').meta), /malformed/);
+    assert.match(allowProblem(parseBrief('---\nallow: ["a\\"b.js"]\n---\n').meta), /malformed/);
+    assert.match(allowProblem(parseBrief('---\nallow: ["  ", ""]\n---\n').meta), /is empty/);
+    assert.equal(parseBrief('---\nallow: ["  src/a.js ", "", b.js]\n---\n').meta.allow, 'src/a.js, b.js');
+});
+
+test('parseBrief: ambiguous bare name in flow-list allow is rejected (slug)', () => {
+    const fm = (allow) => '---\nrepo: x\nissue: 1\nallow: ' + allow + '\n---\nbody';
+    const meta = parseBrief(fm('[slug]')).meta;
+    assert.ok(meta.allowInvalid && meta.allowInvalid.includes('ambiguous'), JSON.stringify(meta));
+    assert.equal(allowProblem(meta), meta.allowInvalid);
+});
+
+test('parseBrief: ambiguous bare name in flow-list allow is rejected (...id)', () => {
+    const fm = (allow) => '---\nrepo: x\nissue: 1\nallow: ' + allow + '\n---\nbody';
+    const meta = parseBrief(fm('[...id]')).meta;
+    assert.ok(meta.allowInvalid && meta.allowInvalid.includes('ambiguous'), JSON.stringify(meta));
+    assert.equal(allowProblem(meta), meta.allowInvalid);
+});
+
+test('parseBrief: [a.js] -> meta.allow === a.js, no allowInvalid', () => {
+    const fm = (allow) => '---\nrepo: x\nissue: 1\nallow: ' + allow + '\n---\nbody';
+    const meta = parseBrief(fm('[a.js]')).meta;
+    assert.equal(meta.allow, 'a.js');
+    assert.equal(meta.allowInvalid, undefined);
+});
+
+test('parseBrief: ["slug"] -> meta.allow === slug, no allowInvalid', () => {
+    const fm = (allow) => '---\nrepo: x\nissue: 1\nallow: ' + allow + '\n---\nbody';
+    const meta = parseBrief(fm('["slug"]')).meta;
+    assert.equal(meta.allow, 'slug');
+    assert.equal(meta.allowInvalid, undefined);
+});
+
+test('parseBrief: [src/a.js, src/b.js] -> meta.allow === src/a.js, src/b.js', () => {
+    const fm = (allow) => '---\nrepo: x\nissue: 1\nallow: ' + allow + '\n---\nbody';
+    const meta = parseBrief(fm('[src/a.js, src/b.js]')).meta;
+    assert.equal(meta.allow, 'src/a.js, src/b.js');
+    assert.equal(meta.allowInvalid, undefined);
 });

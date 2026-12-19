@@ -87,6 +87,7 @@ export function summarizeRun(events, { startedAt, endedAt } = {}) {
 
 // Coarse buckets so errors aggregate across runs.
 export function errorKind(text = '') {
+    if (/pre-commit|FatalError: git failed|husky|hook (?:failed|exited)/i.test(text)) return 'hook-fail';
     if (/String to replace not found/i.test(text)) return 'edit-miss';
     if (/File has not been read yet|must read/i.test(text)) return 'edit-unread';
     if (/InputValidationError|No changes to make/i.test(text)) return 'bad-tool-call';

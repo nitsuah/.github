@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { resolveQueueOwners, normalizeRepoExclusions, resolveImpsCodeRoot, targetCheckout, uniqueImpBranchName } from './lib.mjs';
+import { resolveQueueOwners, normalizeRepoExclusions, resolveImpsCodeRoot, targetCheckout, uniqueImpBranchName, cloneMissingCheckout } from './lib.mjs';
 
 test('resolveQueueOwners defaults to nitsuah and honors an explicit --owner', () => {
     assert.deepEqual(resolveQueueOwners({}, null), ['nitsuah']);
@@ -58,4 +58,16 @@ test('uniqueImpBranchName never reuses an existing local branch', () => {
     assert.deepEqual([...used], [base, `${base}-2`], 'existing refs are checked but never deleted or modified');
 
     assert.throws(() => uniqueImpBranchName('not-an-issue', '2611020023', () => false), /Invalid issue or run suffix/);
+});
+
+test('cloneMissingCheckout clones a missing repo once and never throws (#822)', () => {
+    const calls = [];
+    const ok = (code) => (slug, path) => { calls.push([slug, path]); return { code }; };
+    assert.equal(cloneMissingCheckout('fire', { path: '/c/fire', checkedOut: true }, { clone: ok(0) }), true);
+    assert.equal(calls.length, 0);
+    const target = { path: '/c/Nitsuah-Labs__nitsuah-io', checkedOut: false };
+    assert.equal(cloneMissingCheckout('Nitsuah-Labs/nitsuah-io', target, { clone: ok(0) }), true);
+    assert.deepEqual(calls, [['Nitsuah-Labs/nitsuah-io', target.path]]);
+    assert.equal(cloneMissingCheckout('Nitsuah-Labs/nitsuah-io', target, { clone: ok(1) }), false);
+    assert.equal(cloneMissingCheckout('Nitsuah-Labs/nitsuah-io', target, { clone: () => { throw new Error('boom'); } }), false);
 });

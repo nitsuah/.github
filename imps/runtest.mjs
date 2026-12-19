@@ -13,6 +13,14 @@ import { exitHint, isNpmEnotempty } from './lib.mjs';
 import { impOutput } from './failure-excerpt.mjs';
 import { movedCheck } from './moved-check.mjs';
 import { memoEnabled, fingerprint, memoPath, readMemo, decide, replayText, writeMemo, replayable } from './runtest-memo.mjs';
+import { writeRuntestLog, LOG_DIR } from './runtest-log.mjs';
+
+// Publish this invocation's pending state first, before the run lookup and fingerprinting, so a background
+// reader never mistakes the previous invocation's result for this one. The id ties the final result to it.
+const INVOCATION = process.pid + '-' + Date.now().toString(36);
+const PENDING = 'runtest: running (invocation ' + INVOCATION + ')';
+const DONE = 'runtest: done (invocation ' + INVOCATION + ')';
+try { writeRuntestLog(process.cwd(), PENDING, {}); } catch (e) { console.error('[runtest] could not write pending state:', e?.message || e); }
 
 // The last 256 KiB of a file (enough for 60 lines of any normal log), without reading the whole thing.
 function readTail(path, bytes = 256 * 1024) {
@@ -33,7 +41,14 @@ const run = rows()
     .filter((r) => r.worktree && resolve(r.worktree).replaceAll('\\', '/').toLowerCase() === here && r.brief)
     .pop();
 if (!run) {
-    console.error(`runtest: no imp run uses ${process.cwd()} as its worktree`);
+    const text = `runtest: no imp run uses ${process.cwd()} as its worktree`;
+    console.error(text);
+    let commonDir;
+    try {
+        const g = git(run?.worktree || process.cwd(), 'rev-parse', '--git-common-dir');
+        if (g.code === 0 && g.out.trim()) commonDir = resolve(g.out.trim());
+    } catch (_) {}
+    writeRuntestLog(process.cwd(), DONE + '\n' + text, { commonDir });
     process.exit(2);
 }
 const { meta } = loadBrief(run.brief, run.worktree);
@@ -44,8 +59,13 @@ const mpath = fp ? memoPath(run.worktree) : null;
 const memo = mpath ? readMemo(mpath) : null;
 const seen = decide(memo, fp);
 if (seen.replay) {
-    console.log(replayText(seen));
+    const text = replayText(seen);
+    console.log(text);
     writeMemo(mpath, { ...memo, repeats: seen.repeats });
+    try {
+        const commonDir = resolve(git(run.worktree, 'rev-parse', '--git-common-dir').out.trim());
+        writeRuntestLog(run.worktree, DONE + '\n' + text, { commonDir });
+    } catch (e) { console.error('[runtest] could not write result log:', e?.message || e); }
     process.exit(seen.code);
 }
 const printed = [];
@@ -100,8 +120,14 @@ if (copied) {
 }
 if (code === 0 && (meta.test || meta.lint)) say('── all checks pass. Commit if you have not, then give your final answer. Do not run this again.');
 if (!meta.test && !meta.lint) console.log('runtest: this brief has no test or lint command');
+// Publish result for background readers regardless of memo eligibility / infra / fingerprint.
+const fullText = printed.join('\n').slice(-12_000);
+try {
+    const commonDir = resolve(git(run.worktree, 'rev-parse', '--git-common-dir').out.trim());
+    writeRuntestLog(run.worktree, DONE + '\n' + fullText, { commonDir });
+} catch (e) { console.error('[runtest] could not write result log:', e?.message || e); }
 // Store this result only if the tree is still what was tested (a test that rewrites files is never replayed).
 if (mpath && !infra && fingerprint(run.worktree, [meta.test || '', meta.lint || '']) === fp) {
-    writeMemo(mpath, { fp, code, output: printed.join('\n').slice(-12_000), runs: (memo?.runs || 0) + 1, repeats: memo?.fp === fp ? memo.repeats || 0 : 0 });
+    writeMemo(mpath, { fp, code, output: fullText, runs: (memo?.runs || 0) + 1, repeats: memo?.fp === fp ? memo.repeats || 0 : 0 });
 }
 process.exit(code);

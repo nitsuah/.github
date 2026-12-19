@@ -25,6 +25,41 @@ def test_loc_flags_big_files_and_skips_excluded(tmp_path):
     assert "| `big.py` | 600 |" in out and "small.py" not in out
 
 
+def test_issue_body_lists_over_limit_files_and_clears_when_none(tmp_path, monkeypatch, capsys):
+    (tmp_path / "big.py").write_text("x\n" * 700)
+    (tmp_path / "ok.py").write_text("x\n" * 650)
+    body = loc.issue_body(loc.scan(str(tmp_path)), 650, 15)
+    assert "| `big.py` | 700 |" in body and "ok.py" not in body
+    assert loc.issue_body(loc.scan(str(tmp_path)), 800, 15) is None
+    out = tmp_path / "issue.md"
+    monkeypatch.setattr("sys.argv", ["loc.py", str(tmp_path), "--issue-body", str(out)])
+    loc.main()
+    status = tmp_path / "issue.md.status"
+    assert out.exists() and status.read_text().strip() == "over"
+    (tmp_path / "big.py").write_text("x\n")
+    loc.main()
+    assert not out.exists() and status.read_text().strip() == "clean"
+
+
+def test_unreadable_file_makes_a_clean_scan_incomplete(tmp_path, monkeypatch):
+    (tmp_path / "ok.py").write_text("x\n")
+    real_open = open
+
+    def flaky(path, *a, **k):
+        if str(path).endswith("bad.py"):
+            raise PermissionError(path)
+        return real_open(path, *a, **k)
+
+    (tmp_path / "bad.py").write_text("x\n" * 900)
+    monkeypatch.setattr("builtins.open", flaky)
+    out = tmp_path / "issue.md"
+    monkeypatch.setattr("sys.argv", ["loc.py", str(tmp_path), "--issue-body", str(out)])
+    loc.main()
+    monkeypatch.undo()
+    assert (tmp_path / "issue.md.status").read_text().strip() == "incomplete"
+    assert not out.exists()
+
+
 def test_root_hygiene_keeps_license_and_flags_strays():
     keep, unknown = rh.classify(["LICENSE", "package.json", "notes-todo.txt", ".env.example", "scratch.py"])
     assert "LICENSE" in keep and ".env.example" in keep

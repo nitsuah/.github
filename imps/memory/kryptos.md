@@ -4,3 +4,5 @@
 - Served model mismatch gate failures (kryptos#333, kryptos#365); configure `expectedModelFamilies` in `~/.imps/config.json` or `IMPS_EXPECT_MODEL_FAMILY` to match the intended model family.
 - Brief's `allow:` lists only files you may edit (here: `imps/memory/kryptos.md`); edits outside scope discarded at gate (kryptos#333).
 - RUNTEST only way to run tests; never run vitest, npm, npx, or docker directly — they're denied (kryptos#333, kryptos#365).
+- Edit missed old_string 4 times in kryptos runs; Re-Read the file and copy old_string exactly before each Edit.
+- 3 runs went over the size cap; change only what "The fix" names and write only the test scenarios it lists.

@@ -275,8 +275,10 @@ test('imps folder has no gh pr merge --auto calls (#55)', async () => {
     const fs = await import('node:fs');
     const path = await import('node:path');
     const { fileURLToPath } = await import('node:url');
+    const { kitFiles } = await import('./kit-files.mjs');
     const dir = path.dirname(fileURLToPath(import.meta.url));
-    const files = fs.readdirSync(dir).filter((f) => f.endsWith('.mjs') && !f.endsWith('.test.mjs'));
+    const files = kitFiles({ ext: '.mjs', tests: false });
+    for (const f of fs.readdirSync(dir).filter((n) => n.endsWith('.mjs') && !n.endsWith('.test.mjs'))) assert.ok(files.includes(f), `${f} is not scanned`);
     // Match actual gh pr merge --auto calls, not comments/docs or words in strings
     // Use [\s\S]* to match across newlines between merge and --auto
     // Require 'gh' or 'pr' to be at call position, not in comments/strings

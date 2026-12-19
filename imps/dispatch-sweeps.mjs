@@ -1,13 +1,21 @@
 // dispatch.mjs's issue-label sweeps: re-queue router-switch parks and clear imp:* labels off closed issues.
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { staleImpLabels, repoSlug } from './lib.mjs';
 import { routerSwitchRequeueAt, ROUTER_SWITCH_REQUEUED_MARK } from './router-switch-park.mjs';
 import { requeueCap } from './circuit.mjs';
 import { labelCleanupDue } from './search-pace.mjs';
 import { HOME, HOME_CONFIG, dry, log, gh, ghJson } from './dispatch-ctx.mjs';
+import { node } from './dispatch-proc.mjs';
+import { noteBlocked, runDegradedCycle, hitRepo } from './dispatch-quiet.mjs';
 import { circuit } from './dispatch-router.mjs';
 import { searchOwners, relabel, note } from './dispatch-github.mjs';
+
+// Bound to the dispatcher's state for dispatch.mjs (dispatch-quiet.mjs holds the logic).
+export const blockedDep = (issue, blockers) => noteBlocked(issue, blockers, { file: join(HOME, 'blocked-dep.json'), emit: log, dry });
+export const degradedCycle = () => runDegradedCycle({ node, dry, emit: log });
 
 // Router-switch failures are infrastructure, not brief failures. Park them briefly, then
 // automatically return them to the queue even if no human rewrites the brief.
@@ -16,7 +24,9 @@ export async function requeueRouterSwitchParks() {
     for (const label of ['imp:failed', 'imp:working']) {
         try {
             for (const issue of searchOwners('issues', ['--state', 'open', '--label', label, '--limit', '100', '--json', 'repository,number,labels'])) {
-                candidates.set(String(issue.repo) + '#' + String(issue.number), issue);
+                const repo = hitRepo(issue);
+                if (!repo) { log({ event: 'router-requeue-skip', number: issue.number, reason: 'search hit has no repo' }); continue; }
+                candidates.set(`${repo}#${issue.number}`, { ...issue, repo });
             }
         } catch (e) {
             log({ event: 'router-requeue-scan-error', label, error: e.message });
@@ -72,6 +82,14 @@ export async function requeueRouterSwitchParks() {
 // A closed issue still carrying imp:working or imp:failed reads as live queue
 // state to every machine's search, and a human triaging the list sees work
 // that is not real. imp:pr stays: it is the "an imp shipped this" marker (#58).
+// The merge train (merge-sweep.mjs) rides the same hourly stamp. Detached, so a slow merge cannot overrun the cycle lock;
+// it checks the merge role itself and logs to ~/.imps/merge-sweep.jsonl. Kill switch: IMPS_MERGE_SWEEP=0.
+function startMergeSweep() {
+    if (process.env.IMPS_MERGE_SWEEP === '0') return;
+    try { spawn(process.execPath, [fileURLToPath(new URL('./merge-sweep.mjs', import.meta.url)), ...(dry ? ['--dry-run'] : [])], { detached: true, stdio: 'ignore', windowsHide: true }).on('error', () => {}).unref(); }
+    catch (e) { log({ event: 'merge-sweep-spawn-error', error: String(e.message).slice(0, 200) }); }
+}
+
 export async function clearStaleLabels() {
     const cleared = [];
     // Hourly, not every 5-minute tick: these 8 searches were the biggest part of the burst GitHub blocks (search-pace.mjs).
@@ -80,6 +98,7 @@ export async function clearStaleLabels() {
     try { lastAt = readFileSync(stamp, 'utf8').trim(); } catch { /* never ran */ }
     if (!dry && !labelCleanupDue(lastAt)) return cleared;
     if (!dry) writeFileSync(stamp, new Date().toISOString());
+    startMergeSweep();
     const seen = new Map();
     for (const label of ['imp:ready', 'imp:working', 'imp:failed', 'imp:needs-human']) {
         let hits = [];

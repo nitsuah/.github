@@ -122,6 +122,7 @@ local state and prints one line per check:
 | lock not stale | `dispatch.lock` names a dead pid, predates the last boot, or is older than 3 h (a cycle died and never unlocked) |
 | 9router reachable | the `MAX` probe fails (the warlock skips every cycle) |
 | ledger is readable | `~/.imps/runs.jsonl` is missing or has unparseable lines |
+| imp runs healthy (24h) | one failure signature (run-signature.mjs) hit 3+ runs in 24 h; the detail names the fix |
 | no crash leftovers in imps home | a `<file>.<pid>.tmp` older than an hour sits in `~/.imps` (likely a writer killed between write and rename; check no imps process is running before deleting). It also fails when `~/.imps` can't be read, and counts an entry it can't stat as old |
 
 Exit code is `0` when every check passes, `1` otherwise, so it can gate a
@@ -140,8 +141,10 @@ stage and names one more if there is one.
 | --- | --- | --- |
 | `supply` | at least 4 cycles and 80% or more had an empty queue | brief `imp:needs-brief` / `imp:failed` issues |
 | `router` | at least 4 attempts and 30% or more were `infra-fail` | check 9router and the provider; `floatConcurrency` already sheds burst lanes |
+| `router` (down) | 2+ cycles skipped with "9router not up" | check `docker info`, restart Docker Desktop, `docker compose up -d` for 9router |
 | `model` | at least 4 checked runs and 25% or more switched served model mid-run (or got `<synthetic>`) | treat the switch as infra and retry |
 | `imp` | at least 4 gated runs and 60% or more failed the gate | tighten briefs (exact file, function, test) when the top reason is `no commits` / `tests not run` |
+| `exhaust` | at least 4 finished runs and 40% or more ended killed-timeout / killed-max-turns / no-edit-timeout | the top signature's fix from run-signature.mjs |
 | `review` | bugbot 3+ errors in the last hour, or blocking 3+ open PRs | read `bugbot.jsonl` errors / answer the threads |
 | `human` | 2+ imp PRs or vuln items need the owner | review needs-human and risk:high PRs |
 | `vuln` | vuln items open and the train idle over 2 h | run `vuln/train.mjs` |
@@ -195,6 +198,15 @@ Today the warlock's fix-sweep, the Imps' fix runs and bugbot's auto-fix each cov
 
 A verifier or eval role (scoring each stage against fixtures before a kit change merges) is the next candidate.
 It is kept as a per-stage fixture directory owned by each role, not a separate daemon, until a stage needs one.
+
+
+### AQE — independent quality evidence
+
+AQE is the independent verifier/eval role, scaffolded in aqe-lib.mjs and specified in [AQE.md](./docs/AQE.md). It maps each brief acceptance criterion to inspectable test/CI evidence, checks reviewer independence and risk acknowledgement, and records blockers. It starts advisory; it cannot approve reviews, override Risk Guard, or merge. Its first metric is evidence precision against human review outcomes, not PR volume.
+
+### Obsidian MCP — optional agent capability
+
+Each agent may use the Obsidian MCP tools configured on its own machine/runtime for semantic lookup of cross-repo architecture, decisions and historical incidents. Repo-local docs remain the first source for implementation details; verify MCP-derived claims against the checked-out repo/GitHub. MCP availability is capability-detected and failure is a no-op. No agent may depend on another machine's loopback MCP endpoint. See [MCP-FS.md](./docs/MCP-FS.md). A separate MCP-FS server remains deferred until there is a demonstrated gap.
 
 ## Changing this contract
 

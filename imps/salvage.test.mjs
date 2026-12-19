@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { salvageEligible, salvageGateItem, SALVAGE_LABEL } from './lib.mjs';
-import { assessPr, HUMAN_AFTER_MS, MIN_AGE_MS } from './demonguard.mjs';
+import { assessPr, HUMAN_AFTER_MS, MIN_AGE_MS } from './guards/demonguard.mjs';
 
 const g = (reasons, files = ['src/a.js']) => ({ pass: false, reasons, files });
 

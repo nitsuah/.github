@@ -5,11 +5,10 @@ metadata:
   type: project
 ---
 
-- Browser/screenshot tests (`tests/visual-docs`, `tests/journeys`) need the Playwright image: `docker run ... mcr.microsoft.com/playwright:v1.65.1-jammy` (match `@playwright/test` in package.json). In plain `node:22` there are no browsers and the base never passes (skyview#253). Unit tests use `node:22` and `npx vitest run --config config/vitest.config.ts <file>`.
-- Visual changes (CSS only) are judged by eye and need regenerated `docs/screenshots/*.png`; they are session work, not imp work (skyview#253 failed twice).
-- Auth fixes (`netlify/functions/api-auth*.mjs`): the test file's SQL-statement mocks match exact strings, so read the failing assertion's expected statement and change the code to emit it, not the test (skyview#234).
-- Docker `npm ci` takes ~20-70s per run: mount `-v imp-nm-skyview:/app/node_modules` and never put `npm ci` twice in one test command.
-- 8 runs ended with no commits: stage allowed files and commit with three `-m` lines (scope, `Fixes #<issue>`, Co-Authored-By) immediately after RUNTEST passes (rule 5).
-- Tests must run via RUNTEST; never run `docker`, `npm`, `npx`, `vitest`, `eslint` directly (rule 4/10).
-- Commands denied when chained (`&&`, pipes) or outside allowlist: one allowed command per Bash call (rule 4).
-- Edit missed `old_string` 3 times: re-Read the file and copy `old_string` exactly before editing (rule 2).
+- Browser tests (`tests/visual-docs`, `tests/journeys`) need the Playwright image matching `@playwright/test`; plain `node:22` has no browsers (skyview#253). Visual/CSS changes are session work, not imp work.
+- Auth tests mock exact SQL strings: change the code to emit the expected statement, not the test (skyview#234).
+- Commit with three `-m` lines (scope, `Fixes #<issue>`, Co-Authored-By) right after RUNTEST passes (rule 5); 4 runs lost uncommitted work.
+- Run RUNTEST before committing and read to the end; it runs lint too (3 gate test fails, 2 lint fails).
+- Change only what "The fix" names and write only the test scenarios it lists; 3 runs went over the size cap.
+- Edit missed `old_string` 7 times: re-Read and copy it exactly (rule 2).
+- Never edit `scripts/conversion-tracking.js` or `scripts/ab-testing.js` unless the brief allows; out-of-scope edits are thrown away.

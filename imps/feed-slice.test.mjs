@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import { briefProblem, parseBrief } from './lib.mjs';
 import { lintBrief } from './brieflint.mjs';
-import { promotionVerdict } from './groom-promote.mjs';
+import { promotionVerdict } from './groom/groom-promote.mjs';
 import { buildBrief, draftProblems, draftPrompt } from './feed-lib.mjs';
 import { parseDraft, recipeFrom } from './feed-tasks.mjs';
 import { doneSlices, parseSlice, sliceHold, slicePrompt, sliceProblem, splitItem } from './feed-slice.mjs';
@@ -20,6 +20,14 @@ test('splitItem takes only the owner\'s imp:split issues that no imp or person h
     assert.equal(splitItem(issue(['imp:split'], 'stranger'), 'nitsuah'), null, 'the text goes into a prompt');
     assert.equal(splitItem({ ...issue(['imp:split']), body: 'Why.\r\n\r\nPart of #3.\r\n\r\nFiled by the imps feeder.' }, 'nitsuah'), null, 'a slice is never sliced again');
     for (const l of ['security', 'ux-review', 'parked', 'imp:ready', 'imp:working', 'imp:pr']) assert.equal(splitItem(issue(['imp:split', l]), 'nitsuah'), null, l);
+});
+
+test('splitItem leaves a tastemaker plan with its own ## Slices to the splitter', () => {
+    const plan = '<!-- imp-taste -->\n## Slices\n1. Add `a/b.js`.\n2. Wire it.';
+    const issue = (labels, body) => ({ number: 5, title: 'Taste', body, author: { login: 'nitsuah' }, labels: labels.map((name) => ({ name })) });
+    assert.equal(splitItem(issue(['imp:split', 'taste'], plan), 'nitsuah'), null);
+    assert.equal(splitItem(issue(['imp:split', 'taste'], '<!-- imp-taste -->\nNo plan here.'), 'nitsuah').decided, true);
+    assert.equal(splitItem(issue(['imp:split'], plan), 'nitsuah').key, 'issue-5');
 });
 
 test('sliceHold: one slice at a time, none after a failure, and a cap', () => {

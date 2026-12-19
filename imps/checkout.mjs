@@ -53,6 +53,20 @@ export function targetCheckout(repo, { codeRoot = resolveImpsCodeRoot(), exists 
 }
 
 /**
+ * Clone a queued repo that is not checked out yet, once. clone(slug, path) returns { code }.
+ * True when the checkout is (now) there; never throws, so a failed clone just keeps the skip path.
+ */
+export function cloneMissingCheckout(repo, target, { clone } = {}) {
+    if (target?.checkedOut) return true;
+    if (typeof clone !== 'function') return false;
+    try {
+        return clone(repoSlug(repo), target.path)?.code === 0;
+    } catch {
+        return false;
+    }
+}
+
+/**
  * Pick a fresh local branch name for an Imp run without deleting or reusing
  * a branch left by a previous attempt. The exists callback checks local refs.
  */

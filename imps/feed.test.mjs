@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseBrief, briefProblem } from './lib.mjs';
 import { lintBrief } from './brieflint.mjs';
-import { promotionVerdict } from './groom-promote.mjs';
+import { promotionVerdict } from './groom/groom-promote.mjs';
 import { buildBrief, draftProblems } from './feed-lib.mjs';
 import { parseDraft, parsePick, recipeFrom } from './feed-tasks.mjs';
 

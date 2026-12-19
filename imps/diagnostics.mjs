@@ -239,9 +239,14 @@ export function failurePoint(row = {}) {
     const reads = (tools.Read || 0) + (tools.Grep || 0) + (tools.Glob || 0) + (tools.LS || 0);
     const edits = (tools.Edit || 0) + (tools.Write || 0) + (tools.MultiEdit || 0);
     const has = (re) => reasons.some((r) => re.test(String(r)));
-    if (served.includes('<synthetic>') || new Set(served.filter((x) => x !== '<synthetic>')).size > 1 || has(/^served model mismatch/))
+    const switched = served.includes('<synthetic>') || new Set(served.filter((x) => x !== '<synthetic>')).size > 1;
+    // A model switch explains the failure only when no gate reason names what actually failed.
+    const explained = reasons.some((r) => !/^(no commits|tests not run|served model mismatch)/.test(String(r)));
+    const modelSwitch = switched || has(/^served model mismatch/);
+    if (modelSwitch && !explained)
         return { phase: 'router', why: `served ${served.join(' → ') || '?'}` };
     if (has(/^(denied path|outside scope|diff \d+ lines)/)) return { phase: 'scope', why: reasons.filter((r) => /^(denied path|outside scope|diff )/.test(r)).join('; ') };
+    if (has(/^guard:/)) return { phase: 'guard', why: reasons.filter((r) => /^guard:/.test(r)).join('; ').slice(0, 300) };
     if (has(/^split first:/)) return { phase: 'size', why: reasons.filter((r) => /^split first:/.test(r)).join('; ').slice(0, 300) };
     // No Edit/Write and no commit evidence: a run that committed through Bash falls through to test/lint below.
     if (m.firstEditTurn == null && !edits && (!reasons.length || has(/^no commits$/))) {

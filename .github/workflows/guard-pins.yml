@@ -1,0 +1,51 @@
+name: Guard pins
+
+# Weekly report of consumer repos whose risk-guard kit pin trails kit main (#650).
+# Works with no secret: the default token reads public repos and unreadable ones are skipped.
+# IMPS_GITHUB_TOKEN, when set, widens what it can read and allows a manual apply: true dispatch.
+# The scheduled run only reports; the weekly --apply also runs from the imps runner (dispatch.mjs).
+on:
+  schedule:
+    - cron: '30 13 * * 1'  # Mondays 13:30 UTC
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Open bump PRs for stale pins (--apply); needs IMPS_GITHUB_TOKEN, else report only'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: guard-pins
+  cancel-in-progress: false
+
+jobs:
+  guard-pins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HAS_IMPS_TOKEN: ${{ secrets.IMPS_GITHUB_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: Report stale guard pins
+        env:
+          GH_TOKEN: ${{ secrets.IMPS_GITHUB_TOKEN || github.token }}
+          WANT_APPLY: ${{ github.event_name == 'workflow_dispatch' && inputs.apply == true }}
+        run: |
+          set -o pipefail
+          args=()
+          if [ "$WANT_APPLY" = "true" ]; then
+            if [ "$HAS_IMPS_TOKEN" = "true" ]; then args+=(--apply)
+            else echo '::warning::apply needs IMPS_GITHUB_TOKEN; reporting only. Bump PRs come from the imps runner.'; fi
+          fi
+          {
+            echo '## Guard pins'
+            echo '```'
+            node imps/guards/guard-pins.mjs "${args[@]}"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"

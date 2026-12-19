@@ -1,5 +1,7 @@
 // node --test imps/*.test.mjs   (no deps)
 // Tests for router-config.mjs, imported through lib.mjs (moved unchanged out of lib.test.mjs).
+import { CLI_API_TIMEOUT_MS, CLI_MAX_RETRIES } from './router-config.mjs';
+import { FIRST_REPLY_SEC } from './stall.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join as pjoin } from 'node:path';
@@ -142,15 +144,16 @@ test('describeRouter never contains the key', () => {
 
 test('cleanEnv passes only the allowlist plus the resolved router url/key', () => {
     const src = {
-        PATH: '/bin', HOME: '/h', GITHUB_TOKEN: 'ghp_leak', GH_TOKEN: 'gh_leak', CLAUDE_CODE_OAUTH_TOKEN: 'oauth_leak',
+        PATH: '/bin', PATHEXT: '.COM;.EXE', HOME: '/h', GITHUB_TOKEN: 'ghp_leak', GH_TOKEN: 'gh_leak', CLAUDE_CODE_OAUTH_TOKEN: 'oauth_leak',
         ANTHROPIC_AUTH_TOKEN: 'auth_leak', NINEROUTER_URL: 'http://r:9', NINEROUTER_KEY: 'routerkey', SOME_OTHER: 'x',
     };
     const env = cleanEnv(src, { NINEROUTER_KEY: 'from-settings' });
     assert.equal(env.ANTHROPIC_BASE_URL, 'http://r:9/v1');
     assert.equal(env.ANTHROPIC_API_KEY, 'routerkey');
     assert.equal(env.PATH, '/bin');
+    assert.equal(env.PATHEXT, '.COM;.EXE', 'PATHEXT is kept so Windows tools can resolve git to git.exe (#664)');
     for (const k of ['GITHUB_TOKEN', 'GH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'NINEROUTER_URL', 'NINEROUTER_KEY', 'SOME_OTHER']) assert.ok(!(k in env), `${k} leaked`);
-    assert.deepEqual(Object.keys(env).sort(), ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'HOME', 'PATH']);
+    assert.deepEqual(Object.keys(env).sort(), ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'API_TIMEOUT_MS', 'CLAUDE_CODE_MAX_RETRIES', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'HOME', 'PATH', 'PATHEXT']);
 });
 
 test('cleanEnv falls back to settings and works with no key at all', () => {
@@ -178,4 +181,19 @@ test('normalizeModelStrategy safely reads config and preserves non-empty strings
     for (const value of ['fallback', 'custom', ' ', ' custom ']) {
         assert.equal(normalizeModelStrategy({ modelStrategy: value }), value, 'preserve non-empty configured strings unchanged');
     }
+});
+
+test('cleanEnv sets the CLI timeout just above 9router\'s ~370 s upstream failure, with retries; IMPS_ overrides win', () => {
+    const env = cleanEnv({ PATH: '/bin' }, {});
+    assert.equal(env.API_TIMEOUT_MS, String(CLI_API_TIMEOUT_MS));
+    assert.equal(env.CLAUDE_CODE_MAX_RETRIES, String(CLI_MAX_RETRIES));
+    assert.ok(CLI_API_TIMEOUT_MS > 370_000 && CLI_API_TIMEOUT_MS < 600_000);
+    const o = cleanEnv({ PATH: '/bin', IMPS_API_TIMEOUT_MS: '30000', IMPS_CLI_MAX_RETRIES: '1' }, {});
+    assert.equal(o.API_TIMEOUT_MS, '30000');
+    assert.equal(o.CLAUDE_CODE_MAX_RETRIES, '1');
+    assert.ok(!('IMPS_API_TIMEOUT_MS' in o));
+});
+
+test('the first-reply watchdog outlasts the CLI timeout, so the CLI retry gets to run', () => {
+    assert.ok(FIRST_REPLY_SEC * 1000 > CLI_API_TIMEOUT_MS);
 });

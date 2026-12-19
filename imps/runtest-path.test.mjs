@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadBrief, RUNTEST } from './runner.mjs';
+import { kitFiles } from './kit-files.mjs';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));
 
@@ -24,6 +25,9 @@ test('a prompt names one test command, and it is the real one', () => {
 });
 
 test('no worker-facing text hard-codes the path', () => {
-    const files = ['PREAMBLE.md', 'FIX.md', ...readdirSync(join(HERE, 'memory')).map((f) => join('memory', f))];
+    // The prompts wherever they live under imps/ (they may move into a subfolder); memory/ is skipped by kitFiles, so list it directly.
+    const prompts = kitFiles({ ext: '.md' }).filter((f) => /(^|\/)(PREAMBLE|FIX)\.md$/.test(f));
+    assert.ok(prompts.includes('PREAMBLE.md') && prompts.includes('FIX.md'), 'the root-level prompts are still scanned');
+    const files = [...prompts, ...readdirSync(join(HERE, 'memory')).map((f) => join('memory', f))];
     for (const f of files) assert.doesNotMatch(readFileSync(join(HERE, f), 'utf8'), /runtest\.mjs/, f);
 });

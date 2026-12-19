@@ -5,7 +5,8 @@ import { redactSecrets } from './lib.mjs';
 
 // Defaults are generous: measured ultra turns take up to ~5 min each (.github#500), so a first reply
 // inside 6 min and a gap under 8 min between events are both normal. 0 turns a check off.
-export const FIRST_REPLY_SEC = 360;
+// 600 s, not 360: a first reply can legitimately wait out 9router's ~370 s upstream failure plus one CLI retry.
+export const FIRST_REPLY_SEC = 600;
 export const IDLE_SEC = 480;
 export const STDERR_KEEP = 8192;
 

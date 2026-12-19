@@ -1,0 +1,4 @@
+# Per-command attributes for the keepboth merge driver (see keepboth.mjs); used with `git -c core.attributesFile=<this file>`.
+CHANGELOG.md merge=keepboth
+docs/CHANGELOG.md merge=keepboth
+TASKS.md merge=keepboth

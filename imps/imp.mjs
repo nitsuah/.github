@@ -19,7 +19,7 @@
 // (the ledger), runs/<id>.jsonl (transcripts). Kit code lives in the detached
 // imps-runner checkout (see setup.ps1 / STANDARD.md § Install). Run support lives in
 // imp-support.mjs, the runner's own worktree work in imp-worktree.mjs.
-import { ratchetOn, ratchetLimits, ratchetReasons, changedSizes } from './size-ratchet.mjs';
+import { gateV2Reasons } from './guards/gate-v2.mjs';
 import { spawnSync } from 'node:child_process';
 import { buildImpPrLabels } from './pr-labels.mjs';
 import { readFileSync, existsSync } from 'node:fs';
@@ -29,7 +29,8 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { gateTail } from './failure-excerpt.mjs'; import { movedCheck } from './moved-check.mjs';
 import { isNpmEnotempty, parseBrief, summarizeRun, effectiveMaxLines, effectiveMaxTestLines, checkRewrites, dirtyBreakdown, gate, humanOnlyPaths, report, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, tailOutput, deriveFormat, uniqueImpBranchName, extractFailureDiagnostic, resolveRouter, briefRepoName, brokenCommandSignature, riskClass, maxRisk, targetCheckout, refDirName, salvageEligible, SALVAGE_LABEL } from './lib.mjs';
-import { mergedByAgentCommitBody } from './merge-attribution.mjs';
+import { baseRedProblem } from './base-red.mjs';
+import { mergedByAgentCommitBody, mergePr } from './merge.mjs';
 import { expectedFamilies, mismatchLine, auditServed, auditLine, MODEL_MISMATCH_MARK } from './served-model.mjs';
 import { runWithSwitchRecovery } from './switch-recover.mjs';
 import { isComboModel, allowedRequestModels, orderRequestModels, probeCandidates, quotaPool, comboCandidates } from './model-pin.mjs';
@@ -41,6 +42,7 @@ import { writeTelemetry, gateFailureSignatures } from './telemetry.mjs';
 import { lockPush, pushUnlocked } from './push-lock.mjs';
 import { loadHomeConfig, assertCodeRepoBase, validateBrief, finishRun, noteCommitRecovery, waitForChecks, outcome } from './imp-support.mjs';
 import { NL, briefShell, scriptRun, removeStrayUntracked, porcelainStatus, revertOutOfScope } from './imp-worktree.mjs';
+import { missingFixSymbols } from './fix-symbols.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const COMMIT_RECOVERY_TOOLS = ['Read', 'Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git add:*)', 'Bash(git commit:*)', 'Bash(git log:*)'];
@@ -189,7 +191,7 @@ async function run() {
         const timedOut = p.error?.code === 'ETIMEDOUT';
         const broken = timedOut
             ? `the test command did not finish within ${limitMin} min on the unchanged base`
-            : p.error ? `could not start the test command: ${p.error.code || 'spawn error'}` : brokenCommandSignature(p.status, out);
+            : p.error ? `could not start the test command: ${p.error.code || 'spawn error'}` : brokenCommandSignature(p.status, out) || baseRedProblem(p.status, { test: bm.test, expectRed: bm.expectRed, output: out, exists: (f) => existsSync(join(wt, f)) });
         // The test may have written files (snapshots, reports): the imp starts from a clean base.
         git(wt, 'reset', '-q', '--hard');
         git(wt, 'clean', '-qfd');
@@ -197,6 +199,16 @@ async function run() {
         console.log(`base preflight: test exit ${p.status} in ${Math.round((Date.now() - t0) / 1000)}s${broken ? ` — broken: ${broken}` : ''}`);
         if (broken) {
             return finishRun(id, meta, { end: 'brief-broken', isError: true, turns: 0, toolTurns: 0, toolErrors: 0, tools: {}, served: [], durationMs: Date.now() - t0, finalText: broken });
+        }
+    }
+
+    {
+        const text = readFileSync(o.brief, 'utf8');
+        const absent = missingFixSymbols(parseBrief(text).body, (n) => spawnSync('git', ['-C', wt, 'grep', '-qwF', n]).status !== 1);
+        if (absent.length) {
+            const why = `"## The fix" names ${absent.map((n) => `\`${n}()\``).join(', ')}, which is not in the repo at the base. Name the real function, or say "add" when it is new`;
+            update(id, { baseTest: { ...(rows().find((x) => x.id === id)?.baseTest || {}), broken: why } });
+            return finishRun(id, meta, { end: 'brief-broken', isError: true, turns: 0, toolTurns: 0, toolErrors: 0, tools: {}, served: [], durationMs: 0, finalText: why });
         }
     }
 
@@ -514,12 +526,9 @@ async function runGate(id) {
         move: /^true$/i.test(String(meta.move || '')),
         maxMovedLines: /^\d+$/.test(String(meta.maxMovedLines ?? '').trim()) ? Number(meta.maxMovedLines) : undefined, // 0 stays 0; absent or blank: the default
     });
-    // Size ratchet (size-ratchet.mjs): a "split first" fail felguard turns into a split brief. Kill switch: IMPS_SIZE_RATCHET=0.
-    if (ratchetOn()) {
-        const named = git(r.worktree, 'diff', '--name-only', '-z', '--no-renames', `${r.baseSha}..${impHead}`).out.split('\0').filter(Boolean); // -z: unquoted non-ASCII paths
-        const split = ratchetReasons(changedSizes(r.worktree, r.baseSha, impHead, named.length ? named : g.files || []), ratchetLimits());
-        if (split.length) { g.reasons.push(...split); g.pass = false; }
-    }
+    // Size ratchet ("split first:") plus gate v2 (guards/gate-v2.mjs: diff guards, import smoke, full suite). Kill switches: IMPS_SIZE_RATCHET=0, IMPS_GATE_V2=0.
+    const v2 = gateV2Reasons({ wt: r.worktree, base: r.baseSha, head: impHead, files: g.files, meta, fullTest: () => shell(meta.fullTest, 'test') });
+    if (v2.length) { g.reasons.push(...v2); g.pass = false; }
     // The run and any commit-recovery round both count: a recovery served by an unexpected model fails too.
     for (const sc of [r.servedCheck, (commitRecovery || r.commitRecovery)?.servedCheck])
         if (sc && sc.ok === false) g.reasons.push(auditLine(sc)), (g.pass = false);
@@ -641,7 +650,7 @@ function openPr(id, { salvage = false } = {}) {
     catch { return console.log('could not parse PR commits for squash attribution, leaving the PR open'); }
     const mergeBody = mergedByAgentCommitBody(commits, machineName());
     if (!mergeBody) return console.log('machine identity unavailable; leaving the PR open without an unattributed merge');
-    const merge = sh('gh', ['pr', 'merge', pr.out, '--squash', '--delete-branch', '--match-head-commit', pushedHead, '--body', mergeBody]);
+    const merge = mergePr({ run: (a) => sh('gh', a), repo: repoSlug, pr: pr.out, headSha: pushedHead, body: mergeBody, deleteBranch: true }); // merge role only; else labels imps:merge-ready
     if (merge.code) return console.log(`merge refused: ${merge.err}`);
     update(id, { outcome: 'merged', mergedAt: new Date().toISOString(), autoMerged: true });
     console.log('merged (squash); every check was green');

@@ -3,6 +3,7 @@
 // State lives in IMPS_HOME/circuit.json. Kill switch: IMPS_CIRCUIT=0.
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
+import { PROBE_MAX_TOKENS } from './router-config.mjs';
 
 export const CIRCUIT_THRESHOLD = 3;
 export const CIRCUIT_BASE_MS = 15 * 60_000;
@@ -52,7 +53,7 @@ export async function routerHealth({ baseUrl, key, model = 'MAX', timeoutMs = 60
             method: 'POST',
             signal: AbortSignal.timeout(timeoutMs),
             headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
-            body: JSON.stringify({ model, max_tokens: 16, stream: false, messages: [{ role: 'user', content: 'Reply with the word ok.' }] }),
+            body: JSON.stringify({ model, max_tokens: PROBE_MAX_TOKENS, stream: false, messages: [{ role: 'user', content: 'Reply with the word ok.' }] }),
         });
         const reason = probeReason({ status: r.status });
         let served = null;

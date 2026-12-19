@@ -2,11 +2,38 @@
 import { spawnSync } from 'node:child_process';
 import { isRateLimitError, hasMark, RATE_LIMIT_MARK, repoRef, repoSlug } from './lib.mjs';
 import { routerSwitchParkNote } from './router-switch-park.mjs';
-import { queueOwners, excludedRepos, dry, log, gh, ghJson } from './dispatch-ctx.mjs';
+import { queueOwners, excludedRepos, HOME_CONFIG, dry, log, gh, ghJson, searchCache } from './dispatch-ctx.mjs';
+import { listLeases, leasesOn } from './lease.mjs';
+
+// Repos under another holder's unexpired lease (lease.mjs), looked up once per dispatcher process and treated like excludeRepos.
+let leased = null;
+export const leasedSlugs = () => {
+    if (leased) return leased;
+    leased = new Set();
+    if (!leasesOn(HOME_CONFIG)) return leased;
+    const all = listLeases({ gh: (args) => { try { return { code: 0, out: gh(args) }; } catch (e) { return { code: 1, out: String(e.message) }; } }, owners: queueOwners });
+    if (!all) log({ event: 'lease-lookup-error', note: 'no repos treated as leased this cycle' });
+    else {
+        leased = new Set(all.filter((l) => !l.expired).map((l) => l.repo.toLowerCase()));
+        if (leased.size) log({ event: 'leased-repos', repos: [...leased] });
+    }
+    return leased;
+};
+
+// Synchronous, like every caller: the async cachedJson would put a Promise into the hit list.
+const searchHits = (argv, cache) => {
+    if (!cache || process.env.IMPS_GH_CACHE === '0') return ghJson(argv);
+    const stored = searchCache.get(argv);
+    if (stored !== null) return JSON.parse(stored);
+    const hits = ghJson(argv);
+    searchCache.put(argv, JSON.stringify(hits));
+    return hits;
+};
 
 /** `gh search issues|prs` across every queue owner, each hit tagged with its ref; excluded repos are never swept. */
-export const searchOwners = (kind, args) => queueOwners.flatMap((owner) => (ghJson(['search', kind, '--owner', owner, ...args]) || [])
-    .filter((hit) => !excludedRepos.has(`${owner}/${hit.repository.name}`.toLowerCase()))
+export const searchOwners = (kind, args, { cache = false } = {}) => queueOwners.flatMap((owner) => (
+    searchHits(['search', kind, '--owner', owner, ...args], cache) || [])
+    .filter((hit) => !excludedRepos.has(`${owner}/${hit.repository.name}`.toLowerCase()) && !leasedSlugs().has(`${owner}/${hit.repository.name}`.toLowerCase()))
     .map((hit) => ({ ...hit, repo: repoRef(hit.repository.name, owner) })));
 
 // ── labels ────────────────────────────────────────────────────────────────

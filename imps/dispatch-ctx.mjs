@@ -11,9 +11,11 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { DEFAULTS } from './defaults.mjs';
 import { configNumber, normalizeRepoExclusions, parseBriefAuthors, resolveQueueOwners, runGhWithReadRetry } from './lib.mjs';
+import { ghCache, isReadOnlyCall } from './gh-cache.mjs';
 import { hasExplicitOwnerArg } from './queue-discovery.mjs';
 import { kitSha, machineName } from './runner.mjs';
 import { pacedGh } from './search-pace.mjs';
+import { roleGate } from './roles.mjs';
 
 export function loadHomeConfig() {
     try {
@@ -25,6 +27,7 @@ export function loadHomeConfig() {
 export const HERE = dirname(fileURLToPath(import.meta.url));
 export const HOME = process.env.IMPS_HOME || join(homedir(), '.imps');
 export const HOME_CONFIG = loadHomeConfig();
+if (!roleGate('dispatch', { name: 'dispatch', config: HOME_CONFIG })) process.exit(0); // machine roles (roles.mjs): default all
 export const { values: o } = parseArgs({
     options: {
         max: { type: 'string', default: String(DEFAULTS.max) },
@@ -60,6 +63,11 @@ export const LOG = join(HOME, 'dispatch.jsonl');
 export const MACHINE = machineName();
 export const PROVENANCE = { machine: MACHINE, kitSha: kitSha() };
 export const lastIssueEvent = new Map();
+
+// Shared 10 minute cache for the few searches whose staleness is harmless (searchOwners with { cache: true }). Any
+// mutating gh call clears it. Kill switch: IMPS_GH_CACHE=0.
+export const searchCache = ghCache({ dir: join(HOME, 'gh-cache') });
+
 export const log = (ev) => {
     if (ev?.repo && ev?.number && ev?.event) lastIssueEvent.set(`${ev.repo}#${ev.number}`, ev.event);
     const line = { at: new Date().toISOString(), ...PROVENANCE, ...ev };
@@ -69,6 +77,7 @@ export const log = (ev) => {
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 const runGh = pacedGh((command) => spawnSync('gh', command, { encoding: 'utf8', windowsHide: true }), { pause: sleepSync });
 export const gh = (args) => {
+    if (!isReadOnlyCall(args)) searchCache.clear();
     const r = runGhWithReadRetry(args, runGh, () => sleepSync(3000));
     if (r.status) throw new Error(`gh ${args.slice(0, 3).join(' ')}: ${(r.stderr || '').trim()}`);
     return r.stdout.trim();
