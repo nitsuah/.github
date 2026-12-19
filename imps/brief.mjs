@@ -166,12 +166,6 @@ export function briefProblem(brief) {
     }
     const ask = process.env.IMPS_BRIEF_GHREAD !== '0' && briefAsksGitHubRead(body);
     if (ask) return `Brief asks the imp to read GitHub items it cannot open ("${ask}"). Imps have no GitHub or web access; paste the evidence (reasons, records, comments) into the brief instead.`;
-    // Warn if body describes a pure code move (split/refactor) but brief lacks move: true.
-    // A move of N lines counts as 2N under current rules; opting in with move: true
-    // charges the moved lines to maxMovedLines instead of maxLines.
-    if (!meta.move && /split|move|refactor|extract|break up|break apart/i.test(body)) {
-        return 'Brief describes a move/refactor but lacks `move: true` in front matter. A pure move of N lines counts as 2N under current rules; add `move: true` (and optionally `maxMovedLines:`) to charge moved lines to a separate cap.';
-    }
     return null;
 }
 

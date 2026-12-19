@@ -203,17 +203,6 @@ test('briefProblem rejects __init__.py in test:', async () => {
     assert.equal(briefProblem(fm('docker run --rm x pytest tests/test_a.py') + '## Goal\nAdd test\n'), null);
 });
 
-test('briefProblem warns when body describes move but lacks move: true', async () => {
-    const { briefProblem } = await import('./lib.mjs');
-    const fm = (meta = '') => `---\nrepo: x\nissue: 1\nallow: src/a.js\ntest: docker run --rm x npm test\nmaxLines: 120\n${meta}---\n`;
-    const moveBody = '## Goal\nSplit the large file by moving code into a new module.\n';
-    assert.match(briefProblem(fm() + moveBody), /move.*true|maxMovedLines/);
-    // With move: true, no warning
-    assert.equal(briefProblem(fm('move: true\n') + moveBody), null);
-    // Non-move body is fine without move: true
-    const normalBody = '## Goal\nFix the bug in the auth module.\n';
-    assert.equal(briefProblem(fm() + normalBody), null);
-});
 
 test('allowProblem: depends: [] means no dependency, like none', () => {
     assert.equal(allowProblem({ depends: '[]' }), null);
