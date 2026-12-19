@@ -108,6 +108,36 @@ diff --git a/b.js b/b.js
 +}
 `;
 
+// 150-line pure move fixture (all lines >= 8 chars)
+const diff150Move = `diff --git a/src/big.js b/src/big.js
+--- a/src/big.js
++++ b/src/big.js
+@@ -1,150 +0,0 @@
+${Array.from({ length: 150 }, (_, i) => `-export const line${i} = computeSomething(${i});`).join('\n')}
+
+diff --git a/src/part.js b/src/part.js
+--- a/src/part.js
++++ b/src/part.js
+@@ -0,0 +1,150 @@
+${Array.from({ length: 150 }, (_, i) => `+export const line${i} = computeSomething(${i});`).join('\n')}
+
+`;
+
+// 150-line move with 60 lines reformatted (different content)
+const diff150Move60Reformat = `diff --git a/src/big.js b/src/big.js
+--- a/src/big.js
++++ b/src/big.js
+@@ -1,150 +0,0 @@
+${Array.from({ length: 150 }, (_, i) => i < 90 ? `-export const line${i} = computeSomething(${i});` : `-export const line${i} = computeSomethingElse(${i});`).join('\n')}
+
+diff --git a/src/part.js b/src/part.js
+--- a/src/part.js
++++ b/src/part.js
+@@ -0,0 +1,150 @@
+${Array.from({ length: 150 }, (_, i) => i < 90 ? `+export const line${i} = computeSomething(${i});` : `+export const line${i} = computeOther(${i});`).join('\n')}
+
+`;
+
 describe('movedLines', () => {
   test('pure move of 300 lines counts as moved', () => {
     const count = movedLines(diff300Move);
@@ -132,6 +162,16 @@ describe('movedLines', () => {
   test('line deleted twice and added once counts once', () => {
     const count = movedLines(diffDeletedTwiceAddedOnce);
     assert.equal(count, 1);
+  });
+
+  test('150-line pure move counts all 150 lines as moved', () => {
+    const count = movedLines(diff150Move);
+    assert.equal(count, 150);
+  });
+
+  test('150-line move with 60 lines reformatted counts only 90 lines as moved', () => {
+    const count = movedLines(diff150Move60Reformat);
+    assert.equal(count, 90);
   });
 });
 // Gate wiring (.github#610): a split brief with `move: true`.
