@@ -161,13 +161,69 @@ export function lintBrief(text, { exists, read } = {}) {
         // (-t name, --config x, -c x), so that token is skipped; a bare name (no /) is a substring filter, so only warn.
         const toks = String(meta.test || '').replace(/["']/g, ' ').split(/\s+|&&|\|\||[;|\x60]/).filter(Boolean);
         for (let i = 0; i < toks.length; i++) {
+            let checkPath = null;
             if (toks[i].startsWith('-')) { if (!toks[i].includes('=') && toks[i + 1] && !toks[i + 1].startsWith('-')) i++; continue; }
-            const f = toks[i];
+            const f = toks[i].replace(/^\.\//, ""); // strip leading ./
             const isJsTsTest = /^[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?$/.test(f);
             const isPyTest = /^[\w./-]*test_[\w/-]+\.py$/.test(f) || /^[\w./-]+_test\.py$/.test(f);
             if (!(isJsTsTest || isPyTest) || exists(f)) continue;
             if (f.includes('/')) problems.push('test file not on origin/main: ' + f);
             else warnings.push('test file not on origin/main (bare name is a substring filter; check it matches a path): ' + f);
+        }
+        // Any other file-like argument in the test command (go, rust, java, etc.) that doesn't exist
+        // on origin/main will cause the test to fail on the unchanged base (felguard brief-broken).
+        for (let i = 0; i < toks.length; i++) {
+            let checkPath = null;
+            if (toks[i].startsWith('-')) { 
+                if (!toks[i].includes('=') && toks[i + 1] && !toks[i + 1].startsWith('-')) i++; 
+                // Check flag value after = for test file patterns (e.g., -Dtest=NewTest.java, --config=missing.ini)
+                const eqIdx = toks[i].indexOf('=');
+                if (eqIdx >= 0) {
+                    const flagVal = toks[i].slice(eqIdx + 1).replace(/^\.\//, '');
+                    const isGoTest = /^[\w./-]+_test\.go$/.test(flagVal);
+                    const isRustTest = /^[\w./-]+_test\.rs$/.test(flagVal);
+                    const isJavaTest = /^[\w./-]+Test\.java$/.test(flagVal);
+                    if (isGoTest || isRustTest || isJavaTest) {
+                        if (exists(flagVal)) continue; // known test file that exists - skip
+                        checkPath = flagVal; // known test file that doesn't exist - fall through to check
+                    } else {
+                        // Other flag values that look like paths (e.g., --config=missing.ini) - check them
+                        if (!flagVal.includes('/') && !/\.[a-z0-9]+$/i.test(flagVal)) continue;
+                        checkPath = flagVal; // path-like flag value - fall through to check
+                    }
+                } else {
+                    continue; // flag without = - skip
+                }
+            }
+            const f = (checkPath !== null) ? checkPath : toks[i].replace(/^\.\//, ""); // strip leading ./
+            // If checkPath was set from a flag value, go straight to existence check
+            if (checkPath !== null) {
+                if ((f.includes('/') || /\.[a-z0-9]+$/i.test(f)) && !exists(f)) {
+                    warnings.push(`test command references path not on origin/main (will fail on unchanged base): ${f}`);
+                }
+                continue;
+            }
+            // Otherwise skip tokens already handled above (test files for any language) ONLY if they exist
+            const isJsTsTest = /^[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?$/.test(f);
+            const isPyTest = /^[\w./-]*test_[\w/-]+\.py$/.test(f) || /^[\w./-]+_test\.py$/.test(f);
+            const isGoTest = /^[\w./-]+_test\.go$/.test(f);
+            const isRustTest = /^[\w./-]+_test\.rs$/.test(f);
+            const isJavaTest = /^[\w./-]+Test\.java$/.test(f);
+            // Skip JS/TS and Python test files - handled by first loop (in exists block)
+            if (isJsTsTest || isPyTest) continue;
+            const isKnownTestFile = isGoTest || isRustTest || isJavaTest;
+            if (isKnownTestFile) {
+                if (exists(f)) continue;
+                // fall through to warn
+            } else {
+                // Check other path-like arguments (config files, etc.)
+                if (!f.includes('/') && !/\.[a-z0-9]+$/i.test(f)) continue;
+                // fall through to warn if it doesn't exist
+            }
+            // Looks like a path (has / or .ext) and doesn't exist
+            if ((f.includes('/') || /\.[a-z0-9]+$/i.test(f)) && !exists(f)) {
+                warnings.push(`test command references path not on origin/main (will fail on unchanged base): ${f}`);
+            }
         }
     }
     if (read) {

@@ -342,6 +342,32 @@ test('python test files (test_*.py, *_test.py) checked for existence on origin/m
     assert.ok(r6.warnings.some((w) => w.includes('substring filter') && w.includes('test_something.py')));
 });
 
+test('general test command file args not on origin/main warn (felguard brief-broken)', () => {
+    const exists = (p) => p === 'a.go' || p === 'tests/b_test.go';
+    // Go test file not on origin/main - should warn
+    const b1 = brief('test: docker run x sh -c "go test ./tests/new_test.go"\n');
+    const r1 = lintBrief(b1, { exists });
+    assert.ok(r1.warnings.some((w) => w.includes('test command references path not on origin/main') && w.includes('tests/new_test.go')));
+    // Existing go test file - no warning
+    const b2 = brief('test: docker run x sh -c "go test ./tests/b_test.go"\n');
+    assert.deepEqual(lintBrief(b2, { exists }).warnings.filter(w => w.includes('test command references path not on origin/main')), []);
+    // Rust test file not on origin/main - should warn
+    const b3 = brief('test: docker run x sh -c "cargo test tests/new_test.rs"\n');
+    const r3 = lintBrief(b3, { exists });
+    assert.ok(r3.warnings.some((w) => w.includes('test command references path not on origin/main') && w.includes('tests/new_test.rs')));
+    // Java test file not on origin/main - should warn
+    const b4 = brief('test: docker run x sh -c "mvn test -Dtest=NewTest.java"\n');
+    const r4 = lintBrief(b4, { exists });
+    assert.ok(r4.warnings.some((w) => w.includes('test command references path not on origin/main') && w.includes('NewTest.java')));
+    // Plain config file not on origin/main - should warn (e.g. pytest.ini)
+    const b5 = brief('test: docker run x sh -c "pytest --config=missing.ini"\n');
+    const r5 = lintBrief(b5, { exists });
+    assert.ok(r5.warnings.some((w) => w.includes('test command references path not on origin/main') && w.includes('missing.ini')));
+    // Flags with = don't trigger false positives
+    const b6 = brief('test: docker run x sh -c "npx vitest run tests/a.test.mjs --reporter=verbose"\n');
+    assert.deepEqual(lintBrief(b6, { exists }).warnings.filter(w => w.includes('test command references path not on origin/main')), []);
+});
+
 test('vitest config with no include array skips the check', () => {
     const testBrief = brief(
         'test: docker run x sh -c "npx vitest run dashboard/tests/a.test.mjs"\n',
