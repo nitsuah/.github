@@ -203,6 +203,7 @@ test('briefProblem rejects __init__.py in test:', async () => {
     assert.equal(briefProblem(fm('docker run --rm x pytest tests/test_a.py') + '## Goal\nAdd test\n'), null);
 });
 
+
 test('allowProblem: depends: [] means no dependency, like none', () => {
     assert.equal(allowProblem({ depends: '[]' }), null);
     assert.equal(allowProblem({ depends: '[ ]' }), null);
