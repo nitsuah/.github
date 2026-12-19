@@ -40,22 +40,25 @@ test('the line has every field lead.sh uses and counts from GitHub state', () =>
     assert.equal(l.notes, 'n');
 });
 
-test('main red after a merge is read from the merge commit check runs', () => {
-    const run = (args) => ({ code: 0, out: JSON.stringify({ check_runs: [{ conclusion: args[1].includes('sha7') ? 'failure' : 'success' }] }) });
-    assert.deepEqual(redAfterMerge('o/r', [pr(7, 'swarm/1'), pr(8, 'swarm/2')], run), [7]);
+test('main red after a merge is read from the merge commit check runs', async () => {
+    const run = (args) => {
+        if (args[1].includes('commits?sha=main')) return { code: 0, out: JSON.stringify([{ sha: 'sha7' }, { sha: 'sha8' }]) };
+        return { code: 0, out: JSON.stringify({ check_runs: [{ conclusion: args[1].includes('sha7') ? 'failure' : 'success' }] }) };
+    };
+    assert.deepEqual(await redAfterMerge('o/r', [pr(7, 'swarm/1'), pr(8, 'swarm/2')], run), [7]);
 });
 
-test('CLI prints the line, appends it with --write, and refuses missing args or a failed pr list', () => {
+test('CLI prints the line, appends it with --write, and refuses missing args or a failed pr list', async () => {
     const home = mkdtempSync(join(tmpdir(), 'sl-'));
     try {
         mkdirSync(join(home, 'pmo', 'swarm'), { recursive: true }); mkdirSync(join(home, 'swarm'));
         writeFileSync(join(home, 'pmo', 'swarm', 'vhs-10.log'), 'x\nexit=0\n');
         const run = (a) => (a[0] === 'pr' ? { code: 0, out: JSON.stringify([pr(100, 'swarm/10')]) } : { code: 0, out: JSON.stringify({ check_runs: [] }) });
         const out = [];
-        assert.equal(main(['nitsuah/vhs', '--since', '2000-01-01T00:00:00Z', '--notes', 'hi', '--write'], { run, print: (s) => out.push(s), home, now: new Date('2026-12-18T12:00:00Z') }), 0);
+        assert.equal(await main(['nitsuah/vhs', '--since', '2000-01-01T00:00:00Z', '--notes', 'hi', '--write'], { run, print: (s) => out.push(s), home, now: new Date('2026-12-18T12:00:00Z') }), 0);
         const line = JSON.parse(readFileSync(join(home, 'swarm', 'ledger.jsonl'), 'utf8'));
         assert.deepEqual([line.repo, line.merged, line.runner_pass, line.lead_direct, line.date], ['vhs', 1, 1, 0, '2026-12-18']);
-        assert.equal(main(['nitsuah/vhs'], { run, print: () => {}, home }), 2);
-        assert.equal(main(['nitsuah/vhs', '--since', SINCE], { run: () => ({ code: 1, out: '' }), print: () => {}, home }), 2);
+        assert.equal(await main(['nitsuah/vhs'], { run, print: () => {}, home }), 2);
+        assert.equal(await main(['nitsuah/vhs', '--since', SINCE], { run: () => ({ code: 1, out: '' }), print: () => {}, home }), 2);
     } finally { rmSync(home, { recursive: true, force: true }); }
 });
