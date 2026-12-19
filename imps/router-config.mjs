@@ -57,6 +57,12 @@ export const PROBE_MAX_TOKENS = 512;
 export const CLI_API_TIMEOUT_MS = 420_000;
 export const CLI_MAX_RETRIES = 4;
 
+/** API_TIMEOUT_MS / CLAUDE_CODE_MAX_RETRIES for a claude run; IMPS_API_TIMEOUT_MS / IMPS_CLI_MAX_RETRIES override. */
+export const cliTransportEnv = (src = {}) => ({
+    API_TIMEOUT_MS: String(src.IMPS_API_TIMEOUT_MS || CLI_API_TIMEOUT_MS),
+    CLAUDE_CODE_MAX_RETRIES: String(src.IMPS_CLI_MAX_RETRIES || CLI_MAX_RETRIES),
+});
+
 export function resolveRouter({ env = process.env, settings } = {}) {
     const s = settings === undefined ? readSettingsEnv() : (settings || {});
     const get = (src, n) => nonEmpty(src[n]);

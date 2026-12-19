@@ -16,9 +16,8 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { memorySection } from './memory.mjs';
 import { scopeMap, scopeMapEnabled } from './scope-map.mjs';
-import { summarizeRun, effectiveMaxLines, effectiveMaxTestLines, parseBrief, briefRepoName, closesIssue, resolveRouter, errorKind, repeatFailureGuard, REPEAT_GUARD_KINDS, progressNudge, nmVolumes, inScopeChanged, isDeniedPath, writeStreamJsonMessage, isPidAlive, foldChatStream } from './lib.mjs';
+import { summarizeRun, effectiveMaxLines, effectiveMaxTestLines, parseBrief, briefRepoName, closesIssue, resolveRouter, errorKind, repeatFailureGuard, REPEAT_GUARD_KINDS, progressNudge, nmVolumes, inScopeChanged, isDeniedPath, writeStreamJsonMessage, isPidAlive, foldChatStream, cliTransportEnv } from './lib.mjs';
 import { DEFAULTS } from './defaults.mjs';
-import { CLI_API_TIMEOUT_MS, CLI_MAX_RETRIES } from './router-config.mjs';
 
 export { chat } from './chat.mjs';
 
@@ -300,10 +299,7 @@ export function cleanEnv(src = process.env, settings) {
     const { baseUrl, key } = resolveRouter({ env: src, settings });
     env.ANTHROPIC_BASE_URL = baseUrl;
     if (key) env.ANTHROPIC_API_KEY = key;
-    // Retry a hung or failed 9router request instead of waiting out the CLI's 600 s default (see router-config.mjs).
-    env.API_TIMEOUT_MS = String(src.IMPS_API_TIMEOUT_MS || CLI_API_TIMEOUT_MS);
-    env.CLAUDE_CODE_MAX_RETRIES = String(src.IMPS_CLI_MAX_RETRIES || CLI_MAX_RETRIES);
-    return env;
+    return Object.assign(env, cliTransportEnv(src)); // retry hung 9router requests (router-config.mjs)
 }
 
 // One headless `claude -p` run. Streams the transcript to `transcript`,
