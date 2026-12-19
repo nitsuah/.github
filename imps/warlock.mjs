@@ -13,6 +13,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { resolveRouter, describeRouter } from './lib.mjs';
 import { sigHealth, signatureCounts } from './run-signature.mjs';
+import { PROBE_MAX_TOKENS } from './router-config.mjs';
 
 const HOME = process.env.IMPS_HOME || join(homedir(), '.imps');
 const CODE = process.env.IMPS_CODE || join(homedir(), 'code');
@@ -259,7 +260,7 @@ try {
         method: 'POST',
         signal: AbortSignal.timeout(15_000),
         headers: { 'content-type': 'application/json', 'x-api-key': router.key || '', 'anthropic-version': '2023-06-01' },
-        body: JSON.stringify({ model: 'MAX', max_tokens: 5, stream: false, messages: [{ role: 'user', content: 'say ok' }] }),
+        body: JSON.stringify({ model: 'MAX', max_tokens: PROBE_MAX_TOKENS, stream: false, messages: [{ role: 'user', content: 'say ok' }] }),
     });
     check('9router answers a MAX probe', r.ok, `${base} → ${r.status} (${describeRouter(router)})`);
 } catch (e) {

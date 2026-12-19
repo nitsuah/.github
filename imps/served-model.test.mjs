@@ -1,3 +1,4 @@
+import { PROBE_MAX_TOKENS } from './router-config.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { servedModelId, modelFamily, expectedFamilies, checkServedModel, auditServed, auditLine, probeServedModel, mismatchLine, MODEL_MISMATCH_MARK } from './served-model.mjs';
@@ -98,7 +99,7 @@ test('probeServedModel sends a minimal bounded request and never returns the key
         fetchImpl: async (url, init) => { seen = { url, init }; return { ok: true, status: 200, headers: new Headers(), json: async () => bodyOnly }; },
     });
     assert.equal(seen.url, 'http://router.test/v1/chat/completions');
-    assert.equal(JSON.parse(seen.init.body).max_tokens, 1);
+    assert.equal(JSON.parse(seen.init.body).max_tokens, PROBE_MAX_TOKENS, 'bounded, but with room for a reasoning model to answer');
     assert.ok(!JSON.stringify(r).includes('secret-key'));
 });
 

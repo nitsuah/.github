@@ -16,7 +16,7 @@ import { fileURLToPath } from 'node:url';
 import { createHash } from 'node:crypto';
 import { memorySection } from './memory.mjs';
 import { scopeMap, scopeMapEnabled } from './scope-map.mjs';
-import { summarizeRun, effectiveMaxLines, effectiveMaxTestLines, parseBrief, briefRepoName, closesIssue, resolveRouter, errorKind, repeatFailureGuard, REPEAT_GUARD_KINDS, progressNudge, nmVolumes, inScopeChanged, isDeniedPath, writeStreamJsonMessage, isPidAlive, foldChatStream } from './lib.mjs';
+import { summarizeRun, effectiveMaxLines, effectiveMaxTestLines, parseBrief, briefRepoName, closesIssue, resolveRouter, errorKind, repeatFailureGuard, REPEAT_GUARD_KINDS, progressNudge, nmVolumes, inScopeChanged, isDeniedPath, writeStreamJsonMessage, isPidAlive, foldChatStream, cliTransportEnv } from './lib.mjs';
 import { DEFAULTS } from './defaults.mjs';
 
 export { chat } from './chat.mjs';
@@ -299,7 +299,7 @@ export function cleanEnv(src = process.env, settings) {
     const { baseUrl, key } = resolveRouter({ env: src, settings });
     env.ANTHROPIC_BASE_URL = baseUrl;
     if (key) env.ANTHROPIC_API_KEY = key;
-    return env;
+    return Object.assign(env, cliTransportEnv(src)); // retry hung 9router requests (router-config.mjs)
 }
 
 // One headless `claude -p` run. Streams the transcript to `transcript`,

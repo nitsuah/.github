@@ -47,6 +47,22 @@ export function isAnthropicHost(u) {
 // key:     env NINEROUTER_KEY > settings NINEROUTER_KEY > settings ANTHROPIC_API_KEY
 //          > env ANTHROPIC_API_KEY (only when the URL itself came from env ANTHROPIC_BASE_URL).
 // Hard guard: a resolved anthropic.com URL is replaced by the default and no key is returned.
+// A router probe needs room to answer: MAX's first models reason before they write, so a 1-16 token cap ends them
+// "empty (length)" and 9router falls through to a model that can hang ~370 s. 512 answered in under 2 s (2026-12-19).
+export const PROBE_MAX_TOKENS = 512;
+
+// claude CLI transport for 9router runs. 9router holds a dead upstream for ~370 s (four 90 s header waits) before its
+// 502; the CLI default waits 600 s per attempt, so the run watchdog fired first and the CLI never retried. Time out just
+// above the router's own failure and retry, so 9router locks that model and the retry goes to the next one.
+export const CLI_API_TIMEOUT_MS = 420_000;
+export const CLI_MAX_RETRIES = 4;
+
+/** API_TIMEOUT_MS / CLAUDE_CODE_MAX_RETRIES for a claude run; IMPS_API_TIMEOUT_MS / IMPS_CLI_MAX_RETRIES override. */
+export const cliTransportEnv = (src = {}) => ({
+    API_TIMEOUT_MS: String(src.IMPS_API_TIMEOUT_MS || CLI_API_TIMEOUT_MS),
+    CLAUDE_CODE_MAX_RETRIES: String(src.IMPS_CLI_MAX_RETRIES || CLI_MAX_RETRIES),
+});
+
 export function resolveRouter({ env = process.env, settings } = {}) {
     const s = settings === undefined ? readSettingsEnv() : (settings || {});
     const get = (src, n) => nonEmpty(src[n]);
