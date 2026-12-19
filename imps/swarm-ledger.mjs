@@ -14,7 +14,7 @@ import { parseArgs } from 'node:util';
 const gh = (args) => { const r = spawnSync('gh', args, { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 }); return { code: r.status ?? 1, out: (r.stdout || '').trim() }; };
 const json = (run, args, fallback = null) => { const r = run(args); try { return r.code ? fallback : JSON.parse(r.out); } catch { return fallback; } };
 const SWARM_BRANCH = /^(swarm|imp)\//;
-const RED = new Set(['failure', 'cancelled', 'timed_out', 'action_required']);
+const RED = new Set(['failure', 'timed_out', 'action_required', 'startup_failure']);
 
 /** Runner logs for one repo: [{ id, tag, pass }]. `files` is [{ name, text }]; a log passes when its last line is `exit=0`. */
 export function runnerRuns(repoName, files) {
@@ -51,12 +51,57 @@ export function buildLine({ repo, since, prs, runs, mainRed = [], lead = 'sonnet
     };
 }
 
-/** PR numbers whose merge commit has a red check run on main. */
-export function redAfterMerge(repo, merged, run = gh) {
-    return merged.filter((p) => p.mergeCommit?.oid && (json(run, ['api', `repos/${repo}/commits/${p.mergeCommit.oid}/check-runs?per_page=100`], { check_runs: [] }).check_runs || []).some((c) => RED.has(c.conclusion))).map((p) => p.number);
+/** PR numbers whose merge commit has a red check run on main that is not superseded by a newer all-green main commit. */
+export async function redAfterMerge(repo, merged, run = gh) {
+    if (!merged.length) return [];
+    const mainCommits = json(run, ['api', `repos/${repo}/commits?sha=main&per_page=100`], []);
+    if (!mainCommits.length) return merged.map((p) => p.number);
+    const mainSHAs = mainCommits.map((c) => c.sha);
+    const checkCache = new Map();
+
+    async function getChecks(sha) {
+        if (!checkCache.has(sha)) {
+            checkCache.set(sha, (json(run, ['api', `repos/${repo}/commits/${sha}/check-runs?per_page=100`], { check_runs: [] }).check_runs || []).map((c) => c.conclusion));
+        }
+        return checkCache.get(sha);
+    }
+
+    function hasRed(conclusions) {
+        return conclusions.some((c) => RED.has(c));
+    }
+
+    function allGreen(conclusions) {
+        return conclusions.length > 0 && conclusions.every((c) => c === 'success');
+    }
+
+    const red = [];
+    for (const p of merged) {
+        const mergeSHA = p.mergeCommit?.oid;
+        if (!mergeSHA) continue;
+        const mergeIdx = mainSHAs.indexOf(mergeSHA);
+        if (mergeIdx === -1) {
+            const conclusions = await getChecks(mergeSHA);
+            if (hasRed(conclusions)) red.push(p.number);
+            continue;
+        }
+        const mergeConclusions = await getChecks(mergeSHA);
+        if (!hasRed(mergeConclusions)) continue;
+        let superseded = false;
+        for (let i = mergeIdx - 1; i >= 0; i--) {
+            const newerSHA = mainSHAs[i];
+            const newerConclusions = await getChecks(newerSHA);
+            if (allGreen(newerConclusions)) {
+                superseded = true;
+                break;
+            }
+            if (hasRed(newerConclusions)) break;
+        }
+        if (!superseded) red.push(p.number);
+    }
+    return red;
 }
 
-export function main(argv = process.argv.slice(2), { run = gh, print = (s) => console.log(s), home = process.env.IMPS_HOME || join(homedir(), '.imps'), now = new Date() } = {}) {
+export async function main(argv = process.argv.slice(2), { run = gh, print = (s) => console.log(s), home = process.env.IMPS_HOME || join(homedir(), '.imps'), now = new Date() } = {}) {
     const { values: o, positionals: [repo] } = parseArgs({ args: argv, allowPositionals: true, options: { since: { type: 'string' }, lead: { type: 'string' }, notes: { type: 'string' }, write: { type: 'boolean' }, ledger: { type: 'string' } } });
     if (!/^[^/\s]+\/[^/\s]+$/.test(repo || '') || !o.since || Number.isNaN(Date.parse(o.since))) { print('usage: swarm-ledger.mjs <owner/repo> --since <iso> [--lead sonnet] [--notes "..."] [--write] [--ledger path]'); return 2; }
     const prs = json(run, ['pr', 'list', '-R', repo, '--state', 'all', '--limit', '200', '--json', 'number,title,headRefName,state,createdAt,mergedAt,closedAt,mergeCommit']);
@@ -65,10 +110,13 @@ export function main(argv = process.argv.slice(2), { run = gh, print = (s) => co
     let files = [];
     try { files = readdirSync(dir).filter((n) => n.endsWith('.log') && statSync(join(dir, n)).mtimeMs >= Date.parse(o.since)).map((name) => ({ name, text: readFileSync(join(dir, name), 'utf8') })); } catch { /* no runner logs */ }
     const mergedPrs = prs.filter((p) => SWARM_BRANCH.test(p.headRefName || '') && p.mergedAt && Date.parse(p.mergedAt) >= Date.parse(o.since));
-    const line = buildLine({ repo, since: o.since, prs, runs: runnerRuns(repo.split('/')[1], files), mainRed: redAfterMerge(repo, mergedPrs, run), lead: o.lead || 'sonnet', notes: o.notes || '', date: now.toISOString().slice(0, 10) });
+    const mainRed = await redAfterMerge(repo, mergedPrs, run);
+    const line = buildLine({ repo, since: o.since, prs, runs: runnerRuns(repo.split('/')[1], files), mainRed, lead: o.lead || 'sonnet', notes: o.notes || '', date: now.toISOString().slice(0, 10) });
     print(JSON.stringify(line));
     if (o.write) appendFileSync(o.ledger || join(home, 'swarm', 'ledger.jsonl'), JSON.stringify(line) + '\n');
     return 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    main().then((code) => { process.exitCode = code ?? 0; }).catch((e) => { console.error(e); process.exitCode = 1; });
+}
