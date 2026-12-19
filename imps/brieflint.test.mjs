@@ -1,7 +1,8 @@
 // node --test imps/brieflint.test.mjs   (no deps)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { codeLines, extractBriefInput, globToRegExp, lintBrief, testIncludeGlobs } from './brieflint.mjs';
+import { gate } from './gate.mjs';
+import { codeLines, extractBriefInput, globToRegExp, lintBrief, lintsWholeRepo, testIncludeGlobs } from './brieflint.mjs';
 import { briefFromComments, validateBriefMeta } from './lib.mjs';
 
 const brief = (front, body = '## Issue o/r#1\nDo the thing.\n') => `---\nrepo: r\nissue: 1\ntest: docker run x --config config/v.mjs y\nmaxLines: 100\nallow: a.js, a.test.js\n${front}---\n${body}`;
@@ -86,6 +87,23 @@ test('a body that talks about a dependency needs a `depends:` line', () => {
     const r = lintBrief(brief('', body));
     assert.ok(r.warnings.some((w) => w.includes('depends:')));
     assert.deepEqual(lintBrief(brief('depends: #318\n', body)).warnings, []);
+});
+
+test('body describes move but no move: true warns (kryptos#488)', () => {
+    const body = '## Issue o/r#1\nMove helperA from a.js into a2.js.\n';
+    const r = lintBrief(brief('', body));
+    assert.ok(r.warnings.some((w) => w.includes('move: true')));
+});
+
+test('body describes move with move: true has no move warning', () => {
+    const body = '## Issue o/r#1\nMove helperA from a.js into a2.js.\n';
+    const r = lintBrief(brief('move: true\n', body));
+    assert.ok(!r.warnings.some((w) => w.includes('move: true')));
+});
+
+test('default body has no move warning', () => {
+    const r = lintBrief(brief(''));
+    assert.ok(!r.warnings.some((w) => w.includes('move: true')));
 });
 
 test('a full marker-first comment extracts and preserves the brief body', () => {
@@ -179,9 +197,29 @@ test('allow entries the gate always denies or can never match are problems (moto
     assert.equal(mk('src/, src/a.js, docs/CHANGELOG.md'), '');
 });
 
+test('Next.js bracketed route segments in allow are literal paths, not globs (.github#647)', () => {
+    const mk = (allow) => lintBrief(brief('').replace('allow: a.js, a.test.js', `allow: ${allow}`)).problems.join('|');
+    assert.equal(mk('app/api/repos/[name]/fix-best-practice/route.ts'), '');
+    assert.equal(mk('app/[...slug]/page.tsx, app/[[...slug]]/page.tsx, pages/[id].tsx'), '');
+    assert.match(mk('src/*.ts'), /glob/);
+    assert.match(mk('src/[a-z].ts'), /glob/);
+    assert.match(mk('app/[name]/*.ts'), /glob/);
+    assert.match(mk('app/[[id]]/page.tsx'), /glob/);
+    // The gate's allow check takes the literal bracket path as written.
+    const g = gate({ numstat: '3\t0\tapp/api/repos/[name]/route.ts', commits: ['abc fix'], testExit: 0, allow: ['app/api/repos/[name]/'] });
+    assert.ok(!g.reasons.some((r) => r.startsWith('outside scope')), g.reasons.join('; '));
+    assert.ok(gate({ numstat: '3\t0\tapp/api/repos/x/route.ts', commits: ['abc fix'], testExit: 0, allow: ['app/api/repos/[name]/'] }).reasons.includes('outside scope app/api/repos/x/route.ts'));
+});
+
 test('an unparseable depends: is a problem, a note after ; is fine', () => {
     assert.match(lintBrief(brief('depends: "fire#444"\n')).problems.join(), /no parseable reference/);
     assert.deepEqual(lintBrief(brief('depends: #444; must merge first\n')).problems, []);
+});
+
+test('depends: [] (empty YAML list) means no dependency', () => {
+    assert.deepEqual(lintBrief(brief('depends: []\n')).problems, []);
+    assert.deepEqual(lintBrief(brief('depends: [ ]\n')).problems, []);
+    assert.match(lintBrief(brief('depends: "fire#444"\n')).problems.join(), /no parseable reference/);
 });
 
 test('test: and lint: must be docker commands', () => {
@@ -252,6 +290,82 @@ test('no read callback skips vitest include check', () => {
     );
     const r = lintBrief(testBrief, { exists: () => true });
     assert.deepEqual(r.problems, []);
+});
+
+test('test file not on origin/main is a problem (skyview#326, kryptos#449, motor-pool#348/349)', () => {
+    const exists = (p) => p === 'a.js' || p === 'tests/a.test.mjs' || p === 'config.mjs';
+    const b = brief('test: docker run x sh -c "npx vitest run tests/new.test.mjs"\n');
+    const r = lintBrief(b, { exists });
+    assert.ok(r.problems.some((p) => p.includes('test file not on origin/main: tests/new.test.mjs')));
+    // Existing test files pass
+    const b2 = brief('test: docker run x sh -c "npx vitest run tests/a.test.mjs"\n');
+    assert.deepEqual(lintBrief(b2, { exists }).problems, []);
+    // --config values are not treated as test files (already checked above)
+    const b3 = brief('test: docker run x sh -c "npx vitest run --config config.mjs tests/a.test.mjs"\n');
+    assert.deepEqual(lintBrief(b3, { exists }).problems, []);
+    // -c config values are not treated as test files
+    const b4 = brief('test: docker run x sh -c "npx vitest run -c config.mjs tests/a.test.mjs"\n');
+    assert.deepEqual(lintBrief(b4, { exists }).problems, []);
+    // .spec files also caught
+    const b5 = brief('test: docker run x sh -c "npx vitest run tests/b.spec.ts"\n');
+    assert.ok(lintBrief(b5, { exists }).problems.some((p) => p.includes('test file not on origin/main: tests/b.spec.ts')));
+    // -t test-name values are not files
+    const b6 = brief('test: docker run x sh -c "npx vitest run tests/a.test.mjs -t missing.test.mjs"\n');
+    assert.deepEqual(lintBrief(b6, { exists }).problems, []);
+    // bare names are vitest substring filters: warning, not a problem
+    const r7 = lintBrief(brief('test: docker run x sh -c "npx vitest run a.test.mjs"\n'), { exists });
+    assert.deepEqual(r7.problems, []);
+    assert.ok(r7.warnings.some((w) => w.includes('substring filter') && w.includes('a.test.mjs')));
+});
+
+test('python test files (test_*.py, *_test.py) checked for existence on origin/main', () => {
+    const exists = (p) => p === 'a.py' || p === 'tests/test_module.py' || p === 'tests/other_test.py';
+    // test_*.py pattern
+    const b1 = brief('test: docker run x sh -c "python -m pytest tests/test_new.py"\n');
+    const r1 = lintBrief(b1, { exists });
+    assert.ok(r1.problems.some((p) => p.includes('test file not on origin/main: tests/test_new.py')));
+    // *_test.py pattern
+    const b2 = brief('test: docker run x sh -c "python -m pytest tests/new_test.py"\n');
+    const r2 = lintBrief(b2, { exists });
+    assert.ok(r2.problems.some((p) => p.includes('test file not on origin/main: tests/new_test.py')));
+    // existing python test files pass
+    const b3 = brief('test: docker run x sh -c "python -m pytest tests/test_module.py"\n');
+    assert.deepEqual(lintBrief(b3, { exists }).problems, []);
+    const b4 = brief('test: docker run x sh -c "python -m pytest tests/other_test.py"\n');
+    assert.deepEqual(lintBrief(b4, { exists }).problems, []);
+    // non-test python files not checked
+    const b5 = brief('test: docker run x sh -c "python -m pytest tests/module.py"\n');
+    assert.deepEqual(lintBrief(b5, { exists }).problems, []);
+    // bare python test names are substring filters: warning, not problem
+    const r6 = lintBrief(brief('test: docker run x sh -c "python -m pytest test_something.py"\n'), { exists });
+    assert.deepEqual(r6.problems, []);
+    assert.ok(r6.warnings.some((w) => w.includes('substring filter') && w.includes('test_something.py')));
+});
+
+test('general test command file args not on origin/main warn (felguard brief-broken)', () => {
+    const exists = (p) => p === 'a.go' || p === 'tests/b_test.go';
+    // Go test file not on origin/main - should warn
+    const b1 = brief('test: docker run x sh -c "go test ./tests/new_test.go"\n');
+    const r1 = lintBrief(b1, { exists });
+    assert.ok(r1.warnings.some((w) => w.includes('test command references path not on origin/main') && w.includes('tests/new_test.go')));
+    // Existing go test file - no warning
+    const b2 = brief('test: docker run x sh -c "go test ./tests/b_test.go"\n');
+    assert.deepEqual(lintBrief(b2, { exists }).warnings.filter(w => w.includes('test command references path not on origin/main')), []);
+    // Rust test file not on origin/main - should warn
+    const b3 = brief('test: docker run x sh -c "cargo test tests/new_test.rs"\n');
+    const r3 = lintBrief(b3, { exists });
+    assert.ok(r3.warnings.some((w) => w.includes('test command references path not on origin/main') && w.includes('tests/new_test.rs')));
+    // Java test file not on origin/main - should warn
+    const b4 = brief('test: docker run x sh -c "mvn test -Dtest=NewTest.java"\n');
+    const r4 = lintBrief(b4, { exists });
+    assert.ok(r4.warnings.some((w) => w.includes('test command references path not on origin/main') && w.includes('NewTest.java')));
+    // Plain config file not on origin/main - should warn (e.g. pytest.ini)
+    const b5 = brief('test: docker run x sh -c "pytest --config=missing.ini"\n');
+    const r5 = lintBrief(b5, { exists });
+    assert.ok(r5.warnings.some((w) => w.includes('test command references path not on origin/main') && w.includes('missing.ini')));
+    // Flags with = don't trigger false positives
+    const b6 = brief('test: docker run x sh -c "npx vitest run tests/a.test.mjs --reporter=verbose"\n');
+    assert.deepEqual(lintBrief(b6, { exists }).warnings.filter(w => w.includes('test command references path not on origin/main')), []);
 });
 
 test('vitest config with no include array skips the check', () => {
@@ -423,4 +537,35 @@ test('review round 12: option values are not test-file args (#640)', () => {
     const notCollected = (r) => r.problems.some((p) => p.includes('not collected'));
     assert.ok(!notCollected(lintBrief(mk('npx vitest run test/a.test.mjs -t lib/b.test.mjs'), { read })), '-t value is a name pattern');
     assert.ok(notCollected(lintBrief(mk('npx vitest run --reporter=dot lib/a.test.mjs'), { read })), 'positional path still checked');
+});
+
+test('lint: that lints the whole repo is a problem (#704)', () => {
+    const wholeRepo = (front) => lintBrief(brief(front)).problems.some((p) => p.includes('whole repo'));
+    assert.ok(wholeRepo('lint: docker run --rm x sh -c "npm ci && npm run lint"\n'), 'npm run lint');
+    assert.ok(wholeRepo('lint: docker run --rm x npx eslint .\n'), 'eslint .');
+    assert.ok(wholeRepo('lint: docker run --rm x ruff check .\n'), 'ruff check .');
+    assert.ok(!wholeRepo('lint: docker run --rm x npx eslint --config c.mjs app/a.js tests/a.test.mjs\n'), 'named files');
+    assert.ok(!wholeRepo('lint: docker run --rm x npm run lint:css\n'), 'lint:css script');
+    assert.ok(!wholeRepo(''), 'no lint:');
+});
+
+test('review: whole-repo lint: behind options, chains and similar script names (#704)', () => {
+    assert.ok(lintsWholeRepo('docker run --rm x ruff check --fix .'), 'ruff option before .');
+    assert.ok(lintsWholeRepo('docker run --rm x npx eslint --config config/eslint.config.mjs .'), 'config value is not a target');
+    assert.ok(lintsWholeRepo('docker run --rm x sh -c "npx eslint .&& echo done"'), 'separator right after .');
+    assert.ok(lintsWholeRepo('docker run --rm x sh -c "npx eslint app/a.js && npx eslint . app/b.js"'), 'file target does not cancel .');
+    assert.ok(!lintsWholeRepo('docker run --rm x npm run lint-staged'), 'lint-staged is another script');
+    assert.ok(!lintsWholeRepo('docker run --rm x npm run lint -- app/a.js'), 'npm run lint with named files');
+    assert.ok(!lintsWholeRepo('docker run --rm x ruff check app/a.py'), 'ruff on a file');
+    const start = Date.now();
+    assert.ok(!lintsWholeRepo('docker run --rm x npx eslint' + ' --fix'.repeat(5000) + ' app/a.js'));
+    assert.ok(Date.now() - start < 1000, 'bounded on long option runs');
+});
+
+test('## The fix that hedges its target is a problem (#706)', () => {
+    const hedged = (body) => lintBrief(brief('', '## Issue o/r#1\nDo the thing in a.js.\n' + body)).problems.some((p) => p.includes('hedges'));
+    assert.ok(hedged('## The fix\nIn `renderDashboard()` or equivalent render function, wrap the value.\n'), 'or equivalent');
+    assert.ok(hedged('## The fix\nEdit app/a.js (or similar template)\n'), 'or similar');
+    assert.ok(!hedged('## The fix\nEdit `app/a.js`, function `render()`.\n'), 'exact target');
+    assert.ok(!hedged('## Why\nAn or equivalent fix failed.\n\n## The fix\nEdit `app/a.js`, function `render()`.\n'), 'only ## Why hedges');
 });
