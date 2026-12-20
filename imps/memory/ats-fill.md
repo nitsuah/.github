@@ -4,9 +4,8 @@ description: Repo-specific traps and rules for ats-fill imps
 metadata:
   type: project
 ---
-
-- **Edits left uncommitted** (×3): imps make changes but never `git add` + `git commit`. Rule 5: always commit after RUNTEST passes; uncommitted work is lost.
-- **Tests never run** (×3): imps edit but skip the RUNTEST command from "Gate limits for this run". Rule 4/10: RUNTEST must pass before committing; a diff without a test run fails the gate.
-- **Turn cap / 20 calls without an edit**: imps read/analyze but don't write. Open the file "The fix" names first and make the edit within your first few turns.
-- **Test command is the RUNTEST command in "Gate limits for this run"**: do not run `npm test`, `vitest`, or `npx`; those are denied. Run RUNTEST exactly as given there. Its path depends on where the runner is installed.
-- **Edit only the files in the brief's `allow:` list** (×4): the gate rejects any file outside that list. Do not touch `imps/lib.mjs`, the modules it re-exports, or `imps/imp*.mjs` unless `allow:` names them.
+- **Worktree not recognized as git repo** – `git ls-files` fails because the imp’s worktree path isn’t a proper Git repository; ensure the worktree has a valid `.git` directory or use the correct git common dir as the runner expects.  
+- **Uncommitted changes are lost** – always `git add` and `git commit` after RUNTEST passes; otherwise edits disappear.  
+- **Tests must run via RUNTEST** – do not run `npm test` or other commands; RUNTEST runs the brief’s exact test and lint steps.  
+- **Edit only allowed files** – the gate permits changes only to files listed in `allow:` (currently `imps/memory/ats-fill.md`); editing other files (e.g., `imps/lib.mjs`) fails the gate.  
+- **Kit source file size must stay within baseline** – the test fails if any kit source file grows beyond its baselined size; avoid adding large files or changing existing ones without baselining.
