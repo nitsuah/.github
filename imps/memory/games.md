@@ -1,6 +1,5 @@
-- **Edits left uncommitted** (×2 gate): imps make changes but never `git add` + `git commit`. Rule 5: always commit after RUNTEST passes; uncommitted work is lost.
-- **Turn cap / 20 calls without edit** (×2 ledger): imps read/analyze but don't write. Open "The fix" file first and edit within first few turns.
-- **Edit misses `old_string`** (×5 ledger): exact match fails. Re-Read file and copy `old_string` exactly from `Read` output.
-- **Missing paths in tool calls** (×5 ledger): `C:\...` backslashes fail in Bash. Use forward-slash repo-relative paths; Glob before Read when unsure.
-- **Chained commands denied** (×7 ledger): `a && b` or pipes blocked. One allowed command per Bash call; split operations.
-- **Edits outside brief scope** (×1 gate, ledger): imps edit `app/next-env.d.ts`, `.github/workflows/ci-cd.yml` — denied by allowlist. Change only files in "Gate limits for this run".
+- Imp often makes edits but forgets to run the test command and commit, leaving work uncommitted and lost.
+- Imp uses Windows backslash paths (e.g., `C:\...`) in Bash commands, causing missing‑path errors; always use forward‑slash repo‑relative paths and run Glob before Read.
+- Imp chains commands with `&&` or pipes, which are denied; split each allowed command into its own Bash call.
+- Imp edits files outside the brief’s allowlist (e.g., `app/next-env.d.ts`, `.github/workflows/ci-cd.yml`), which are blocked; restrict changes to files under `allow:`.
+- Imp skips baselining source files, triggering “no kit source file is over the limit” test failures; always baseline or keep changes within baseline.
