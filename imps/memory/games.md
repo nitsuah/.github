@@ -1,6 +1,5 @@
-- **Edits left uncommitted** (×2 gate): imps make changes but never `git add` + `git commit`. Rule 5: always commit after RUNTEST passes; uncommitted work is lost.
-- **Turn cap / 20 calls without edit** (×2 ledger): imps read/analyze but don't write. Open "The fix" file first and edit within first few turns.
-- **Edit misses `old_string`** (×5 ledger): exact match fails. Re-Read file and copy `old_string` exactly from `Read` output.
-- **Missing paths in tool calls** (×5 ledger): `C:\...` backslashes fail in Bash. Use forward-slash repo-relative paths; Glob before Read when unsure.
-- **Chained commands denied** (×7 ledger): `a && b` or pipes blocked. One allowed command per Bash call; split operations.
-- **Edits outside brief scope** (×1 gate, ledger): imps edit `app/next-env.d.ts`, `.github/workflows/ci-cd.yml` — denied by allowlist. Change only files in "Gate limits for this run".
+- **Uncommitted edits**: imps modify files but forget `git add`/`git commit`; always commit after RUNTEST passes (rule 5).
+- **Docker availability**: verify Docker Desktop is running (`docker info`) before any container command to avoid denied‑path failures.
+- **Path syntax**: use forward‑slash repo‑relative paths (e.g., `imps/memory/games.md`) and run Glob before Read to prevent missing‑path errors.
+- **Scope compliance**: only edit files listed in the “Gate limits” allow list; changes outside that scope are rejected.
+- **Exact string matching**: re‑read the file and copy the `old_string` verbatim to avoid edit‑miss failures.
