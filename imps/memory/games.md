@@ -1,5 +1,5 @@
 - **Edits left uncommitted** (×2 gate): imps make changes but never `git add` + `git commit`. Rule 5: always commit after RUNTEST passes; uncommitted work is lost.
-- **Turn cap / 20 calls without edit** (×2 ledger): imps read/analyze but don't write. Open "The fix" file first and edit within first few turns.
+- **Test files exceed 360-line limit** (×1 gate): CI fails if test scenarios grow beyond brief scope; keep scenarios concise to avoid bloat.
 - **Edit misses `old_string`** (×5 ledger): exact match fails. Re-Read file and copy `old_string` exactly from `Read` output.
 - **Missing paths in tool calls** (×5 ledger): `C:\...` backslashes fail in Bash. Use forward-slash repo-relative paths; Glob before Read when unsure.
 - **Chained commands denied** (×7 ledger): `a && b` or pipes blocked. One allowed command per Bash call; split operations.
