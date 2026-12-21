@@ -1,6 +1,5 @@
-- **Edits left uncommitted** (×2 gate): imps make changes but never `git add` + `git commit`. Rule 5: always commit after RUNTEST passes; uncommitted work is lost.
-- **Turn cap / 20 calls without edit** (×2 ledger): imps read/analyze but don't write. Open "The fix" file first and edit within first few turns.
-- **Edit misses `old_string`** (×5 ledger): exact match fails. Re-Read file and copy `old_string` exactly from `Read` output.
-- **Missing paths in tool calls** (×5 ledger): `C:\...` backslashes fail in Bash. Use forward-slash repo-relative paths; Glob before Read when unsure.
-- **Chained commands denied** (×7 ledger): `a && b` or pipes blocked. One allowed command per Bash call; split operations.
-- **Edits outside brief scope** (×1 gate, ledger): imps edit `app/next-env.d.ts`, `.github/workflows/ci-cd.yml` — denied by allowlist. Change only files in "Gate limits for this run".
+- Always `git add` then `git commit` after `runtest` passes; uncommitted edits are lost (rule 5).
+- Use forward‑slash repo‑relative paths (e.g., `imps/memory/games.md`) and run `Glob` before `Read` to avoid back‑slash path failures (rule 4).
+- Re‑read the file and copy the exact `old_string` from `Read` output; mismatched characters cause edit misses (rule 3).
+- Edit only files listed in “Gate limits for this run” (`imps/memory/games.md`); changes to `.github`, `app/`, etc. are denied (rule 6).
+- Keep changes under the 180‑line non‑test cap and within the `allow:` file list to avoid CI “kit source file over limit” failures (gate reason).
