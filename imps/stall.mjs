@@ -31,7 +31,7 @@ export function watchdogLimits(env = process.env, config = {}) {
  */
 export function stallVerdict({ now, startedAt, firstReplyAt = null, lastEventAt = null, pendingTools = 0, firstReplySec = FIRST_REPLY_SEC, idleSec = IDLE_SEC }) {
     if (firstReplyAt == null) {
-        if (firstReplySec > 0 && now - startedAt >= firstReplySec * 1000) return { kind: 'first-reply', sec: firstReplySec };
+        if (firstReplySec > 0 && now - startedAt >= firstReplySec * 2 * 1000) return { kind: 'first-reply', sec: firstReplySec };
         return null;
     }
     // A tool still running (a long Bash/test call) is the harness working, not the router being silent.
