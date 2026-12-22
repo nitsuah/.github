@@ -1,8 +1,5 @@
-- 4 runs ended with work not committed; commit immediately after RUNTEST passes: `git add <files>` then `git commit -m ...` (kryptos#365, kryptos#333).
-- 13 commands denied; one allowed command per Bash call, run tests only via RUNTEST (`{runtest}`) (kryptos#365).
-- 8 tool calls hit missing paths; use forward-slash repo-relative paths (`imps/memory/kryptos.md`), never Windows backslash paths (kryptos#365).
-- Served model mismatch gate failures (kryptos#333, kryptos#365); configure `expectedModelFamilies` in `~/.imps/config.json` or `IMPS_EXPECT_MODEL_FAMILY` to match the intended model family.
-- Brief's `allow:` lists only files you may edit (here: `imps/memory/kryptos.md`); edits outside scope discarded at gate (kryptos#333).
-- RUNTEST only way to run tests; never run vitest, npm, npx, or docker directly — they're denied (kryptos#333, kryptos#365).
-- Edit missed old_string 4 times in kryptos runs; Re-Read the file and copy old_string exactly before each Edit.
-- 3 runs went over the size cap; change only what "The fix" names and write only the test scenarios it lists.
+- Commit immediately after RUNTEST passes (`git add <files>` then `git commit -m ...`).
+- Run tests only via RUNTEST (`node C:/Users/ajhar/AppData/Local/imps-runner/imps/runtest.mjs`), never vitest/npm/docker directly.
+- Use forward‑slash repo‑relative paths (e.g., `imps/memory/kryptos.md`) to avoid missing‑path errors.
+- Edit only files listed in the brief’s `allow:` (here `imps/memory/kryptos.md`); out‑of‑scope edits are discarded.
+- Configure `expectedModelFamilies` in `~/.imps/config.json` or `IMPS_EXPECT_MODEL_FAMILY` to match served models and prevent mismatches.
