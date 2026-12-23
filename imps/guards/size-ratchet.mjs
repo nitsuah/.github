@@ -68,7 +68,7 @@ function listFiles(root) {
     const why = ls.error?.message || String(ls.stderr || '').trim() || `exit ${ls.status}`;
     let isDir = false;
     try { isDir = statSync(root).isDirectory(); } catch { /* missing root */ }
-    if (!isDir || !/not a git repository/i.test(why)) throw new Error(`git ls-files failed in ${root}: ${why}`);
+    if (!isDir || !/not a git repository|does not point to a valid repository/i.test(why)) throw new Error(`git ls-files failed in ${root}: ${why}`);
     const out = [];
     const walk = (rel) => {
         for (const e of readdirSync(join(root, rel), { withFileTypes: true })) {
