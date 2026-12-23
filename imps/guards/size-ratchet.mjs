@@ -7,7 +7,7 @@
 //     imps/guards/size-baseline.json. Files over the threshold are allowed only at or below their baseline size.
 // Tuning: IMPS_SIZE_THRESHOLD (default 650), IMPS_SIZE_GROWTH (default 20 lines for an already-over file).
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -60,12 +60,31 @@ export function staleBaseline(sizes = {}, baseline = {}, { threshold = SIZE_DEFA
     return Object.entries(baseline).filter(([p, cap]) => !(p in sizes) || sizes[p] <= threshold || sizes[p] < cap).map(([p]) => p);
 }
 
-export function repoSizes(root) {
+/** Tracked-file list. A worktree mounted into a container has a .git pointer to a host path git cannot follow ("not a git
+ *  repository"); only in that case walk the directory instead, so the scan still runs. Any other failure stays fatal. */
+function listFiles(root) {
     const ls = spawnSync('git', ['ls-files', '-z'], { cwd: root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+    if (!ls.error && ls.status === 0) return String(ls.stdout || '').split('\0');
+    const why = ls.error?.message || String(ls.stderr || '').trim() || `exit ${ls.status}`;
+    let isDir = false;
+    try { isDir = statSync(root).isDirectory(); } catch { /* missing root */ }
+    if (!isDir || !/not a git repository|does not point to a valid repository/i.test(why)) throw new Error(`git ls-files failed in ${root}: ${why}`);
+    const out = [];
+    const walk = (rel) => {
+        for (const e of readdirSync(join(root, rel), { withFileTypes: true })) {
+            if (e.name === '.git' || e.name === 'node_modules') continue;
+            const p = rel ? `${rel}/${e.name}` : e.name;
+            if (e.isDirectory()) walk(p); else out.push(p);
+        }
+    };
+    walk('');
+    return out;
+}
+
+export function repoSizes(root) {
     // Fail closed: a scan that could not list files must not pass as "nothing over the limit".
-    if (ls.error || ls.status !== 0) throw new Error(`git ls-files failed in ${root}: ${ls.error?.message || String(ls.stderr || '').trim() || `exit ${ls.status}`}`);
     const sizes = {};
-    for (const p of String(ls.stdout || '').split('\0').filter(isSizedSource)) {
+    for (const p of listFiles(root).filter(isSizedSource)) {
         try { sizes[p] = countLines(readFileSync(join(root, p), 'utf8')); } catch { /* deleted in the worktree */ }
     }
     return sizes;

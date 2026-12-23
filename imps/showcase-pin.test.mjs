@@ -1,12 +1,20 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { pinnedTag } from '../showcase/pin.mjs';
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 const tags = (p) => read(p).match(/<script[^>]*showcase\/expand\.js[^>]*><\/script>/g) || [];
+// Tracked showcase files. In a container worktree git cannot follow the .git pointer, so walk the directory instead.
+function listShowcase() {
+    try { return execFileSync('git', ['ls-files', 'showcase'], { cwd: new URL('..', import.meta.url), stdio: ['ignore', 'pipe', 'ignore'] }).toString().split('\n').filter(Boolean); }
+    catch {
+        const walk = (rel) => readdirSync(new URL(`../${rel}`, import.meta.url), { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(`${rel}/${e.name}`) : [`${rel}/${e.name}`]));
+        return walk('showcase');
+    }
+}
 const PINNED = /@[0-9a-f]{40}\/showcase\/expand\.js" integrity="sha384-[A-Za-z0-9+/]{64}" crossorigin="anonymous" defer>/;
 
 test('the page skeleton and the standard load the same pinned, integrity-checked script', () => {
@@ -33,7 +41,7 @@ test('the pinned integrity hash matches expand.js at the pinned commit', (t) => 
 });
 
 test('no showcase file loads the kit from a mutable ref', () => {
-    const files = execFileSync('git', ['ls-files', 'showcase'], { cwd: new URL('..', import.meta.url) }).toString().split('\n').filter(Boolean);
+    const files = listShowcase();
     assert.ok(files.length > 0);
     for (const f of files) {
         const bad = read(f).match(/nitsuah\/\.github@(?![0-9a-f]{40}\/|\$\{)[^/\s"']*/g);
