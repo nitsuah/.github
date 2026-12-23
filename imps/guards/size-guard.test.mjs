@@ -105,3 +105,17 @@ test('default boundary: a new file at 650 lines passes, 651 is rejected, an over
     assert.deepEqual(ratchetReasons([{ path: 'src/a.js', before: 660, after: 680 }]), []);
     assert.equal(ratchetReasons([{ path: 'src/a.js', before: 660, after: 681 }]).length, 1);
 });
+
+test('repoSizes still scans when git cannot read the checkout (container worktree), and a missing root stays fatal', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'size-nogit-'));
+    try {
+        writeFileSync(join(dir, '.git'), 'gitdir: /no/such/host/path\n'); // a worktree pointer git cannot follow
+        writeFileSync(join(dir, 'big.js'), 'x\n'.repeat(700));
+        writeFileSync(join(dir, 'small.js'), 'x\n');
+        const sizes = repoSizes(dir);
+        assert.equal(sizes['big.js'], 700);
+        assert.equal(sizes['small.js'], 2 - 1);
+        assert.ok(guardProblems(sizes, {}).length > 0);
+        assert.throws(() => repoSizes(join(dir, 'missing')), /git ls-files failed/);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+});
