@@ -1,11 +1,4 @@
-- TypeScript repos need `tsc --noEmit` in `test:`; vitest passes but `tsc` fails CI (vigil#320). Add `tsc --noEmit` to brief's test command.
-- Brief metadata must be a canonical marker-first comment with exact keys; `brieflint.mjs` requires `repo:`, `issue:`, `test:`, `allow:`, `maxLines:` — a renamed one counts as missing (vigil#425, darkmoon#520, ats-fill#224).
-- Open the file "The fix" names first and edit it within your first few turns (turn-cap and no-edit stops in vigil runs).
-- Leave files outside the brief alone, e.g. `app/HomeDashboard.tsx`, `components/ExpandableRow.tsx`, `components/GuidedTour.tsx`, `lib/repo-posture.ts`, `package.json`; the runner throws those edits away.
-- One allowed command per Bash call; run tests only through the RUNTEST command (65 denials in vigil runs).
-- Read the full RUNTEST output; once it passes, commit right away with `git add <files>` then `git commit -m ...`; uncommitted work is lost (8 vigil runs ended uncommitted).
-- Use repo-relative forward-slash paths; Glob before Read when unsure (10 tool calls hit missing paths).
-- Re-Read the file and copy old_string exactly for Edit; 8 edit misses here from stale copies.
-- Don't write files outside the brief's allow list; scratch files (test logs, tmp) left by 1 run were discarded by runner.
-- Change only what "The fix" names and write only the test scenarios it lists; 3 runs over size cap from extra edits.
-- Run RUNTEST before committing; 4 runs failed tests at gate from skipping/reading partial output.
+- Add `tsc --noEmit` to the brief’s test command; vitest passes but CI fails without it (vigil#320).
+- Brief metadata must be a canonical marker‑first comment with exact keys `repo:`, `issue:`, `test:`, `allow:`, `maxLines:`; any rename or missing key breaks brieflint (vigil#425).
+- Run the test command before committing and read its full output; uncommitted work is lost (vigil#6).
+- Use repo‑relative forward‑slash paths and run `Glob` before `Read` to avoid missing‑path errors (vigil#7).
