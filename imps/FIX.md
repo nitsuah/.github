@@ -43,5 +43,5 @@ You already opened a PR for this issue (your earlier commits are in this worktre
 End with exactly one fenced `json` block:
 
 ```json
-{ "decisions": [ { "id": "<item id>", "action": "fix", "reply": "What you changed, or why not, with the evidence." } ] }
+{ "decisions": [ { "id": "<item id>", "action": "fix | pushback | skip", "reply": "What you changed, or why not, with the evidence." } ] }
 ```
