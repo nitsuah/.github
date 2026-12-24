@@ -5,9 +5,8 @@ metadata:
   type: project
 ---
 
-- **Uncommitted work lost** — 2 runs, no commits. Rule 5: RUNTEST → `git add` → `git commit` with three `-m` flags.
-- **Tests fail at gate** — 2 runs. Rule 4/10: run RUNTEST first, read full output.
-- **Lint blocks gate** — 1 run. Rule 4/10: RUNTEST includes lint; fix all errors.
-- **Edits outside allow** — touched unlisted files (e.g., `tests/test_pr59_review_fixes.py`). Rule 1/7: edit only allowed files.
-- **Turn cap / slow start** — 3 runs hit cap or 20+ calls before first edit. Open target file first, edit in first few turns.
-- **Command denials / path errors** — 68 denied, 3 missing-path. One command per Bash; tests via RUNTEST only; repo-relative paths; `Glob` before `Read`.
+- **Uncommitted work lost** — edits made but not committed; run RUNTEST → `git add` → `git commit` with three `-m` flags (Rule 5).
+- **Tests fail at gate** — tests not executed before commit; run RUNTEST first and read full output (Rule 4/10).
+- **Lint blocks gate** — lint errors cause gate failure; fix all lint issues before committing (Rule 4/10).
+- **Edits outside allow** — changes to files not listed in `allow:`; edit only files under `allow:` (Rule 1/7).
+- **Command denials / path errors** — using denied commands or incorrect paths; use one Bash command per call and repo‑relative forward‑slash paths, `Glob` before `Read` (Rule 1/7).
