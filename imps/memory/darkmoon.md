@@ -1,6 +1,4 @@
 - Lint runs inside RUNTEST; fix code to pass lint before committing, never edit lint config (darkmoon#497 lint exit 1).
-- One allowed command per Bash call; run tests only via `{runtest}` (13 denies in darkmoon runs).
-- Edit missed old_string 4 times in darkmoon runs; Re-Read the file and copy old_string exactly before each Edit.
-- Commit immediately after RUNTEST passes: `git add <files>` then `git commit -m ...`; uncommitted work lost (darkmoon#543 no commits).
-- Brief's `allow:` lists only files you may edit (here: `imps/memory/darkmoon.md`); open it immediately, make the scoped edit first, avoid exploratory calls after path is known; edits outside scope discarded at gate.
-- Max 180 non-test changed lines; stay within scope and size limits (darkmoon#543 diff over limit).
+- Commit immediately after RUNTEST passes; uncommitted work is lost (darkmoon#543 no commits).
+- Re-read file to capture exact old_string before editing (missed 4x in darkmoon).
+- Stay within 180 non-test lines; exceed limit causes diff over cap (darkmoon#543).
