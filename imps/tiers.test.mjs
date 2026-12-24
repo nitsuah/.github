@@ -36,6 +36,7 @@ test('getTier: unknown repos default to T3 (3)', () => {
   assert.equal(getTier('nitsuah-io', tiers), 2);
   assert.equal(getTier('unknown-repo', tiers), 3);
   assert.equal(getTier('UNKNOWN-REPO', tiers), 3); // case-insensitive
+  assert.equal(getTier('UnKnOw-RePo', tiers), 3); // mixed case
 });
 
 test('orderByTier: sorts by tier first (T1 first), then by age (oldest first)', () => {
