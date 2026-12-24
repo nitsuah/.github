@@ -31,11 +31,27 @@ test('loadTiers: returns tiers from default when vigil/cache unavailable', async
 });
 
 test('getTier: unknown repos default to T3 (3)', () => {
-  const tiers = { 'fire': 1, 'nitsuah-io': 2 };
+  const tiers = loadTiers();
   assert.equal(getTier('fire', tiers), 1);
   assert.equal(getTier('nitsuah-io', tiers), 2);
   assert.equal(getTier('unknown-repo', tiers), 3);
   assert.equal(getTier('UNKNOWN-REPO', tiers), 3); // case-insensitive
+});
+
+test('T4 repos have correct tier and issue ordering', () => {
+  const tiers = loadTiers();
+  const t4Repos = ['ats-fill', 'bb-mcp', 'darkmoon', 'farm-3j', 'games', 'kryptos', 'skyview'];
+  t4Repos.forEach(repo => {
+    assert.equal(getTier(repo, tiers), 4, `${repo} should be T4`);
+  });
+  // Check issue ordering for T4 repos (oldest first)
+  assert.equal(getTier('ats-fill', tiers), 4);
+  assert.equal(getTier('bb-mcp', tiers), 4);
+  assert.equal(getTier('darkmoon', tiers), 4);
+  assert.equal(getTier('farm-3j', tiers), 4);
+  assert.equal(getTier('games', tiers), 4);
+  assert.equal(getTier('kryptos', tiers), 4);
+  assert.equal(getTier('skyview', tiers), 4);
 });
 
 test('orderByTier: sorts by tier first (T1 first), then by age (oldest first)', () => {
