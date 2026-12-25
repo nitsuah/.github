@@ -25,7 +25,7 @@ import { rsiDue } from './rsi/rsi-lib.mjs';
 import { guardPinsDue } from './guards/guard-pins.mjs';
 
 // Process-wide state (args, config, HOME, machine, log, gh) lives in dispatch-ctx.mjs so this script can be split into modules.
-import { startFeeder } from './feed-trigger.mjs';
+import { startFeeder } from './feed-trigger.mjs'; import { runnableCount } from './dispatch-quiet.mjs';
 import { HERE, HOME, HOME_CONFIG, loadHomeConfig, o, queueOwners, excludedRepos, briefAuthors, perRepo, dry, LOG, MACHINE, PROVENANCE, log, gh, ghJson } from './dispatch-ctx.mjs';
 import { lastRouterHealth, routerCheck, routerUp, waitForRouter, circuit, refreshCircuit } from './dispatch-router.mjs';
 import { searchOwners, relabel, comment, leasedSlugs } from './dispatch-github.mjs';
@@ -618,8 +618,8 @@ log({ event: 'cycle', ...(overflow ? { overflow: true } : {}), queued: queued.le
 if (dry) process.exit(0);
 // A low queue refills while this cycle's imps run, instead of waiting for the 3-hourly groom task.
 if (!overflow && !o.only) {
-    const pid = startFeeder({ home: HOME, here: HERE, config: loadHomeConfig(), ready: queued.length });
-    if (pid) log({ event: 'feed-start', ready: queued.length, pid });
+    const ready = runnableCount(queued, join(HOME, 'blocked-dep.json')), pid = startFeeder({ home: HOME, here: HERE, config: loadHomeConfig(), ready });
+    if (pid) log({ event: 'feed-start', ready, pid });
 }
 
 // Run up to `concurrency` repos at once. Imps for the same repo run one after another:

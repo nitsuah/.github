@@ -41,6 +41,13 @@ test('templateBrief: a test issue gets a new test file beside the repo test nami
     assert.match(t.brief, /Test-only: no runtime/);
 });
 
+test('templateBrief: a pnpm repo never gets the npm ci of an older brief', () => {
+    const t = templateBrief({ ...issue(), tree: [...tree, 'pnpm-lock.yaml'], example });
+    const { meta } = parseBrief(t.brief);
+    assert.doesNotMatch(`${meta.test} ${meta.lint}`, /npm ci/);
+    assert.match(meta.test, /pnpm install --frozen-lockfile/);
+});
+
 test('templateBrief holds issues that name no real file or have no example', () => {
     assert.match(templateBrief({ ...issue({ body: 'make it faster' }), tree, example }).reason, /names no file/);
     assert.match(templateBrief({ ...issue(), tree, example: null }).reason, /no earlier brief/);

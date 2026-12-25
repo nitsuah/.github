@@ -11,6 +11,7 @@ import { DEFAULTS } from '../defaults.mjs';
 import { BRIEF_MARK, briefFromComments, parseBrief, briefRepoName, repoSlug, resolveQueueOwners, parseBriefAuthors } from '../lib.mjs';
 import { lintBrief } from '../brieflint.mjs';
 import { promotionVerdict } from './groom-promote.mjs';
+import { fitInstall } from './groom-profile.mjs';
 import { rankByWsjf, wsjfOn } from '../wsjf.mjs';
 import { groomEligible, isGroomable, isEpic, namedPaths, fetchRepoTree, treeExists, SKIP_REPOS } from './groom-select.mjs';
 import { recentBrief } from './groom-lib.mjs';
@@ -125,8 +126,8 @@ export function templateBrief({ repo, number, title = '', body = '', tree = [], 
     const lintLine = ex.lint && lintFiles.every((f) => files.includes(f) || tests.includes(f)) ? `lint: ${ex.lint}` : '';
     const bodyText = String(body).replace(/^\s*(?:~~~|\x60{3})?\s*markdown\s*\n/i, '').replace(/^\s*---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
     const clip = bodyText.replace(/```/g, '~~~').split('\n').filter((l) => !l.trim().startsWith('<!--') && !/^(?:allow|test|lint|maxLines):/i.test(l.trim())).join('\n').replace(/[<>]/g, '').trim().slice(0, 1200);
-    const briefLines = ['---', `repo: ${repo}`, `issue: ${number}`, `maxLines: ${isTest ? 120 : 80}`, `allow: ${allow.join(',')}`, `test: ${test}`];
-    if (lintLine) briefLines.push(lintLine);
+    const briefLines = ['---', `repo: ${repo}`, `issue: ${number}`, `maxLines: ${isTest ? 120 : 80}`, `allow: ${allow.join(',')}`, `test: ${fitInstall(test, tree)}`];
+    if (lintLine) briefLines.push(fitInstall(lintLine, tree));
     briefLines.push('---', '## Goal', String(title).trim(), '', '## From the issue', clip || '(no body)', '', '## Likely files',
         ...files.map((f) => `- \`${f}\``), ...(newTest ? [`- \`${newTest}\` (new file)`] : []), '', '## Acceptance',
         `- The test command passes${isTest ? ' with the new test(s) added' : ''}.`, '- Changes stay inside `allow:`; no unrelated refactors.',

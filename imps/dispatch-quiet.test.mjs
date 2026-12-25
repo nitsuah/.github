@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { blockedKeys, hitRepo, blockedDue, noteBlocked, stepTimeoutMs, watchStep, degradedSteps, runDegradedCycle } from './dispatch-quiet.mjs';
+import { blockedKeys, runnableCount, hitRepo, blockedDue, noteBlocked, stepTimeoutMs, watchStep, degradedSteps, runDegradedCycle } from './dispatch-quiet.mjs';
 
 test('hitRepo: a row without a repo yields null, never "undefined"', () => {
     assert.equal(hitRepo({ repo: 'vhs' }), 'vhs');
@@ -94,6 +94,16 @@ test('noteBlocked forgets an issue once its blockers are gone', () => {
     assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, 'utf8'))), ['a#1']);
     noteBlocked(issue, [], { file });
     assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {});
+});
+
+test('runnableCount: split, parked and blocked rows do not make the queue look full', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'runnable-'));
+    const file = join(dir, 'blocked-dep.json');
+    const rows = [{ repo: 'a', number: 1, labels: [{ name: 'imp:ready' }] }, { repo: 'a', number: 2, labels: [{ name: 'imp:ready' }, { name: 'imp:split' }] }, { repo: 'b', number: 3, labels: [{ name: 'imp:ready' }] }];
+    assert.equal(runnableCount(rows, file), 2, 'no blocked file yet');
+    writeFileSync(file, JSON.stringify({ 'b#3': { sig: 'b#1', at: new Date().toISOString() } }));
+    assert.equal(runnableCount(rows, file), 1);
+    rmSync(dir, { recursive: true });
 });
 
 test('blockedKeys: only briefs noted as blocked in the last day count, so stale entries do not hide ready work', () => {
