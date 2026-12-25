@@ -8,6 +8,7 @@ import { BRIEF_MARK, parseBrief, briefFromComments, closesIssue } from '../lib.m
 import { promotionVerdict, groomedComment } from './groom-promote.mjs';
 import { groomEligible, namedPaths, fetchNamedFiles, fetchRepoTree, treeExists, treeContext, DRAFT_CHECKLIST } from './groom-select.mjs';
 import { finishDraft } from './groom-normalize.mjs';
+import { fitInstall } from './groom-profile.mjs';
 import { RAW_ROUTE_HEADERS } from '../router-config.mjs';
 
 export const DRAFT_MARK = '<!-- imp-brief-draft -->';
@@ -414,11 +415,12 @@ export async function runGroom({
                 };
                 const allowGuess = 'src/,lib/,app/,tests/,pkg/'; // generic default
                 if (example === undefined) example = recentBrief(ghJson, owner, issue.repo, { exclude: issue.number });
-                const briefText = await draftBrief({
+                const draft = await draftBrief({
                     router, owner, repo: issue.repo, issue: issue.number,
                     title: issue.title, body: issue.body, context,
                     maxLines, allow: allowGuess, example,
                 });
+                const briefText = String(draft).replace(/^(?:test|lint|format):.*$/gm, (line) => fitInstall(line, tree));
 
                 const lint = lintBrief(briefText, maxLines);
                 if (!lint.ok) {

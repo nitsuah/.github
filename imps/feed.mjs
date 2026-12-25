@@ -24,7 +24,7 @@ import { FEED_DEFAULTS, RETRY_TRIES, buildBrief, handOff, epicDone, refusal, ref
 import { TASTE_DEFAULTS, TASTE_LABEL, parseTaste, tasteBody, tasteCandidates, tasteCriticPrompt, tasteProblem, tastePrompt, tasteRecord } from './tastemaker.mjs';
 import { epicFiles, epicFinished, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
 import { SIZE_DEFAULTS, countLines } from './guards/size-ratchet.mjs';
-import { blockedKeys } from './dispatch-quiet.mjs';
+import { runnableCount } from './dispatch-quiet.mjs';
 import { SPLIT_LABEL, doneSlices, parseSlice, sliceHold, slicePrompt, sliceProblem, splitItem } from './feed-slice.mjs';
 import { TEST_FILE, bestRecipe, moduleProblem, parseDraft, parsePick, parseTasks, pickProblem, taskKey, taskSkipReason, untestedModules } from './feed-tasks.mjs';
 
@@ -106,9 +106,8 @@ let ready;
 try {
     // Only what an imp could run: three ready issues in an excluded repo used to count as half a queue, and six briefs waiting
     // on one unfinished dependency held the feeder shut for days.
-    const held = blockedKeys(readJson(join(HOME, 'blocked-dep.json'), {}));
     const rowsReady = JSON.parse(gh(['search', 'issues', '--owner', owner, '--state', 'open', '--label', 'imp:ready', '--limit', '100', '--json', 'number,repository,labels'])).map((i) => ({ ...i, searchedOwner: owner }));
-    ready = discoverQueueCandidates(rowsReady, normalizeRepoExclusions(config.excludeRepos)).filter((i) => !held.has(`${i.repo}#${i.number}`)).length;
+    ready = runnableCount(discoverQueueCandidates(rowsReady, normalizeRepoExclusions(config.excludeRepos)), join(HOME, 'blocked-dep.json'));
 } catch (e) {
     log({ event: 'hold', reason: `queue unreadable: ${e.message}` });
     process.exit(0);

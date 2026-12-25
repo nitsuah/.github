@@ -3,8 +3,10 @@
 // steps that need no model. Pure on purpose (no dispatch-ctx import, so tests can load it): dispatch-sweeps.mjs binds
 // it to the dispatcher's state, and dispatch-proc.mjs applies the step time box.
 import { readFileSync, writeFileSync } from 'node:fs';
+import { isGroomable } from './groom/groom-select.mjs';
 
 const HOUR = 3600_000;
+const readState = (file) => { try { return JSON.parse(readFileSync(file, 'utf8')) || {}; } catch { return {}; } };
 
 // A search hit's repo ref, from the tagged `repo` or the raw `repository`; null when it has neither. repoSlug(undefined) is
 // `nitsuah/undefined`, which failed ~35 times per issue in the requeue sweep (2026-12-12 to 12-18): a row with no repo is skipped.
@@ -39,6 +41,16 @@ export function noteBlocked(issue, blockers, { file, now = Date.now(), emit = ()
 
 /** Keys (repo#number) of briefs held on an open dependency: a blocked brief is noted again daily, so an older entry is stale. Pure. */
 export const blockedKeys = (state = {}, now = Date.now()) => new Set(Object.entries(state || {}).filter(([, v]) => now - Date.parse(v?.at) < 26 * HOUR).map(([k]) => k));
+
+/**
+ * How many queued rows ({ repo, number, labels }) an imp could really run: not held on a dependency (`file` is blocked-dep.json), and
+ * without a label the dispatcher always skips (imp:split, epic, parked, ...). The dispatcher used to pass the feeder its whole queue, so
+ * nine issues that could never run read as a full queue, and the feeder did not start once between 2026-12-18 and 12-25.
+ */
+export function runnableCount(rows, file) {
+    const held = blockedKeys(readState(file));
+    return rows.filter((i) => isGroomable({ labels: i.labels }).ok && !held.has(`${i.repo}#${i.number}`)).length;
+}
 
 // ── step time boxes ─────────────────────────────────────────────────────────────────────────────────────────────────
 // Sibling scripts run by node() in dispatch-proc.mjs. `fix.mjs` runs a model round on the imp's PR and `imp.mjs` runs

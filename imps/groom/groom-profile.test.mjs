@@ -1,6 +1,24 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { profileTest, isKitTest } from './groom-profile.mjs';
+import { profileTest, isKitTest, fitInstall } from './groom-profile.mjs';
+import { unsafeCommand } from './groom-promote.mjs';
+
+describe('fitInstall', () => {
+    const cmd = 'docker run --rm -v "{wt}:/app" -v imp-nm-farm-3j:/app/node_modules -w /app node:22 sh -c "npm ci --no-audit --no-fund && npx tsc --noEmit && npm test"';
+    test('uses the package manager the repo locks with, in a command the groomer may still promote', () => {
+        const out = fitInstall(cmd, ['package.json', 'pnpm-lock.yaml']);
+        assert.match(out, /sh -c "corepack enable && pnpm install --frozen-lockfile && pnpm exec tsc --noEmit && npm test"$/);
+        assert.equal(unsafeCommand(out, 'farm-3j'), null);
+        assert.match(fitInstall(cmd, ['yarn.lock']), /yarn install --frozen-lockfile && yarn run tsc --noEmit/);
+    });
+    test('leaves npm repos, unknown trees and commands that already fit alone', () => {
+        for (const tree of [['package-lock.json'], ['package-lock.json', 'pnpm-lock.yaml'], [], null]) assert.equal(fitInstall(cmd, tree), cmd);
+        for (const c of [cmd.replace('npm ci', 'cd frontend && npm ci'), cmd.replace('-w /app', '-w /app/frontend'), cmd.replace('--no-fund', '--registry=https://packages.example')])
+            assert.equal(fitInstall(c, ['pnpm-lock.yaml', 'frontend/package-lock.json']), c);
+        const fits = 'sh -c "corepack enable && pnpm install --frozen-lockfile && pnpm test"';
+        assert.equal(fitInstall(fits, ['pnpm-lock.yaml']), fits);
+    });
+});
 
 describe('isKitTest', () => {
     test('matches imps/*.test.mjs', () => {
