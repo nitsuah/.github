@@ -132,7 +132,7 @@ export function lintBrief(text, { exists, read } = {}) {
     if (hedge) problems.push(`## The fix hedges its target ("${hedge[0]}"): name the exact file and function; the imp searches for the real one until the no-edit watchdog stops it`);
     const max = Number(meta.maxLines);
     if (meta.maxLines && !(max >= 20)) problems.push(`maxLines ${meta.maxLines} is not a number >= 20`);
-    if (/^```/m.test(body)) problems.push('nested ``` fence in the body (use ~~~)');
+    if (/^```/m.test(body)) problems.push('nested triple fence inside outer marker-first fence; use ~~~ for inner code');
     const posted = briefFromComments([{ author: { login: 'nitsuah' }, body: `${BRIEF_MARK}\n\`\`\`markdown\n${extracted.brief.trim()}\n\`\`\`` }]);
     if (!posted || parseBrief(posted).body.trim() !== body.trim()) problems.push('briefFromComments does not return the whole brief');
     if (!meta.depends && /depends on|has not merged|not merged yet|must be merged|after #\d+ (?:is )?merged|child \d of \d/i.test(body)) {
