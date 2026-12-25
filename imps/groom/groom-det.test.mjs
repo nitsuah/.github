@@ -275,7 +275,7 @@ test('decide: body brief with an unsafe host-side format: command is held', () =
 
 test('cachedGh: repo list is cached', async () => {
     let calls = 0;
-    const run = async (args) => { calls++; return { code: 0, out: '[]' }; };
+    const run = (args) => { calls++; return { code: 0, out: '[]' }; };
     const dir = mkdtempSync(join(tmpdir(), 'gh-cache-test-'));
     const gh = cachedGh(run, dir);
     await gh(['repo', 'list', 'nitsuah', '--source']);
@@ -285,7 +285,7 @@ test('cachedGh: repo list is cached', async () => {
 
 test('cachedGh: search issues imp-brief is cached', async () => {
     let calls = 0;
-    const run = async (args) => { calls++; return { code: 0, out: '[]' }; };
+    const run = (args) => { calls++; return { code: 0, out: '[]' }; };
     const dir = mkdtempSync(join(tmpdir(), 'gh-cache-test-'));
     const gh = cachedGh(run, dir);
     await gh(['search', 'issues', 'imp-brief', '--repo', 'nitsuah/fire']);
@@ -295,7 +295,7 @@ test('cachedGh: search issues imp-brief is cached', async () => {
 
 test('cachedGh: all-issues search is NOT cached', async () => {
     let calls = 0;
-    const run = async (args) => { calls++; return { code: 0, out: '[]' }; };
+    const run = (args) => { calls++; return { code: 0, out: '[]' }; };
     const dir = mkdtempSync(join(tmpdir(), 'gh-cache-test-'));
     const gh = cachedGh(run, dir);
     await gh(['search', 'issues', '--owner', 'nitsuah', '--state', 'open']);
@@ -305,7 +305,7 @@ test('cachedGh: all-issues search is NOT cached', async () => {
 
 test('cachedGh: mutating call clears cache for subsequent repo list', async () => {
     let calls = 0;
-    const run = async (args) => { calls++; return { code: 0, out: '[]' }; };
+    const run = (args) => { calls++; return { code: 0, out: '[]' }; };
     const dir = mkdtempSync(join(tmpdir(), 'gh-cache-test-'));
     const gh = cachedGh(run, dir);
     await gh(['repo', 'list', 'nitsuah', '--source']);
@@ -318,4 +318,20 @@ test('skipReason: kit-generated tracker issues and never-groom labels are skippe
     for (const l of ['parked', 'imp:epic', 'imp:split', 'imp:needs-human', 'felguard:needs-austin']) assert.ok(skipReason(issue({ labels: [{ name: l }] })), l);
     for (const m of ['<!-- felguard-digest -->', '<!-- imp-heartbeat -->']) assert.match(skipReason(issue({ body: `${m}\nrebuilt` })), /generated tracker/, m);
     assert.ok(skipReason(issue({ labels: [{ name: 'imp:ready' }, { name: 'parked' }], body: '<!-- felguard-digest -->\nx' })));
+});
+
+test('cachedGh answers synchronously, like the runner it wraps', () => {
+    let calls = 0;
+    const gh = cachedGh(() => { calls++; return { code: 0, out: '[{"name":"a"}]' }; }, mkdtempSync(join(tmpdir(), 'gh-cache-test-')));
+    const args = ['repo', 'list', 'nitsuah', '--source'];
+    assert.deepEqual([gh(args).out, gh(args).out, calls], ['[{"name":"a"}]', '[{"name":"a"}]', 1]);
+    assert.equal(cachedGh(() => ({ code: 1, out: 'x' }), mkdtempSync(join(tmpdir(), 'gh-cache-test-')))(args).code, 1);
+});
+
+test('runGroomDet reports failed lookups instead of looking idle', () => {
+    const rows = [];
+    const sum = runGroomDet({ gh: () => ({ code: 1, out: 'HTTP 403' }), config: { owners: ['nitsuah'] }, dry: true, log: (r) => rows.push(r) });
+    assert.ok(sum.errors >= 2);
+    assert.equal(rows[0].event, 'groom-lookup-error');
+    assert.match(rows[0].error, /403/);
 });
