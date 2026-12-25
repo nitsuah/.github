@@ -93,12 +93,16 @@ export function isoWeek(now = Date.now()) {
     return `${y}-W${String(w).padStart(2, '0')}`;
 }
 
+/** A run that ended before the model could do anything: the base was already red, or the brief's test command was broken. Says nothing about the imp. */
+export const neverStarted = (r = {}) => r.baseTest?.exit > 0 || r.metrics?.end === 'brief-broken';
+
 /**
  * Repos whose recent imp runs mostly fail: at least `minRuns` runs and a merge
  * rate under `maxRate`. Sorted worst first, each with the ledger notes RSI turns
  * into curated memory.
  */
 export function strugglingRepos(rows = [], { minRuns = 4, maxRate = 0.35, last = 12, now = Date.now() } = {}) {
+    rows = rows.filter((r) => r && !neverStarted(r));
     const repos = [...new Set(rows.map((r) => r && r.repo).filter((r) => typeof r === 'string' && /^[A-Za-z0-9._-]+$/.test(r)))];
     return repos
         .map((repo) => {

@@ -1,7 +1,7 @@
 // node --test imps/*.test.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { dueProposals, proposalTitle, PROPOSAL_MARK } from './felguard-rsi.mjs';
+import { isSelfReport, dueProposals, proposalTitle, PROPOSAL_MARK } from './felguard-rsi.mjs';
 import { lintBrief } from './brieflint.mjs';
 
 const now = Date.parse('2026-12-02T00:00:00Z');
@@ -20,8 +20,9 @@ test('a class seen on 3+ items becomes one kit proposal with a brief and the rem
     assert.deepEqual(lint.problems.filter((x) => !/docker command/.test(x)), [], 'only the kit-test docker rule differs (same as rsi.mjs kit briefs)');
 });
 
-test('an exhausted ladder (proposal-due) qualifies on one item; open proposals and the daily cap hold it back', () => {
-    const log = [tri('x#9', 'slow-explore', 'proposal-due')];
+test('an exhausted ladder (proposal-due) qualifies on two items, not one; open proposals and the daily cap hold it back', () => {
+    const log = [tri('x#9', 'slow-explore', 'proposal-due'), tri('y#3', 'slow-explore', 'proposal-due')];
+    assert.deepEqual(dueProposals({ log: log.slice(1), now }), [], 'one stuck item is about that item');
     assert.equal(dueProposals({ log, now })[0].cls, 'slow-explore');
     assert.deepEqual(dueProposals({ log, now, openTitles: [proposalTitle('slow-explore')] }), []);
     assert.deepEqual(dueProposals({ log, now, filedToday: 1, cap: 1 }), []);
@@ -43,4 +44,11 @@ test('no proposal for a class whose own remedies already win', () => {
     assert.equal(dueProposals({ log: twelveLosses, now })[0].cls, 'pr-review');
     assert.equal(dueProposals({ log: sevenWinsThreeLosses, now })[0].cls, 'pr-review');
     assert.equal(dueProposals({ log: fourWins, now })[0].cls, 'pr-review');
+});
+
+test('the kit\'s own reports are not blocked work, so a report never causes the next one', () => {
+    const own = (n, title) => ({ ...tri(`.github#${n}`, 'slow-explore'), title });
+    const log = [own(870, 'imps RSI: imps keep failing in farm-3j'), own(874, 'imps felguard: recurring "unknown" failures'), own(922, 'imps RSI: imps keep failing in ats-fill'), tri('ats-fill#395', 'slow-explore')];
+    assert.deepEqual(dueProposals({ log, now }), []);
+    assert.ok(!isSelfReport('imps: dedupe fix PRs for the same failing workflow'), 'real kit work still counts');
 });
