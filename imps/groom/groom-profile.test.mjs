@@ -1,7 +1,15 @@
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { profileTest, isKitTest, fitInstall } from './groom-profile.mjs';
+import { profileTest, isKitTest, fitInstall, fitVitest } from './groom-profile.mjs';
 import { unsafeCommand } from './groom-promote.mjs';
+
+test('fitVitest adds the config a repo keeps outside its root, and nothing else', () => {
+    const cmd = 'sh -c "npx tsc --noEmit && npx vitest run src/a.test.ts"';
+    assert.match(fitVitest(cmd, ['config/vitest.config.ts', 'config/vite.config.js']), /vitest run --config config\/vitest\.config\.ts src\/a\.test\.ts/);
+    const own = 'sh -c "npx vitest run --config config/vitest.config.ts a.test.ts"';
+    assert.equal(fitVitest(own, ['config/vitest.config.ts']), own);
+    for (const tree of [['vitest.config.ts'], ['config/vitest.config.ts', 'vite.config.ts'], ['a/vitest.config.ts', 'b/vitest.config.ts'], [], null]) assert.equal(fitVitest(cmd, tree), cmd);
+});
 
 describe('fitInstall', () => {
     const cmd = 'docker run --rm -v "{wt}:/app" -v imp-nm-farm-3j:/app/node_modules -w /app node:22 sh -c "npm ci --no-audit --no-fund && npx tsc --noEmit && npm test"';
