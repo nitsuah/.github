@@ -15,7 +15,7 @@ import { rankByWsjf, wsjfOn } from '../wsjf.mjs';
 import { groomEligible, isGroomable, isEpic, namedPaths, fetchRepoTree, treeExists, SKIP_REPOS } from './groom-select.mjs';
 import { recentBrief } from './groom-lib.mjs';
 import { rateGate } from '../rate-gate.mjs';
-import { ghCache, withCache } from '../gh-cache.mjs';
+import { ghCache, withCacheSync } from '../gh-cache.mjs';
 import { withLeases } from '../lease.mjs';
 import { roleGate } from '../roles.mjs';
 
@@ -188,19 +188,27 @@ export function decide({ issue, comments = [], briefAuthors = ['nitsuah'], owner
 export const groomCap = (value, fallback) => { if (value == null || String(value).trim() === '') return fallback; const n = Number(value); return Number.isFinite(n) && n >= 0 ? n : fallback; };
 
 /** `run` (gh runner returning { code, out }) with repo-list and example-brief lookups served from the shared 10 minute cache in `dir`. */
-export const cachedGh = (run, dir) => withCache(run, { cache: ghCache({ dir }), shape: 'result' });
+export const cachedGh = (run, dir) => withCacheSync(run, { cache: ghCache({ dir }) });
 
 /** One grooming pass. gh(args) -> { code, out }. Returns { promoted, requeued, held, skipped, rows }. */
 export function runGroomDet({ gh, config = {}, briefAuthors = ['nitsuah'], max = 3, holdMax = 5, dry = false, log = () => {}, wsjf = wsjfOn() }) {
     const parse = (s, d) => { try { return JSON.parse(s || ''); } catch { return d; } }, text = (args) => { const r = gh(args); if (r.code) throw new Error(r.out); return r.out; };
     const excluded = new Set((config.excludeRepos || []).map((x) => String(x).toLowerCase()));
-    const sum = { promoted: 0, requeued: 0, held: 0, skipped: 0, rows: [] };
+    const sum = { promoted: 0, requeued: 0, held: 0, skipped: 0, errors: 0, rows: [] };
+    // A failed lookup is not "no issues": report it, or a broken groomer looks idle (it did for two weeks).
+    const list = (args) => {
+        const r = gh(args), rows = r.code === 0 ? parse(r.out, null) : null;
+        if (Array.isArray(rows)) return rows;
+        sum.errors++;
+        log({ event: 'groom-lookup-error', call: args.slice(0, 2).join(' '), error: String(r.out ?? 'no output').slice(-200) });
+        return [];
+    };
     const poster = String(gh(['api', 'user', '--jq', '.login']).out || '').trim() || briefAuthors[0];
     // Every owner's issues are ranked together: the caps below are shared, so a Tier 3 issue under one owner must not take a slot
     // before a higher-scored one under another. IMPS_WSJF=0 keeps each owner's own order (oldest first).
     const entries = resolveQueueOwners(config, null, DEFAULTS.owner).flatMap((owner) => {
-        const repos = new Set(parse(gh(['repo', 'list', owner, '--source', '--no-archived', '--limit', '200', '--json', 'name']).out, []).map((r) => r.name)); // --source: no forks
-        const open = parse(gh(['search', 'issues', '--owner', owner, '--state', 'open', '--limit', '200', '--json', 'repository,number,title,labels,author,body']).out, [])
+        const repos = new Set(list(['repo', 'list', owner, '--source', '--no-archived', '--limit', '200', '--json', 'name']).map((r) => r.name)); // --source: no forks
+        const open = list(['search', 'issues', '--owner', owner, '--state', 'open', '--limit', '200', '--json', 'repository,number,title,labels,author,body'])
             .filter((h) => repos.has(h.repository.name) && !excluded.has(`${owner}/${h.repository.name}`.toLowerCase()))
             .sort((a, b) => a.number - b.number);
         return open.map((h) => ({ owner, h }));
@@ -248,7 +256,7 @@ export async function main() {
     if (gate.skip) { console.log(`groom: skipped, ${gate.why}`); process.exit(0); }
     const r = runGroomDet({ gh, config, briefAuthors: parseBriefAuthors(process.env.IMPS_BRIEF_AUTHORS), dry: Boolean(o['dry-run']) || process.env.IMPS_GROOM_DRY === '1',
         max: groomCap(o.max ?? process.env.IMPS_GROOM_MAX ?? config.groomMax, 3), holdMax: groomCap(process.env.IMPS_GROOM_HOLD_MAX, 5), log: (row) => console.log(JSON.stringify(row)) });
-    console.log(`groom: promoted ${r.promoted}, requeued ${r.requeued}, held ${r.held}, skipped ${r.skipped}`);
+    console.log(`groom: promoted ${r.promoted}, requeued ${r.requeued}, held ${r.held}, skipped ${r.skipped}${r.errors ? `, lookup errors ${r.errors}` : ''}`);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) await main();

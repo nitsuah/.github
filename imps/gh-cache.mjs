@@ -103,6 +103,24 @@ export function withCache(run, { cache, match = isStableLookup, shape = 'string'
   };
 }
 
+/** withCache for a synchronous runner returning { code, out }. An async wrapper hands a sync caller a promise, which parses as "no results". */
+export function withCacheSync(run, { cache, match = isStableLookup }) {
+  return function (args) {
+    if (match(args)) {
+      const hit = cache.get(args);
+      if (hit !== null) return { code: 0, out: hit };
+      const res = run(args);
+      if (res.code === 0) cache.put(args, res.out);
+      return res;
+    }
+    try {
+      return run(args);
+    } finally {
+      if (!isReadOnlyCall(args)) cache.clear();
+    }
+  };
+}
+
 export async function cachedJson(cache, args, getJson) {
   const hit = cache.get(args);
   if (hit !== null) return JSON.parse(hit);
