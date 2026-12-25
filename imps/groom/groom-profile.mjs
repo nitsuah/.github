@@ -9,15 +9,20 @@ export const TEST_PROFILES = {
     },
 };
 
+// An install at the repo root with only flags that do not change what is installed.
+const PLAIN_INSTALL = /\bnpm (?:ci|install)(?: --(?:no-audit|no-fund|ignore-scripts|prefer-offline))*(?= *(?:&&|"|$))/g;
+
 /**
- * `cmd` with its npm install and npx steps rewritten for a repo that locks with pnpm or yarn; anything else is unchanged. `tree` is the
- * list of tracked files. A copied or drafted `npm ci` fails at once there: every farm-3j run on 2026-12-25 ended in 2 seconds.
+ * `cmd` with its npm install and npx steps rewritten for a repo that locks with pnpm or yarn at the root; anything else, including a
+ * command that installs in a subfolder or passes other npm flags, is unchanged. `tree` is the list of tracked files. A copied or
+ * drafted `npm ci` fails at once in such a repo: every farm-3j run on 2026-12-25 ended in 2 seconds.
  */
 export function fitInstall(cmd, tree) {
-    const files = Array.isArray(tree) ? tree : [];
+    const files = Array.isArray(tree) ? tree : [], src = String(cmd);
     const pm = files.includes('package-lock.json') || files.includes('npm-shrinkwrap.json') ? null : files.includes('pnpm-lock.yaml') ? 'pnpm' : files.includes('yarn.lock') ? 'yarn' : null;
-    if (!pm || !/\bnpm (?:ci|install)\b/.test(String(cmd))) return cmd;
-    return String(cmd).replace(/\bnpm (?:ci|install)\b(?: --?[\w-]+)*/g, `corepack enable && ${pm} install --frozen-lockfile`).replace(/\bnpx (?:--no-install |--yes |-y )?/g, pm === 'pnpm' ? 'pnpm exec ' : 'yarn run ');
+    if (!pm || /\bcd\s|-w \/{1,2}app\/|--prefix\b/.test(src)) return cmd;
+    const out = src.replace(PLAIN_INSTALL, `corepack enable && ${pm} install --frozen-lockfile`);
+    return out === src || /\bnpm (?:ci|install)\b/.test(out) ? cmd : out.replace(/\bnpx (?:--no-install |--yes |-y )?/g, pm === 'pnpm' ? 'pnpm exec ' : 'yarn run ');
 }
 
 /** The canonical `test:` for `repo` given the brief's `allow:` entries, or null (no profile, or nothing to run). */

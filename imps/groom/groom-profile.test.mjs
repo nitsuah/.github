@@ -13,6 +13,8 @@ describe('fitInstall', () => {
     });
     test('leaves npm repos, unknown trees and commands that already fit alone', () => {
         for (const tree of [['package-lock.json'], ['package-lock.json', 'pnpm-lock.yaml'], [], null]) assert.equal(fitInstall(cmd, tree), cmd);
+        for (const c of [cmd.replace('npm ci', 'cd frontend && npm ci'), cmd.replace('-w /app', '-w /app/frontend'), cmd.replace('--no-fund', '--registry=https://packages.example')])
+            assert.equal(fitInstall(c, ['pnpm-lock.yaml', 'frontend/package-lock.json']), c);
         const fits = 'sh -c "corepack enable && pnpm install --frozen-lockfile && pnpm test"';
         assert.equal(fitInstall(fits, ['pnpm-lock.yaml']), fits);
     });

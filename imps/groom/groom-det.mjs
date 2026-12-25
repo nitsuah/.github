@@ -28,6 +28,7 @@ export const RESEARCH = /^\s*research\b|\bprimary sources?\b|\bverify\b[^.\n]{0,
 const PARENT = /\btracking issue\b|\bparent (?:tracker|issue)\b|\bchild(?:ren)? (?:lifecycle|issues?)\b|<!-- imp-epic -->|<!-- imp-triage -->/i;
 const FELL_OUT = /<!-- imp-commit-recovery-failed -->|<!-- felguard \{[^}]*"remedy":"split"[^}]*\} -->|<!-- imp-run \{[^}]*\} -->/;
 const TEST_ISSUE = /^\s*test\b|\bunit coverage\b|\btest-only\b|\badd (?:a |focused )?tests?\b/i;
+const SPLIT_ISSUE = /^\s*(?:refactor: )?split \S+\.\w+/i;
 const TEST_FILE = /(?:^|\/)(?:tests?|__tests__|spec)\/|\.(?:test|spec)\.\w+$|(?:^|\/)test_[\w-]+\.py$/i;
 const BARE = /(?<![\w./-])[\w-]+\.(?:tsx?|jsx?|mjs|cjs|py|go|rs|css|html|vue|svelte)\b/g;
 
@@ -87,14 +88,25 @@ export function issueFiles(text = '', tree = []) {
     return out.slice(0, 4);
 }
 
+/** The steps of a "split <file>" brief: one verbatim move into one new file beside it, everything still exported from the old one. */
+const splitSteps = (file, tests) => ['## The change', `Move ONE cohesive group of top-level functions, hooks or constants out of \`${file}\` into ONE new file in the same folder, named for what it does. Take at most 300 lines, and enough to bring the file under 500 lines if one group can.`, '',
+    '## Steps', '1. Create the new file with the imports the moved code needs, then the moved declarations exactly as they are, each exported.',
+    `2. Delete them from \`${file}\`, import back the ones it still uses, and re-export every name it exported before, so no caller changes.`,
+    '3. Change no logic, names or parameters, and touch no other file. The issue text below may list more parts: do only this one.',
+    ...(tests.length ? [`4. ${tests.map((t) => `\`${t}\``).join(', ')} must pass unchanged.`] : []), ''];
+
 /** A templated brief from the issue text, or { reason } when one cannot be built without guessing. */
 export function templateBrief({ repo, number, title = '', body = '', tree = [], example = null }) {
     if (!example) return { reason: 'no earlier brief in this repo to copy the test and lint commands from' };
     const ex = parseBrief(example).meta;
-    const files = issueFiles(`${title}\n${body}`, tree);
+    let files = issueFiles(`${title}\n${body}`, tree);
+    // "split <file>": a move brief for that one file. The usual 80 lines and no new files made these impossible (ats-fill#382, darkmoon#660-662).
+    const target = SPLIT_ISSUE.test(title) && issueFiles(title, tree)[0];
+    if (target && TEST_FILE.test(target)) return { reason: 'splits a test file: no test can show that every case survived the move, so a person or a lead does it' };
+    if (target) files = [target, ...files.filter((p) => TEST_FILE.test(p))];
     const src = files.filter((p) => !TEST_FILE.test(p));
     if (!files.length) return { reason: 'the issue names no file that exists on the default branch (name the file and function to change)' };
-    const isTest = TEST_ISSUE.test(`${title}\n${body}`);
+    const isTest = !target && TEST_ISSUE.test(`${title}\n${body}`);
     const exTests = [...String(ex.test || '').matchAll(/\S+\.(?:test|spec)\.\w+|\S*test_[\w-]+\.py/g)].map((m) => m[0]);
     // A package marker as a test argument collects nothing (pytest exit 5).
     if (/(?:^|[\s/])__init__\.py(?=$|[\s"':])/.test(String(ex.test || ''))) {
@@ -119,16 +131,16 @@ export function templateBrief({ repo, number, title = '', body = '', tree = [], 
         test = test.replace(exTests[0], tests[0]);
         for (const t of exTests.slice(1)) test = test.replace(` ${t}`, '');
     }
-    const allow = isTest ? tests : [...src, ...tests];
+    const allow = isTest ? tests : [...src, ...(target?.includes('/') ? [target.slice(0, target.lastIndexOf('/') + 1)] : []), ...tests];
     // The example's lint is copied only if every source file it names is one of this issue's files or tests, in the tree or not.
     // Tools (node_modules/.bin/eslint) are not targets.
     const lintFiles = (String(ex.lint || '').match(/[\w@./-]+\.(?:[cm]?[jt]sx?|py|go|rs|vue|svelte)\b/g) || []).filter((f) => !f.includes('node_modules/'));
     const lintLine = ex.lint && lintFiles.every((f) => files.includes(f) || tests.includes(f)) ? `lint: ${ex.lint}` : '';
     const bodyText = String(body).replace(/^\s*(?:~~~|\x60{3})?\s*markdown\s*\n/i, '').replace(/^\s*---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
     const clip = bodyText.replace(/```/g, '~~~').split('\n').filter((l) => !l.trim().startsWith('<!--') && !/^(?:allow|test|lint|maxLines):/i.test(l.trim())).join('\n').replace(/[<>]/g, '').trim().slice(0, 1200);
-    const briefLines = ['---', `repo: ${repo}`, `issue: ${number}`, `maxLines: ${isTest ? 120 : 80}`, `allow: ${allow.join(',')}`, `test: ${fitInstall(test, tree)}`];
+    const briefLines = ['---', `repo: ${repo}`, `issue: ${number}`, ...(target ? ['move: true', 'maxMovedLines: 800'] : []), `maxLines: ${isTest || target ? 120 : 80}`, `allow: ${allow.join(',')}`, `test: ${fitInstall(test, tree)}`];
     if (lintLine) briefLines.push(fitInstall(lintLine, tree));
-    briefLines.push('---', '## Goal', String(title).trim(), '', '## From the issue', clip || '(no body)', '', '## Likely files',
+    briefLines.push('---', '## Goal', String(title).trim(), '', ...(target ? splitSteps(target, tests) : []), '## From the issue', clip || '(no body)', '', '## Likely files',
         ...files.map((f) => `- \`${f}\``), ...(newTest ? [`- \`${newTest}\` (new file)`] : []), '', '## Acceptance',
         `- The test command passes${isTest ? ' with the new test(s) added' : ''}.`, '- Changes stay inside `allow:`; no unrelated refactors.',
         ...(isTest ? ['- Test-only: no runtime behaviour changes.'] : []));

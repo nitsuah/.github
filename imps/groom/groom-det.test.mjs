@@ -41,6 +41,19 @@ test('templateBrief: a test issue gets a new test file beside the repo test nami
     assert.match(t.brief, /Test-only: no runtime/);
 });
 
+test('templateBrief: "split <file>" becomes a move brief that may add a file beside the old one', () => {
+    const files = [...tree, 'tests/unit/parseMermaid.test.ts', 'tests/unit/big.test.ts'];
+    const t = templateBrief({ ...issue({ title: 'refactor: split parseMermaid.ts (631 lines) into modules', body: 'Add tests. See src/app/utils/routeEdge.ts.' }), tree: files, example });
+    const { meta, body } = parseBrief(t.brief);
+    assert.equal(meta.move, 'true');
+    assert.equal(String(meta.maxMovedLines), '800');
+    assert.equal(meta.allow, 'src/app/utils/parseMermaid.ts,src/app/utils/,tests/unit/parseMermaid.test.ts');
+    assert.match(meta.test, /parseMermaid\.test\.ts/);
+    assert.match(body, /exactly as they are/);
+    assert.equal(decide({ issue: issue({ title: 'refactor: split parseMermaid.ts (631 lines) into modules', body: 'x' }), tree: files, example }).action, 'promote');
+    assert.match(templateBrief({ ...issue({ title: 'refactor: split tests/unit/big.test.ts (1025 lines)', body: '' }), tree: files, example }).reason, /splits a test file/);
+});
+
 test('templateBrief: a pnpm repo never gets the npm ci of an older brief', () => {
     const t = templateBrief({ ...issue(), tree: [...tree, 'pnpm-lock.yaml'], example });
     const { meta } = parseBrief(t.brief);
