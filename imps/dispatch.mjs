@@ -616,8 +616,8 @@ ${fails} imp attempts on this issue failed or were killed without a PR, so the d
 }
 log({ event: 'cycle', ...(overflow ? { overflow: true } : {}), queued: queued.length, queuedBeforePreflight: queuedRaw.length, skippedMissingCheckout: missingCheckoutRepos.size, openImpPRs: impPRs.length, runsLast24h: budget.runsLast24h, cooldown: budget.cooldown, repos, picked: picked.map((i) => `${i.repo}#${i.number}`) });
 if (dry) process.exit(0);
-// A low queue refills while this cycle's imps run, instead of waiting for the 3-hourly groom task.
-if (!overflow && !o.only) {
+// A low queue refills while this cycle's imps run. Overflow cycles too: a slow review can hold the main cycle for 20 minutes (2026-12-25).
+if (!o.only) {
     const ready = runnableCount(queued, join(HOME, 'blocked-dep.json')), pid = startFeeder({ home: HOME, here: HERE, config: loadHomeConfig(), ready });
     if (pid) log({ event: 'feed-start', ready, pid });
 }
