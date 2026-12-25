@@ -1,7 +1,7 @@
 // node --test imps/groom-det.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { skipReason, issueFiles, templateBrief, partText, decide, runGroomDet, briefHash, GROOM_MARK, groomCap, cachedGh } from './groom-det.mjs';
+import { skipReason, issueFiles, templateBrief, partText, wholeSuite, decide, runGroomDet, briefHash, GROOM_MARK, groomCap, cachedGh } from './groom-det.mjs';
 import { BRIEF_MARK, parseBrief } from '../lib.mjs';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -185,7 +185,7 @@ test('runGroomDet posts a brief and labels imp:ready; dry run writes nothing', (
 test('runGroomDet caps promotions per cycle and holds with imp:needs-brief', () => {
     const many = [55, 57, 58].map((n) => hit({ number: n }));
     assert.equal(runGroomDet({ gh: fakeGh(many).gh, max: 2 }).promoted, 2);
-    const { gh, calls } = fakeGh([hit({ body: 'make the route faster' })]);
+    const { gh, calls } = fakeGh([hit({ title: 'make routes faster', body: 'in routeEdge.ts' })]);
     const r = runGroomDet({ gh });
     assert.equal(r.held, 1);
     assert.ok(calls.some((c) => c[1] === 'edit' && c.includes('imp:needs-brief')));
@@ -373,4 +373,40 @@ test('runGroomDet reports failed lookups instead of looking idle', () => {
     assert.ok(sum.errors >= 2);
     assert.equal(rows[0].event, 'groom-lookup-error');
     assert.match(rows[0].error, /403/);
+});
+
+test('runGroomDet sends an issue that names no file to the feeder instead of parking it', () => {
+    const { gh, calls } = fakeGh([hit({ body: 'make the route faster' })]);
+    assert.equal(runGroomDet({ gh }).held, 1);
+    const edit = calls.find((c) => c[1] === 'edit');
+    assert.ok(edit.includes('imp:split') && !edit.includes('imp:needs-brief'), edit.join(' '));
+});
+
+test('runGroomDet re-checks issues it held for want of a brief, quietly, and leaves other holds alone', () => {
+    const mark = (hash) => [{ author: { login: 'nitsuah' }, body: `${GROOM_MARK} ${JSON.stringify({ action: 'hold', hash })} -->\nheld` }];
+    const held = (over) => hit({ labels: [{ name: 'imp:needs-brief' }], ...over });
+    const run = (h, comments) => { const g = fakeGh([h], { comments: { 55: comments } }); const r = runGroomDet({ gh: g.gh }); return { r, writes: g.calls.filter((c) => ['comment', 'edit'].includes(c[1])) }; };
+    const now = run(held(), mark(null));
+    assert.equal(now.r.promoted, 1);
+    assert.ok(now.writes.some((c) => c[1] === 'edit' && c.includes('imp:ready') && c[c.indexOf('--remove-label') + 1] === 'imp:needs-brief'));
+    assert.deepEqual(run(held({ title: 'make routes faster', body: 'in routeEdge.ts' }), mark(null)).writes, [], 'still held: no second comment');
+    assert.deepEqual(run(held(), mark('abc')).writes, [], 'held over a brief: a person sharpens it');
+    assert.deepEqual(run(held(), []).writes, [], 'not held by the groomer');
+    assert.deepEqual(run(held({ labels: ['imp:needs-brief', 'imp:failed'].map((name) => ({ name })) }), mark(null)).writes, []);
+});
+
+test('a split with no test of its own runs the whole suite', () => {
+    assert.equal(wholeSuite('npx vitest run --config c.ts src/a.test.ts src/b.test.ts"', ['src/a.test.ts', 'src/b.test.ts']), 'npx vitest run --config c.ts"');
+    assert.equal(wholeSuite('node --test tests/a.test.mjs"', ['tests/a.test.mjs']), 'node --test tests/*.test.mjs"');
+    assert.equal(wholeSuite('npx tsx --test tests/a.test.ts', ['tests/a.test.ts']), null, 'unknown runner: hold');
+    const ex = example.replace('npx tsx --test', 'node --test');
+    const { brief } = templateBrief({ ...issue({ title: 'refactor: split routeEdge.ts (900 lines)', body: 'Move whole functions.' }), tree, example: ex });
+    assert.match(parseBrief(brief).meta.test, /node --test tests\/unit\/\*\.test\.ts/);
+    assert.match(brief, /whole test suite must pass unchanged/);
+});
+
+test('decide: a part that only adds a new file in a real folder is not a guessed path', () => {
+    const body = '<!-- imp-split-child {} -->\n## Do this part only\nExtract the edge math into `src/app/utils/edgeMath.ts` and cover it in `tests/unit/parse-helpers.test.ts`.\n';
+    const only = (b) => decide({ issue: issue({ title: 'edge math', body: b }), comments: [], tree, example });
+    assert.equal(only(body).action, 'promote', JSON.stringify(only(body)));
 });

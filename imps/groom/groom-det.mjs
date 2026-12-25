@@ -97,12 +97,19 @@ function newFiles(part, tree) {
     return namedPaths(part, 6).filter((p) => /\.\w+$/.test(p) && !exists(p) && p.includes('/') && exists(p.split('/').slice(0, 2).join('/'))).slice(0, 2);
 }
 
+/** The example's test command over the repo's whole suite, for a move with no test named after its file. Null for a runner we don't know. */
+export function wholeSuite(cmd, exTests) {
+    const [first, ...rest] = exTests, suffix = first.match(/\.(?:test|spec)\.\w+$/)?.[0];
+    const all = /\b(?:vitest|jest|pytest)\b/.test(cmd) ? '' : /\bnode\b[^&|;]* --test\b/.test(cmd) && suffix && first.includes('/') ? ` ${first.slice(0, first.lastIndexOf('/'))}/*${suffix}` : null;
+    return all === null ? null : rest.reduce((c, t) => c.replace(` ${t}`, ''), cmd.replace(` ${first}`, all));
+}
+
 /** The steps of a "split <file>" brief: one verbatim move into one new file beside it, everything still exported from the old one. */
 const splitSteps = (file, tests) => ['## The change', `Move ONE cohesive group of top-level functions, hooks or constants out of \`${file}\` into ONE new file in the same folder, named for what it does. Take at most 300 lines, and enough to bring the file under 500 lines if one group can.`, '',
     '## Steps', '1. Create the new file with the imports the moved code needs, then the moved declarations exactly as they are, each exported.',
     `2. Delete them from \`${file}\`, import back the ones it still uses, and re-export every name it exported before, so no caller changes.`,
     '3. Change no logic, names or parameters, and touch no other file. The issue text below may list more parts: do only this one.',
-    ...(tests.length ? [`4. ${tests.map((t) => `\`${t}\``).join(', ')} must pass unchanged.`] : []), ''];
+    ...(tests.length ? [`4. ${tests.map((t) => `\`${t}\``).join(', ')} must pass unchanged.`] : ['4. No test is named after this file, so the whole test suite must pass unchanged.']), ''];
 
 /** A templated brief from the issue text, or { reason } when one cannot be built without guessing. */
 export function templateBrief({ repo, number, title = '', body = '', tree = [], example = null }) {
@@ -115,7 +122,7 @@ export function templateBrief({ repo, number, title = '', body = '', tree = [], 
     if (target && TEST_FILE.test(target)) return { reason: 'splits a test file: no test can show that every case survived the move, so a person or a lead does it' };
     if (target) files = [target, ...files.filter((p) => TEST_FILE.test(p))];
     const src = files.filter((p) => !TEST_FILE.test(p));
-    if (!files.length) return { reason: 'the issue names no file that exists on the default branch (name the file and function to change)' };
+    if (!files.length) return { plan: true, reason: 'the issue names no file that exists on the default branch (name the file and function to change)' };
     const isTest = !target && TEST_ISSUE.test(scope);
     const exTests = [...String(ex.test || '').matchAll(/\S+\.(?:test|spec)\.\w+|\S*test_[\w-]+\.py/g)].map((m) => m[0]);
     // A package marker as a test argument collects nothing (pytest exit 5).
@@ -137,9 +144,9 @@ export function templateBrief({ repo, number, title = '', body = '', tree = [], 
     if (isTest && !tests.length) return { reason: 'test issue, but no test file for the named code was found' };
     let test = String(ex.test || '');
     if (exTests.length) {
-        if (!tests.length) return { reason: `the repo's test command targets ${exTests[0]}; name the test file for this change` };
-        test = test.replace(exTests[0], tests[0]);
-        for (const t of exTests.slice(1)) test = test.replace(` ${t}`, '');
+        const suite = target && !tests.length ? wholeSuite(test, exTests) : null; // a verbatim move changes nothing, so the whole suite can judge it
+        if (!tests.length && !suite) return { reason: `the repo's test command targets ${exTests[0]}; name the test file for this change` };
+        test = suite || exTests.slice(1).reduce((c, t) => c.replace(` ${t}`, ''), test.replace(exTests[0], tests[0]));
     }
     const allow = isTest ? tests : [...src, ...(target?.includes('/') ? [target.slice(0, target.lastIndexOf('/') + 1)] : []), ...tests];
     // The example's lint is copied only if every source file it names is one of this issue's files or tests, in the tree or not.
@@ -155,7 +162,7 @@ export function templateBrief({ repo, number, title = '', body = '', tree = [], 
         `- The test command passes${isTest ? ' with the new test(s) added' : ''}.`, '- Changes stay inside `allow:`; no unrelated refactors.',
         ...(isTest ? ['- Test-only: no runtime behaviour changes.'] : []));
     const brief = briefLines.join('\n');
-    return { brief };
+    return { brief, created };
 }
 
 /** The grooming decision for one issue. comments = [{ author: { login }, body }]. */
@@ -203,8 +210,8 @@ export function decide({ issue, comments = [], briefAuthors = ['nitsuah'], owner
     // A missing tree or example is usually a failed lookup (search rate limit), not a fact about the issue: retry next cycle.
     if (!tree || !example) return { action: 'skip', reason: !tree ? 'repo tree unavailable' : 'no earlier brief found in this repo to copy commands from' };
     const t = templateBrief({ ...issue, tree, example });
-    if (t.reason) return { action: 'hold', reasons: [t.reason] };
-    const v = promotionVerdict({ issue: { ...issue, labels: names(issue.labels) }, briefText: t.brief, owner, trustedAuthors: briefAuthors, briefAuthors, poster, exists: treeExists(tree) });
+    if (t.reason) return { action: 'hold', reasons: [t.reason], plan: t.plan };
+    const v = promotionVerdict({ issue: { ...issue, labels: names(issue.labels) }, briefText: t.brief, owner, trustedAuthors: briefAuthors, briefAuthors, poster, exists: (p) => treeExists(tree)(p) || t.created.includes(p) }); // a new file in a folder the repo has is not a guessed path
     return v.promote ? { action: 'promote', brief: t.brief, hash: briefHash(t.brief) } : { action: 'hold', reasons: v.reasons, hash: briefHash(t.brief) };
 }
 
@@ -212,6 +219,11 @@ export const groomCap = (value, fallback) => { if (value == null || String(value
 
 /** `run` (gh runner returning { code, out }) with repo-list and example-brief lookups served from the shared 10 minute cache in `dir`. */
 export const cachedGh = (run, dir) => withCacheSync(run, { cache: ghCache({ dir }) });
+
+/** Issues this groomer held for want of a brief: templates improve, so they are tried again each cycle. Anything a person or a failed run held stays held. */
+const HELD = 'imp:needs-brief';
+const onlyHeld = (labels) => labels.includes(HELD) && labels.every((l) => l === HELD || !l.startsWith('imp:'));
+const templateHold = (comments, briefAuthors) => marks(comments).at(-1)?.action === 'hold' && !marks(comments).at(-1).hash && !briefFromComments(comments, { allowedAuthors: briefAuthors });
 
 /** One grooming pass. gh(args) -> { code, out }. Returns { promoted, requeued, held, skipped, rows }. */
 export function runGroomDet({ gh, config = {}, briefAuthors = ['nitsuah'], max = 3, holdMax = 5, dry = false, log = () => {}, wsjf = wsjfOn() }) {
@@ -240,24 +252,28 @@ export function runGroomDet({ gh, config = {}, briefAuthors = ['nitsuah'], max =
     const ctx = new Map();
     for (const { owner, h } of ranked) {
         if (sum.promoted + sum.requeued >= max && sum.held >= holdMax) break;
-        const issue = { repo: h.repository.name, number: h.number, title: h.title, body: h.body, labels: h.labels, author: h.author?.login };
+        const held = onlyHeld(names(h.labels)), labels = held ? h.labels.filter((l) => (l.name ?? l) !== HELD) : h.labels;
+        const issue = { repo: h.repository.name, number: h.number, title: h.title, body: h.body, labels, author: h.author?.login };
         if (skipReason(issue)) { sum.skipped++; continue; }
         const slug = repoSlug(issue.repo, owner);
         const comments = parse(gh(['issue', 'view', String(h.number), '-R', slug, '--json', 'comments']).out, {}).comments || [];
+        if (held && !templateHold(comments, briefAuthors)) { sum.skipped++; continue; }
         const ck = owner + '/' + issue.repo;
         if (!ctx.has(ck)) ctx.set(ck, { tree: fetchRepoTree(text, owner, issue.repo), example: recentBrief((a) => parse(text(a), null), owner, issue.repo, { exclude: h.number }) });
         const d = decide({ issue, comments, briefAuthors, owner, poster, ...ctx.get(ck) });
         if (d.action === 'skip') { sum.skipped++; continue; }
-        const ready = d.action !== 'hold';
+        const ready = d.action !== 'hold', plan = !ready && Boolean(d.plan); // no file named: the feeder explores the repo and plans a slice
+        if (held && !ready && !plan) { sum.skipped++; continue; } // still held, already said so
         if (ready ? sum.promoted + sum.requeued >= max : sum.held >= holdMax) continue;
         const mark = `${GROOM_MARK} ${JSON.stringify({ action: d.action, hash: d.hash || null })} -->`;
         const note = d.action === 'promote' ? `${BRIEF_MARK}\n\`\`\`markdown\n${d.brief.trim()}\n\`\`\`\n${mark}\nDeterministic groom: templated from the issue; passed brieflint and the groomer's safety checks. Remove \`imp:ready\` to stop it.`
             : d.action === 'requeue' ? `${mark}\n**Groom:** this issue had a passing brief but no \`imp:*\` label, so nothing would run it. Back on \`imp:ready\`.`
-                : `${mark}\n**Groom:** not queued for an imp yet:\n${d.reasons.map((r) => `- ${r}`).join('\n')}\n\nFix the brief (or the issue text) and remove \`imp:needs-brief\`; the next cycle re-checks it.`;
+                : `${mark}\n**Groom:** not queued for an imp yet:\n${d.reasons.map((r) => `- ${r}`).join('\n')}\n\n${plan ? 'Labelled \`imp:split\`: the feeder reads the repo and files the first slice with real file names.' : 'Fix the brief or the issue text; the groomer re-checks it each cycle.'}`;
         if (!dry) {
-            if (!ready) gh(['label', 'create', 'imp:needs-brief', '-R', slug, '-c', 'fbca04', '--force']);
+            const add = ready ? ['imp', 'imp:ready'] : [plan ? 'imp:split' : HELD];
+            if (!ready) gh(['label', 'create', add[0], '-R', slug, '-c', 'fbca04', '--force']);
             if (gh(['issue', 'comment', String(h.number), '-R', slug, '--body', note]).code) continue;
-            gh(['issue', 'edit', String(h.number), '-R', slug, ...(ready ? ['imp', 'imp:ready'] : ['imp:needs-brief']).flatMap((l) => ['--add-label', l])]);
+            gh(['issue', 'edit', String(h.number), '-R', slug, ...add.flatMap((l) => ['--add-label', l]), ...(held ? ['--remove-label', HELD] : [])]);
         }
         sum[{ promote: 'promoted', requeue: 'requeued', hold: 'held' }[d.action]]++;
         sum.rows.push({ event: 'groom', ref: `${slug}#${h.number}`, action: d.action, ...(d.reasons ? { reasons: d.reasons } : {}), dry });
