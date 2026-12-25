@@ -35,6 +35,9 @@ export function evidenceLines(log = [], refs = []) {
     return lines;
 }
 
+/** The kit's own reports ("imps felguard: …", "imps RSI: …"). Counting them as blocked work made each report grounds for the next one. */
+export const isSelfReport = (title = '') => /^\s*imps (?:felguard|RSI)\b/i.test(title);
+
 export function remediesWork(stats = {}, cls, { minTries = 10, minRate = 0.8 } = {}) {
     let tries = 0, wins = 0;
     for (const [k, v] of Object.entries(stats)) {
@@ -46,11 +49,13 @@ export function remediesWork(stats = {}, cls, { minTries = 10, minRate = 0.8 } =
 
 /**
  * Proposals due this cycle. log: felguard.jsonl rows; openTitles: open kit issue titles; filedToday: proposals already
- * filed in the last 24 h. A class qualifies when it recurs (>= 3 items in 3 days) or its ladder is exhausted on an item
- * (a 'proposal-due' triage). Returns [{ cls, title, body, brief }].
+ * filed in the last 24 h. A class qualifies when it recurs (>= 3 items in 3 days) or its ladder is exhausted (a 'proposal-due'
+ * triage) on at least `minItems` different items: one stuck item says something about that item, not about the kit. Returns [{ cls, title, body, brief }].
  */
-export function dueProposals({ log = [], openTitles = [], filedToday = 0, cap = 1, now = Date.now(), kitName = '.github' } = {}) {
+export function dueProposals({ log = [], openTitles = [], filedToday = 0, cap = 1, now = Date.now(), kitName = '.github', minItems = 2 } = {}) {
     const stats = remedyStats(log);
+    const own = new Set(log.filter((e) => e.event === 'triage' && isSelfReport(e.title)).map((e) => e.ref));
+    log = log.filter((e) => !own.has(e.ref));
     const counts = new Map(recurring(log, now).map((r) => [r.cls, r]));
     for (const e of log) {
         if (e.event !== 'triage' || e.status !== 'proposal-due' || e.cls === 'human') continue;
@@ -63,7 +68,7 @@ export function dueProposals({ log = [], openTitles = [], filedToday = 0, cap = 
     const out = [];
     for (const r of [...counts.values()].sort((a, b) => b.count - a.count)) {
         if (filedToday + out.length >= cap) break;
-        if (remediesWork(stats, r.cls)) continue;
+        if (r.count < minItems || remediesWork(stats, r.cls)) continue;
         const title = proposalTitle(r.cls);
         if (open.has(title) || !TARGETS[r.cls]) continue;
         const [allow, change] = TARGETS[r.cls];

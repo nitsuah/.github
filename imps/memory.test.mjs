@@ -83,6 +83,11 @@ test('strugglingRepos flags low merge rates with enough runs, worst first, weekl
     assert.equal(isoWeek(Date.UTC(2026, 0, 1)), '2026-W01');
 });
 
+test('strugglingRepos ignores runs that died before the imp could start', () => {
+    const dead = [1, 2, 3, 4, 5].map((i) => ({ ...run(i), baseTest: { exit: 1 } }));
+    assert.deepEqual(strugglingRepos([...dead, { ...run(6), metrics: { end: 'brief-broken' } }, run(7)]), []);
+});
+
 test('stripComments leaves no comment opener behind, even nested or unterminated', async () => {
     const { stripComments } = await import('./memory.mjs');
     assert.equal(stripComments('a<!-- x -->b'), 'ab');
