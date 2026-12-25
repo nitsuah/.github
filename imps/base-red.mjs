@@ -7,8 +7,15 @@ export const MAIN_RED = 'main is red';
 /** Names of failing tests in TAP or vitest/jest output, without the ones about `missing` files (a new test file is expected to be absent). */
 export function failingTests(output = '', missing = []) {
     const gone = missing.map((f) => f.split('/').pop());
-    const names = [...String(output).matchAll(/^\s*(?:not ok \d+ - (.+)|FAIL\s+(\S+))/gm)].map((m) => (m[1] || m[2]).trim());
-    return [...new Set(names)].filter((n) => !gone.some((g) => n.includes(g)));
+    const names = [], results = []; // TAP prints a suite after its children, so a suite fails for the reason its children do
+    for (const [, pad, not, tap, file] of String(output).matchAll(/^([ \t]*)(?:(not )?ok \d+ - (.+)|FAIL\s+(\S+))/gm)) {
+        const name = (tap || file).trim(), children = [];
+        while (results.length && results.at(-1).depth > pad.length) children.push(results.pop());
+        const failed = Boolean(not || file) && !/# (?:TODO|SKIP)\b/i.test(name);
+        results.push({ depth: pad.length, failed });
+        if (failed && !children.some((c) => c.failed) && !gone.some((g) => name.includes(g))) names.push(name);
+    }
+    return [...new Set(names)];
 }
 
 /** A reason string when the base test is red and nothing in the brief can make it green, else null. */

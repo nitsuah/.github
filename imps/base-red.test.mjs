@@ -1,5 +1,5 @@
 import { test, describe } from 'node:test';
-import { strictEqual, ok } from 'node:assert';
+import { strictEqual, deepStrictEqual, ok } from 'node:assert';
 import { baseRedProblem, failingTests, MAIN_RED } from './base-red.mjs';
 
 describe('baseRedProblem', () => {
@@ -52,6 +52,13 @@ describe('baseRedProblem', () => {
         strictEqual(baseRedProblem(1, { ...o, output: 'ok 1 - fine\nnot ok 2 - /app/imps/new.test.mjs' }), null);
         strictEqual(baseRedProblem(1, { ...o, expectRed: 'true', output: 'not ok 2 - size guard' }), null);
         strictEqual(failingTests(' FAIL  src/a.test.ts\n FAIL  src/a.test.ts').length, 1);
+    });
+
+    test('failingTests counts leaves only: no TODO tests, no suite that failed because of a missing file', () => {
+        deepStrictEqual(failingTests('not ok 1 - planned # TODO\nok 2 - fine'), []);
+        deepStrictEqual(failingTests('    not ok 1 - new.test.mjs\nnot ok 1 - suite', ['imps/new.test.mjs']), []);
+        deepStrictEqual(failingTests('    ok 1 - a\n    not ok 2 - b\nnot ok 1 - suite'), ['b']);
+        deepStrictEqual(failingTests('    not ok 1 - later # TODO\nok 1 - suite\nnot ok 2 - real'), ['real']);
     });
 
     test('expectRed true returns null', () => {

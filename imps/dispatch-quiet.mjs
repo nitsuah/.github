@@ -21,6 +21,12 @@ export function noteBlocked(issue, blockers, { file, now = Date.now(), emit = ()
     try { state = JSON.parse(readFileSync(file, 'utf8')) || {}; } catch { /* first time */ }
     const key = `${issue.repo}#${issue.number}`;
     const sig = on.join(',');
+    if (!on.length) { // its blockers are gone: forget the note, so the feeder counts the issue as ready again
+        if (!state[key]) return false;
+        delete state[key];
+        if (!dry) try { writeFileSync(file, JSON.stringify(state)); } catch { /* it expires by itself */ }
+        return false;
+    }
     if (!blockedDue(state[key], sig, now)) return false;
     emit({ event: 'blocked-dep', repo: issue.repo, number: issue.number, on });
     if (!dry) {

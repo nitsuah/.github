@@ -88,6 +88,14 @@ test('wiring: dispatch.mjs uses blockedDep and runs the degraded cycle only for 
     assert.match(s, /const repo = hitRepo\(issue\);/);
 });
 
+test('noteBlocked forgets an issue once its blockers are gone', () => {
+    const file = join(mkdtempSync(join(tmpdir(), 'q-')), 'b.json'), issue = { repo: 'a', number: 1 };
+    noteBlocked(issue, [{ repo: 'a', number: 0 }], { file });
+    assert.deepEqual(Object.keys(JSON.parse(readFileSync(file, 'utf8'))), ['a#1']);
+    noteBlocked(issue, [], { file });
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), {});
+});
+
 test('blockedKeys: only briefs noted as blocked in the last day count, so stale entries do not hide ready work', () => {
     const now = Date.parse('2026-12-25T12:00:00Z');
     const keys = blockedKeys({ 'a#1': { sig: 'a#0', at: '2026-12-25T01:00:00Z' }, 'b#2': { sig: 'b#1', at: '2026-12-23T01:00:00Z' }, 'c#3': {} }, now);
