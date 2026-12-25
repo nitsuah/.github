@@ -18,6 +18,7 @@ import { memorySection } from './memory.mjs';
 import { scopeMap, scopeMapEnabled } from './scope-map.mjs';
 import { summarizeRun, effectiveMaxLines, effectiveMaxTestLines, parseBrief, briefRepoName, closesIssue, resolveRouter, errorKind, repeatFailureGuard, REPEAT_GUARD_KINDS, progressNudge, nmVolumes, inScopeChanged, isDeniedPath, writeStreamJsonMessage, isPidAlive, foldChatStream, cliTransportEnv } from './lib.mjs';
 import { DEFAULTS } from './defaults.mjs';
+import { capFor } from './think-cap.mjs';
 
 export { chat } from './chat.mjs';
 
@@ -383,7 +384,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
         const builtin = [...new Set(tools.map((t) => t.replace(/\(.*$/, '')))];
         args.push('--disable-slash-commands', '--no-session-persistence', '--tools', builtin.join(','));
     }
-    const t0 = Date.now();
+    const t0 = Date.now(), cap = await capFor(env || cleanEnv());
     // Spawn the binary itself: a shell (the npm .cmd shim) splits multi-word args.
     const bin = resolveClaudeBin();
     if (!bin) {
@@ -395,14 +396,13 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     const stdio = guardEnabled || viaStdin ? ['pipe', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe'];
     let child;
     try {
-        child = spawn(bin, args, { cwd, env: pinnedModelEnv(env || cleanEnv(), model), stdio, windowsHide: true });
+        child = spawn(bin, args, { cwd, env: pinnedModelEnv(cap.env, model), stdio, windowsHide: true });
     } catch (e) { // e.g. an env value with a NUL byte throws synchronously: close the transcript, report like a failed spawn
         console.error(`spawn failed: ${e.message}`);
         await new Promise((done) => out.end(done));
         return spawnFailed(t0);
     }
-    let buf = '';
-    let toolTurns = 0;
+    let buf = '', toolTurns = 0;
     let capped = false;
     let edited = false;
     let firstEditTurn = null; // tool turn of the first Edit/Write, for tuning noEditTurns from data
@@ -555,9 +555,9 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     });
     clearTimeout(timer);
     clearInterval(watch);
-    await new Promise((done) => out.end(done));
+    await Promise.all([new Promise((done) => out.end(done)), cap.close()]);
     if (spawnError) return spawnFailed(t0);
-    const metrics = summarizeRun(events, { startedAt: t0, endedAt: Date.now() });
+    const metrics = { ...summarizeRun(events, { startedAt: t0, endedAt: Date.now() }), thinkCap: cap.stats };
     metrics.firstReplyMs = firstReplyAt === null ? null : firstReplyAt - t0;
     const kept = stderrForLedger(stderrTail);
     if (kept) metrics.stderrTail = kept;

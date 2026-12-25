@@ -61,7 +61,7 @@ export const CLI_MAX_RETRIES = 4;
 // add "respond ultra-terse, one word" / "lazy developer" system text to every request; this header is its own opt-out.
 export const RAW_ROUTE_HEADERS = { 'x-9router-token-saver': 'off' };
 // Measured 2026-12-25 over 24 h: requests over 150k tokens had a p90 of 424 s, because the CLI assumes a 1M window for "MAX"
-// and never compacts.
+// and never compacts. (Reply size is capped in think-cap.mjs: 9router raises a max_tokens below 32,000 when tools are present.)
 export const CLI_CONTEXT_TOKENS = 120_000;
 
 /** Transport and context limits for a claude run; the IMPS_ variables override. */
