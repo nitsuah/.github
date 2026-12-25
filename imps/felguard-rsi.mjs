@@ -50,12 +50,14 @@ export function remediesWork(stats = {}, cls, { minTries = 10, minRate = 0.8 } =
 /**
  * Proposals due this cycle. log: felguard.jsonl rows; openTitles: open kit issue titles; filedToday: proposals already
  * filed in the last 24 h. A class qualifies when it recurs (>= 3 items in 3 days) or its ladder is exhausted (a 'proposal-due'
- * triage) on at least `minItems` different items: one stuck item says something about that item, not about the kit. Returns [{ cls, title, body, brief }].
+ * triage) on at least `minItems` different items: one stuck item says something about that item, not about the kit.
+ * Entries older than `dueDays` are ignored, or a closed report would be filed again from the same old evidence. Returns [{ cls, title, body, brief }].
  */
-export function dueProposals({ log = [], openTitles = [], filedToday = 0, cap = 1, now = Date.now(), kitName = '.github', minItems = 2 } = {}) {
+export function dueProposals({ log = [], openTitles = [], filedToday = 0, cap = 1, now = Date.now(), kitName = '.github', minItems = 2, dueDays = 7 } = {}) {
     const stats = remedyStats(log);
     const own = new Set(log.filter((e) => e.event === 'triage' && isSelfReport(e.title)).map((e) => e.ref));
-    log = log.filter((e) => !own.has(e.ref));
+    const expired = (e) => e.status === 'proposal-due' && now - Date.parse(e.at) > dueDays * 86400_000;
+    log = log.filter((e) => !own.has(e.ref) && !expired(e));
     const counts = new Map(recurring(log, now).map((r) => [r.cls, r]));
     for (const e of log) {
         if (e.event !== 'triage' || e.status !== 'proposal-due' || e.cls === 'human') continue;
