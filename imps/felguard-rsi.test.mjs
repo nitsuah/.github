@@ -23,6 +23,7 @@ test('a class seen on 3+ items becomes one kit proposal with a brief and the rem
 test('an exhausted ladder (proposal-due) qualifies on two items, not one; open proposals and the daily cap hold it back', () => {
     const log = [tri('x#9', 'slow-explore', 'proposal-due'), tri('y#3', 'slow-explore', 'proposal-due')];
     assert.deepEqual(dueProposals({ log: log.slice(1), now }), [], 'one stuck item is about that item');
+    assert.deepEqual(dueProposals({ log, now: now + 8 * 86400_000 }), [], 'old evidence expires');
     assert.equal(dueProposals({ log, now })[0].cls, 'slow-explore');
     assert.deepEqual(dueProposals({ log, now, openTitles: [proposalTitle('slow-explore')] }), []);
     assert.deepEqual(dueProposals({ log, now, filedToday: 1, cap: 1 }), []);

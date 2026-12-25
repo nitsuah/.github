@@ -88,6 +88,12 @@ test('strugglingRepos ignores runs that died before the imp could start', () => 
     assert.deepEqual(strugglingRepos([...dead, { ...run(6), metrics: { end: 'brief-broken' } }, run(7)]), []);
 });
 
+test('strugglingRepos skips a repo that already has its lessons file', () => {
+    const rows = [1, 2, 3, 4].map((i) => run(i));
+    assert.equal(strugglingRepos(rows).length, 1);
+    assert.deepEqual(strugglingRepos(rows, { hasLessons: (r) => r === 'fire' }), []);
+});
+
 test('stripComments leaves no comment opener behind, even nested or unterminated', async () => {
     const { stripComments } = await import('./memory.mjs');
     assert.equal(stripComments('a<!-- x -->b'), 'ab');
