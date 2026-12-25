@@ -1,7 +1,7 @@
 // node --test imps/groom-det.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { skipReason, issueFiles, templateBrief, decide, runGroomDet, briefHash, GROOM_MARK, groomCap, cachedGh } from './groom-det.mjs';
+import { skipReason, issueFiles, templateBrief, partText, decide, runGroomDet, briefHash, GROOM_MARK, groomCap, cachedGh } from './groom-det.mjs';
 import { BRIEF_MARK, parseBrief } from '../lib.mjs';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -52,6 +52,25 @@ test('templateBrief: "split <file>" becomes a move brief that may add a file bes
     assert.match(body, /exactly as they are/);
     assert.equal(decide({ issue: issue({ title: 'refactor: split parseMermaid.ts (631 lines) into modules', body: 'x' }), tree: files, example }).action, 'promote');
     assert.match(templateBrief({ ...issue({ title: 'refactor: split tests/unit/big.test.ts (1025 lines)', body: '' }), tree: files, example }).reason, /splits a test file/);
+});
+
+test('templateBrief: one part of a split issue is briefed from that part, new file included', () => {
+    const body = ['<!-- imp-split-child {"parent":503,"n":1,"of":6} -->', 'Part 1 of 6 of #503', '', '## Do this part only', 'Create src/app/shapes/body.tsx and move the body out of src/app/utils/routeEdge.ts.', '',
+        '## Context from #503', 'Add tests. Also touches src/app/utils/parseMermaid.ts.'].join('\n');
+    const t = templateBrief({ ...issue({ title: 'Extract bodies (part 1 of 6)', body }), tree: [...tree, 'tests/unit/routeEdge.test.ts'], example });
+    const { meta } = parseBrief(t.brief);
+    assert.match(meta.allow, /^src\/app\/utils\/routeEdge\.ts,src\/app\/shapes\/body\.tsx/);
+    assert.doesNotMatch(meta.allow, /parseMermaid/);
+    assert.equal(meta.move, 'true');
+    assert.match(t.brief, /body\.tsx` \(new file\)/);
+    assert.equal(partText('## Do this part only\nx'), null, 'only a split child');
+});
+
+test('templateBrief: an ordinary code issue still gets a brief for its source file and test', () => {
+    const t = templateBrief({ ...issue({ title: 'Fix parseMermaid.ts label handling', body: 'Labels are cut off.' }), tree: [...tree, 'tests/unit/parseMermaid.test.ts'], example });
+    const { meta } = parseBrief(t.brief);
+    assert.equal(meta.allow, 'src/app/utils/parseMermaid.ts,tests/unit/parseMermaid.test.ts');
+    assert.equal(meta.move, undefined);
 });
 
 test('templateBrief: a pnpm repo never gets the npm ci of an older brief', () => {

@@ -25,6 +25,20 @@ export function fitInstall(cmd, tree) {
     return out === src || /\bnpm (?:ci|install)\b/.test(out) ? cmd : out.replace(/\bnpx (?:--no-install |--yes |-y )?/g, pm === 'pnpm' ? 'pnpm exec ' : 'yarn run ');
 }
 
+/**
+ * `cmd` with `--config` added to a bare `vitest run` when the repo keeps its only vitest config outside the root. Without it vitest
+ * runs with no DOM and no path aliases, and the base test fails (darkmoon, farm-3j and vigil all keep theirs in config/).
+ */
+export function fitVitest(cmd, tree) {
+    const configs = (Array.isArray(tree) ? tree : []).filter((p) => /(?:^|\/)vite(?:st)?\.config\.[cm]?[jt]s$/.test(p) && !p.includes('node_modules/'));
+    const vitest = configs.filter((p) => /vitest\.config/.test(p));
+    if (vitest.length !== 1 || !vitest[0].includes('/') || configs.some((p) => !p.includes('/')) || /\bvitest\b[^&"]*--config\b/.test(String(cmd))) return cmd;
+    return String(cmd).replace(/\bvitest run\b/g, `vitest run --config ${vitest[0]}`);
+}
+
+/** Every rewrite that makes a copied or drafted command run in this repo. */
+export const fitCommand = (cmd, tree) => fitVitest(fitInstall(cmd, tree), tree);
+
 /** The canonical `test:` for `repo` given the brief's `allow:` entries, or null (no profile, or nothing to run). */
 export function profileTest(repo, allow = []) {
     const fn = Object.hasOwn(TEST_PROFILES, repo) ? TEST_PROFILES[repo] : null;

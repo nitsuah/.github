@@ -11,7 +11,7 @@ import { DEFAULTS } from '../defaults.mjs';
 import { BRIEF_MARK, briefFromComments, parseBrief, briefRepoName, repoSlug, resolveQueueOwners, parseBriefAuthors } from '../lib.mjs';
 import { lintBrief } from '../brieflint.mjs';
 import { promotionVerdict } from './groom-promote.mjs';
-import { fitInstall } from './groom-profile.mjs';
+import { fitCommand } from './groom-profile.mjs';
 import { rankByWsjf, wsjfOn } from '../wsjf.mjs';
 import { groomEligible, isGroomable, isEpic, namedPaths, fetchRepoTree, treeExists, SKIP_REPOS } from './groom-select.mjs';
 import { recentBrief } from './groom-lib.mjs';
@@ -88,6 +88,15 @@ export function issueFiles(text = '', tree = []) {
     return out.slice(0, 4);
 }
 
+/** One part of a split issue (split-plan.mjs): its own text only, or null. The parent's context names files of the other parts. */
+export const partText = (body = '') => (/<!-- imp-split-child /.test(body) ? /^## Do this part only\r?\n([\s\S]*?)(?=^## |$(?![\s\S]))/m.exec(body)?.[1].trim() || null : null);
+
+/** Source files a part asks for that do not exist yet, in a folder the repo has. */
+function newFiles(part, tree) {
+    const exists = treeExists(tree);
+    return namedPaths(part, 6).filter((p) => /\.\w+$/.test(p) && !exists(p) && p.includes('/') && exists(p.split('/').slice(0, 2).join('/'))).slice(0, 2);
+}
+
 /** The steps of a "split <file>" brief: one verbatim move into one new file beside it, everything still exported from the old one. */
 const splitSteps = (file, tests) => ['## The change', `Move ONE cohesive group of top-level functions, hooks or constants out of \`${file}\` into ONE new file in the same folder, named for what it does. Take at most 300 lines, and enough to bring the file under 500 lines if one group can.`, '',
     '## Steps', '1. Create the new file with the imports the moved code needs, then the moved declarations exactly as they are, each exported.',
@@ -99,14 +108,15 @@ const splitSteps = (file, tests) => ['## The change', `Move ONE cohesive group o
 export function templateBrief({ repo, number, title = '', body = '', tree = [], example = null }) {
     if (!example) return { reason: 'no earlier brief in this repo to copy the test and lint commands from' };
     const ex = parseBrief(example).meta;
-    let files = issueFiles(`${title}\n${body}`, tree);
+    const part = partText(body), scope = part || `${title}\n${body}`, created = part ? newFiles(part, tree) : [];
+    let files = [...issueFiles(scope, tree), ...created];
     // "split <file>": a move brief for that one file. The usual 80 lines and no new files made these impossible (ats-fill#382, darkmoon#660-662).
-    const target = SPLIT_ISSUE.test(title) && issueFiles(title, tree)[0];
+    const target = (!part && SPLIT_ISSUE.test(title) && issueFiles(title, tree)[0]) || null;
     if (target && TEST_FILE.test(target)) return { reason: 'splits a test file: no test can show that every case survived the move, so a person or a lead does it' };
     if (target) files = [target, ...files.filter((p) => TEST_FILE.test(p))];
     const src = files.filter((p) => !TEST_FILE.test(p));
     if (!files.length) return { reason: 'the issue names no file that exists on the default branch (name the file and function to change)' };
-    const isTest = !target && TEST_ISSUE.test(`${title}\n${body}`);
+    const isTest = !target && TEST_ISSUE.test(scope);
     const exTests = [...String(ex.test || '').matchAll(/\S+\.(?:test|spec)\.\w+|\S*test_[\w-]+\.py/g)].map((m) => m[0]);
     // A package marker as a test argument collects nothing (pytest exit 5).
     if (/(?:^|[\s/])__init__\.py(?=$|[\s"':])/.test(String(ex.test || ''))) {
@@ -138,10 +148,10 @@ export function templateBrief({ repo, number, title = '', body = '', tree = [], 
     const lintLine = ex.lint && lintFiles.every((f) => files.includes(f) || tests.includes(f)) ? `lint: ${ex.lint}` : '';
     const bodyText = String(body).replace(/^\s*(?:~~~|\x60{3})?\s*markdown\s*\n/i, '').replace(/^\s*---\r?\n[\s\S]*?\r?\n---\r?\n?/, '');
     const clip = bodyText.replace(/```/g, '~~~').split('\n').filter((l) => !l.trim().startsWith('<!--') && !/^(?:allow|test|lint|maxLines):/i.test(l.trim())).join('\n').replace(/[<>]/g, '').trim().slice(0, 1200);
-    const briefLines = ['---', `repo: ${repo}`, `issue: ${number}`, ...(target ? ['move: true', 'maxMovedLines: 800'] : []), `maxLines: ${isTest || target ? 120 : 80}`, `allow: ${allow.join(',')}`, `test: ${fitInstall(test, tree)}`];
-    if (lintLine) briefLines.push(fitInstall(lintLine, tree));
-    briefLines.push('---', '## Goal', String(title).trim(), '', ...(target ? splitSteps(target, tests) : []), '## From the issue', clip || '(no body)', '', '## Likely files',
-        ...files.map((f) => `- \`${f}\``), ...(newTest ? [`- \`${newTest}\` (new file)`] : []), '', '## Acceptance',
+    const briefLines = ['---', `repo: ${repo}`, `issue: ${number}`, ...(target || (part && /\b(?:extract|move)\b/i.test(part)) ? ['move: true', 'maxMovedLines: 800'] : []), `maxLines: ${isTest || target || part ? 120 : 80}`, `allow: ${allow.join(',')}`, `test: ${fitCommand(test, tree)}`];
+    if (lintLine) briefLines.push(fitCommand(lintLine, tree));
+    briefLines.push('---', '## Goal', String(title).trim(), '', ...(target ? splitSteps(target, tests) : []), ...(part ? ['## Do this part only', part, ''] : []), '## From the issue', clip || '(no body)', '', '## Likely files',
+        ...files.map((f) => `- \`${f}\`${created.includes(f) ? ' (new file)' : ''}`), ...(newTest ? [`- \`${newTest}\` (new file)`] : []), '', '## Acceptance',
         `- The test command passes${isTest ? ' with the new test(s) added' : ''}.`, '- Changes stay inside `allow:`; no unrelated refactors.',
         ...(isTest ? ['- Test-only: no runtime behaviour changes.'] : []));
     const brief = briefLines.join('\n');

@@ -2,12 +2,14 @@
 import { describe, it, before, after } from 'node:test';
 import assert from 'node:assert';
 import { readFileSync, writeFileSync, rmSync, mkdirSync, existsSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const TEST_DIR = join(HERE, '..', 'test-pw-pin');
+// Outside the repo: a folder that comes and goes in the root broke the size check when both ran at once.
+const TEST_DIR = join(tmpdir(), `test-pw-pin-${process.pid}`);
 
 function cleanup() {
   try { rmSync(TEST_DIR, { recursive: true }); } catch {}
