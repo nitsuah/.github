@@ -8,6 +8,7 @@ import { BRIEF_MARK, parseBrief, briefFromComments, closesIssue } from '../lib.m
 import { promotionVerdict, groomedComment } from './groom-promote.mjs';
 import { groomEligible, namedPaths, fetchNamedFiles, fetchRepoTree, treeExists, treeContext, DRAFT_CHECKLIST } from './groom-select.mjs';
 import { finishDraft } from './groom-normalize.mjs';
+import { RAW_ROUTE_HEADERS } from '../router-config.mjs';
 
 export const DRAFT_MARK = '<!-- imp-brief-draft -->';
 export const DRAFT_TTL_DAYS = 7;
@@ -170,11 +171,12 @@ Output ONLY the brief as a fenced markdown block. No explanation.`;
         try {
             const res = await fetch(`${targetUrl}/messages`, {
                 method: 'POST',
-                signal: AbortSignal.timeout(60_000),
+                signal: AbortSignal.timeout(180_000), // an 8k-token draft often needs more than a minute
                 headers: {
                     'content-type': 'application/json',
                     'x-api-key': router.key || '',
                     'anthropic-version': '2023-06-01',
+                    ...RAW_ROUTE_HEADERS,
                 },
                 body: JSON.stringify({
                     model: 'MAX',

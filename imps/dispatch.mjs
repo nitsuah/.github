@@ -598,7 +598,7 @@ ${fails} imp attempts on this issue failed or were killed without a PR, so the d
         },
     });
     if (blockers.length) { blockedDep(i, blockers); continue; } // logs on a state change only (dispatch-quiet.mjs)
-    // Skip if another machine has a live claim on this issue
+    blockedDep(i, []); // no longer blocked: clear its note. Next: skip an issue another machine holds a live claim on
     if (foreignLiveClaim(comments, MACHINE, Date.now()) || liveCommitRecoveryClaim(comments)) {
         log({ event: 'skip-foreign-claim', repo: i.repo, number: i.number });
         continue;

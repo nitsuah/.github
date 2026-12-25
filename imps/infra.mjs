@@ -54,6 +54,7 @@ export function isApiInfraError(metrics) {
 export function infraKind(metrics) {
     if (!metrics) return null;
     const noEdit = metrics.firstEditTurn == null;
+    if (metrics.end === 'main-red') return 'main-red'; // the repo's own tests fail before the imp starts
     if (metrics.end === 'router-stall') return noEdit ? 'router-stall' : null;
     const text = String(metrics.finalText || '');
     const killed = metrics.end === 'killed-timeout' || metrics.end === 'no-result' || /^exit-\d+$/.test(String(metrics.end || ''));

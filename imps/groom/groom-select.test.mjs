@@ -110,7 +110,7 @@ test('fetchRepoTree / treeExists / treeContext', async () => {
 });
 
 test('isGroomable: refuses each never-groom label and each generated-issue marker', () => {
-    for (const l of ['parked', 'imp:epic', 'imp:split', 'imp:needs-human', 'felguard:needs-austin', 'swarm', 'Parked']) {
+    for (const l of ['parked', 'imp:epic', 'imp:split', 'imp:needs-human', 'felguard:needs-austin', 'Parked']) {
         assert.deepEqual(isGroomable({ labels: [{ name: l }], body: 'x' }), { ok: false, reason: `label ${l.toLowerCase()}` }, l);
     }
     for (const m of ['<!-- felguard-digest -->', '<!-- imp-heartbeat -->']) {
@@ -119,6 +119,7 @@ test('isGroomable: refuses each never-groom label and each generated-issue marke
     }
     assert.equal(isGroomable({ labels: ['bug'], body: 'Mentions <!-- felguard-digest --> mid-body' }).ok, true);
     assert.equal(isGroomable({}).ok, true);
+    assert.equal(isGroomable({ labels: ['swarm'], body: 'x' }).ok, true, 'the lease, not the label, keeps imps off a lead\'s work');
 });
 
 test('groomEligible: #571 regression (felguard digest, labels imp:ready + parked) is refused', () => {

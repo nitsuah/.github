@@ -158,8 +158,9 @@ async function workClaimed(issue, { repo, number, slug, beat }) {
             updateRun(id, { infra: infraWhy });
             const recent = infraRuns(readLedger(), repo, number, Date.now() - INFRA_COOLDOWN_MS);
             if (recent >= INFRA_RETRY_CAP) {
-                giveUpInfra(repo, number, String(im.finalText || im.stderrTail || ''), recent,
-                    `Stopped retrying: ${recent} runs in 6 hours ended on a router failure (${infraWhy}) before the imp did anything (\`${why}\`). Re-queue it with imp:ready once the router is healthy.`);
+                giveUpInfra(repo, number, String(im.finalText || im.stderrTail || ''), recent, infraWhy === 'main-red'
+                    ? `Stopped retrying: the repo's own tests failed before the imp started in ${recent} runs over 6 hours (\`${why}\`). Fix the default branch first, then re-queue this with imp:ready.`
+                    : `Stopped retrying: ${recent} runs in 6 hours ended on a router failure (${infraWhy}) before the imp did anything (\`${why}\`). Re-queue it with imp:ready once the router is healthy.`);
                 return log({ event: 'infra-giveup', repo, number, id, runs: recent, reason: `${infraWhy}: ${why}` });
             }
             log({ event: 'infra-fail', repo, number, id, reason: `${infraWhy}: ${why}` });
