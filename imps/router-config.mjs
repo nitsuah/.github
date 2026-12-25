@@ -57,10 +57,21 @@ export const PROBE_MAX_TOKENS = 512;
 export const CLI_API_TIMEOUT_MS = 420_000;
 export const CLI_MAX_RETRIES = 4;
 
-/** API_TIMEOUT_MS / CLAUDE_CODE_MAX_RETRIES for a claude run; IMPS_API_TIMEOUT_MS / IMPS_CLI_MAX_RETRIES override. */
+// What a worker sends must be what the model sees. 9router's token savers rewrite tool results (file contents included) and
+// add "respond ultra-terse, one word" / "lazy developer" system text to every request; this header is its own opt-out.
+export const RAW_ROUTE_HEADERS = { 'x-9router-token-saver': 'off' };
+// Measured 2026-12-25 over 24 h: 4% of replies ran past 8k tokens and used 54% of all model time, and requests over 150k
+// tokens had a p90 of 424 s because the CLI assumes a 1M window for "MAX" and never compacts.
+export const CLI_MAX_OUTPUT_TOKENS = 16_000;
+export const CLI_CONTEXT_TOKENS = 120_000;
+
+/** Transport and context limits for a claude run; the IMPS_ variables override. */
 export const cliTransportEnv = (src = {}) => ({
     API_TIMEOUT_MS: String(src.IMPS_API_TIMEOUT_MS || CLI_API_TIMEOUT_MS),
     CLAUDE_CODE_MAX_RETRIES: String(src.IMPS_CLI_MAX_RETRIES || CLI_MAX_RETRIES),
+    CLAUDE_CODE_MAX_OUTPUT_TOKENS: String(src.IMPS_CLI_MAX_OUTPUT_TOKENS || CLI_MAX_OUTPUT_TOKENS),
+    CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(src.IMPS_CLI_CONTEXT_TOKENS || CLI_CONTEXT_TOKENS),
+    ...(src.IMPS_TOKEN_SAVER === '1' ? {} : { ANTHROPIC_CUSTOM_HEADERS: Object.entries(RAW_ROUTE_HEADERS).map(([k, v]) => `${k}: ${v}`).join('\n') }),
 });
 
 export function resolveRouter({ env = process.env, settings } = {}) {

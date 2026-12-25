@@ -1,6 +1,6 @@
 // node --test imps/*.test.mjs   (no deps)
 // Tests for router-config.mjs, imported through lib.mjs (moved unchanged out of lib.test.mjs).
-import { CLI_API_TIMEOUT_MS, CLI_MAX_RETRIES } from './router-config.mjs';
+import { CLI_API_TIMEOUT_MS, CLI_MAX_RETRIES, CLI_MAX_OUTPUT_TOKENS, CLI_CONTEXT_TOKENS } from './router-config.mjs';
 import { FIRST_REPLY_SEC } from './stall.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -153,7 +153,7 @@ test('cleanEnv passes only the allowlist plus the resolved router url/key', () =
     assert.equal(env.PATH, '/bin');
     assert.equal(env.PATHEXT, '.COM;.EXE', 'PATHEXT is kept so Windows tools can resolve git to git.exe (#664)');
     for (const k of ['GITHUB_TOKEN', 'GH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN', 'ANTHROPIC_AUTH_TOKEN', 'NINEROUTER_URL', 'NINEROUTER_KEY', 'SOME_OTHER']) assert.ok(!(k in env), `${k} leaked`);
-    assert.deepEqual(Object.keys(env).sort(), ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'API_TIMEOUT_MS', 'CLAUDE_CODE_MAX_RETRIES', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'HOME', 'PATH', 'PATHEXT']);
+    assert.deepEqual(Object.keys(env).sort(), ['ANTHROPIC_API_KEY', 'ANTHROPIC_BASE_URL', 'ANTHROPIC_CUSTOM_HEADERS', 'API_TIMEOUT_MS', 'CLAUDE_CODE_MAX_CONTEXT_TOKENS', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS', 'CLAUDE_CODE_MAX_RETRIES', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_KEY_0', 'GIT_CONFIG_VALUE_0', 'HOME', 'PATH', 'PATHEXT']);
 });
 
 test('cleanEnv falls back to settings and works with no key at all', () => {
@@ -192,6 +192,17 @@ test('cleanEnv sets the CLI timeout just above 9router\'s ~370 s upstream failur
     assert.equal(o.API_TIMEOUT_MS, '30000');
     assert.equal(o.CLAUDE_CODE_MAX_RETRIES, '1');
     assert.ok(!('IMPS_API_TIMEOUT_MS' in o));
+});
+
+test('cleanEnv caps reply and context size and opts out of 9router request rewriting; IMPS_ overrides win', () => {
+    const env = cleanEnv({ PATH: '/bin' }, {});
+    assert.equal(env.CLAUDE_CODE_MAX_OUTPUT_TOKENS, String(CLI_MAX_OUTPUT_TOKENS));
+    assert.equal(env.CLAUDE_CODE_MAX_CONTEXT_TOKENS, String(CLI_CONTEXT_TOKENS));
+    assert.equal(env.ANTHROPIC_CUSTOM_HEADERS, 'x-9router-token-saver: off');
+    const o = cleanEnv({ PATH: '/bin', IMPS_CLI_MAX_OUTPUT_TOKENS: '4000', IMPS_CLI_CONTEXT_TOKENS: '200000', IMPS_TOKEN_SAVER: '1' }, {});
+    assert.equal(o.CLAUDE_CODE_MAX_OUTPUT_TOKENS, '4000');
+    assert.equal(o.CLAUDE_CODE_MAX_CONTEXT_TOKENS, '200000');
+    assert.ok(!('ANTHROPIC_CUSTOM_HEADERS' in o));
 });
 
 test('the first-reply watchdog outlasts the CLI timeout, so the CLI retry gets to run', () => {

@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import { strictEqual, ok } from 'node:assert';
-import { baseRedProblem } from './base-red.mjs';
+import { baseRedProblem, failingTests, MAIN_RED } from './base-red.mjs';
 
 describe('baseRedProblem', () => {
     test('status 0 returns null', () => {
@@ -44,6 +44,14 @@ describe('baseRedProblem', () => {
             exists: (f) => f.includes('a.test')
         });
         strictEqual(result, null);
+    });
+
+    test('a missing new test file does not hide existing tests that already fail', () => {
+        const o = { test: 'node --test imps/a.test.mjs imps/new.test.mjs', exists: (f) => !f.includes('new') };
+        ok(baseRedProblem(1, { ...o, output: 'ok 1 - fine\nnot ok 2 - size guard\nnot ok 3 - /app/imps/new.test.mjs' }).startsWith(MAIN_RED));
+        strictEqual(baseRedProblem(1, { ...o, output: 'ok 1 - fine\nnot ok 2 - /app/imps/new.test.mjs' }), null);
+        strictEqual(baseRedProblem(1, { ...o, expectRed: 'true', output: 'not ok 2 - size guard' }), null);
+        strictEqual(failingTests(' FAIL  src/a.test.ts\n FAIL  src/a.test.ts').length, 1);
     });
 
     test('expectRed true returns null', () => {

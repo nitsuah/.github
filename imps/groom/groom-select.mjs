@@ -29,8 +29,9 @@ const lower = (xs = []) => xs.map((x) => String(typeof x === 'string' ? x : x?.n
 // (felguard digest, imps heartbeat) opens its body with. The groomer promoted felguard's digest issue #571
 // (labels `parked`, body `<!-- felguard-digest -->`) to imp:ready on 2026-12-13 because the model groomer
 // and the dispatcher never looked at `parked`.
-// `swarm`: a swarm lead's child issue is already being built by a runner; an imp picking it up does the work twice (kryptos, 2026-12-16).
-export const NEVER_GROOM_LABELS = new Set(['parked', 'imp:epic', 'imp:split', 'imp:needs-human', 'felguard:needs-austin', 'swarm']);
+// `swarm` is not here: a lead holds its repo's lease while it works and leased repos are never groomed. As a permanent block the
+// label left 29 issues that no agent could take once their lead had ended (2026-12-25).
+export const NEVER_GROOM_LABELS = new Set(['parked', 'imp:epic', 'imp:split', 'imp:needs-human', 'felguard:needs-austin']);
 export const GENERATED_ISSUE_MARKS = ['<!-- felguard-digest -->', '<!-- imp-heartbeat -->'];
 
 /**

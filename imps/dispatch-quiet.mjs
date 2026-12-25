@@ -31,6 +31,9 @@ export function noteBlocked(issue, blockers, { file, now = Date.now(), emit = ()
     return true;
 }
 
+/** Keys (repo#number) of briefs held on an open dependency: a blocked brief is noted again daily, so an older entry is stale. Pure. */
+export const blockedKeys = (state = {}, now = Date.now()) => new Set(Object.entries(state || {}).filter(([, v]) => now - Date.parse(v?.at) < 26 * HOUR).map(([k]) => k));
+
 // ── step time boxes ─────────────────────────────────────────────────────────────────────────────────────────────────
 // Sibling scripts run by node() in dispatch-proc.mjs. `fix.mjs` runs a model round on the imp's PR and `imp.mjs` runs
 // imps (no script): those are long by design and keep their own watchdogs. Everything else is bounded work and gets

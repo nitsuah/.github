@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { hitRepo, blockedDue, noteBlocked, stepTimeoutMs, watchStep, degradedSteps, runDegradedCycle } from './dispatch-quiet.mjs';
+import { blockedKeys, hitRepo, blockedDue, noteBlocked, stepTimeoutMs, watchStep, degradedSteps, runDegradedCycle } from './dispatch-quiet.mjs';
 
 test('hitRepo: a row without a repo yields null, never "undefined"', () => {
     assert.equal(hitRepo({ repo: 'vhs' }), 'vhs');
@@ -86,4 +86,11 @@ test('wiring: dispatch.mjs uses blockedDep and runs the degraded cycle only for 
     assert.match(p, /watchStep\(p, \{ script, limit: stepTimeoutMs\(script/);
     const s = readFileSync(new URL('./dispatch-sweeps.mjs', import.meta.url), 'utf8');
     assert.match(s, /const repo = hitRepo\(issue\);/);
+});
+
+test('blockedKeys: only briefs noted as blocked in the last day count, so stale entries do not hide ready work', () => {
+    const now = Date.parse('2026-12-25T12:00:00Z');
+    const keys = blockedKeys({ 'a#1': { sig: 'a#0', at: '2026-12-25T01:00:00Z' }, 'b#2': { sig: 'b#1', at: '2026-12-23T01:00:00Z' }, 'c#3': {} }, now);
+    assert.deepEqual([...keys], ['a#1']);
+    assert.equal(blockedKeys(null).size, 0);
 });
