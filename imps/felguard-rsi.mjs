@@ -56,10 +56,11 @@ export function remediesWork(stats = {}, cls, { minTries = 10, minRate = 0.8 } =
 export function dueProposals({ log = [], openTitles = [], filedToday = 0, cap = 1, now = Date.now(), kitName = '.github', minItems = 2, dueDays = 7 } = {}) {
     const stats = remedyStats(log);
     const own = new Set(log.filter((e) => e.event === 'triage' && isSelfReport(e.title)).map((e) => e.ref));
-    log = log.filter((e) => !own.has(e.ref));
+    const expired = (e) => e.status === 'proposal-due' && now - Date.parse(e.at) > dueDays * 86400_000;
+    log = log.filter((e) => !own.has(e.ref) && !expired(e));
     const counts = new Map(recurring(log, now).map((r) => [r.cls, r]));
     for (const e of log) {
-        if (e.event !== 'triage' || e.status !== 'proposal-due' || e.cls === 'human' || now - Date.parse(e.at) > dueDays * 86400_000) continue;
+        if (e.event !== 'triage' || e.status !== 'proposal-due' || e.cls === 'human') continue;
         const r = counts.get(e.cls) || { cls: e.cls, count: 0, samples: [] };
         if (!r.samples.includes(e.ref)) r.samples.push(e.ref);
         r.count = Math.max(r.count, r.samples.length);
