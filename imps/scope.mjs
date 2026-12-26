@@ -3,6 +3,7 @@
 // else. The kit can update or roll back between `run` and `gate`, and dispatch rewrites brief files.
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 
 /** Bump when the record's shape or `normalizeAllow` changes: a record from another version is not acted on. */
 export const SCOPE_VERSION = 1;
@@ -44,4 +45,13 @@ export function scopePaths(scope) {
     const bad = shapeProblem(scope);
     if (bad) throw new Error(`cleanup refused: ${bad}`);
     return scope.paths;
+}
+
+// `node imps/scope.mjs --backfill [--dry-run]`. Not awaited: scope-backfill.mjs imports this module.
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    const args = process.argv.slice(2);
+    if (args[0] !== '--backfill' || args.slice(1).some((a) => a !== '--dry-run')) {
+        console.error('usage: node imps/scope.mjs --backfill [--dry-run]');
+        process.exitCode = 2;
+    } else import('./scope-backfill.mjs').then(({ backfill }) => backfill({ dryRun: args.includes('--dry-run') }));
 }
