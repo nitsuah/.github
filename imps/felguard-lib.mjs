@@ -18,6 +18,8 @@ export const LADDERS = {
     // (nitsuah-io#680: a 20-line brief went to imp:split over depends: []).
     'brief-invalid': ['rebrief-focus', 'kit-proposal'],
     'test-fail': ['requeue', 'rebrief-focus', 'rebrief-agent', 'split', 'digest'],
+    // The imp edited and stopped without committing: a brief that says to commit early, then a smaller one.
+    'no-commit': ['rebrief-focus', 'rebrief-agent', 'split', 'digest'],
     'too-big': ['rebrief-agent', 'split', 'kit-proposal', 'digest'],
     // A gate v2 guard (guards/gate-v2.mjs: deleted logic, baseline edit, second module, unloadable import): re-brief it.
     guard: ['rebrief-agent', 'rebrief-focus', 'split', 'digest'],
@@ -105,17 +107,29 @@ export function classify(ev = {}) {
     const r = lastImpRun(comments);
     if (!r) {
         if (isKit) return { cls: 'kit', why: 'a kit change' };
+        // The dispatcher's own notes say why a run can end with no record.
+        if (hasAny(/gate always denies/i)) return { cls: 'session', why: 'the imp gate denies every file the brief allows, so a session has to open the PR' };
+        const claim = String(comments.filter((c) => String(c).includes('<!-- imp-claim -->')).at(-1) || '');
+        if (/"outcome":"(?:infra-fail|run-error)"/.test(claim) || /ended on a router failure|cut short by the router/.test(recent)) {
+            return { cls: 'infra', why: 'the run ended on a runner or router failure before it left a record' };
+        }
         const hasImpMarker = comments.some((c) => /<!-- imp-(?:brief|claim|run \{)/.test(String(c)));
         if (!hasImpMarker) return { cls: 'not-imp', why: 'no imp brief, claim or run record: not imp work' };
         return { cls: 'unknown', why: 'no run record' };
     }
     // A mid-run model switch is the router's doing, whatever turn it hit (kryptos#383 was re-briefed for it).
     if (r.phase === 'router') return { cls: 'infra', why: `the router switched models mid-run (${r.end || 'aborted'})` };
+    // The failure note that carries the selected run record, not an older failure's.
+    const runBody = String(comments[lastRun] || '');
+    // diagnostics.mjs files an over-budget diff under 'scope' too; with no path outside allow: it is a size failure.
+    if (r.phase === 'scope' && !/outside scope |denied path /.test(runBody) && /\bdiff \d+ lines > \d+/.test(runBody)) return { cls: 'too-big', why: 'diff over maxLines' };
     if (r.phase === 'scope') {
         const paths = (recent.match(/outside scope ([^\n]+)/)?.[1] || '').split(/,\s*/).map((p) => p.trim().replace(/[`.;]+$/, '')).filter(Boolean);
         return { cls: 'scope', why: `edited outside allow: ${paths.join(', ') || '(path not recorded)'}`, paths };
     }
-    const noEdit = r.firstEditTurn == null;
+    // A run whose edits code applied (apply-lane.mjs) has no turns: "no edit" rules do not fit it.
+    const scripted = r.end === 'script';
+    const noEdit = !scripted && r.firstEditTurn == null;
     const killed = ['killed-timeout', 'no-result', 'router-stall'].includes(r.end) || /^exit-/.test(r.end || '');
     if (noEdit && killed && (r.toolTurns ?? 0) <= 1) return { cls: 'infra', why: `${r.end} at turn ${r.toolTurns ?? 0}: the router never answered` };
     if (r.phase === 'commit' && r.testExit === 0 && (r.lintExit === 0 || r.lintExit == null)) return { cls: 'gate-artifact', why: 'committed and green but the tree was dirty (test artifacts, fixed in #504)' };
@@ -123,7 +137,6 @@ export function classify(ev = {}) {
     if (r.phase === 'size') {
         // The gate's size ratchet (size-ratchet.mjs): the file itself is too big, so the split is of the file, not the brief.
         // Read the path from the comment that carries the selected run record, not an older failure's.
-        const runBody = [...comments].reverse().find((b) => /<!-- imp-run \{/.test(String(b))) || '';
         const last = (t) => [...String(t).matchAll(/split first: (\S+)/g)].at(-1)?.[1];
         const file = last(runBody) || last(recent);
         return file ? { cls: 'too-big', why: `${file} is over the size limit: split that file by responsibility first (pure moves + re-exports), then re-run this brief`, paths: [file] } : { cls: 'too-big', why: 'diff over maxLines' };
@@ -131,6 +144,8 @@ export function classify(ev = {}) {
     if (noEdit && r.errorKinds?.['missing-path']) return { cls: 'missing-path', why: 'the brief points at a path that does not exist' };
     if (noEdit) return { cls: 'slow-explore', why: `${r.toolTurns ?? 0} tool turns without an edit (${r.end})` };
     if (r.phase === 'test' || r.phase === 'lint') return { cls: 'test-fail', why: `${r.phase} failed after edits` };
+    if (scripted) return { cls: 'gate-artifact', why: "code applied the brief's edits (no model ran) and the gate gave no passing verdict" };
+    if (r.phase === 'commit') return { cls: 'no-commit', why: 'edited but never committed' };
     return isKit ? { cls: 'kit', why: 'a kit change' } : { cls: 'unknown', why: `phase ${r.phase || '?'}` };
 }
 
