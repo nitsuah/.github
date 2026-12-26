@@ -4,6 +4,7 @@
 // counts the verbatim move against maxMovedLines, not maxLines (moved-lines.mjs, .github#610). No drafter: the imp moves the code.
 // One child per epic at a time (sliceHold); the next is planned when it merges. Pure. Tested in feed-epic.test.mjs; feed.mjs runs it.
 import { DENIED, TEST_FILE, field } from './feed-tasks.mjs';
+import { moveCode } from './move-code.mjs';
 
 export const EPIC_LABEL = 'imp:epic';
 export const MAX_MOVE = 400;
@@ -77,6 +78,7 @@ export function moveProblem(m, tree = [], src, recipe, text = '') {
     if (missing.length) return `not declared at top level in ${src}: ${missing.join(', ')}`;
     if (!TEST_FILE.test(m.test || '') || !m.test.endsWith(recipe.ext)) return `${m.test || 'no test'} does not fit the repo's ${recipe.ext} test command`;
     if (!tree.includes(m.test) && !tree.some((f) => dirOf(f) === dirOf(m.test) && TEST_FILE.test(f))) return `no tests live beside ${m.test}`;
+    if (/\.(?:[cm]?js|jsx|tsx?)$/.test(src)) try { moveCode({ text, names: m.names, specifier: './x', maxLines: MAX_MOVE }); } catch (e) { return `cannot be moved: ${e.message}`; }
     return null;
 }
 
