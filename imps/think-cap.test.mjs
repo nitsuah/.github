@@ -8,7 +8,7 @@ const think = (n) => ev({ type: 'content_block_delta', index: 0, delta: { type: 
 const START = ev({ type: 'message_start', message: { id: 'm' } }) + ev({ type: 'content_block_start', index: 0, content_block: { type: 'thinking' } });
 const ACT = (t) => ev({ type: 'content_block_start', index: 1, content_block: { type: 'text' } }) + ev({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: t } }) + ev({ type: 'message_stop' });
 
-async function withRouter(handler, run) {
+async function withRouter(handler, run, opts = {}) {
     const seen = [];
     const router = createServer(async (req, res) => {
         const chunks = []; for await (const c of req) chunks.push(c);
@@ -17,7 +17,7 @@ async function withRouter(handler, run) {
         handler(res, body, seen.length);
     });
     await new Promise((ok) => router.listen(0, '127.0.0.1', ok));
-    const cap = await startThinkCap({ upstream: `http://127.0.0.1:${router.address().port}/v1`, capTokens: 100 });
+    const cap = await startThinkCap({ upstream: `http://127.0.0.1:${router.address().port}/v1`, capTokens: 100, ...opts });
     const post = (body) => fetch(`${cap.url}/messages`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-api-key': 'k' }, body: JSON.stringify(body) });
     try { await run({ post, cap, seen }); } finally { await cap.close(); router.closeAllConnections(); router.close(); }
 }
@@ -61,6 +61,15 @@ test('a runaway reply is dropped and asked once more with reasoning off', async 
     assert.equal(cap.stats.capped, 1);
 }));
 
+test('a reply that ends with only reasoning is asked once more', async () => withRouter((res, body, n) => {
+    sse(res, START);
+    res.end(n === 1 ? think(40) + ev({ type: 'message_stop' }) : ACT('acted'));
+}, async ({ post, cap, seen }) => {
+    assert.match(await (await post(ask)).text(), /acted/);
+    assert.equal(seen.length, 2);
+    assert.equal(cap.stats.capped, 1);
+}));
+
 test('when the retry is refused, the first reply is delivered after all', async () => withRouter((res, body, n) => {
     if (n === 1) { sse(res, START + think(4000)); setTimeout(() => res.end(ACT('slow but fine')), 150); }
     else { res.writeHead(400, { 'content-type': 'application/json' }); res.end('{}'); }
@@ -68,6 +77,13 @@ test('when the retry is refused, the first reply is delivered after all', async 
     assert.match(await (await post(ask)).text(), /slow but fine/);
     assert.equal(cap.stats.retryFailed, 1);
 }));
+
+test('a retry that never answers gives way to the first reply', async () => withRouter((res, body, n) => {
+    if (n === 1) { sse(res, START); res.end(think(40) + ev({ type: 'message_stop' })); } // the second ask gets no headers
+}, async ({ post, cap }) => {
+    assert.match(await (await post(ask)).text(), /xxxx/);
+    assert.equal(cap.stats.retryFailed, 1);
+}, { retryHeadersMs: 100 }));
 
 test('errors and non-stream replies pass through; a dead router is a 502', async () => {
     await withRouter((res) => { res.writeHead(429, { 'content-type': 'application/json' }); res.end('{"e":1}'); }, async ({ post }) => {
