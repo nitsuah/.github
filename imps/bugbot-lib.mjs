@@ -18,11 +18,13 @@ import { CR_STALL_TEXT, crCleanCommit, crSkippedCommit, isCodeRabbit } from './c
 import { getTier } from './tiers.mjs';
 export * from './bugbot-diff.mjs';
 export * from './bugbot-findings.mjs';
+export * from './bugbot-outside.mjs';
 export * from './bugbot-autofix.mjs';
 export * from './bugbot-unjam.mjs';
 // bugbot-marks.mjs also exports helpers the siblings share; those stay out of this surface.
 export { THREAD_MARK, ACCEPTED_MARK, REFUSED_ANCHORS_HEADING, REROLL_MARK, bugbotPassed } from './bugbot-marks.mjs';
 import { rightSideLines } from './bugbot-diff.mjs';
+import { outsideFindings } from './bugbot-outside.mjs';
 import { THREAD_MARK, ACCEPTED_MARK, OUTSIDE_HEADING, REFUSED_ANCHORS_HEADING, REROLL_MARK, bugbotPassed, ts } from './bugbot-marks.mjs';
 
 export const BUGBOT_MARK = '<!-- bugbot';
@@ -276,13 +278,14 @@ export function headArrival({ committedAt, firstSeenAt } = {}) {
 /**
  * A `request_changes` head verdict whose findings were all answered on threads
  * (every bugbot thread resolved) may be cleared to `comment` without a new
- * commit, unless the review also carried blocker/major findings it could not
- * place inline: those were never answerable on a thread.
+ * commit. A blocker or major listed outside the diff has no thread: each must
+ * be among `accepted`, the titles whose quoted reply bugbot accepted.
  */
-export function canClearVerdict({ verdict, scope = 'full', openBugbotThreads = 0, reviewBody = '' } = {}) {
+export function canClearVerdict({ verdict, scope = 'full', openBugbotThreads = 0, reviewBody = '', accepted = [] } = {}) {
     if (verdict !== 'request_changes' || scope === 'partial' || openBugbotThreads > 0) return false;
     const outside = String(reviewBody).split(OUTSIDE_HEADING)[1] || '';
-    return !/\| \*\*(blocker|major)\*\* \|/.test(outside);
+    const listed = outside.match(/\| \*\*(blocker|major)\*\* \|/g)?.length || 0; // a row that does not parse stays unanswered
+    return listed === outsideFindings(reviewBody).filter((f) => /^(blocker|major)$/.test(f.severity) && accepted.includes(f.title)).length;
 }
 
 /** Read bugbot's answer to a reply: `{"decision":"accept|keep","reply":"…"}` in a json block. */

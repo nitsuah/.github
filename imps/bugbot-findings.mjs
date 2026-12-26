@@ -73,7 +73,7 @@ export function withoutSettled(rv, settled = []) {
     return { rv: recount(rv, findings), dropped };
 }
 
-function recount(rv, findings) {
+export function recount(rv, findings) {
     const sev = ['blocker', 'major', 'minor', 'nit'];
     const counts = Object.fromEntries(sev.map((s) => [s, findings.filter((f) => f.severity === s).length]));
     const verdict = counts.blocker || counts.major ? 'request_changes' : findings.some((f) => f.severity !== 'nit') ? 'comment' : 'approve';

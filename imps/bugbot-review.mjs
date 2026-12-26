@@ -6,7 +6,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseReview } from './lib.mjs';
 import { chat } from './runner.mjs';
-import { buildBugbotReview, THREAD_MARK, settledFindings, withoutSettled, requireEvidence, latestPassedVerdict, ownChanges, sameOwnChanges, diffPaths, REFUSED_ANCHORS_HEADING, splitDiff, mergeReviews } from './bugbot-lib.mjs';
+import { buildBugbotReview, THREAD_MARK, settledFindings, withoutSettled, requireEvidence, latestPassedVerdict, ownChanges, sameOwnChanges, diffPaths, REFUSED_ANCHORS_HEADING, splitDiff, mergeReviews, withoutDisproven } from './bugbot-lib.mjs';
+import { fileAt } from './bugbot-threads.mjs';
 import { o, log, gh } from './bugbot-ctx.mjs';
 import { ghOnHead, trustedAuthors, statusDescription, writeStatus } from './bugbot-head.mjs';
 
@@ -65,6 +66,10 @@ export async function runReview(pr, reason, { reroll = false } = {}) {
     const proven = requireEvidence(rv, fullDiff);
     if (proven.downgraded.length) log({ event: 'bugbot-downgraded', pr: pr.url, sha: pr.headSha, downgraded: proven.downgraded.map((f) => `${f.file}: ${f.title} (${f.why})`) });
     rv = proven.rv;
+    // A finding outside the diff gets no thread to refute it on, so the file at the head is checked first.
+    const real = withoutDisproven(rv, { diff: fullDiff, read: (path) => fileAt(pr.slug, path, pr.headSha) });
+    if (real.dropped.length) log({ event: 'bugbot-disproven', pr: pr.url, sha: pr.headSha, dropped: real.dropped.map((f) => `${f.file}: ${f.title} (${f.why})`) });
+    rv = real.rv;
     const payload = buildBugbotReview(rv, { diff: fullDiff, headSha: pr.headSha, reason, model: o.model, served: [...served], partial, reroll, parts: parts.length });
     let url = null;
     if (!o['dry-run']) {

@@ -3,10 +3,11 @@
 
 import {
     THREAD_MARK, ACCEPTED_MARK, acceptedButOpen, threadsAwaitingBugbot, parseThreadJudgement,
-    excerptLines, citedLocations, diffPaths, decodeContents,
+    excerptLines, citedLocations, diffPaths, decodeContents, outsideFindings, outsideWaiting, outsideMark,
 } from './bugbot-lib.mjs';
 import { chat } from './runner.mjs';
 import { o, log, gh } from './bugbot-ctx.mjs';
+import { ghOnHead, trustedAuthors } from './bugbot-head.mjs';
 
 const JUDGE = `You are bugbot. Earlier you raised the review finding below on a pull request. Someone has since replied: a fix ("Fixed in <sha>"), a pushback with evidence, or a "not in this PR". Decide whether the thread can be resolved.
 
@@ -23,7 +24,7 @@ Finish with exactly one fenced json block: {"decision":"accept|keep","reply":"..
 
 /** A file's text at a commit, or null (missing, binary, too large or unreadable). Cached per run. */
 const fileCache = new Map();
-function fileAt(slug, path, sha) {
+export function fileAt(slug, path, sha) {
     const key = `${slug}@${sha}:${path}`;
     if (fileCache.has(key)) return fileCache.get(key);
     const encoded = path.split('/').map(encodeURIComponent).join('/');
@@ -57,6 +58,52 @@ function headContext(pr, t, replies, known = []) {
         parts.push(`### ${loc.path} at the PR head (${where})\n\n${fence}\n${excerptLines(text, loc.line, loc.line === null ? 40 : 25)}\n${fence}`);
     }
     return parts.length ? parts.join('\n\n').slice(0, 40_000) : '(no head-file context available)';
+}
+
+/** A reasoning model can spend the budget before the block: one retry with more room and a terser ask. */
+async function judge(ask) {
+    let metrics;
+    let j;
+    for (const [maxTokens, extra] of [[3000, ''], [8000, '\n\n**Output only the json block, nothing before it.**']]) {
+        metrics = await chat({ model: o.model, maxTokens, minutes: 6, stream: true, prompt: ask + extra });
+        j = parseThreadJudgement(metrics.finalText);
+        if (!j.error) break;
+    }
+    return { j, metrics };
+}
+
+/**
+ * Judge trusted replies that quote the title of a finding in `review`'s "outside the diff" list, answering each with a PR
+ * comment whose mark records the decision (canClearVerdict reads the accepted ones).
+ */
+export async function answerOutside(pr, review, budget) {
+    const waiting = outsideWaiting(outsideFindings(review?.body), {
+        sha: pr.headSha, since: review?.submittedAt, trusted: trustedAuthors(),
+        comments: [...pr.comments, ...pr.reviews.map((r) => ({ ...r, createdAt: r.submittedAt }))],
+    });
+    let answered = 0;
+    for (const { finding, replies } of waiting) {
+        if (budget.left <= 0) break;
+        budget.left--;
+        const said = replies.map((c) => `**${c.author}:** ${stripComments(c.body)}`).join('\n\n');
+        const context = headContext(pr, { path: finding.file, line: finding.line }, said);
+        const { j, metrics } = await judge(`${JUDGE}\n\n## The finding (${finding.file}:${finding.line ?? '?'}, listed outside the diff)\n\n**bugbot:** ${finding.severity}: ${finding.title}\n\n${finding.detail}\n\n${said}\n\n## Files at the PR head (the code as it is now)\n\n${context}`);
+        if (j.error) {
+            log({ event: 'bugbot-error', pr: pr.url, error: `outside judgement: ${j.error}`, end: metrics.end });
+            continue;
+        }
+        if (!o['dry-run']) {
+            const body = `${outsideMark(pr.headSha, finding.title, j.decision)}\n${j.decision === 'accept' ? '**Resolved:**' : '**Still open:**'} _${finding.title}_\n\n${j.reply}\n\n<sub>bugbot</sub>`;
+            const post = ghOnHead(pr, pr.headSha, ['api', `repos/${pr.slug}/issues/${pr.number}/comments`, '-X', 'POST', '--input', '-'], { input: JSON.stringify({ body }) });
+            if (post.code) {
+                log({ event: 'bugbot-error', pr: pr.url, error: `reply failed: ${String(post.err).slice(0, 200)}` });
+                continue;
+            }
+        }
+        log({ event: 'bugbot-outside', pr: pr.url, path: finding.file, title: finding.title, decision: j.decision, dryRun: o['dry-run'] || undefined });
+        answered++;
+    }
+    return answered;
 }
 
 /** Answer replies on bugbot's own threads: resolve the ones whose reply holds, keep the rest open. */
@@ -103,14 +150,7 @@ export async function answerThreads(pr, budget) {
         const changedText = `## ${changed ? 'Files changed since the finding was posted' : 'Files in the PR'} (a fix may be in any of them)\n\n${changedList.map((f) => `- ${f}`).join('\n') || '(none)'}`;
         const conversation = t.comments.map((c) => `**${c.author}:** ${stripComments(c.body)}`).join('\n\n');
         const ask = `${JUDGE}\n\n## The thread (${t.path}:${t.line ?? '?'})\n\n${conversation}\n\n## Changes to ${t.path} since the finding was posted\n\n\`\`\`diff\n${delta}\n\`\`\`\n\n## The PR's current diff of ${t.path} (context, may be cut)\n\n\`\`\`diff\n${fileDiff}\n\`\`\`\n\n${changedText}\n\n## Files at the PR head (the code as it is now, including lines outside the diff)\n\n${headContext(pr, t, t.comments.slice(1).map((c) => c.body || '').join('\n'), changedList)}`;
-        // A reasoning model can spend the budget before the block: one retry with more room and a terser ask.
-        let metrics;
-        let j;
-        for (const [maxTokens, extra] of [[3000, ''], [8000, '\n\n**Output only the json block, nothing before it.**']]) {
-            metrics = await chat({ model: o.model, maxTokens, minutes: 6, stream: true, prompt: ask + extra });
-            j = parseThreadJudgement(metrics.finalText);
-            if (!j.error) break;
-        }
+        const { j, metrics } = await judge(ask);
         if (j.error) {
             log({ event: 'bugbot-error', pr: pr.url, thread: t.id, error: `judgement: ${j.error}`, end: metrics.end, detail: metrics.error ? String(metrics.error).slice(0, 200) : String(metrics.finalText || '').slice(0, 200) });
             continue;
