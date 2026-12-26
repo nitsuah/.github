@@ -31,7 +31,7 @@ import {
     reviewGate, sweepCandidates, prioritizeCandidates, shouldReviewHead, shouldApproveInPlace, isDependabot, isLockfileOnly,
     canAutoFix, autofixAttempts, buildHandoffComment, alreadyHandedBack, findingsFromThreads, actionableFindings, isImpPr,
     reviewsInLastDay, THREAD_MARK,
-    settledFindings, canClearVerdict, APPROVE_ASK_MARK, shouldAskCodeRabbitApproval,
+    settledFindings, canClearVerdict, acceptedOutside, outsideFindings, APPROVE_ASK_MARK, shouldAskCodeRabbitApproval,
     canRerollVerdict, shouldSupersedePartial,
     planUnjam, unjamRecord, unjamHeads, UNJAM_HOLD_REASONS,
     matchesSettled,
@@ -41,7 +41,7 @@ import { o, positionals, C, always, owner, sweepOwners, log, events, gh, ghJson 
 import { loadPr, riskFacts, ackAddedAfter } from './bugbot-pr.mjs';
 import { riskScan } from './risk-scan.mjs';
 import { riskHunks, riskPrompt, parseRiskReview, riskDecision, coverageGap, modelText } from './bugbot-risk.mjs';
-import { answerThreads, resolveThread } from './bugbot-threads.mjs';
+import { answerThreads, answerOutside, resolveThread } from './bugbot-threads.mjs';
 import { eachLimit } from './sweep.mjs';
 import { loadTiers } from './tiers.mjs';
 import { applyAutoFix } from './bugbot-fixrun.mjs';
@@ -276,9 +276,11 @@ async function handle(slug, number, { force = false, budget = { left: Infinity }
     // record a cleared verdict for the same head instead of waiting for a new commit.
     if (a.bugbot?.verdict === 'request_changes' && !o['dry-run']) {
         const review = pr.reviews.find((r) => r.url === a.bugbot.url);
+        if (await answerOutside(pr, review, budget)) pr = loadPr(slug, number);
+        const accepted = acceptedOutside(outsideFindings(review?.body), { sha: pr.headSha, comments: pr.comments, trusted: trustedAuthors() });
         const openBugbot = pr.threads.filter((t) => !t.isResolved && String(t.comments[0]?.body || '').includes(THREAD_MARK)).length;
-        if (canClearVerdict({ verdict: a.bugbot.verdict, scope: a.bugbot.scope, openBugbotThreads: openBugbot, reviewBody: review?.body })) {
-            const body = `<!-- bugbot sha=${pr.headSha} verdict=comment scope=full -->\n### Bugbot review: 💬 Findings answered\n\nEvery finding from the [earlier review](${a.bugbot.url}) of this commit was answered on its thread and resolved, so the verdict is cleared.\n\n<sub>bugbot</sub>`;
+        if (canClearVerdict({ verdict: a.bugbot.verdict, scope: a.bugbot.scope, openBugbotThreads: openBugbot, reviewBody: review?.body, accepted })) {
+            const body = `<!-- bugbot sha=${pr.headSha} verdict=comment scope=full -->\n### Bugbot review: 💬 Findings answered\n\nEvery finding from the [earlier review](${a.bugbot.url}) of this commit was answered and accepted, so the verdict is cleared.\n\n<sub>bugbot</sub>`;
             const post = ghOnHead(pr, pr.headSha, ['api', `repos/${pr.slug}/pulls/${pr.number}/reviews`, '-X', 'POST', '--input', '-', '--jq', '.html_url'], {
                 input: JSON.stringify({ commit_id: pr.headSha, event: 'COMMENT', body }),
             });
