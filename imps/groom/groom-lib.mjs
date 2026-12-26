@@ -9,8 +9,9 @@ import { promotionVerdict, groomedComment } from './groom-promote.mjs';
 import { groomEligible, namedPaths, fetchNamedFiles, fetchRepoTree, treeExists, treeContext, DRAFT_CHECKLIST } from './groom-select.mjs';
 import { finishDraft } from './groom-normalize.mjs';
 import { fitCommand } from './groom-profile.mjs';
-import { DEFAULT_MODEL, jobModel } from '../job-model.mjs';
-import { RAW_ROUTE_HEADERS } from '../router-config.mjs';
+import { chat } from '../chat.mjs';
+import { jobModel } from '../job-model.mjs';
+import { plainAnswer } from '../planner.mjs';
 
 export const DRAFT_MARK = '<!-- imp-brief-draft -->';
 export const DRAFT_TTL_DAYS = 7;
@@ -134,9 +135,9 @@ export function clipLines(text, max) {
     return kept.length ? `${kept.join('\n')}\n${tail}` : tail;
 }
 
-/** Draft a brief via 9router chat completion. Retry once after 2s; use [::1] for localhost. */
-export async function draftBrief({ router, owner, repo, issue, title, body, context, maxLines, allow, example }) {
-    const sys = `You are an imps groomer. Write a brief in the STANDARD.md format for an imp to implement.
+/** Draft a brief with one streamed 9router call. Unstreamed, a long draft hit its 3-minute limit on every pass (motor-pool#418). */
+export async function draftBrief({ router, owner, repo, issue, title, body, context, maxLines, allow, example, ask = chat }) {
+    const prompt = `You are an imps groomer. Write a brief in the STANDARD.md format for an imp to implement.
 
 The brief MUST be valid front-matter + body:
 - Front matter keys: repo, issue, test, maxLines, allow (lint and format optional)
@@ -164,44 +165,14 @@ ${DRAFT_CHECKLIST}
 
 Output ONLY the brief as a fenced markdown block. No explanation.`;
 
-    const url = new URL(router.baseUrl);
-    const isLocalhost = url.hostname === 'localhost' || url.hostname === '127.0.0.1';
-    const targetUrl = isLocalhost ? router.baseUrl.replace('localhost', '[::1]').replace('127.0.0.1', '[::1]') : router.baseUrl;
+    const text = await plainAnswer((q) => ask({ model: jobModel('brief'), baseUrl: router.baseUrl, apiKey: router.key, ...q }), { prompt, maxTokens: 8000 });
+    return finishDraft(fenceFrontMatter(unfence(text)), repo).text;
+}
 
-    let lastErr;
-    for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-            const res = await fetch(`${targetUrl}/messages`, {
-                method: 'POST',
-                signal: AbortSignal.timeout(180_000), // an 8k-token draft often needs more than a minute
-                headers: {
-                    'content-type': 'application/json',
-                    'x-api-key': router.key || '',
-                    'anthropic-version': '2023-06-01',
-                    ...RAW_ROUTE_HEADERS,
-                },
-                body: JSON.stringify({
-                    model: attempt ? DEFAULT_MODEL : jobModel('brief'), // the retry asks MAX
-                    max_tokens: 8000,
-                    stream: false,
-                    system: sys,
-                    messages: [{ role: 'user', content: 'Write the brief.' }],
-                }),
-            });
-
-            if (!res.ok) throw new Error(`9router draft failed: ${res.status} ${await res.text()}`);
-            const data = await res.json();
-            // 9router models often lead with a thinking block: join the text blocks, not content[0].
-            const text = (data.content || []).filter((b) => b?.type === 'text').map((b) => b.text).join('\n');
-            // Greedy to the last fence, so an inner ``` block cannot truncate the brief; brieflint then rejects it.
-            const m = text.match(/```(?:markdown|md)?\n([\s\S]*)\n```/);
-            return finishDraft(fenceFrontMatter((m ? m[1] : text).trim()), repo).text;
-        } catch (e) {
-            lastErr = e;
-            if (attempt === 0) await new Promise(r => setTimeout(r, 2000));
-        }
-    }
-    throw lastErr;
+/** The text inside the answer's outer fence. Greedy, so an inner ``` block cannot cut the brief short; the closing fence may be missing. */
+export function unfence(text) {
+    const m = text.match(/```(?:markdown|md)?[ \t]*\n([\s\S]*)\n```/);
+    return (m ? m[1] : text.trim().replace(/^```(?:markdown|md)?[ \t]*\n/, '')).trim();
 }
 
 /**
@@ -317,9 +288,9 @@ export async function runGroom({
     maxLines = DEFAULTS.maxLines,
     dryRun = false,
     singleRepo = null,
-    searchPaceMs = 2100,
     poster = null,
     briefAuthors = ['nitsuah'],
+    ask = chat,
 } = {}) {
     const results = { candidates: 0, drafted: 0, skipped: 0, promoted: [], held: [], errors: [] };
 
@@ -341,6 +312,15 @@ export async function runGroom({
         return results;
     }
 
+    // One search for every repo: one each was about 40 calls a pass, and GitHub refused the later ones (403).
+    let found = [];
+    try {
+        found = ghJson(['search', 'issues', '--owner', owner, '--state', 'open', '--limit', '1000', '--json', 'repository,number,title,labels,body,createdAt,author', ...(singleRepo ? ['--', `repo:${owner}/${singleRepo}`] : [])]) || [];
+    } catch (e) {
+        results.errors.push(`search failed: ${e.message}`);
+        return results;
+    }
+
     // Set of repo#number already considered in this run (cross-repo dedupe)
     const seen = new Set();
 
@@ -355,32 +335,17 @@ export async function runGroom({
         if (config.groomRequireQuiet === true && !isQuietRepo(repoInfo, quietHours)) continue;
         let example;
 
-        // Search for untriaged issues in this repo
-        let issues = [];
-        try {
-            // GitHub allows 30 search calls a minute; one search per repo across
-            // ~70 repos tripped it (403), so pace them.
-            if (searchPaceMs > 0) await new Promise((r) => setTimeout(r, searchPaceMs));
-            const searchResults = ghJson([
-                'search', 'issues', '--owner', owner, '--state', 'open',
-                '--limit', '50', '--json', 'repository,number,title,labels,body,createdAt,author',
-                '--', `repo:${owner}/${repo} -label:imp:*`
-            ]);
-            issues = searchResults
-                .filter((i) => i.repository?.name === repo) // keep only results for this repo
-                .map((i) => ({
-                    repo: i.repository.name,
-                    number: i.number,
-                    title: i.title,
-                    body: i.body || '',
-                    labels: labelNames(i.labels),
-                    createdAt: i.createdAt,
-                    author: i.author?.login || '',
-                }));
-        } catch (e) {
-            results.errors.push(`search failed for ${repo}: ${e.message}`);
-            continue;
-        }
+        const issues = found
+            .filter((i) => i.repository?.name === repo)
+            .map((i) => ({
+                repo: i.repository.name,
+                number: i.number,
+                title: i.title,
+                body: i.body || '',
+                labels: labelNames(i.labels),
+                createdAt: i.createdAt,
+                author: i.author?.login || '',
+            }));
 
         for (const issue of issues) {
             if (results.drafted >= remaining) break;
@@ -419,7 +384,7 @@ export async function runGroom({
                 const draft = await draftBrief({
                     router, owner, repo: issue.repo, issue: issue.number,
                     title: issue.title, body: issue.body, context,
-                    maxLines, allow: allowGuess, example,
+                    maxLines, allow: allowGuess, example, ask,
                 });
                 const briefText = String(draft).replace(/^(?:test|lint|format):.*$/gm, (line) => fitCommand(line, tree));
 
