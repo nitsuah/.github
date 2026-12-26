@@ -29,6 +29,7 @@ import { prRisk, dropStaleAck } from './checks.mjs';
 import { lockPush, pushUnlocked } from './push-lock.mjs';
 import { ciLogExcerpt } from './failure-excerpt.mjs';
 import { expectedFamilies } from './served-model.mjs';
+import { scopeProblem } from './scope.mjs';
 import { answeredOnly, feedbackLeft, freshGate, salvageDecisions, salvageOn, withoutEmptyFixes } from './fix-salvage.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -99,6 +100,16 @@ say('items', { round, items: items.map((i) => `${i.id} (${i.kind}, ${i.author})`
 if (dry) process.exit(0);
 
 // ── 3. the imp's round, in the PR's own worktree ─────────────────────────
+// The round commits, gates and may reset by the run's accepted scope: without it, leave the worktree alone.
+const held = scopeProblem(r.scope, loadBrief(r.brief, r.worktree).meta.allow, r.brief);
+if (held) {
+    const why = `scope not verified: ${held}`;
+    sh('gh', ['label', 'create', 'imp:needs-human', '-R', slug, '-c', 'd93f0b', '-d', 'An imp could not finish this; a human or the hypervisor should look', '--force']);
+    sh('gh', ['pr', 'edit', String(number), '-R', slug, '--add-label', 'imp:needs-human']);
+    sh('gh', ['pr', 'comment', String(number), '-R', slug, '-b', `<!-- imp-fix -->\nNo fix round was run (${why}). The worktree was not changed. Answer the feedback by hand, or close this PR and requeue the issue.\n\nLabelled imp:needs-human.`]);
+    say('needs-human', { why, items: items.map((i) => i.id) });
+    process.exit(0);
+}
 // Others (a human, the hypervisor) may have pushed to the branch: fast-forward first.
 sh('git', ['-C', r.worktree, 'fetch', '-q', 'origin', pr.headRefName]);
 if (git(r.worktree, 'merge', '--ff-only', '-q', `origin/${pr.headRefName}`).code) throw new Error('worktree diverged from the PR branch; not touching it');
@@ -116,7 +127,7 @@ let decisions = parseFixDecisions(metrics.finalText, items);
 const headMoved = () => git(r.worktree, 'rev-parse', 'HEAD').out !== before;
 const canSalvage = salvageOn(metrics, expectedFamilies(readHomeConfig(), process.env));
 const modelCommitted = headMoved();
-if (!modelCommitted && canSalvage) autoCommitScoped(r.worktree, String(bm.allow || '').split(',').map((s) => s.trim()).filter(Boolean), r.issue);
+if (!modelCommitted && canSalvage) autoCommitScoped(r.worktree, r.scope.paths, r.issue);
 const runnerCommitted = !modelCommitted && headMoved();
 const committed = headMoved();
 decisions = withoutEmptyFixes(decisions, committed);
@@ -144,7 +155,8 @@ if (salvaged) {
 }
 if (incomplete && !salvaged) {
     let rollbackFailure = null;
-    if (committed) {
+    // A gate that stopped on the scope touches nothing, and neither does the rollback.
+    if (committed && !g?.scopeHeld) {
         const rollback = git(r.worktree, 'reset', '-q', '--hard', before);
         if (rollback.code) rollbackFailure = (rollback.err || 'git reset failed').trim();
     }
@@ -177,7 +189,7 @@ if (committed) {
 }
 record.gate = committed ? { pass: gatePass, reasons } : null;
 if (committed && !gatePass) {
-    const rollback = git(r.worktree, 'reset', '-q', '--hard', before);
+    const rollback = g?.scopeHeld ? { code: 0 } : git(r.worktree, 'reset', '-q', '--hard', before);
     const rollbackFailure = rollback.code ? (rollback.err || 'git reset failed').trim() : null;
     record.at = feedbackCutoff({ previousSince: since, failed: true, completedAt: record.at });
     sh('gh', ['label', 'create', 'imp:needs-human', '-R', slug, '-c', 'd93f0b', '-d', 'An imp could not finish this; a human or the hypervisor should look', '--force']);

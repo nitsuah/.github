@@ -28,7 +28,7 @@ test('the gate cleans untracked test/lint artifacts outside allow in normal mode
     const i = src.indexOf("IMPS_GATE_CLEAN_ARTIFACTS !== '0'");
     const j = src.indexOf('const dirtyAfterChecks', i);
     assert.ok(i > 0 && j > i, 'artifact cleanup runs before the final dirty check');
-    assert.match(src.slice(i, j), /removeStrayUntracked\(r\.worktree, meta\.allow\)/);
+    assert.match(src.slice(i, j), /removeStrayUntracked\(r\.worktree, scope\)/);
 });
 
 test('checkRewrites: tracked files outside allow rewritten by the checks, only from a clean pre-check tree', () => {
