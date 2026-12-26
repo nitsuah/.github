@@ -34,6 +34,7 @@ Files in this folder:
 | `templates/journeys.yml` | Caller workflow for a repo. |
 | `templates/playwright.journeys.config.js` | Journeys config that extends a repo's Playwright config. |
 | `../.github/workflows/journeys.yml` | The reusable workflow: a read-only job runs the journeys in Docker; a second job files issues. |
+| `../.github/workflows/journeys-snapshots.yml`, `snapshot-patch.mjs` | Reusable workflow that refreshes baselines and opens a draft PR. |
 
 Pilot: **nitsuah/fire** (`tests/journeys/`, `.github/workflows/journeys.yml`). Copy from there when a template isn't enough.
 
@@ -119,6 +120,25 @@ Pilot: **nitsuah/fire** (`tests/journeys/`, `.github/workflows/journeys.yml`). C
 ### Baselines and fix PRs
 
 A fix that changes the UI fails its own journey's visual step. That's intended: the PR must regenerate the affected baselines in Docker (`--update-snapshots`, with `tests/journeys` mounted) and commit them, so the reviewer sees the before/after PNG diff in the PR. Known bugs are visible in baselines until fixed (fire: the clipped allocation legend, #167).
+
+### Refreshing baselines from the Actions tab
+
+Add this as `.github/workflows/journeys-snapshots.yml` in the repo and run it from the Actions tab. It opens a draft PR with the changed PNGs into `ref`; with no changes it opens none. It uses the repo's own `GITHUB_TOKEN` (`contents` and `pull-requests` write in the PR job only) and needs no secret, but the repo must allow Actions to create pull requests (Settings → Actions → General).
+
+```yaml
+name: Journeys snapshots
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: Branch to refresh, default: main }
+jobs:
+  snapshots:
+    permissions: { contents: write, pull-requests: write }
+    uses: nitsuah/.github/.github/workflows/journeys-snapshots.yml@KIT_SHA
+    with:
+      ref: ${{ inputs.ref }}
+      image: mcr.microsoft.com/playwright:v1.63.0-jammy # the same image as journeys.yml
+```
 
 ## The fix loop (AI-once part 2)
 
