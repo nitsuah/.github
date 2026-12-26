@@ -332,7 +332,7 @@ function merge(rs) {
         // another agent (ChatGPT, demonguard) may have merged it first; that is fine
         const m = mergePr({ run: ghRun, repo: r.full, pr: p.number, headSha: gatedHead, body: TRAILER });
         if (!m.code) done++;
-        else if (m.deferred) log(`merge deferred ${r.full}#${p.number}: ${m.err}`);
+        else if (m.deferred || m.held) log(`merge deferred ${r.full}#${p.number}: ${m.err}`);
         else {
           const msg = String(m.err).split('\n')[0];
           // Another agent merging it first is fine; anything else is a failure the exit code must show.

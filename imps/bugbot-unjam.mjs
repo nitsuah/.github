@@ -9,7 +9,7 @@ import { isSwarmBranch } from './lease.mjs';
 export const UNJAM_MARK = (sha) => `<!-- bugbot-unjam sha=${sha} -->`;
 const UNJAM_ANY = /<!-- bugbot-unjam sha=([0-9a-f]{7,40}) -->/g;
 
-export const UNJAM_HOLD_LABELS = ['hold', 'do-not-merge', 'bugbot:skip'];
+export const UNJAM_HOLD_LABELS = ['hold', 'do-not-merge', 'bugbot:skip', 'security-review'];
 /** High-risk reasons the kit never acknowledges by itself: a change here could widen what the kit may do. */
 export const UNJAM_HOLD_REASONS = ['CI workflow or action', 'CODEOWNERS', 'environment file'];
 const RISK_GUARD_CHECK = /risk[- ]guard/i;
