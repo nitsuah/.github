@@ -31,6 +31,20 @@ pwsh -File $env:LOCALAPPDATA\imps-runner\imps\update.ps1    # pull latest kit in
 pwsh -File $env:LOCALAPPDATA\imps-runner\imps\uninstall.ps1 # remove tasks; keeps state
 ```
 
+## Add a worker machine (Windows)
+
+One **control** machine files, grooms, reviews and merges; every other machine only runs imps from the same GitHub queue. On the new PC:
+
+```powershell
+winget install -e --id Git.Git; winget install -e --id GitHub.cli   # then open a new terminal
+gh auth login
+gh repo clone nitsuah/.github $env:TEMP\github-kit
+pwsh -File $env:TEMP\github-kit\imps\join.ps1 -Install -Check      # installs what is missing; rerun until it says ready
+pwsh -File $env:TEMP\github-kit\imps\join.ps1 -RouterUrl http://<control PC ip>:20128
+```
+
+`join.ps1` checks the hardware, machine name and router, asks once for the 9router key (hidden), writes a worker-only `config.json` (`"roles": ["dispatch"]`), gives Docker 60% of the memory, clones the repos and runs `setup.ps1`. It keeps any file that already exists. Lanes size themselves to the machine (`capacity.mjs`: one per 3 GB of memory and 2 threads, 2 to 14, fewer when memory is short); `concurrency` in `config.json` overrides that. Leave with `uninstall.ps1`.
+
 ## Fresh machine (macOS / Linux)
 
 ```bash
@@ -146,7 +160,9 @@ Unit tests green is not safe to merge: workflows that run only on the merge to m
 `node imps/lease.mjs acquire <owner/repo> --holder swarm --ttl 6h` takes a lease: one open issue labelled `imps:lease` (title `imps lease`) in that repo, with `holder`, `machine`, `acquiredAt` and `expiresAt` in its front matter. `renew` pushes the expiry out, `release` closes the issue, `list` shows every lease. Acquire exits 0 when taken, 1 when another holder has an unexpired lease, 2 on an error; an expired lease is taken over and a comment says so. While a lease is unexpired, dispatch (picks and PR sweeps), felguard, both groomers and the splitter skip that repo, the same way they skip `excludeRepos` (which stays as the local override); bugbot still reviews the repo's PRs but never pushes autofixes to, acks or merges a `swarm/*` branch. One search per owner per cycle; a failed lookup logs and treats nothing as leased. Kill switch: `IMPS_LEASES=0` or config `"leases": false`.
 
 ## Machine roles and the single merger
-`roles` in `~/.imps/config.json` (or `IMPS_ROLES=dispatch,merge`) lists the loops a machine runs; the default is all of them, so a machine with no `roles` behaves as before. A loop whose role is off exits at once and prints one `role-off` line. Roles: `dispatch` (the dispatcher), `warlocks` (felguard, both groomers, the splitter), `bugbot` (review and sweep), `merge`, `swarm` (`swarm.mjs`) and `vuln` (reserved for the vuln pipeline; nothing here checks it yet). Suggested layout: a control-plane machine runs `dispatch`, `warlocks`, `bugbot` and `merge`; a swarm machine runs `swarm` only (its leads take repo leases, see above); a vuln machine runs `vuln` only.
+Two dispatchers may pick the same issue. Each posts its claim, waits 4 seconds and reads back: the oldest open claim keeps it, the other deletes its comment and moves on (`claim-race.mjs`, event `claim-lost`).
+
+`roles` in `~/.imps/config.json` (or `IMPS_ROLES=dispatch,merge`) lists the loops a machine runs; the default is all of them, so a machine with no `roles` behaves as before. A loop whose role is off exits at once and prints one `role-off` line. Roles: `dispatch` (the dispatcher), `warlocks` (felguard, both groomers, the splitter, the feeder, RSI, the lockfile lane and guard-pin PRs), `bugbot` (review and sweep), `merge`, `swarm` (`swarm.mjs`) and `vuln` (reserved for the vuln pipeline; nothing here checks it yet). Suggested layout: a control-plane machine runs `dispatch`, `warlocks`, `bugbot` and `merge`; a swarm machine runs `swarm` only (its leads take repo leases, see above); a vuln machine runs `vuln` only.
 
 Every merge in the kit (bugbot unjam, an imp's own auto-merge, the PMO merge pass, demonguard) goes through `mergePr()` in `merge.mjs`, which needs the `merge` role. On any other machine the PR is only labelled `imps:merge-ready` and the loop logs it as deferred; the machine with the `merge` role merges it.
 

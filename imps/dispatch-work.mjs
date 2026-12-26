@@ -9,6 +9,7 @@ import { HOME_CONFIG, loadHomeConfig, dry, MACHINE, lastIssueEvent, log, gh, ghJ
 import { relabel, comment, note, giveUpInfra } from './dispatch-github.mjs';
 import { node, readLedger, ledgerRow } from './dispatch-proc.mjs';
 import { CLAIM_BEAT_MS } from './dispatch-claims.mjs';
+import { settleClaim } from './claim-race.mjs';
 import { briefBrokenNote } from './brief-broken-note.mjs';
 
 // ── an imp, end to end ────────────────────────────────────────────────────
@@ -45,6 +46,8 @@ export async function work(issue) {
         } catch (e) {
             log({ event: 'claim-comment-error', repo, number });
         }
+        const why = await settleClaim({ gh, slug, number, cid, machine: MACHINE });
+        if (why) return log({ event: 'claim-lost', repo, number, reason: why });
     }
     const beat = (pr) => {
         if (!cid) return;
