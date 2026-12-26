@@ -47,6 +47,8 @@ export function buildLine({ repo, since, prs, runs, mainRed = [], lead = 'sonnet
         lead_direct: mine.filter((p) => { const id = branchId(p); return id === null || !ids.has(id); }).length,
         blocked: mine.filter((p) => p.state === 'OPEN').map((p) => p.number),
         opened: mine.filter((p) => after(p.createdAt)).length, closed_unmerged: closed.length, reverts: reverts.map((p) => p.number), main_red_after: mainRed,
+        // The status line counts imp/* PRs from runs.jsonl, so it subtracts these.
+        merged_imp: merged.filter((p) => p.headRefName.startsWith('imp/')).length, closed_imp: closed.filter((p) => p.headRefName.startsWith('imp/')).length,
         notes,
     };
 }

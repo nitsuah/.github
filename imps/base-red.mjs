@@ -27,7 +27,19 @@ export function awaitedFiles({ test = '', allow = '', exists = () => false } = {
     });
 }
 
-/** The base run's output for the ledger and the issue note: npm's notices and warnings would otherwise fill the whole tail. */
+/**
+ * Names of the failing test files, the only thing read from the output that may be posted: repo-relative paths that exist in the
+ * repo or are listed in `allow:`. The output itself can echo arguments, so it stays in the local ledger.
+ */
+export function failingFiles(output = '', allow = '', exists = () => false) {
+    const listed = String(allow || '').split(',').map((a) => a.trim());
+    const found = String(output).split(/\r?\n/).filter((l) => /\bFAIL(?:ED)?\b|^\s*not ok\b|^\s*location:|^\s*[✗×✖]\s/.test(l))
+        .flatMap((l) => l.match(TEST_FILE) || []).map((p) => p.replace(/^(?:\/app\/|\.\/)/, ''))
+        .filter((p) => !p.startsWith('/') && !p.split('/').includes('..') && !p.includes('node_modules/') && (listed.includes(p) || exists(p)));
+    return [...new Set(found)].slice(0, 5);
+}
+
+/** The base run's output for the local ledger: npm's notices and warnings would otherwise fill the whole tail. */
 export const baseTail = (output = '') => tailOutput(String(output).split(/\r?\n/).filter((l) => !/^npm (?:notice|warn)\b/i.test(l)).join('\n'), 900);
 
 /** Names of failing tests in TAP or vitest/jest output, without the ones about `missing` files (a new test file is expected to be absent). */
@@ -79,7 +91,7 @@ export const baseKey = (meta = {}) => createHash('sha1').update(JSON.stringify([
  * A new commit on the default branch, a changed command or `allow:`, or a kit update releases it. IMPS_BASE_HOLD=0 turns it off.
  */
 export function heldBase(rows = [], row = {}, meta = {}, env = process.env) {
-    if (env.IMPS_BASE_HOLD === '0') return null;
+    if (env.IMPS_BASE_HOLD === '0' || env.IMPS_BASE_PREFLIGHT === '0') return null;
     const key = baseKey(meta);
     const prior = rows.findLast((r) => r.id !== row.id && r.repo === row.repo && r.issue === row.issue && r.baseSha === row.baseSha
         && r.kitSha === row.kitSha && r.baseTest?.key === key && r.baseTest.broken && !r.baseTest.timedOut && r.metrics?.end === 'brief-broken');

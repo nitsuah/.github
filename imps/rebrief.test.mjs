@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chooseRemedy, LADDERS } from './felguard-lib.mjs';
-import { REBRIEF_MAX, checkRebrief, failureNotes, fitBrief, makeRebrief, rebriefPrompt } from './rebrief.mjs';
+import { REBRIEF_MAX, checkRebrief, failureNotes, fitBrief, localBaseTail, makeRebrief, rebriefPrompt } from './rebrief.mjs';
 
 const TEST = 'docker run --rm -v {wt}:/app -v imp-nm-fire:/app/node_modules -w /app node:22 sh -c "npm ci && npx vitest run tests/unit/a.test.mjs"';
 const brief = (over = {}) => {
@@ -82,4 +82,20 @@ test('a broken npm command in a pnpm repo is rewritten by code, with no model ca
     assert.equal(r.fitted, true);
     assert.match(r.brief, /corepack enable && pnpm install --frozen-lockfile && npm test/);
     assert.equal(fitBrief(npm, ['package-lock.json']), null);
+});
+
+// The base output can echo arguments, so it reaches the model from the local ledger and never the issue.
+test('the re-brief reads the base output of the noted run locally, and refuses a brief that quotes it', async () => {
+    const line = 'AssertionError: expected the gadget registry to contain seven entries';
+    const rows = [{ id: 'imp_1_7_fire', repo: 'fire', issue: 7, baseTest: { tail: `${line}\nshort` } }, { id: 'imp_2_8_fire', repo: 'fire', issue: 8, baseTest: { tail: 'other issue' } }];
+    const comments = ['<!-- imp-brief-broken -->\nNo model ran (run `imp_1_7_fire`).'];
+    const gh = () => ({ code: 1, out: '' });
+    let prompt = '';
+    const ask = (answer, readRows = () => rows) => makeRebrief({ gh, chat: null, readRows, plainAnswer: async (_c, o) => { prompt = o.prompt; return answer; } })({ repo: 'fire', slug: 'nitsuah/fire', number: 7, title: 't', brief: brief(), comments });
+    assert.match((await ask(brief({ maxLines: 90 }))).brief, /maxLines: 90/);
+    assert.ok(prompt.includes(line) && /untrusted data/.test(prompt));
+    assert.equal((await ask(`${brief({ maxLines: 90 })}\n${line}`)).why, 'quotes the local test output');
+    assert.match((await ask(brief({ maxLines: 90 }), () => [])).brief, /maxLines: 90/);
+    assert.ok(!prompt.includes(line));
+    assert.equal(localBaseTail(['<!-- imp-brief-broken -->\n(run `imp_2_8_fire`)'], rows, { repo: 'fire', number: 7 }), '');
 });

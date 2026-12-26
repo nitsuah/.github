@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import { strictEqual, deepStrictEqual, ok } from 'node:assert';
-import { awaitedFiles, awaitsNewTest, baseKey, baseRedProblem, baseTail, heldBase, failingTests, preflightProblem, MAIN_RED } from './base-red.mjs';
+import { awaitedFiles, awaitsNewTest, baseKey, baseRedProblem, baseTail, failingFiles, failingTests, heldBase, preflightProblem, MAIN_RED } from './base-red.mjs';
 
 describe('baseRedProblem', () => {
     test('status 0 returns null', () => {
@@ -157,6 +157,12 @@ describe('heldBase', () => {
         for (const [r, m] of [[{ ...row, baseSha: 'def' }, meta], [row, { ...meta, test: 'npm run t' }], [row, { ...meta, allow: 'b.js' }], [{ ...row, issue: 8 }, meta], [{ ...row, kitSha: 'z' }, meta]])
             strictEqual(heldBase([prior], r, m, {}), null);
         strictEqual(heldBase([prior], row, meta, { IMPS_BASE_HOLD: '0' }), null);
+        strictEqual(heldBase([prior], row, meta, { IMPS_BASE_PREFLIGHT: '0' }), null);
         strictEqual(heldBase([{ ...prior, baseTest: { ...prior.baseTest, timedOut: true } }], row, meta, {}), null);
     });
+});
+
+test('failingFiles names only test files the repo or allow: has, and nothing else from the output', () => {
+    const out = ' FAIL  src/a.test.ts > does x\nnot ok 2 - /app/imps/b.test.mjs\n FAIL  ../../etc/c.test.js\n FAIL  made/up-secret.test.js\n ✓ src/passed.test.ts\nFAILED tests/test_new.py::t - token=abc';
+    deepStrictEqual(failingFiles(out, 'tests/test_new.py', (p) => !p.includes('made') && !p.includes('new')), ['src/a.test.ts', 'imps/b.test.mjs', 'tests/test_new.py']);
 });

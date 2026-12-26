@@ -45,6 +45,7 @@ import { answerThreads, resolveThread } from './bugbot-threads.mjs';
 import { eachLimit } from './sweep.mjs';
 import { loadTiers } from './tiers.mjs';
 import { applyAutoFix } from './bugbot-fixrun.mjs';
+import { followupSweep } from './followup.mjs';
 import { isSwarmBranch } from './lease.mjs';
 import { ghOnHead, trustedAuthors, statusDescription, writeStatus, dismissCodeRabbit } from './bugbot-head.mjs';
 import { runReview, carryOverVerdict } from './bugbot-review.mjs';
@@ -448,6 +449,7 @@ async function main() {
     // Heartbeat for the status line, even when nothing needed doing.
     log({ event: 'bugbot-sweep', prs: prs.length, acted: acted.length, always });
     console.log(`bugbot sweep: ${prs.length} PR(s), ${acted.length} acted${acted.length ? `: ${acted.map((r) => `${r.pr} ${r.action}`).join('; ')}` : ''}`);
+    await followupSweep({ dryRun: o['dry-run'] });
 }
 
 main().catch((e) => {

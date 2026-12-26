@@ -35,6 +35,7 @@ test('the line has every field lead.sh uses and counts from GitHub state', () =>
     assert.equal(l.lead_direct, 1); // swarm/99 has no runner log
     assert.deepEqual(l.blocked, [103]);
     assert.deepEqual(l.reverts, [105]);
+    assert.deepEqual([l.merged_imp, l.closed_imp], [prs.filter((p) => p.headRefName.startsWith('imp/') && p.mergedAt > SINCE).length, prs.filter((p) => p.headRefName.startsWith('imp/') && p.state === 'CLOSED' && !p.mergedAt).length]);
     assert.equal(l.closed_unmerged, 1);
     assert.deepEqual(l.main_red_after, [101]);
     assert.equal(l.notes, 'n');

@@ -25,7 +25,7 @@ test('dispatch-ctx starts the same way dispatch did: args, HOME, briefs dir, mac
 });
 
 // The dispatcher: the script and the modules split from it.
-const DISPATCH = ['dispatch.mjs', 'dispatch-router.mjs', 'dispatch-github.mjs', 'dispatch-proc.mjs', 'dispatch-claims.mjs', 'dispatch-sweeps.mjs', 'dispatch-work.mjs'];
+const DISPATCH = ['dispatch.mjs', 'dispatch-router.mjs', 'dispatch-github.mjs', 'dispatch-proc.mjs', 'dispatch-claims.mjs', 'dispatch-sweeps.mjs', 'dispatch-work.mjs', 'dispatch-lock.mjs', 'dispatch-pick.mjs'];
 
 test('every dispatch-ctx name that the dispatcher uses is exported and imported (the 12:13Z loadHomeConfig crash)', async () => {
     const { readFileSync } = await import('node:fs');

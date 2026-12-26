@@ -1,5 +1,5 @@
 // imp.mjs worktree work the runner does itself: running a brief command, `mode: script` runs, and clearing
-// whatever sits outside the brief's `allow:` list.
+// whatever sits outside the run's accepted `allow:` list (scope.mjs).
 // Moved out of imp.mjs unchanged.
 
 import { spawnSync } from 'node:child_process';
@@ -7,7 +7,11 @@ import { rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { strayUntracked, outOfScopeTracked, inScopeChanged, tailOutput } from './lib.mjs';
 import { DEFAULTS } from './defaults.mjs';
-import { git, gateShell } from './runner.mjs';
+import { git, gateShell, update, HOME } from './runner.mjs';
+import { writeTelemetry, gateFailureSignatures } from './telemetry.mjs';
+import { scopePaths, scopeProblem } from './scope.mjs';
+
+export { acceptScope } from './scope.mjs';
 
 export const NL = String.fromCharCode(10);
 
@@ -17,13 +21,32 @@ export function briefShell(wt, cmd, timeoutMs) {
 }
 
 /**
+ * The scope the gate may act on, or null after recording why it may not. Nothing in the worktree is touched on
+ * null. On success `meta.allow` becomes the recorded list, so every gate check reads the same one.
+ */
+export function gateScope(id, r, meta) {
+    const why = scopeProblem(r.scope, meta.allow, r.brief);
+    if (!why) {
+        meta.allow = r.scope.paths.join(', ');
+        return r.scope;
+    }
+    const reasons = [`scope not verified: ${why}; the gate stopped and left the worktree as it was`];
+    const head = git(r.worktree, 'rev-parse', 'HEAD').out;
+    // `scopeMissing` (a run from before the records) does not count against the issue (attempts.mjs, queue.mjs).
+    update(id, { gate: { pass: false, scopeHeld: true, ...(r.scope ? {} : { scopeMissing: true }), reasons, files: [], lines: 0, head, at: new Date().toISOString() } });
+    writeTelemetry({ home: HOME, runId: id, repo: r.repo, event: 'gate-end', outcome: 'gate-fail', failureSignatures: gateFailureSignatures(reasons) });
+    console.log(`gate failed: ${reasons[0]}`);
+    return null;
+}
+
+/**
  * A `mode: script` run: the brief's test command makes the change, and the
  * runner commits the changed files inside `allow:` (everything else is
  * restored or deleted). No model, no quota. The gate then runs as usual, so a
  * script that changes nothing fails "no commits" and a failing command fails
  * on its exit code. Returns the run's metrics.
  */
-export function scriptRun(id, wt, bm) {
+export function scriptRun(id, wt, bm, scope) {
     const t0 = Date.now();
     console.log(`script mode: ${bm.test}`);
     const limitMin = DEFAULTS.preflightMinutes;
@@ -31,15 +54,15 @@ export function scriptRun(id, wt, bm) {
     const out = [p.stdout, p.stderr].filter(Boolean).join(NL);
     process.stdout.write(tailOutput(out, 2000) + NL);
     const ran = p.status === 0 && !p.error;
-    const allow = String(bm.allow || '').split(',').map((s) => s.trim()).filter(Boolean);
-    removeStrayUntracked(wt, bm.allow);
-    revertOutOfScope(wt, bm.allow);
+    const allow = scopePaths(scope);
+    removeStrayUntracked(wt, scope);
+    revertOutOfScope(wt, scope);
     const files = inScopeChanged(porcelainStatus(wt, '--untracked-files=all'), allow);
     let committed = false;
     let gitFailure = null;
     let gitError = null;
     if (ran && files.length) {
-        const failedAdd = files.find((f) => git(wt, 'add', '--', f).code);
+        const failedAdd = files.find((f) => git(wt, 'add', '--', literal(f)).code);
         if (failedAdd) gitFailure = `git add failed for ${failedAdd}`;
         else {
             const subject = String(bm.commit || '').trim() || `chore: scripted update for #${bm.issue}`;
@@ -65,9 +88,12 @@ export function scriptRun(id, wt, bm) {
     };
 }
 
-/** Delete untracked files outside the brief's allow list; returns what was removed. */
-export function removeStrayUntracked(wt, allowCsv) {
-    const allow = String(allowCsv || '').split(',').map((s) => s.trim()).filter(Boolean);
+// A bracketed path (`app/[slug]/x`) is also a git glob that matches `app/s/x`: name exactly the one file.
+const literal = (p) => `:(literal)${p}`;
+
+/** Delete untracked files outside the accepted scope; returns what was removed. */
+export function removeStrayUntracked(wt, scope) {
+    const allow = scopePaths(scope);
     const strays = strayUntracked(porcelainStatus(wt, '--untracked-files=all'), allow);
     const removed = [];
     for (const p of strays) {
@@ -90,13 +116,13 @@ export function porcelainStatus(wt, ...args) {
 }
 
 /** Restore tracked out-of-scope files to HEAD (unstaging first); returns what was restored. */
-export function revertOutOfScope(wt, allowCsv) {
-    const allow = String(allowCsv || '').split(',').map((s) => s.trim()).filter(Boolean);
+export function revertOutOfScope(wt, scope) {
+    const allow = scopePaths(scope);
     const paths = outOfScopeTracked(porcelainStatus(wt), allow);
     const done = [];
     for (const p of paths) {
-        git(wt, 'reset', '-q', '--', p);
-        if (!git(wt, 'checkout', 'HEAD', '--', p).code) done.push(p);
+        git(wt, 'reset', '-q', '--', literal(p));
+        if (!git(wt, 'checkout', 'HEAD', '--', literal(p)).code) done.push(p);
     }
     return done;
 }
