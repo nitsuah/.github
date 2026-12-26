@@ -1,7 +1,6 @@
 {
   "note": "Source files already over the size threshold (imps/guards/size-ratchet.mjs, 650 lines since 2026-12-16). Each may only shrink: lower the number when you split a file, and remove the entry once it's under the limit.",
   "files": {
-    "imps/imp.mjs": 703,
-    "imps/runner.mjs": 755
+    "imps/imp.mjs": 703
   }
 }
