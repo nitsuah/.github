@@ -3,13 +3,15 @@
 //   node feed.mjs [--dry-run] [--repo name]
 // Opt-in: ~/.imps/config.json { "feed": true } (a --dry-run works without it and files nothing). The dispatcher starts it
 // when the queue is low (feed-trigger.mjs), so it needs no task of its own.
-// Config: feedBelow, feedPerRun, feedDailyCap, feedEveryMinutes, feedRepos: [...].
+// Config: feedBelow, feedPerRun, feedDailyCap, feedEveryMinutes, feedLanes, feedReadyPerRepo, feedRepos: [...].
 // State: ~/.imps/feed.json. Every filed issue and skip reason: ~/.imps/feed.jsonl. Contract: STANDARD.md § Feeder.
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { feedLanes, reclaimDockerCache } from './capacity.mjs';
 import { DEFAULTS } from './defaults.mjs';
 import { feedOrder, feedPaused, pausedLine } from './feed-tiers.mjs';
 import { BRIEF_MARK, configNumber, isPidAlive, normalizeRepoExclusions, parseBriefAuthors } from './lib.mjs';
@@ -20,7 +22,7 @@ import { targetCheckout } from './checkout.mjs';
 import { PLANNER_RULES, PLANNER_RUN, closeCheckout, evidence, openCheckout, plainAnswer, plannerAnswer, plannerOn, withEvidence } from './planner.mjs';
 import { groomEligible, fetchRepoTree, treeContext, treeExists } from './groom/groom-select.mjs';
 import { promotionVerdict, sensitiveTerm } from './groom/groom-promote.mjs';
-import { FEED_DEFAULTS, RETRY_TRIES, buildBrief, handOff, epicDone, refusal, refusedBefore, retryDue, freshRefusal, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
+import { FEED_DEFAULTS, RETRY_TRIES, buildBrief, handOff, inPool, epicDone, refusal, refusedBefore, retryDue, freshRefusal, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
 import { TASTE_DEFAULTS, TASTE_LABEL, parseTaste, tasteBody, tasteCandidates, tasteCriticPrompt, tasteProblem, tastePrompt, tasteRecord } from './tastemaker.mjs';
 import { epicFiles, epicFinished, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
 import { SIZE_DEFAULTS, countLines } from './guards/size-ratchet.mjs';
@@ -49,6 +51,7 @@ const limits = {
     below: configNumber(config, 'feedBelow', FEED_DEFAULTS.below),
     perRun: configNumber(config, 'feedPerRun', FEED_DEFAULTS.perRun),
     dailyCap: configNumber(config, 'feedDailyCap', FEED_DEFAULTS.dailyCap),
+    readyPerRepo: configNumber(config, 'feedReadyPerRepo', FEED_DEFAULTS.readyPerRepo),
 };
 const gh = (args) => {
     const r = spawnSync('gh', args, { encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 });
@@ -75,6 +78,7 @@ const STATE = join(HOME, 'feed.json');
 const state = { fed: [], rejected: {}, ...readJson(STATE, {}), triedAt: new Date().toISOString() };
 const save = () => { if (!dry) writeFileSync(STATE, `${JSON.stringify(state, null, 2)}\n`); };
 const today = new Date().toISOString().slice(0, 10);
+const fedToday = () => state.fed.filter((f) => f.at.startsWith(today)).length;
 
 // A run that died mid-filing left an issue with no brief: close it and free the task (it still counts for the day).
 for (const f of state.fed.filter((x) => x.filing)) {
@@ -112,7 +116,7 @@ try {
     log({ event: 'hold', reason: `queue unreadable: ${e.message}` });
     process.exit(0);
 }
-const hold = feedHold({ ready, filedToday: state.fed.filter((f) => f.at.startsWith(today)).length, rows: ledger, limits, circuitOpen: readJson(join(HOME, 'circuit.json'), {}).open === true });
+const hold = feedHold({ ready, filedToday: fedToday(), rows: ledger, limits, circuitOpen: readJson(join(HOME, 'circuit.json'), {}).open === true });
 if (hold) {
     log({ event: 'hold', reason: hold });
     if (!dry) process.exit(0);
@@ -136,25 +140,28 @@ const repos = tiered.order;
 let poster = null;
 try { poster = gh(['api', 'user', '--jq', '.login']).trim(); } catch { /* the promotion check holds an unknown poster */ }
 
-let planned = new Set(); // who answered for the current repo: 'runner', 'chat' or both
-let checkout = null; // the current repo's clean checkout: { repoDir, dir }, dir null when it could not be made
-let found = ''; // what the runner read for the work at hand: the draft and the second review use it too
+// Several repos are planned at once, so each has its own scratch state:
+//   planned:  who answered for it: 'runner', 'chat' or both
+//   checkout: its clean checkout: { repoDir, dir }, dir null when it could not be made
+//   found:    what the runner read for the work at hand: the draft and the second review use it too
+const scratch = new AsyncLocalStorage();
 /** With `look`, a read-only runner looks at the repo first. If it gives no answer, one plain 9router call answers from what it read. */
 const ask = async (prompt, maxTokens, { repo = null, look = false } = {}) => {
+    const s = scratch.getStore();
     if (look && plannerOn(config)) {
-        if (!checkout) {
+        if (!s.checkout) {
             const repoDir = targetCheckout(repo, { exists: existsSync, originOf: (d) => git(d, 'remote', 'get-url', 'origin').out }).path;
-            checkout = { repoDir, dir: openCheckout(repoDir, join(HOME, 'plan', repo), git) };
+            s.checkout = { repoDir, dir: openCheckout(repoDir, join(HOME, 'plan', repo), git) };
         }
-        const m = checkout.dir && await runClaude({ ...PLANNER_RUN, cwd: checkout.dir, model: 'MAX', prompt: `${prompt}${PLANNER_RULES}`, transcript: join(HOME, 'plan', `${repo}.jsonl`) });
-        try { found = m ? evidence(readFileSync(join(HOME, 'plan', `${repo}.jsonl`), 'utf8'), checkout.dir) : ''; } catch { found = ''; }
+        const m = s.checkout.dir && await runClaude({ ...PLANNER_RUN, cwd: s.checkout.dir, model: 'MAX', prompt: `${prompt}${PLANNER_RULES}`, transcript: join(HOME, 'plan', `${repo}.jsonl`) });
+        try { s.found = m ? evidence(readFileSync(join(HOME, 'plan', `${repo}.jsonl`), 'utf8'), s.checkout.dir) : ''; } catch { s.found = ''; }
         const text = m && plannerAnswer(m);
-        if (text) { planned.add('runner'); return text; }
-        if (!found) log({ event: 'planner-fallback', repo, reason: m ? `${m.end}, ${m.toolTurns} lookups` : 'no checkout' });
+        if (text) { s.planned.add('runner'); return text; }
+        if (!s.found) log({ event: 'planner-fallback', repo, reason: m ? `${m.end}, ${m.toolTurns} lookups` : 'no checkout' });
     }
-    planned.add(repo && found ? 'runner' : 'chat');
-    if (repo) prompt = withEvidence(prompt, found);
-    return plainAnswer(chat, { prompt, maxTokens, looked: Boolean(repo && found) });
+    s.planned.add(repo && s.found ? 'runner' : 'chat');
+    if (repo) prompt = withEvidence(prompt, s.found);
+    return plainAnswer(chat, { prompt, maxTokens, looked: Boolean(repo && s.found) });
 };
 
 /** Nothing an imp can do here: make the product call for one waiting TASKS.md item and file it to be sliced (tastemaker.mjs). One per pass. */
@@ -182,6 +189,7 @@ async function taste({ repo, all, tree, why }) {
     const body = tasteBody(t, item, today);
     const critic = parseVerdict(await ask(tasteCriticPrompt({ item, spec: `${t.title}\n${body}` }), 8000, { repo }));
     if (!critic.ok) { setAside(repo, `taste:${item.key}`, `critic: ${critic.why}`); why.push(`taste critic: ${critic.why}`); return null; }
+    if (tasted) return null; // another repo's spec was filed while this one was planned
     if (dry) return { tasted: `${repo} (dry run)`, task: item.title.slice(0, 80), brief: `${t.title}\n${body}` };
     for (const [l, c] of [[TASTE_LABEL, 'c5def5'], [SPLIT_LABEL, 'fbca04']]) {
         try { gh(['label', 'create', l, '-R', `${owner}/${repo}`, '-c', c]); } catch { /* exists */ }
@@ -196,7 +204,7 @@ async function taste({ repo, all, tree, why }) {
     } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-const setAside = (repo, key, why) => { state.rejected[`${repo}:${key}`] = refusal(state.rejected[`${repo}:${key}`], why, [...planned].join('+'), new Date().toISOString()); };
+const setAside = (repo, key, why) => { state.rejected[`${repo}:${key}`] = refusal(state.rejected[`${repo}:${key}`], why, [...scratch.getStore().planned].join('+'), new Date().toISOString()); };
 
 /** Two tries at a draft: the second one sees exactly which checks the first one failed. */
 async function draftFor(repo, prompt, pick, contents, testOnly) {
@@ -338,7 +346,7 @@ async function feedRepo(repo) {
     const info = JSON.parse(gh(['api', `repos/${owner}/${repo}`, '--jq', '{private,archived}']));
     if (info.private || info.archived) return { skip: 'private or archived' };
     const open = JSON.parse(gh(['issue', 'list', '-R', `${owner}/${repo}`, '--state', 'open', '--limit', '100', '--json', 'number,title,labels,body,author']));
-    if (!dry && open.some((i) => i.labels.some((l) => l.name === 'imp:ready'))) return { skip: 'already has ready work' };
+    if (!dry && open.filter((i) => i.labels.some((l) => l.name === 'imp:ready')).length >= limits.readyPerRepo) return { skip: 'already has ready work' };
     const md = file(repo, 'TASKS.md') ?? file(repo, 'docs/TASKS.md') ?? '';
     const fresh = (key) => freshRefusal(state.rejected[`${repo}:${key}`], key, { retryDays: limits.retryDays, planner: plannerOn(config) });
     const all = parseTasks(md);
@@ -376,6 +384,8 @@ async function feedRepo(repo) {
     if (!critic.ok) return reject(`critic: ${critic.why}`);
     if (dry) return { filed: `${repo} (dry run)`, task: item.title.slice(0, 80), brief: `${draft.title}\n${brief(1)}` };
 
+    // Nothing below awaits, so repos planned at the same time cannot pass the daily cap together.
+    if (fedToday() >= limits.dailyCap) return { skip: 'daily cap reached while this was planned' };
     const dir = mkdtempSync(join(tmpdir(), 'imp-feed-'));
     const body = (text) => { const p = join(dir, 'body.md'); writeFileSync(p, text); return p; };
     let issue;
@@ -387,7 +397,7 @@ async function feedRepo(repo) {
         const url = gh(['issue', 'create', '-R', `${owner}/${repo}`, '--title', draft.title, '--body-file', body(`${draft.why}\n\n${testOnly ? item.title : item.parent ? `Part of #${item.parent}.` : `${slice ? 'One slice of a TASKS.md item' : 'From TASKS.md'}: ${item.title}`}\n\nFiled by the imps feeder.`)]).trim();
         issue = Number(url.split('/').pop());
         // Recorded before anything else can fail, so the task is never filed twice (and the daily cap counts it).
-        rec = { repo, issue, key: item.key, title: draft.title, command: recipe.test, planner: [...planned].join('+'), at: new Date().toISOString(), outcome: '', filing: true };
+        rec = { repo, issue, key: item.key, title: draft.title, command: recipe.test, planner: [...scratch.getStore().planned].join('+'), at: new Date().toISOString(), outcome: '', filing: true };
         state.fed.push(rec);
         save();
         gh(['issue', 'comment', String(issue), '-R', `${owner}/${repo}`, '--body-file', body(`${BRIEF_MARK}\nFiled by the imps feeder. Remove \`imp:ready\` to stop it.\n\`\`\`markdown\n${brief(issue)}\n\`\`\`\n`)]);
@@ -407,22 +417,28 @@ async function feedRepo(repo) {
 
 let filed = 0;
 let upper = 0; // filings in Tier 1-2 repos: Tier 3 is fed only while this is 0
-for (const repo of repos) {
-    if (filed >= limits.perRun) break;
-    if (state.fed.filter((f) => f.at.startsWith(today)).length >= limits.dailyCap) { log({ event: 'hold', reason: 'daily cap reached' }); break; }
-    if (upper > 0 && tiered.fallback.has(repo)) { log({ event: 'skip', repo, reason: 'tier 3: fed only when Tier 1-2 filed nothing' }); continue; }
-    if (repoPaused(state.fed, repo)) { log({ event: 'skip', repo, reason: 'paused: 2 of its last 3 fed issues failed' }); continue; }
+async function feedOne(repo) {
+    if (filed >= limits.perRun) return;
+    if (fedToday() >= limits.dailyCap) return log({ event: 'hold', repo, reason: 'daily cap reached' });
+    if (upper > 0 && tiered.fallback.has(repo)) return log({ event: 'skip', repo, reason: 'tier 3: fed only when Tier 1-2 filed nothing' });
+    if (repoPaused(state.fed, repo)) return log({ event: 'skip', repo, reason: 'paused: 2 of its last 3 fed issues failed' });
+    const s = scratch.getStore();
+    const startedAt = Date.now();
+    const done = (e) => log({ ...e, planner: [...s.planned].join('+') || undefined, seconds: Math.round((Date.now() - startedAt) / 1000) });
     try {
-        planned = new Set();
-        checkout = null;
-        found = '';
         const r = await feedRepo(repo);
         if (r.filed) { filed++; if (!tiered.fallback.has(repo)) upper++; }
-        log(r.filed ? { event: 'filed', issue: r.filed, task: r.task, planner: [...planned].join('+') } : r.tasted ? { event: 'tasted', issue: r.tasted, task: r.task, planner: [...planned].join('+') } : { event: 'skip', repo, reason: r.skip, task: r.task });
+        done(r.filed ? { event: 'filed', issue: r.filed, task: r.task } : r.tasted ? { event: 'tasted', issue: r.tasted, task: r.task } : { event: 'skip', repo, reason: r.skip });
         if (r.brief) console.log(r.brief);
-    } catch (e) { log({ event: 'error', repo, reason: String(e.message).slice(0, 240) }); } finally {
-        if (checkout) closeCheckout(checkout.repoDir, join(HOME, 'plan', repo), git);
+    } catch (e) { done({ event: 'error', repo, reason: String(e.message).slice(0, 240) }); } finally {
+        if (s.checkout) closeCheckout(s.checkout.repoDir, join(HOME, 'plan', repo), git);
     }
     save();
 }
-log({ event: 'done', filed, repos: repos.length, ready });
+// One repo at a time took 1 h 40 min for 14 repos and filed one issue (2026-12-26). Tier 3 waits until every Tier 1-2 repo is done.
+if (!dry) reclaimDockerCache();
+const lanes = feedLanes(config);
+for (const group of [repos.filter((r) => !tiered.fallback.has(r)), repos.filter((r) => tiered.fallback.has(r))]) {
+    await inPool(group, lanes, (repo) => scratch.run({ planned: new Set(), checkout: null, found: '' }, () => feedOne(repo)));
+}
+log({ event: 'done', filed, repos: repos.length, ready, lanes });

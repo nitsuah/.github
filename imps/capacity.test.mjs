@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cyclePicks, hardwareLanes, machineLanes, reclaimDockerCache } from './capacity.mjs';
+import { cyclePicks, feedLanes, hardwareLanes, machineLanes, reclaimDockerCache } from './capacity.mjs';
 
 const gb = (n) => n * 1024;
 const laptop = { totalMb: gb(15.4), freeMb: gb(4), threads: 16 };
@@ -36,4 +36,11 @@ test('docker cache is dropped only on Windows, only when memory is short', () =>
     assert.match(calls[0], /docker-desktop .*drop_caches/);
     for (const o of [{ freeMb: 9000, platform: 'win32', env: {} }, { freeMb: 1000, platform: 'linux', env: {} }, { freeMb: 1000, platform: 'win32', env: { IMPS_RECLAIM: '0' } }]) assert.equal(reclaimDockerCache({ ...o, run }), false);
     assert.equal(calls.length, 1);
+});
+
+test('the feeder plans more repos at once when there is memory for it', () => {
+    const at = (freeMb, config = {}) => feedLanes(config, { freeMb, totalMb: 16000, threads: 8 });
+    assert.deepEqual([500, 900, 1500, 4000, 60000].map((mb) => at(mb)), [1, 2, 2, 4, 6]);
+    assert.equal(at(500, { feedLanes: 3 }), 3);
+    assert.equal(at(500, { feedLanes: 0 }), 1);
 });
