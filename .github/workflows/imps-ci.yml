@@ -1,12 +1,8 @@
 name: Imp kit
 
 on:
+  # Every PR, no path filter: the rule on main requires this job by name, and a skipped workflow would block the merge.
   pull_request:
-    paths:
-      - 'imps/**'
-      # The kit's tests read these too: a pin bump in risk-guard-app.yml broke them on main unseen (#591).
-      - '.github/workflows/**'
-      - 'repo-health/templates/**'
   push:
     branches: [main]
     paths:
@@ -17,6 +13,7 @@ permissions:
 
 jobs:
   test:
+    name: Imp kit tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
