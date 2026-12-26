@@ -25,6 +25,7 @@ import { withLeases, isSwarmBranch } from './lease.mjs';
 import { machineName } from './runner.mjs';
 import { proveGreen } from './prove-green.mjs';
 import { riskAck as judgeRisk, staleAck } from './risk-ack.mjs';
+import { main as unstick } from './unstick.mjs';
 
 export const SWARM_QUIET_MS = 2 * 3600_000;
 export const APPROVE_CAP = 25; // CodeRabbit's `approve` command, per repo per hour
@@ -179,6 +180,8 @@ export async function main(argv = process.argv.slice(2)) {
     mkdirSync(dirname(file), { recursive: true });
     const log = (row) => { const e = { at: new Date().toISOString(), ...row }; appendFileSync(file, JSON.stringify(e) + '\n'); return e; };
     const dry = Boolean(o['dry-run']);
+    // First, so a PR whose hold no longer applies can merge in this same run.
+    try { unstick(dry ? ['--dry-run'] : []); } catch (e) { log({ event: 'unstick-error', error: String(e.message).slice(0, 200) }); }
     const rows = await sweep({ repos, tiers: (await loadTiers()).tiers, dry, max: Number(o.max) || 10, history, log, stale: staleAck, riskAck: process.env.IMPS_RISK_ACK === '0' ? null : judgeRisk, prove: process.env.IMPS_PROVE_GREEN === '0' ? null : proveGreen });
     for (const r of rows) console.log(`${dry ? '[dry] ' : ''}${r.repo}#${r.pr ?? ''} ${r.action ?? r.event}: ${r.reason ?? r.error ?? ''}${r.result ? ` (${r.result})` : ''}`);
     return rows;
