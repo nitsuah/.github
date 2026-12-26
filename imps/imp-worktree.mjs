@@ -7,6 +7,7 @@ import { rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { strayUntracked, outOfScopeTracked, inScopeChanged, tailOutput } from './lib.mjs';
 import { DEFAULTS } from './defaults.mjs';
+import { hiddenTestError } from './failure-excerpt.mjs';
 import { git, gateShell, update, HOME } from './runner.mjs';
 import { writeTelemetry, gateFailureSignatures } from './telemetry.mjs';
 import { scopePaths, scopeProblem } from './scope.mjs';
@@ -17,7 +18,8 @@ export const NL = String.fromCharCode(10);
 
 /** Run a brief command in the worktree the same way the gate does. */
 export function briefShell(wt, cmd, timeoutMs) {
-    return spawnSync(cmd, { cwd: wt, shell: gateShell(), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true, env: { ...process.env, MSYS_NO_PATHCONV: '1' }, ...(timeoutMs ? { timeout: timeoutMs, killSignal: 'SIGKILL' } : {}) });
+    const p = spawnSync(cmd, { cwd: wt, shell: gateShell(), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true, env: { ...process.env, MSYS_NO_PATHCONV: '1' }, ...(timeoutMs ? { timeout: timeoutMs, killSignal: 'SIGKILL' } : {}) });
+    return p.status === 0 && hiddenTestError(p.stdout) ? { ...p, status: 1 } : p;
 }
 
 /**

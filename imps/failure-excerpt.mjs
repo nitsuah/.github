@@ -12,6 +12,16 @@ const ERROR_LINES_MAX = 20;
 const BEFORE = 1;
 const AFTER = 14;
 
+/**
+ * True when Node 22's test runner reports a failure but counts none and exits 0: a `describe` block that throws while loading,
+ * so none of its tests ran (merman#100 merged that way). A failing `todo` test is allowed.
+ */
+export function hiddenTestError(text = '') {
+    const out = String(text).replace(ANSI, '').replace(/\r/g, '');
+    if (!/^(?:#|ℹ) fail 0$/m.test(out)) return false;
+    return /^ *not ok \d+ - (?!.*# TODO)/m.test(out) || /^✖ (?!failing tests:)(?!.*# TODO).*\(\d[\d.]*ms\)$/m.test(out.split('✖ failing tests:')[1] || '');
+}
+
 /** The failing parts of an output with a little context, or '' when none are recognised. Keeps the first ones. */
 export function failureExcerpt(text = '', maxLines = 70, maxChars = 6000) {
     const lines = String(text).replace(ANSI, '').replace(/\r/g, '').split('\n');
