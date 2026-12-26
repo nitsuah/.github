@@ -141,6 +141,8 @@ jobs:
       image: mcr.microsoft.com/playwright:v1.63.0-jammy # the same image as journeys.yml
 ```
 
+Pilot: **nitsuah/fire** (fire#905). Its first dispatch on 2026-12-26 ([run](https://github.com/nitsuah/fire/actions/runs/51925064204)) passed 7 journeys, found no changed baseline, uploaded nothing and skipped the PR job. The artifact hand-off and draft PR have not run on GitHub yet; check them on the first run that changes a PNG.
+
 ## The fix loop (AI-once part 2)
 
 Fix routines (stash `agent/prompts/MINI.md`, `ENG.md`) take open `bot:journey` issues before other backlog. Each issue is self-contained: journey, step, error, screenshots, repro command. The routine:
