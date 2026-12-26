@@ -6,6 +6,8 @@
 
 **One warlock per machine. Many imps per machine. Many machines.**
 
+`warlock.mjs` also checks the swarm files under `~/.imps` (lock, `LEAD.md`, `QUEUE.md`, ledger) and the vuln worker files (`runs/queue.json`, `runs/hints.json`). A machine that runs neither passes.
+
 That is the whole rule. Everything below is what it means in practice and
 what breaks when it is violated.
 
