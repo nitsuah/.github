@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { sectionPaths } from './risk-scan.mjs';
 import { highRiskReason, isDocPath } from './gate.mjs';
 import { prRisk, RISK_ACK_LABEL } from './checks.mjs';
-import { UNJAM_MARK, UNJAM_HOLD_LABELS } from './bugbot-unjam.mjs';
+import { UNJAM_MARK, UNJAM_HOLD_LABELS, unjamHeads } from './bugbot-unjam.mjs';
 import { plainAnswer } from './planner.mjs';
 import { chat } from './chat.mjs';
 import { jobModel } from './job-model.mjs';
@@ -157,6 +157,24 @@ export async function riskAck({ repo, pr, dry = false, run = gh, ask = askModel 
     const undone = run(['pr', 'edit', n, '-R', repo, '--remove-label', RISK_ACK_LABEL]);
     label(HUMAN_LABEL, 'd93f0b');
     return out(undone.code ? 'failed' : 'held', `the head moved as the label was added${undone.code ? `; REMOVE ${RISK_ACK_LABEL} by hand` : ''}`);
+}
+
+/**
+ * Why a labelled PR must not merge yet, or null: the kit's record names another head. The label is removed (not on `dry`),
+ * unless it was added again well after that record, which is a separate acknowledgement. An unreadable history blocks.
+ */
+export function staleAck({ repo, pr, head, labels = [], dry = false, run = gh }) {
+    if (!labels.some((l) => l.name === RISK_ACK_LABEL)) return null;
+    try {
+        const { comments } = JSON.parse(must(run, ['pr', 'view', String(pr), '-R', repo, '--json', 'comments']));
+        const own = comments.filter((c) => c.viewerDidAuthor && unjamHeads([{ author: 'kit', body: c.body }], ['kit']).length);
+        const heads = unjamHeads(own.map((c) => ({ author: 'kit', body: c.body })), ['kit']);
+        if (!heads.length || heads.includes(head)) return null;
+        const added = must(run, ['api', `repos/${repo}/issues/${pr}/timeline`, '--paginate', '--jq', `.[] | select(.event == "labeled" and .label.name == "${RISK_ACK_LABEL}") | .created_at`]).split('\n').filter(Boolean).at(-1);
+        if (Date.parse(added) - Date.parse(own.at(-1).createdAt) > 10 * 60_000) return null;
+        if (!dry) must(run, ['pr', 'edit', String(pr), '-R', repo, '--remove-label', RISK_ACK_LABEL]);
+        return `${RISK_ACK_LABEL} was given to ${heads.at(-1).slice(0, 7)}, not this head`;
+    } catch (e) { return `could not check which head ${RISK_ACK_LABEL} covers: ${String(e.message).slice(0, 160)}`; }
 }
 
 export async function main(argv = process.argv.slice(2), { run = gh, ask = askModel, print = console.log, gate = () => roleGate('merge', { name: 'risk-ack' }) } = {}) {
