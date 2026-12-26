@@ -178,3 +178,12 @@ test('not-imp: same title with imp-claim marker stays unknown', () => {
 test('LADDERS not-imp is an empty array', () => {
     assert.deepEqual(LADDERS['not-imp'], []);
 });
+
+test('lockfile class ignores the kit\'s own notes and pnpm\'s --frozen-lockfile flag', () => {
+    const ev = (comments, body = 'Refuse unless NODE_ENV is set.') => ({ kind: 'issue', repo: 'nitsuah/x', title: 'In-process shell execution', body, labels: ['imp:failed'], comments });
+    const denied = '<!-- imp-invalid-brief -->\nBrief `allow:` names .env.example, which the gate always denies (.github/, .env*, lockfiles).';
+    assert.equal(classify(ev([denied])).cls, 'brief-invalid');
+    assert.notEqual(classify(ev(['<!-- imp-brief -->\ntest: pnpm install --frozen-lockfile && pnpm test'])).cls, 'lockfile');
+    assert.notEqual(classify(ev([], 'Run `pnpm install --frozen-lockfile` first.')).cls, 'lockfile');
+    assert.equal(classify(ev(['The lockfile needs a new version of ws.'])).cls, 'lockfile');
+});
