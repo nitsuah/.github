@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { BUGBOT_DEFAULTS, alwaysEnabled } from './bugbot-lib.mjs';
 import { DEFAULTS } from './defaults.mjs';
+import { resolveQueueOwners } from './checkout.mjs';
 import { HOME, sh } from './runner.mjs';
 
 const LOG = join(HOME, 'bugbot.jsonl');
@@ -15,6 +16,7 @@ export const { values: o, positionals } = parseArgs({
         'dry-run': { type: 'boolean', default: false },
         force: { type: 'boolean', default: false },
         max: { type: 'string' },
+        'skip-imp': { type: 'boolean', default: false },
         model: { type: 'string', default: 'MAX' },
     },
 });
@@ -34,6 +36,13 @@ export const owner = (() => {
     } catch {
         return DEFAULTS.owner || 'nitsuah';
     }
+})();
+
+/** Every owner the imps work for: PRs outside the main account got no backup review (nitsuah-io, 2026-12-25). */
+export const sweepOwners = (() => {
+    let config = {};
+    try { config = JSON.parse(readFileSync(join(HOME, 'config.json'), 'utf8')); } catch { /* defaults */ }
+    return resolveQueueOwners(config, null, owner);
 })();
 
 export const log = (e) => {

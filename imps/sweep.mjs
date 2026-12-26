@@ -26,6 +26,38 @@ export function tailSweepDue({ env = process.env, lastSweepAt = 0, now = Date.no
     return { ok: true, reason: `first sweep ${Math.round(gap)} min ago` };
 }
 
+/** Run `fn` over `items` in order, at most `limit` at a time. One rejection never stops the others; resolves when all settled. */
+export async function eachLimit(items, limit, fn) {
+    let next = 0;
+    const worker = async () => {
+        while (next < items.length) {
+            const item = items[next++];
+            try { await fn(item); } catch { /* the caller logs inside fn */ }
+        }
+    };
+    await Promise.all(Array.from({ length: Math.max(1, Math.min(Number(limit) || 1, items.length)) }, worker));
+}
+
+/**
+ * Keep a review sweep going while a long fix round runs. One 20-minute fix round left every other stalled PR without a
+ * backup review for 50 minutes (2026-12-25). `review` must leave the PRs `fix` works on alone. Returns the review count.
+ */
+export async function reviewWhile(fix, review, { graceMs = 20_000, everyMs = 5 * 60_000 } = {}) {
+    let running = true;
+    const done = fix().finally(() => { running = false; });
+    const settled = done.catch(() => {});
+    const pause = (ms) => new Promise((r) => { const t = setTimeout(r, ms); settled.then(() => { clearTimeout(t); r(); }); });
+    let reviews = 0;
+    await pause(graceMs);
+    while (running) {
+        await review();
+        reviews += 1;
+        if (running) await pause(everyMs);
+    }
+    await done;
+    return reviews;
+}
+
 export function sweepTickOn(config = {}, env = process.env) {
     const v = String(env.IMPS_SWEEP_TICK ?? '').trim().toLowerCase();
     if (v === '0' || v === 'false') return false;
