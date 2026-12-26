@@ -42,7 +42,7 @@ import { writeTelemetry, gateFailureSignatures } from './telemetry.mjs';
 import { lockPush, pushUnlocked } from './push-lock.mjs';
 import { loadHomeConfig, assertCodeRepoBase, validateBrief, finishRun, noteCommitRecovery, waitForChecks, outcome } from './imp-support.mjs';
 import { NL, briefShell, scriptRun, removeStrayUntracked, porcelainStatus, revertOutOfScope } from './imp-worktree.mjs';
-import { missingFixSymbols } from './fix-symbols.mjs';
+import { missingFixSymbols } from './fix-symbols.mjs'; import { moveRun } from './move-lane.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const COMMIT_RECOVERY_TOOLS = ['Read', 'Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git add:*)', 'Bash(git commit:*)', 'Bash(git log:*)'];
@@ -212,6 +212,8 @@ async function run() {
         }
     }
 
+    const lane = await moveRun({ wt, meta: bm, body: parseBrief(readFileSync(o.brief, 'utf8')).body });
+    if (lane) return finishRun(id, meta, lane);
     console.log(`using model ${chosenModel}`);
     const metrics = await runWithSwitchRecovery((p, n) => runClaude({ cwd: wt, prompt: p, model: chosenModel, tools: IMP_TOOLS, minutes: o.minutes, budget: o.budget, maxTurns: DEFAULTS.maxTurns || 40, noEditByTurn: resolveNoEditTurns(loadHomeConfig()), transcript: n ? row.transcript.replace(/\.jsonl$/, `.resume${n}.jsonl`) : row.transcript }), { prompt, diffStat: () => git(wt, 'diff', '--stat').out });
     finishRun(id, meta, metrics);
