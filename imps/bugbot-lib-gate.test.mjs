@@ -128,7 +128,7 @@ test('staleWriteReason: no review, approve, dismiss or merge for a head that mer
 });
 
 test('bugbot routes every head-bound write through the stale guard and merges with the agent trailer', () => {
-    const src = readFileSync(new URL('./bugbot.mjs', import.meta.url), 'utf8');
+    const src = ['./bugbot.mjs', './bugbot-head.mjs', './bugbot-review.mjs'].map((f) => readFileSync(new URL(f, import.meta.url), 'utf8')).join('\n');
     const writes = [...src.matchAll(/\bgh\(\['api', [^\n]*(?:\/reviews`, '-X', 'POST'|\/dismissals`)|\bgh\(\['pr', 'merge'/g)];
     assert.deepEqual(writes.map((m) => m[0]), [], 'no unguarded review post, dismissal or merge');
     assert.ok((src.match(/ghOnHead\(pr, pr\.headSha, \['api', `repos\/\$\{pr\.slug\}\/pulls\/\$\{pr\.number\}\/reviews`, '-X', 'POST'/g) || []).length >= 4);
