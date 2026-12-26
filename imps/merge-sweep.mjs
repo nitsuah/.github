@@ -2,7 +2,7 @@
 // Deterministic merge train (.github#875): leads and a sweeper spent most of their turns on the same merge steps.
 // For each repo in tier order (tiers.mjs), each open non-draft PR (imp or not):
 //   - merge (squash, delete branch, head-matched, via mergePr(): the merge role only) when every check is green, the PR
-//     is mergeable and no non-bot review thread is unresolved;
+//     is mergeable, no non-bot review thread is unresolved, no hold label is on it and no imp review is left unanswered;
 //   - a stale CodeRabbit CHANGES_REQUESTED whose threads are all resolved gets one `@coderabbitai approve` (25/hour/repo);
 //   - a PR whose only red check is the risk guard goes to risk-ack.mjs, which acknowledges or holds it (IMPS_RISK_ACK=0
 //     turns it off); a kit `risk-ack` given to an older head is removed before any merge;
@@ -31,6 +31,8 @@ export const APPROVE_CAP = 25; // CodeRabbit's `approve` command, per repo per h
 const RED = new Set(['FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'ERROR']);
 const OK = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
 const RISK_ACK = /risk-ack|risk[- ]guard/i;
+// "A person should look" (or the fix round gave up): never merged from here, whatever the checks say.
+const HOLD_LABELS = ['needs-human', 'imp:needs-human', 'imp:failed'];
 const isBot = (login = '') => /\[bot\]$|^coderabbitai$|^github-actions$/i.test(login);
 
 /**
@@ -58,6 +60,22 @@ export const staleCodeRabbitBlock = (reviews = []) => {
     return blocking.length > 0 && blocking.every((r) => /^coderabbitai/i.test(r.author?.login || ''));
 };
 
+export const MERGE_DECISION = '<!-- merge-decision -->';
+const OURS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
+/**
+ * Is the newest imp review "Changes needed" with nothing done about it? It is a plain comment review, so neither the checks nor
+ * reviewDecision show it, and bb-mcp#286 merged over one (15 merges, 2026-12-20..26). Answered by a later commit (not a merge
+ * of the base), or by a later owner or kit comment that takes up a review finding (`**r0: …`) or carries MERGE_DECISION. Pure.
+ */
+export function openImpReview({ reviews = [], commits = [], comments = [] } = {}) {
+    const last = reviews.filter((r) => OURS.has(r.authorAssociation) && String(r.body).startsWith('<!-- imp-review -->')).at(-1);
+    if (!last || !/^### Imp review: .*Changes needed/m.test(last.body)) return false;
+    const after = (at) => Date.parse(at) > Date.parse(last.submittedAt);
+    return !commits.some((c) => after(c.committedDate) && !/^Merge /.test(c.messageHeadline || ''))
+        && !comments.some((c) => OURS.has(c.authorAssociation) && after(c.createdAt)
+            && (String(c.body).startsWith(MERGE_DECISION) || /^<!-- imp-fix -->\n\*\*r\d+: (Fixed in|Pushing back|Not in this PR)/.test(c.body)));
+}
+
 /**
  * One PR's verdict: { action: 'merge' | 'approve' | 'risk-ack' | 'skip', reason }. Pure. `threads()` is read lazily:
  * [{ isResolved, author }]. `approvalsLastHour` is this repo's `@coderabbitai approve` count in the last hour.
@@ -66,6 +84,8 @@ export function planPr(pr, { now = Date.now(), threads = () => [], approvalsLast
     const skip = (reason) => ({ action: 'skip', reason });
     if (pr.isDraft) return skip('draft');
     if (mergedHere) return skip('this repo already merged one PR this run; the rest are re-read next run');
+    const hold = (pr.labels || []).find((l) => HOLD_LABELS.includes(l.name));
+    if (hold) return skip(`held by the ${hold.name} label`);
     const last = (pr.commits || []).at(-1)?.committedDate;
     if (isSwarmBranch(pr.headRefName) && (!last || now - Date.parse(last) < SWARM_QUIET_MS)) return skip('swarm branch pushed within 2 h: its lead merges it');
     const ci = ciState(currentChecks(pr));
@@ -78,6 +98,7 @@ export function planPr(pr, { now = Date.now(), threads = () => [], approvalsLast
     if (pr.mergeable !== 'MERGEABLE') return skip(`not mergeable (${String(pr.mergeable).toLowerCase()})`);
     const open = threads().filter((t) => !t.isResolved);
     if (open.some((t) => !isBot(t.author))) return skip('unresolved review threads');
+    if (openImpReview(pr)) return skip('the imp review asked for changes and nothing has answered it');
     if (pr.reviewDecision === 'CHANGES_REQUESTED') {
         if (!staleCodeRabbitBlock(pr.latestReviews)) return skip('changes requested by a human');
         if (open.length) return skip('CodeRabbit threads still open');
@@ -91,7 +112,7 @@ const json = (args, run) => { const r = run(args); try { return r.code ? null : 
 // The list call stays light: `commits` and `latestReviews` (author connections) push `gh pr list --limit 100` over GitHub's
 // 500,000-node GraphQL limit, so they are read per PR with `gh pr view`, only for a PR that could act or sits on a swarm branch.
 export const LIST_FIELDS = 'number,title,isDraft,headRefName,headRefOid,mergeable,reviewDecision,statusCheckRollup,labels';
-export const DETAIL_FIELDS = 'commits,latestReviews';
+export const DETAIL_FIELDS = 'commits,latestReviews,reviews,comments';
 const THREADS = 'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{isResolved comments(first:1){nodes{author{login}}}}}}}}';
 
 export function fetchThreads(slug, number, run = gh) {
@@ -115,7 +136,7 @@ export async function sweep({ run = gh, repos, tiers = {}, dry = true, max = 10,
             let plan;
             if (!pr.isDraft && (isSwarmBranch(pr.headRefName) || ciState(currentChecks(pr)).state === 'green')) {
                 const d = json(['pr', 'view', String(pr.number), '-R', slug, '--json', DETAIL_FIELDS], run);
-                if (d) { pr.commits = d.commits; pr.latestReviews = d.latestReviews; }
+                if (d) Object.assign(pr, d);
                 else pr.detailFailed = true;
             }
             try { if (pr.detailFailed) throw new Error('could not read PR details'); plan = planPr(pr, { now, mergedHere, approvalsLastHour: approvals + asked, threads: () => fetchThreads(slug, pr.number, run) }); }
