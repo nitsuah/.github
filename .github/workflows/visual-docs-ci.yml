@@ -3,11 +3,8 @@ name: Visual docs kit
 # Tests for the shared visual-docs tooling (visual-docs/) and its reusable workflow.
 
 on:
+  # Every PR, no path filter: the rule on main requires this job by name, and a skipped workflow would block the merge.
   pull_request:
-    paths:
-      - 'visual-docs/**'
-      - '.github/workflows/visual-docs.yml'
-      - '.github/workflows/visual-docs-ci.yml'
   push:
     branches: [main]
     paths:
@@ -19,6 +16,7 @@ permissions:
 
 jobs:
   test:
+    name: Visual docs kit tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

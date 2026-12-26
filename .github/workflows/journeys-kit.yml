@@ -1,8 +1,8 @@
 name: Journeys kit
 
 on:
+  # Every PR, no path filter: the rule on main requires this job by name, and a skipped workflow would block the merge.
   pull_request:
-    paths: ['journeys/**', '.github/workflows/journeys*.yml']
   push:
     branches: [main]
     paths: ['journeys/**']
@@ -12,6 +12,7 @@ permissions:
 
 jobs:
   test:
+    name: Journeys kit tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

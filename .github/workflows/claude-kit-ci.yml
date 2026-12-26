@@ -1,9 +1,7 @@
 name: claude-kit-ci
 on:
+  # Every PR, no path filter: the rule on main requires this job by name, and a skipped workflow would block the merge.
   pull_request:
-    paths:
-      - 'claude/**'
-      - '.github/workflows/claude-kit-ci.yml'
   push:
     branches: [main]
     paths:
@@ -12,6 +10,7 @@ permissions:
   contents: read
 jobs:
   guard:
+    name: Claude kit tests
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
