@@ -1,6 +1,9 @@
 // Functions a brief's "## The fix" says to change that the repo does not contain. Pure; `has(name)` answers "is it in the repo".
 // A name is new only when a creation verb introduces it: "Add `x()`", "create a new helper `x()`", not "In `x()` add logging".
-const INTRODUCES = /\b(?:add|adds|create|creates|new|introduce|write|implement|extract|export|rename|define)\b(?:\s+(?:a|an|the|new|pure|small|private|helper|function|method|named|called))*\s*$/i;
+const INTRODUCES = /\b(?:add|adds|create|creates|new|introduce|write|implement|extract|export|rename|define)\b(?:\s+(?:a|an|the|new|pure|small|private|module[-\u2010\u2011 ]level|helper|function|method|named|called))*\s*$/i;
+
+// "Create `x.py` with `A` class: `run()`, `step()`": everything the sentence lists belongs to the new thing (osrs#104, 2026-12-26).
+const CREATES_WITH = /^\s*(?:[-*]\s+|\d+\.\s+)?create\s+`[^`]+`\s+(?:with|containing|exporting)\b(?:(?!\.\s).)*$/i;
 
 /** The "The fix" section (## or ###), up to the next heading of the same or a higher level. */
 function fixSection(body) {
@@ -22,7 +25,8 @@ export function fixSymbols(body = '') {
     for (const m of prose.matchAll(/`([A-Za-z_]\w{3,})\(\)`/g)) {
         const name = m[1];
         if (defined.has(name) || out.includes(name)) continue;
-        if (INTRODUCES.test(prose.slice(prose.lastIndexOf('\n', m.index) + 1, m.index))) continue;
+        const before = prose.slice(prose.lastIndexOf('\n', m.index) + 1, m.index);
+        if (INTRODUCES.test(before) || CREATES_WITH.test(before)) continue;
         out.push(name);
     }
     return out;

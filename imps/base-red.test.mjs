@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import { strictEqual, deepStrictEqual, ok } from 'node:assert';
-import { baseRedProblem, failingTests, MAIN_RED } from './base-red.mjs';
+import { awaitsNewTest, baseRedProblem, failingTests, preflightProblem, MAIN_RED } from './base-red.mjs';
 
 describe('baseRedProblem', () => {
     test('status 0 returns null', () => {
@@ -84,5 +84,26 @@ describe('baseRedProblem', () => {
         });
         ok(result);
         ok(result.includes('exit 1'));
+    });
+});
+
+describe('preflightProblem', () => {
+    const out = 'ERROR: file or directory not found: tests/test_new.py\n\nno tests ran in 0.01s';
+    const cmd = 'python -m pytest -q tests/test_new.py tests/test_old.py';
+    const exists = (f) => f === 'tests/test_old.py';
+
+    test('"no tests ran" is expected while the brief has yet to create the test file', () => {
+        strictEqual(preflightProblem(4, out, { test: cmd, allow: 'src/a.py, tests/test_new.py' }, exists), null);
+        strictEqual(preflightProblem(4, out, { test: cmd, allow: 'tests/' }, exists), null);
+    });
+
+    test('a missing test file the brief may not create is still a broken command', () => {
+        ok(/selects no tests/.test(preflightProblem(4, out, { test: cmd, allow: 'src/a.py' }, exists)));
+        ok(/selects no tests/.test(preflightProblem(5, 'no tests ran in 0.01s', { test: cmd, allow: 'tests/test_new.py' }, () => true)));
+        strictEqual(awaitsNewTest({ test: cmd, allow: 'tests/test_new.pyc', exists }), false);
+    });
+
+    test('other broken commands stay broken even with a new test file', () => {
+        ok(preflightProblem(127, '', { test: cmd, allow: 'tests/test_new.py' }, exists));
     });
 });
