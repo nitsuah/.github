@@ -16,7 +16,6 @@ import { hasExplicitOwnerArg } from './queue-discovery.mjs';
 import { kitSha, machineName } from './runner.mjs';
 import { pacedGh } from './search-pace.mjs';
 import { roleGate } from './roles.mjs';
-import { cyclePicks } from './capacity.mjs';
 
 export function loadHomeConfig() {
     try {
@@ -31,7 +30,7 @@ export const HOME_CONFIG = loadHomeConfig();
 if (!roleGate('dispatch', { name: 'dispatch', config: HOME_CONFIG })) process.exit(0); // machine roles (roles.mjs): default all
 export const { values: o } = parseArgs({
     options: {
-        max: { type: 'string', default: String(cyclePicks(HOME_CONFIG)) },
+        max: { type: 'string', default: String(DEFAULTS.max) },
         wip: { type: 'string', default: String(DEFAULTS.wip) },
         'per-repo': { type: 'string', default: String(DEFAULTS.perRepo) },
         concurrency: { type: 'string' },

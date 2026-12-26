@@ -31,20 +31,6 @@ pwsh -File $env:LOCALAPPDATA\imps-runner\imps\update.ps1    # pull latest kit in
 pwsh -File $env:LOCALAPPDATA\imps-runner\imps\uninstall.ps1 # remove tasks; keeps state
 ```
 
-## Add a worker machine (Windows)
-
-One **control** machine files, grooms, reviews and merges; every other machine only runs imps from the same GitHub queue. On the new PC:
-
-```powershell
-winget install -e --id Git.Git; winget install -e --id GitHub.cli   # then open a new terminal
-gh auth login
-gh repo clone nitsuah/.github $env:TEMP\github-kit
-pwsh -File $env:TEMP\github-kit\imps\join.ps1 -Install -Check      # installs what is missing; rerun until it says ready
-pwsh -File $env:TEMP\github-kit\imps\join.ps1 -RouterUrl http://<control PC ip>:20128
-```
-
-`join.ps1` checks the hardware, machine name and router, asks once for the 9router key (hidden), writes a worker-only `config.json` (`"roles": ["dispatch"]`), gives Docker 60% of the memory, clones the repos and runs `setup.ps1`. It keeps any file that already exists. Lanes size themselves to the machine (`capacity.mjs`: one per 3 GB of memory and 2 threads, 2 to 14, fewer when memory is short); `concurrency` in `config.json` overrides that. Leave with `uninstall.ps1`.
-
 ## Fresh machine (macOS / Linux)
 
 ```bash
