@@ -14,7 +14,7 @@ import { releaseLock } from './locks.mjs';
 import { join } from 'node:path';
 import { isPidAlive, touchDeadPid, sharedLanes, tailSweepDue, sweepDue, reviewWhile, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, staleClaim, STALE_ON_CLOSE, parseClaim, duplicateImpPrs, resolveImpsCodeRoot, targetCheckout, cloneMissingCheckout, outcomeFromPr, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryFailureBlocksReclaim, repoSlug } from './lib.mjs';
 import { parseImpResult } from './router-switch-park.mjs';
-import { originUrl, update as updateRun } from './runner.mjs'; import { machineLanes, reclaimDockerCache } from './capacity.mjs';
+import { originUrl, update as updateRun } from './runner.mjs'; import { machineLanes, reclaimDockerCache } from './capacity.mjs'; import { baseCheckBusy } from './groom/groom-base.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
 import { rsiDue } from './rsi/rsi-lib.mjs';
 import { guardPinsDue } from './guards/guard-pins.mjs';
@@ -350,7 +350,7 @@ if (picked.length) {
     // by queue depth and the last hour's infra (429/503) rate.
     if (reclaimDockerCache()) { log({ event: 'docker-cache-dropped' }); await new Promise((r) => { setTimeout(r, 20_000); }); }
     const { base, burst } = machineLanes(HOME_CONFIG); // sized to this machine (capacity.mjs)
-    const running = readLedger().filter((r) => !r.endedAt && r.machine === MACHINE && isPidAlive(r.pid)).length;
+    const running = readLedger().filter((r) => !r.endedAt && r.machine === MACHINE && isPidAlive(r.pid)).length + Number(baseCheckBusy(HOME)); // a groom base check holds a lane
     const lanes = o.concurrency !== undefined
         ? Math.max(1, Math.min(Number(o.concurrency), pool.length))
         : sharedLanes(floatConcurrency({ base, burst, repos: pool.length, rows: readLedger() }), running, base + burst);

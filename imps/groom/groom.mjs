@@ -22,6 +22,7 @@ import { runGroom, loadGroomConfig, groomEnabled } from './groom-lib.mjs';
 import { rateGate } from '../rate-gate.mjs';
 import { withLeases } from '../lease.mjs';
 import { roleGate } from '../roles.mjs';
+import { runnerBaseCheck } from './groom-base.mjs';
 
 const HOME = process.env.IMPS_HOME || join(homedir(), '.imps');
 mkdirSync(HOME, { recursive: true });
@@ -121,6 +122,7 @@ const results = await runGroom({
     singleRepo: o.repo,
     poster,
     briefAuthors,
+    check: await runnerBaseCheck(config),
 });
 
 if (o.json) console.log(JSON.stringify(results, null, 2));

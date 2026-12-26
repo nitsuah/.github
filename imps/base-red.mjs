@@ -1,5 +1,7 @@
 // Base preflight: a test that is already red on the unchanged base cannot gate the fix. Pure. STANDARD "Brief checklist".
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { brokenCommandSignature } from './brief.mjs';
 import { tailOutput } from './diagnostics.mjs';
 
@@ -82,20 +84,33 @@ export function awaitsNewTest({ test = '', allow = '', exists = () => false } = 
     return (String(test).match(TEST_FILE) || []).some((f) => !exists(f) && scopes.some((a) => f === a || (a.endsWith('/') && f.startsWith(a))));
 }
 
-/** What decides the base result, apart from the commit: prose and line limits do not. */
-export const baseKey = (meta = {}) => createHash('sha1').update(JSON.stringify([meta.test || '', meta.expectRed || '', meta.allow || ''])).digest('hex').slice(0, 12);
+/** What decides the base result, apart from the commit: prose and line limits do not. `wt` is put back to `{wt}`, or no two runs match. */
+export function baseKey(meta = {}, wt = '') {
+    const path = String(wt).replaceAll('\\', '/');
+    const parts = [meta.test, meta.expectRed, meta.allow].map((v) => (path ? String(v || '').replaceAll(path, '{wt}') : String(v || '')));
+    return createHash('sha1').update(JSON.stringify(parts)).digest('hex').slice(0, 12);
+}
+
+export const CHECKS_FILE = 'base-checks.jsonl';
+/** The groomer's base checks (groom/groom-base.mjs), oldest first; a torn line is skipped. */
+export function readChecks(home) {
+    let text = '';
+    try { text = readFileSync(join(home, CHECKS_FILE), 'utf8'); } catch { return []; }
+    return text.split('\n').flatMap((l) => { try { const c = JSON.parse(l); return c?.baseTest ? [c] : []; } catch { return []; } });
+}
 
 /**
  * The earlier broken base run that `row` would only repeat: same issue, commit, kit and baseKey. Every brief-broken item of
- * 2026-12-13..26 ran at least twice with the same result. Returns { baseTest, metrics } to record instead of running, or null.
+ * 2026-12-13..26 ran at least twice with the same result. A groomer check (`check: true`) stands in for a green or red run too.
+ * Returns { baseTest, metrics } to record instead of running (metrics null: go on to the model), or null.
  * A new commit on the default branch, a changed command or `allow:`, or a kit update releases it. IMPS_BASE_HOLD=0 turns it off.
  */
 export function heldBase(rows = [], row = {}, meta = {}, env = process.env) {
     if (env.IMPS_BASE_HOLD === '0' || env.IMPS_BASE_PREFLIGHT === '0') return null;
-    const key = baseKey(meta);
+    const key = baseKey(meta, row.worktree);
     const prior = rows.findLast((r) => r.id !== row.id && r.repo === row.repo && r.issue === row.issue && r.baseSha === row.baseSha
-        && r.kitSha === row.kitSha && r.baseTest?.key === key && r.baseTest.broken && !r.baseTest.timedOut && r.metrics?.end === 'brief-broken');
-    return prior ? { baseTest: { ...prior.baseTest, ms: 0, heldFrom: prior.baseTest.heldFrom || prior.id }, metrics: { ...prior.metrics, durationMs: 0 } } : null;
+        && r.kitSha === row.kitSha && r.baseTest?.key === key && !r.baseTest.timedOut && (r.check || (r.baseTest.broken && r.metrics?.end === 'brief-broken')));
+    return prior ? { baseTest: { ...prior.baseTest, ms: 0, heldFrom: prior.baseTest.heldFrom || prior.id || 'groom-check' }, metrics: prior.metrics ? { ...prior.metrics, durationMs: 0 } : null } : null;
 }
 
 /** Why the base run means no imp can pass this brief, or null. `meta` is the brief's front matter. */
