@@ -174,6 +174,10 @@ After review **approve**, the runner waits until **every** check returned by `gh
 
 Per-repo **earned trust**: `max(local ledger clean merges, GitHub-seeded history)`. The seed counts past merged `imp` PRs whose checks were all green and that were not later reverted. Seed query errors **fail closed** (no auto-merge). Threshold: `DEFAULTS.autoMergeTrust`. Kill: `IMPS_AUTO_MERGE=0`.
 
+### What needs attention
+
+`node imps/agenda.mjs` prints, in one call, every red default branch, held issue and open PR with its reason and next command, and only what changed since the last call (`--all` for everything). `node imps/nudges.mjs` counts the maintenance work sessions still do by hand, from local Claude Code transcripts; it stores category names and daily counts only (`~/.imps/nudges.json`). RSI files the ones that stay above 60 calls a week, once a month each. Kill switch: `IMPS_NUDGES=0`.
+
 ### Stale holds and stranded issues
 
 `unstick.mjs` runs just before each merge sweep, with no model. It removes a `needs-human` that bugbot's hand-back added once bugbot's own gate passes on the head (a label added by a person or the risk check stays), and it puts an issue whose imp PR was closed unmerged back to `imp:ready` (`imp:needs-human` after 2). One PR now: `node imps/unstick.mjs --pr owner/repo#n [--dry-run]`. Log: `~/.imps/unstick.jsonl`. Kill switch: `IMPS_UNSTICK=0`.
