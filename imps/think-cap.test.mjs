@@ -61,6 +61,15 @@ test('a runaway reply is dropped and asked once more with reasoning off', async 
     assert.equal(cap.stats.capped, 1);
 }));
 
+test('a reply that ends with only reasoning is asked once more', async () => withRouter((res, body, n) => {
+    sse(res, START);
+    res.end(n === 1 ? think(40) + ev({ type: 'message_stop' }) : ACT('acted'));
+}, async ({ post, cap, seen }) => {
+    assert.match(await (await post(ask)).text(), /acted/);
+    assert.equal(seen.length, 2);
+    assert.equal(cap.stats.capped, 1);
+}));
+
 test('when the retry is refused, the first reply is delivered after all', async () => withRouter((res, body, n) => {
     if (n === 1) { sse(res, START + think(4000)); setTimeout(() => res.end(ACT('slow but fine')), 150); }
     else { res.writeHead(400, { 'content-type': 'application/json' }); res.end('{}'); }

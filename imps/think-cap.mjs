@@ -6,8 +6,11 @@
 // prevents it: 9router raises max_tokens below 32,000 back to 32,000 when a request has tools, NVIDIA ignores low effort and
 // token budgets, and turning reasoning off made answers fast but mostly wrong.
 //
-// So reasoning stays on, and a reply that reasons past the cap without producing text or a tool call is dropped and asked once
-// more with reasoning off and a nudge to act. Every other request and reply passes through unchanged.
+// So reasoning stays on, and a reply that reasons past the cap, or ends, without producing text or a tool call is dropped and
+// asked once more with reasoning off and a nudge to act. Every other request and reply passes through unchanged.
+//
+// The router must stream reasoning as it arrives. 9router holds a combo reply until its first visible text, 45 s per combo level by
+// default, so through MAX -> nvd the cap fired after 90 s, not 27 (2026-12-26). Its deployment sets EMPTY_PEEK_DEADLINE_MS=4000.
 //
 // Library: const cap = await startThinkCap({ upstream }); use cap.url as ANTHROPIC_BASE_URL; cap.stats; await cap.close().
 // Wrapper: node think-cap.mjs -- <command> [args...]   (runs the command with ANTHROPIC_BASE_URL pointed at the proxy)
@@ -32,7 +35,7 @@ export function actNowBody(body) {
     return { ...body, messages, thinking: { type: 'disabled' }, output_config: { ...(body.output_config || {}), effort: 'none' } };
 }
 
-/** Watches SSE text for reasoning-only output. feed() returns 'hold' (only reasoning so far), 'act' (text or a tool call began) or 'over' (past the cap). */
+/** Watches SSE text for reasoning-only output. feed() returns 'hold' (only reasoning so far), 'act' (text or a tool call began) or 'over' (past the cap, or ended with nothing but reasoning). */
 export function reasoningMeter(capTokens = THINK_CAP_TOKENS) {
     let tail = '', chars = 0, state = 'hold';
     return {
@@ -45,7 +48,8 @@ export function reasoningMeter(capTokens = THINK_CAP_TOKENS) {
                 let e;
                 try { e = JSON.parse(line.slice(5)); } catch { continue; }
                 if (e.type === 'content_block_start' && !/thinking/.test(e.content_block?.type || '')) return (state = 'act');
-                if (e.type === 'message_stop' || e.type === 'error') return (state = 'act');
+                if (e.type === 'error') return (state = 'act');
+                if (e.type === 'message_stop') return (state = 'over');
                 if (e.type === 'content_block_delta') chars += (e.delta?.thinking || '').length;
                 if (chars / 4 > capTokens) return (state = 'over');
             }
