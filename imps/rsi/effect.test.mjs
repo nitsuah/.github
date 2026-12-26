@@ -38,6 +38,15 @@ test('reviewFixes: the newest issue is judged, and it stops after three tries', 
     assert.equal(judge(rows, { filed: [filed[0], filed[0], filed[0]] }).verdict, 'gave-up');
 });
 
+test('runs whose tests already failed on the base are named, not blamed on the imp', () => {
+    const after = runs(5, 100, 28).map((r, i) => (i < 20 ? { ...r, baseTest: { exit: 1 } } : { ...r, baseTest: { exit: 0 } }));
+    const r = judge([...before, ...after]);
+    assert.equal(r.after.baseRed, 20);
+    assert.match(retryBody(r), /In 20 of the 28, .*already failed on the base/);
+    assert.match(summary([r])[0], /20 already red on the base/);
+    assert.doesNotMatch(retryBody(judge([...before, ...runs(5, 100, 28)])), /base commit/);
+});
+
 test('a fix that did not work is filed again without a ready brief; any other filed key stays filed', () => {
     const rows = [...before, ...runs(5, 100, 28)];
     const bad = judge(rows);
