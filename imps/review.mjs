@@ -15,13 +15,14 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseReview, renderReview, agentNotes } from './lib.mjs';
+import { jobModel } from './job-model.mjs';
 import { HOME, rows, update, sh, git, runClaude, chat } from './runner.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const { values: o, positionals: [id] } = parseArgs({
     allowPositionals: true,
     options: {
-        model: { type: 'string', default: 'MAX' },
+        model: { type: 'string', default: jobModel('review') },
         minutes: { type: 'string', default: '12' },
         'dry-run': { type: 'boolean', default: false },
         mode: { type: 'string', default: 'chat' }, // chat = one completion (cheap); agent = read-only claude -p session

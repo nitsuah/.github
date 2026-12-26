@@ -16,6 +16,7 @@ import { DEFAULTS } from './defaults.mjs';
 import { feedOrder, feedPaused, pausedLine } from './feed-tiers.mjs';
 import { BRIEF_MARK, configNumber, isPidAlive, normalizeRepoExclusions, parseBriefAuthors } from './lib.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
+import { jobModel } from './job-model.mjs';
 import { acquireLock, releaseLock } from './locks.mjs';
 import { HOME, chat, git, rows, runClaude } from './runner.mjs';
 import { targetCheckout } from './checkout.mjs';
@@ -147,6 +148,7 @@ try { poster = gh(['api', 'user', '--jq', '.login']).trim(); } catch { /* the pr
 //   checkout: its clean checkout: { repoDir, dir }, dir null when it could not be made
 //   found:    what the runner read for the work at hand: the draft and the second review use it too
 const scratch = new AsyncLocalStorage();
+const briefModel = jobModel('brief', config);
 /** With `look`, a read-only runner looks at the repo first. If it gives no answer, one plain 9router call answers from what it read. */
 const ask = async (prompt, maxTokens, { repo = null, look = false } = {}) => {
     const s = scratch.getStore();
@@ -155,7 +157,7 @@ const ask = async (prompt, maxTokens, { repo = null, look = false } = {}) => {
             const repoDir = targetCheckout(repo, { exists: existsSync, originOf: (d) => git(d, 'remote', 'get-url', 'origin').out }).path;
             s.checkout = { repoDir, dir: openCheckout(repoDir, join(HOME, 'plan', repo), git) };
         }
-        const m = s.checkout.dir && await runClaude({ ...PLANNER_RUN, cwd: s.checkout.dir, model: 'MAX', prompt: `${prompt}${PLANNER_RULES}`, transcript: join(HOME, 'plan', `${repo}.jsonl`) });
+        const m = s.checkout.dir && await runClaude({ ...PLANNER_RUN, cwd: s.checkout.dir, model: briefModel, prompt: `${prompt}${PLANNER_RULES}`, transcript: join(HOME, 'plan', `${repo}.jsonl`) });
         try { s.found = m ? evidence(readFileSync(join(HOME, 'plan', `${repo}.jsonl`), 'utf8'), s.checkout.dir) : ''; } catch { s.found = ''; }
         const text = m && plannerAnswer(m);
         if (text) { s.planned.add('runner'); return text; }
@@ -163,7 +165,7 @@ const ask = async (prompt, maxTokens, { repo = null, look = false } = {}) => {
     }
     s.planned.add(repo && s.found ? 'runner' : 'chat');
     if (repo) prompt = withEvidence(prompt, s.found);
-    return plainAnswer(chat, { prompt, maxTokens, looked: Boolean(repo && s.found) });
+    return plainAnswer((q) => chat({ model: briefModel, ...q }), { prompt, maxTokens, looked: Boolean(repo && s.found) });
 };
 
 /** Nothing an imp can do here: make the product call for one waiting TASKS.md item and file it to be sliced (tastemaker.mjs). One per pass. */

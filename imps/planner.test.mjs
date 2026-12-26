@@ -92,7 +92,7 @@ test('openCheckout gives the newest default branch, replaces a stale one, and le
 test('feed.mjs asks the runner first, falls back to one plain call, and always removes the checkout', () => {
     const f = src('./feed.mjs');
     const ask = f.slice(f.indexOf('const ask = async'), f.indexOf('const setAside'));
-    assert.ok(ask.indexOf('await runClaude(') > 0 && ask.indexOf('await runClaude(') < ask.indexOf('plainAnswer(chat'));
+    assert.ok(ask.indexOf('await runClaude(') > 0 && ask.indexOf('await runClaude(') < ask.indexOf('plainAnswer('));
     assert.match(f, /finally \{\n\s+if \(s\.checkout\) closeCheckout\(/);
     assert.doesNotMatch(f, /askClaude|claudePlanner/);
 });

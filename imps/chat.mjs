@@ -1,4 +1,5 @@
 import { foldChatStream } from './lib.mjs';
+import { withFallback } from './job-model.mjs';
 import { resolveRouter } from './router-config.mjs';
 
 const TRANSIENT_CODES = new Set([429, 502, 503, 504]);
@@ -30,7 +31,10 @@ function toMessages(prompt, messages) {
     return [];
 }
 
-export async function chat({
+/** One completion. A model from config.json falls back to MAX (job-model.mjs). */
+export const chat = withFallback(chatOnce);
+
+async function chatOnce({
     prompt,
     messages,
     model = 'MAX',
@@ -40,6 +44,7 @@ export async function chat({
     timeoutMs,
     maxTokens = 6000,
     effort,
+    tries = 3,
     fetchImpl = fetch,
     wait = (ms) => new Promise((r) => setTimeout(r, ms)),
 }) {
@@ -54,7 +59,7 @@ export async function chat({
     let attempts = 0;
     let last;
 
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < tries; i++) {
         if (left() <= 0) break;
         attempts++;
         const controller = new AbortController();
@@ -73,7 +78,7 @@ export async function chat({
                 signal: controller.signal,
             });
             if (!res.ok) {
-                if (isTransient(null, res.status) && i < 2 && left() > WAIT_MS[i + 1]) {
+                if (isTransient(null, res.status) && i < tries - 1 && left() > WAIT_MS[i + 1]) {
                     last = { end: 'http-' + res.status, finalText: '', ...metrics(null, null), attempts, model: null, usage: null, durationMs: null, turns: 0, toolErrors: 0 };
                     // Bound cancellation by the shared deadline; a slow cancel must not extend the call.
                     let bound;
@@ -114,7 +119,7 @@ export async function chat({
             clearTimeout(timeout);
             const kind = err.name === 'AbortError' ? 'timeout' : 'chat-error';
             last = { end: kind, finalText: String(err), ...metrics(null, null), attempts, model: null, usage: null, durationMs: null, turns: 0, toolErrors: 0 };
-            if (isTransient(err) && i < 2 && left() > WAIT_MS[i + 1]) {
+            if (isTransient(err) && i < tries - 1 && left() > WAIT_MS[i + 1]) {
                 await wait(WAIT_MS[i + 1]);
                 continue;
             }
