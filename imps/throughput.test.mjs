@@ -123,7 +123,7 @@ test('dispatch frees a repo as its lane ends, and skips an issue the other cycle
     const d = readFileSync(new URL('./dispatch.mjs', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
     const free = d.indexOf('markBusy(myBusy.filter((r) => r !== group[0].repo));');
     assert.ok(free > d.indexOf('await work(i);') && free < d.indexOf("log({ event: 'done'"));
-    assert.match(d, /if \(!liveLabels\.includes\('imp:ready'\)\) \{/);
+    assert.match(readFileSync(new URL('./dispatch-pick.mjs', import.meta.url), 'utf8'), /if \(!liveLabels\.includes\('imp:ready'\)\) \{/);
 });
 
 test('mayOverflow: only after the main cycle has run a while, and only one overflow at a time', () => {

@@ -79,7 +79,7 @@ test('9router down: the model-free steps run in order, honour switches, and a fa
 
 test('wiring: dispatch.mjs uses blockedDep and runs the degraded cycle only for a main cycle with the router down', () => {
     const d = readFileSync(new URL('./dispatch.mjs', import.meta.url), 'utf8');
-    assert.match(d, /blockedDep\(i, blockers\); continue;/);
+    assert.match(readFileSync(new URL('./dispatch-pick.mjs', import.meta.url), 'utf8'), /blockedDep\(i, blockers\); continue;/);
     assert.doesNotMatch(d, /event: 'blocked-dep'/);
     assert.match(d, /probe: lastRouterHealth \}\);\r?\n\s*if \(!sweepOnly && !overflow\) await degradedCycle\(\);[^\n]*\n\s*process\.exit\(0\);/);
     const p = readFileSync(new URL('./dispatch-proc.mjs', import.meta.url), 'utf8');
