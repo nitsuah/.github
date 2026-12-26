@@ -78,7 +78,7 @@ export function unstickPr({ run = gh, slug, number, status, dry = false }) {
 export function unstickIssue({ run = gh, slug, number, now = Date.now(), dry = false }) {
     const i = ask(run, ISSUE_Q, slug, number).issue;
     const prs = i.timelineItems.nodes.filter((e) => e.source?.number && e.source.repository.nameWithOwner === slug
-        && (e.willCloseTarget || new RegExp(`^imp/${number}(-|$)`).test(e.source.headRefName))).map((e) => e.source);
+        && (e.willCloseTarget || `${e.source.headRefName}-`.startsWith(`imp/${number}-`))).map((e) => e.source);
     const plan = strandedIssue({ labels: names(i), labelledAt: labelEvents(i).filter((e) => e.label === 'imp:pr').at(-1)?.at, prs, comments: i.comments.nodes, now });
     const row = { kind: 'stranded-issue', ref: `${slug}#${number}`, ok: plan.action !== 'none', ...plan };
     if (!row.ok || dry) return row;
