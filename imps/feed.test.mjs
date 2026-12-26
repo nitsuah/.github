@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { parseBrief, briefProblem } from './lib.mjs';
 import { lintBrief } from './brieflint.mjs';
 import { promotionVerdict } from './groom/groom-promote.mjs';
-import { buildBrief, draftProblems } from './feed-lib.mjs';
+import { buildBrief, draftProblems, inPool } from './feed-lib.mjs';
 import { parseDraft, parsePick, recipeFrom } from './feed-tasks.mjs';
 
 const run = (cmd) => `docker run --rm -v "{wt}:/app" -v imp-nm-fire:/app/node_modules -w /app node:22 sh -c "npm ci && ${cmd}"`;
@@ -60,7 +60,10 @@ test('feed.mjs: one run at a time, cap rechecked per repo, rolled-back filings c
     const src = readFileSync(new URL('./feed.mjs', import.meta.url), 'utf8');
     assert.match(src, /if \(!dry && !acquireLock\(LOCK, me, lockStale\)\) \{/);
     assert.ok(src.indexOf('acquireLock(LOCK') < src.indexOf('readJson(STATE'), 'the lock is taken before feed.json is read');
-    assert.match(src, /for \(const repo of repos\) \{\n    if \(filed >= limits\.perRun\) break;\n    if \(state\.fed\.filter\(\(f\) => f\.at\.startsWith\(today\)\)\.length >= limits\.dailyCap\)/);
+    assert.match(src, /async function feedOne\(repo\) \{\n    if \(filed >= limits\.perRun\) return;\n    if \(fedToday\(\) >= limits\.dailyCap\)/);
+    // Repos are planned at once, so the cap is read again right before filing, with nothing awaited up to the record.
+    const filing = src.slice(src.indexOf('daily cap reached while this was planned'), src.indexOf('state.fed.push(rec)'));
+    assert.ok(filing.length > 0 && !filing.includes('await '), 'no await between the last cap check and the record');
     assert.equal((src.match(/&& !f\.rolledBack\)/g) || []).length, 2, 'both dedupe checks skip rolled-back filings');
     assert.match(src, /rolledBack: true, outcome: 'rolled-back'/);
     assert.match(src, /\.sort\(byChecked\)\.slice\(0, 20\)/);
@@ -71,4 +74,34 @@ test('feed.mjs frees its lock on SIGINT/SIGTERM and closes filings a dead run le
     const src = readFileSync(new URL('./feed.mjs', import.meta.url), 'utf8');
     assert.match(src, /for \(const sig of \['SIGINT', 'SIGTERM'\]\) process\.on\(sig, \(\) => process\.exit\(130\)\);/);
     assert.ok(src.indexOf('state.fed.filter((x) => x.filing)') < src.indexOf('const byChecked'), 'half-done filings are closed before outcomes are read');
+});
+
+test('inPool runs every item, in order, and never more than its lanes at once', async () => {
+    let busy = 0;
+    let most = 0;
+    const seen = [];
+    const work = async (x) => { seen.push(x); most = Math.max(most, ++busy); await new Promise((r) => setTimeout(r, 2)); busy--; };
+    await inPool([1, 2, 3, 4, 5], 2, work);
+    assert.deepEqual([seen, most], [[1, 2, 3, 4, 5], 2]);
+    await inPool([], 3, work);
+    await inPool([6], 0, work);
+    assert.deepEqual([seen.at(-1), seen.length], [6, 6]);
+});
+
+test('inPool lets running items finish before it throws, and starts no more', async () => {
+    const done = [];
+    const work = async (x) => {
+        if (x === 1) throw new Error('disk full');
+        await new Promise((r) => setTimeout(r, 5));
+        done.push(x);
+    };
+    await assert.rejects(inPool([1, 2, 3], 2, work), /disk full/);
+    assert.deepEqual(done, [2]);
+});
+
+test('a pass takes each repo once and asks for the date each time', async () => {
+    const { readFileSync } = await import('node:fs');
+    const src = readFileSync(new URL('./feed.mjs', import.meta.url), 'utf8');
+    assert.match(src, /const fair = \[\.\.\.new Set\(wanted\)\]\.filter/);
+    assert.match(src, /const today = \(\) => new Date\(\)/);
 });

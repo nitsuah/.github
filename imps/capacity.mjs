@@ -25,6 +25,13 @@ export function machineLanes(config = {}, hw = hardware()) {
     return { base, burst: max - base };
 }
 
+/** Repos the feeder plans at once. A planner is one read-only `claude -p` with no test container (about 400 MB), so it needs less than an imp's lane. */
+export function feedLanes(config = {}, hw = hardware()) {
+    if (config.feedLanes !== undefined) return Math.max(1, configNumber(config, 'feedLanes', 1));
+    if (hw.freeMb < 700) return 1;
+    return hw.freeMb < 1500 ? 2 : Math.min(6, Math.max(2, Math.floor(hw.freeMb / 1000)));
+}
+
 /** Issues one cycle may pick: at least one for every lane. */
 export const cyclePicks = (config = {}, hw = hardware()) => Math.max(DEFAULTS.max, config.concurrency === undefined ? hardwareLanes(hw) : 0);
 
