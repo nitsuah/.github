@@ -98,5 +98,5 @@ test('feed.mjs asks the runner first, falls back to one plain call, and always r
 });
 
 test('a read-only run never gets the "finish and commit" nudges', () => {
-    assert.match(src('./runner.mjs'), /if \(guardEnabled && guardSettings && process\.env\.IMPS_PROGRESS_NUDGE !== '0'/);
+    assert.match(src('./runner-claude.mjs'), /if \(guardEnabled && guardSettings && process\.env\.IMPS_PROGRESS_NUDGE !== '0'/);
 });
