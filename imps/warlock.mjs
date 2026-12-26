@@ -14,6 +14,8 @@ import { join } from 'node:path';
 import { resolveRouter, describeRouter } from './lib.mjs';
 import { sigHealth, signatureCounts } from './run-signature.mjs';
 import { PROBE_MAX_TOKENS } from './router-config.mjs';
+import { swarmChecks, workerChecks } from './warlock-topology.mjs';
+import { vulnDir } from './statusline.mjs';
 
 const HOME = process.env.IMPS_HOME || join(homedir(), '.imps');
 const CODE = process.env.IMPS_CODE || join(homedir(), 'code');
@@ -290,6 +292,9 @@ try {
         check('no crash leftovers in imps home', !tmp.length, tmp.length ? `${tmp.length} stale *.tmp (likely a writer died mid-save; check no imps process is running before deleting): ${tmp.slice(0, 3).join(', ')}${more}` : 'none');
     }
 }
+
+// ── swarm and worker topology ─────────────────────────────────────────────
+results.push(...swarmChecks(HOME), ...workerChecks(vulnDir()));
 
 // ── report ────────────────────────────────────────────────────────────────
 const failed = results.filter((r) => !r.ok);
