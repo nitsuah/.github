@@ -1,7 +1,7 @@
 // Pure-move briefs (`move: true`) are done by code, not by a model: move-code.mjs moves the named declarations exactly.
 // When the brief names none ("move ONE cohesive group"), the model only picks the names (one short reply). The gate runs as
 // usual. A move this cannot do falls back to the imp, unless no imp could do it either. Kill switch: IMPS_MOVE_LANE=0.
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, extname, join } from 'node:path';
 import { chat } from './chat.mjs';
 import { epicPrompt, parseMove } from './feed-epic.mjs';
@@ -38,6 +38,8 @@ export async function moveRun({ wt, meta, body, ask = chat, log = console.log, e
     for (let n = job.names.length ? 0 : 1; n < 4; n++) { // 0 is the brief's own names; a group that cannot move gets a new pick
         try {
             const m = n ? await pick({ job, meta, text, why, ask, options, maxLines }) : job;
+            // The model likes snake_case; keep to dashes where no file beside it uses underscores.
+            if (n && !readdirSync(dirname(join(wt, job.source))).some((f) => f.includes('_'))) m.create = join(dirname(m.create), m.create.split('/').pop().replaceAll('_', '-')).replaceAll('\\', '/');
             if (dirname(m.create) !== dirname(job.source) || extname(m.create) !== extname(job.source) || !/^[\w./@-]+$/.test(m.create)) throw new Error(`${m.create || 'no path'} must sit beside ${job.source} with the same extension`);
             if (existsSync(join(wt, m.create))) throw new Error(`${m.create} exists already`);
             const r = moveCode({ text, names: m.names, specifier: specifierFor(m.create, text), maxLines });

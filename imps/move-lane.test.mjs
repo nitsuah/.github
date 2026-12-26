@@ -46,11 +46,11 @@ test('the lane does a named move with no model call and commits it', async () =>
 test('an open move asks for names only, and a bad pick gets another try with the reason', async () => {
     const { wt } = repo(SRC);
     try {
-        const prompts = [], replies = ['MOVE: main\nNEW: main.mjs\nTEST: a.test.js', 'MOVE: label\nNEW: label.mjs\nTEST: a.test.js'];
+        const prompts = [], replies = ['MOVE: main\nNEW: main.mjs\nTEST: a.test.js', 'MOVE: label\nNEW: the_label.mjs\nTEST: a.test.js'];
         const m = await run(wt, OPEN, async ({ prompt }) => { prompts.push(prompt); return { end: 'success', finalText: replies[prompts.length - 1] }; });
         assert.equal(m.end, 'script'); assert.equal(prompts.length, 2);
         assert.match(prompts[0], /Pick only from these names.*price \d+/); assert.match(prompts[1], /could not be moved: main is the default export/);
-        assert.ok(existsSync(join(wt, 'label.mjs')));
+        assert.ok(existsSync(join(wt, 'the-label.mjs')));
     } finally { rmSync(wt, { recursive: true, force: true }); }
 });
 
