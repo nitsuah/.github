@@ -291,6 +291,7 @@ export async function runGroom({
     poster = null,
     briefAuthors = ['nitsuah'],
     ask = chat,
+    check = null,
 } = {}) {
     const results = { candidates: 0, drafted: 0, skipped: 0, promoted: [], held: [], errors: [] };
 
@@ -396,7 +397,7 @@ export async function runGroom({
                     continue;
                 }
 
-                const verdict = promotionVerdict({
+                let verdict = promotionVerdict({
                     issue, briefText, owner, maxLines,
                     trustedAuthors: config.groomTrustedAuthors || [],
                     enabled: config.groomAutoPromote !== false,
@@ -405,6 +406,8 @@ export async function runGroom({
                     // A truncated tree can't prove a path is absent, so only the hedge check runs then.
                     exists: tree && !tree.truncated ? treeExists(tree) : undefined,
                 });
+                const broken = verdict.promote && !dryRun && check?.(briefText); // the test is tried once on the base (groom-base.mjs)
+                if (broken) verdict = { promote: false, reasons: [broken] };
                 const label = verdict.promote ? READY_LABEL : NEEDS_BRIEF_LABEL;
                 if (!dryRun) {
                     if (!verdict.promote) {
