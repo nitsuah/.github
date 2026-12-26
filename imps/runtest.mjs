@@ -10,7 +10,7 @@ import { join } from 'node:path';
 import { resolve } from 'node:path';
 import { rows, git, loadBrief, gateShell, waitForFreeVolumes } from './runner.mjs';
 import { exitHint, isNpmEnotempty } from './lib.mjs';
-import { impOutput } from './failure-excerpt.mjs';
+import { impOutput, hiddenTestError } from './failure-excerpt.mjs';
 import { movedCheck } from './moved-check.mjs';
 import { memoEnabled, fingerprint, memoPath, readMemo, decide, replayText, writeMemo, replayable } from './runtest-memo.mjs';
 import { writeRuntestLog, LOG_DIR } from './runtest-log.mjs';
@@ -93,6 +93,7 @@ for (const [name, cmd] of [['test', meta.test], ['lint', meta.lint]]) {
             status = r.status;
             spawnError = r.error;
             tail = readTail(outPath);
+            if (status === 0 && hiddenTestError(tail)) status = 1;
             // npm ENOTEMPTY (exit 217): another npm is rewriting the shared node_modules volume. Wait and rerun once
             // so the imp does not spend turns "fixing" a race it cannot see (same rule as the gate).
             if (attempt === 1 && process.env.IMPS_ENOTEMPTY_RETRY !== '0' && isNpmEnotempty(status, tail)) {
