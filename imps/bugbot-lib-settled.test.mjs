@@ -108,6 +108,17 @@ import {
         assert.equal(out.rv.verdict, 'request_changes');
     });
 
+    test('requireEvidence turns a finding about a test line the PR only moves into a nit', () => {
+        const line = "assert.equal(job.title, 'Senior Software Engineer');";
+        const diffOf = (path, old) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -0,0 +1 @@\n+  ${line}\ndiff --git a/tests/old.test.mjs b/tests/old.test.mjs\n--- a/tests/old.test.mjs\n+++ b/tests/old.test.mjs\n@@ -1 +0,0 @@\n-${old}\n`;
+        const review = (file) => ({ verdict: 'request_changes', findings: [{ severity: 'major', file, line: 1, title: 'Test can be fooled', quote: line, detail: 'x' }] });
+        const moved = requireEvidence(review('tests/new.test.mjs'), diffOf('tests/new.test.mjs', `  ${line}`));
+        assert.equal(moved.rv.verdict, 'approve');
+        assert.match(moved.downgraded[0].why, /only moves/);
+        assert.equal(requireEvidence(review('tests/new.test.mjs'), diffOf('tests/new.test.mjs', "  assert.equal(job.title, 'Other title here');")).rv.verdict, 'request_changes', 'a new line still counts');
+        assert.equal(requireEvidence(review('lib/auth.mjs'), diffOf('lib/auth.mjs', `  ${line}`)).rv.verdict, 'request_changes', 'moved source still counts');
+    });
+
     test('requireEvidence downgrades a blocker with no or a made-up quote', () => {
         for (const q of ['', 'queue: forever']) {
             const out = requireEvidence({ verdict: 'request_changes', findings: [f('major', 'Something breaks', q)] }, diff);

@@ -7,7 +7,8 @@ You see the PR title and description, the issues it links, and its diff. You can
 1. **Does it do what the PR and its issue say?** Root cause or only a symptom? Anything the description promises that the diff does not deliver?
 2. **Bugs in the changed lines.** Wrong conditions, off-by-one, null or undefined paths, async mistakes (a missing `await`, an unhandled rejection, a race), wrong error handling (a swallowed error, a catch that turns a failure into success), resource leaks, wrong types or shapes passed between functions in the diff.
 3. **Security, in the changed lines.** Auth or permission checks that can be bypassed, secrets compared with `===` instead of a constant-time compare, secrets logged or returned, injection (SQL, shell, HTML), unsafe redirects, cookies or CORS weaker than the code around them, fail-open defaults.
-4. **Tests.** For each new or changed test, name a wrong implementation that would still pass it (a no-op, a hard-coded value, the old behaviour). If one would, that is a **major** finding. A behaviour change with no test that would fail without it is a finding.
+4. **Tests.** When the PR changes behaviour, a test must fail on the old behaviour; if none would, that is a **major** finding. So is a test that would pass if the code under test did nothing at all (it asserts nothing about the result, or only that a mock was set up).
+   Not findings: "a function that returns exactly the expected values would pass" (true of every test), a test of existing code that checks a mocked database or fetch call, and anything about a test the diff only moves to another file (the same lines appear as `-` elsewhere).
 5. **Breaking callers.** A changed signature, return shape, export, route or config key that other code visible in the diff still uses the old way.
 6. **Leftovers and scope.** Debug output, commented-out code, a weakened or deleted assertion, unrelated changes, a CHANGELOG line that does not match the change.
 
