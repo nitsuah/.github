@@ -27,7 +27,7 @@ test('roleGate runs a loop whose role is on, and prints one role-off line when i
     assert.deepEqual([JSON.parse(lines[0]).event, JSON.parse(lines[0]).role, JSON.parse(lines[0]).entry, JSON.parse(lines[0]).roles], ['role-off', 'bugbot', 'bugbot sweep', ['dispatch']]);
 });
 
-const recorder = () => { const calls = []; return { calls, run: (args) => { calls.push(args); return { code: 0, out: '', err: '' }; } }; };
+const recorder = () => { const calls = []; return { calls, run: (args) => { if (args[1] === 'view') return { code: 0, out: '{"labels":[]}', err: '' }; calls.push(args); return { code: 0, out: '', err: '' }; } }; };
 const merge = (over) => mergePr({ repo: 'nitsuah/fire', pr: 7, headSha: 'abc', body: 'Merged-by-agent: x', ...over });
 
 test('with the merge role, mergePr runs gh pr merge with the head match and body', () => {

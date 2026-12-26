@@ -110,7 +110,7 @@ export async function sweep({ run = gh, repos, tiers = {}, dry = true, max = 10,
             else if (!dry && row.action === 'merge') {
                 const body = mergedByAgentCommitBody(pr.commits, machine);
                 const res = body ? mergePr({ run, repo: slug, pr: pr.number, headSha: pr.headRefOid, body, deleteBranch: true }) : { code: 1, err: 'no machine name for the Merged-by-agent trailer' };
-                row.result = res.deferred ? 'deferred' : res.code ? 'failed' : 'merged';
+                row.result = res.held ? 'held' : res.deferred ? 'deferred' : res.code ? 'failed' : 'merged';
                 if (res.code) row.error = String(res.err).slice(0, 200); else { merged++; mergedHere = true; }
             } else if (row.action === 'merge') { merged++; mergedHere = true; }
             if (!dry && plan.action === 'approve') { const res = run(['pr', 'comment', String(pr.number), '-R', slug, '--body', '@coderabbitai approve']); row.event = 'approve'; row.result = res.code ? 'failed' : 'asked'; asked++; }
