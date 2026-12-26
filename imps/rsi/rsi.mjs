@@ -18,6 +18,7 @@ import { parseArgs } from 'node:util';
 import { BRIEF_MARK, report } from '../lib.mjs';
 import { DEFAULTS } from '../defaults.mjs';
 import { proposeRsiIssues, loadRsiConfig, rsiEnabled } from './rsi-lib.mjs';
+import { reviewFixes, rearmed, summary } from './effect.mjs';
 import { rows, resolveVaultPrompt } from '../runner.mjs';
 import { strugglingRepos, curatedMemory } from '../memory.mjs';
 
@@ -97,6 +98,17 @@ const filedState = (() => {
     }
 })();
 
+// Did the earlier fixes work? Unreadable issues leave every key as filed: never file twice on missing evidence.
+let effect = [];
+try {
+    const filed = readFileSync(join(HOME, 'rsi.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    const issues = ghJson(['issue', 'list', '-R', `${o.owner}/${o['kit-repo']}`, '--label', 'imp-rsi', '--state', 'all', '--limit', '500', '--json', 'url,closedAt']);
+    effect = reviewFixes({ filed, closed: Object.fromEntries(issues.map((i) => [i.url, i.closedAt || null])), rows: ledger });
+    if (!o['dry-run']) writeFileSync(join(HOME, 'rsi-effect.json'), JSON.stringify({ at: new Date().toISOString(), effect }, null, 2) + '\n');
+} catch (e) {
+    console.error('effect check skipped:', e.message);
+}
+
 const dailyCap = config.rsiDailyIssueCap ?? DEFAULTS.rsiDailyIssueCap;
 const remaining = Math.max(0, dailyCap - filedState.count);
 const proposals = proposeRsiIssues({
@@ -109,14 +121,16 @@ const proposals = proposeRsiIssues({
     minRecurrence: config.rsiMinRecurrence ?? DEFAULTS.rsiMinRecurrence,
     dailyCap: remaining,
     testsByRepo: config.testsByRepo || {},
+    retries: rearmed(effect),
     struggling: strugglingRepos(ledger, { hasLessons: (repo) => curatedMemory(join(import.meta.dirname, '..'), repo) !== '' }),
 });
 
 const vault = resolveVaultPrompt(config);
-if (o.json) console.log(JSON.stringify({ proposals, remaining, vault, report: report(ledger) }, null, 2));
+if (o.json) console.log(JSON.stringify({ proposals, effect, remaining, vault, report: report(ledger) }, null, 2));
 else {
     console.log(`rsi: ${proposals.length} proposal(s) (remaining cap ${remaining}/${dailyCap})${vault ? ` · vault ${vault}` : ''}`);
     for (const p of proposals) console.log(`- ${p.repo}: ${p.title}`);
+    for (const line of summary(effect)) console.log(`  ${line}`);
 }
 
 if (o['dry-run'] || !proposals.length) process.exit(0);
@@ -125,6 +139,7 @@ for (const p of proposals) {
     const slug = `${o.owner}/${p.repo}`;
     for (const [name, color, desc] of [
         ['imp:ready', '0e8a16', 'Has an imp brief; the hourly dispatcher may take it'],
+        ['imp:needs-brief', 'fbca04', 'Needs a brief written from the evidence in the issue'],
         ['imp-rsi', '5319e7', 'Filed by rsi.mjs self-improvement'],
     ]) {
         spawnSync('gh', ['label', 'create', name, '-R', slug, '-c', color, '-d', desc, '--force'], { encoding: 'utf8', windowsHide: true });
@@ -141,16 +156,16 @@ for (const p of proposals) {
         'issue', 'create', '-R', slug,
         '--title', p.title,
         '--body', body,
-        '--label', 'imp:ready',
+        '--label', p.brief ? 'imp:ready' : 'imp:needs-brief',
         '--label', 'imp-rsi',
     ]);
     // Rewrite issue: placeholder in the brief now that we know the number.
     const num = (url.match(/\/issues\/(\d+)/) || [])[1];
-    let briefText = p.brief.trim();
+    let briefText = (p.brief || '').trim();
     if (num) briefText = briefText.replace(/issue:\s*\(set after create\)/, `issue: ${num}`);
-    gh(['issue', 'comment', url, '-R', slug, '--body', [BRIEF_MARK, '```markdown', briefText, '```'].join('\n')]);
+    if (briefText) gh(['issue', 'comment', url, '-R', slug, '--body', [BRIEF_MARK, '```markdown', briefText, '```'].join('\n')]);
 
-    filedState.keys.push(p.key);
+    if (!filedState.keys.includes(p.key)) filedState.keys.push(p.key);
     filedState.count++;
     writeFileSync(filedPath, JSON.stringify(filedState, null, 2) + '\n');
     console.log(`filed ${url}`);
