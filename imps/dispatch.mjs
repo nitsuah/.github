@@ -8,142 +8,28 @@
 // BRIEF_MARK in lib.mjs; Opus triage / rsi.mjs write them). Each issue moves to
 // `imp:working`, then `imp:pr` (PR opened), `imp:failed` (gate reasons commented),
 // or an unlabelled non-consuming `commit-recovery-failed` outcome. Defaults: imps/defaults.mjs. Contract: STANDARD.md.
-import { readFileSync, writeFileSync, existsSync, rmSync, statSync, openSync, readSync, closeSync, renameSync, mkdtempSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, rmSync, statSync, renameSync, mkdtempSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { readLock, lockOwnedBy, acquireLock, releaseLock, writeLockAtomic } from './locks.mjs';
-import { hostname, uptime } from 'node:os';
+import { releaseLock } from './locks.mjs';
 import { join } from 'node:path';
-import { isGroomable } from './groom/groom-select.mjs';
-import { isPidAlive, touchDeadPid, overflowWasEmpty, overflowBackedOff, sharedLanes, sweepTickOn, tailSweepDue, sweepDue, reviewWhile, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, infraCooling, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, staleClaim, STALE_ON_CLOSE, lockIsStale, parseClaim, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, cloneMissingCheckout, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, NO_BRIEF_MARK, validateBriefMeta, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, repoSlug, refDirName } from './lib.mjs';
+import { isPidAlive, touchDeadPid, sharedLanes, tailSweepDue, sweepDue, reviewWhile, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, staleClaim, STALE_ON_CLOSE, parseClaim, duplicateImpPrs, resolveImpsCodeRoot, targetCheckout, cloneMissingCheckout, outcomeFromPr, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryFailureBlocksReclaim, repoSlug } from './lib.mjs';
 import { parseImpResult } from './router-switch-park.mjs';
 import { originUrl, update as updateRun } from './runner.mjs'; import { machineLanes, reclaimDockerCache } from './capacity.mjs';
-import { DEFAULTS } from './defaults.mjs'; import { roleOn } from './roles.mjs';
-import { dayCapped } from './attempts.mjs';
-import { repoSigCooling } from './run-signature.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
 import { rsiDue } from './rsi/rsi-lib.mjs';
 import { guardPinsDue } from './guards/guard-pins.mjs';
 
 // Process-wide state (args, config, HOME, machine, log, gh) lives in dispatch-ctx.mjs so this script can be split into modules.
 import { startFeeder } from './feed-trigger.mjs'; import { runnableCount } from './dispatch-quiet.mjs';
-import { HERE, HOME, HOME_CONFIG, loadHomeConfig, o, queueOwners, excludedRepos, briefAuthors, perRepo, dry, LOG, MACHINE, PROVENANCE, log, gh, ghJson } from './dispatch-ctx.mjs';
+import { HERE, HOME, HOME_CONFIG, loadHomeConfig, o, queueOwners, excludedRepos, dry, LOG, MACHINE, log, gh, ghJson } from './dispatch-ctx.mjs';
 import { lastRouterHealth, routerCheck, routerUp, waitForRouter, circuit, refreshCircuit } from './dispatch-router.mjs';
 import { searchOwners, relabel, comment, leasedSlugs } from './dispatch-github.mjs';
 import { killWorkerTree, liveWorkers, node, readLedger } from './dispatch-proc.mjs';
 import { readDeadPids, writeDeadPids, markThisDispatcherDead, releaseStrandedClaims } from './dispatch-claims.mjs';
-import { requeueRouterSwitchParks, clearStaleLabels, blockedDep, degradedCycle } from './dispatch-sweeps.mjs';
+import { requeueRouterSwitchParks, clearStaleLabels, degradedCycle } from './dispatch-sweeps.mjs';
 import { work } from './dispatch-work.mjs';
-
-// ── one cycle at a time ───────────────────────────────────────────────────
-// A crash or a reboot skips the exit handler, and a lock nobody can clear then
-// blocks every tick for three hours. Staleness is decided from the lock's own
-// contents — dead pid, or written before this boot — with age as the backstop (#68).
-const LOCK = join(HOME, 'dispatch.lock'), keeper = roleOn('warlocks', HOME_CONFIG); // files issues and PRs of its own: one machine only, or every one files the same
-const alive = (pid) => {
-    try {
-        process.kill(pid, 0);
-        return true;
-    } catch (e) {
-        return e.code === 'EPERM'; // exists, owned by someone else
-    }
-};
-const OVERFLOW_LOCK = join(HOME, 'dispatch-overflow.lock');
-// The lock protocol (exclusive create, guarded stale takeover, owner-only release, atomic updates) lives in
-// locks.mjs, where it is tested against a temp directory.
-const lockState = readLock;
-const stalenessOf = (st) => lockIsStale({
-    text: st.text,
-    mtimeMs: st.mtimeMs,
-    now: Date.now(),
-    bootTimeMs: Date.now() - uptime() * 1000,
-    host: hostname(),
-    alive,
-    maxAgeMs: DEFAULTS.lockMaxAgeMs,
-});
-/** Why a lock file is stale, null when it is live, 'gone' when it no longer exists. */
-const staleness = (file) => {
-    const st = lockState(file);
-    return st ? stalenessOf(st) : 'gone';
-};
-const lockInfo = { pid: process.pid, host: hostname(), startedAt: new Date().toISOString() };
-/** Take `file` if it is free or stale. Returns true when this process now holds it (always, in a dry run). */
-const acquire = (file, info) => dry || acquireLock(file, info, stalenessOf, {
-    onCleared: (why, st) => log({ event: 'lock-cleared', lock: file === LOCK ? 'main' : file === SWEEP_LOCK ? 'sweep' : 'overflow', reason: why, text: st.text.slice(0, 200) }),
-});
-// An overflow cycle only picks and runs new issues, in repos the main cycle is not touching. It skips the
-// sweeps, hygiene, RSI and heartbeat: the main cycle owns those, and running them twice at once would race.
-let overflow = false;
-const SWEEP_LOCK = join(HOME, 'dispatch-sweep.lock');
-let sweepOnly = false;
-if (!acquire(LOCK, lockInfo)) {
-    const main = lockState(LOCK);
-    const overflowAfterMs = Number(loadHomeConfig().overflowAfterMs ?? DEFAULTS.overflowAfterMs);
-    const tail = tailText(LOG, 64 * 1024).split(/\r?\n/);
-    const ok = !!main && process.env.IMPS_OVERFLOW !== '0' && !o.only && !overflowWasEmpty(tail) && !overflowBackedOff(tail, Date.now(), configNumber(loadHomeConfig(), 'overflowEmptyCycles', 3), configNumber(loadHomeConfig(), 'overflowBackoffMs', 30 * 60_000)) && mayOverflow({
-        mainText: main.text,
-        mainMtimeMs: main.mtimeMs,
-        overflow: existsSync(OVERFLOW_LOCK) ? OVERFLOW_LOCK : null,
-        now: Date.now(),
-        overflowAfterMs,
-        staleCheck: (file) => { try { return staleness(file); } catch { return 'unreadable'; } },
-    });
-    if (ok && acquire(OVERFLOW_LOCK, { ...lockInfo, overflow: true })) overflow = true;
-    // Sweep tick: fix sweep + bugbot ran only when a main cycle started, so fix-loop PRs took a median 71 min to
-    // merge vs 9.5 (study 2026-12-01). A tick that cannot run a cycle still answers review, red CI and CR stalls.
-    else if (sweepTickOn(HOME_CONFIG, process.env) && !o.only && acquire(SWEEP_LOCK, { ...lockInfo, sweep: true })) sweepOnly = true;
-    else {
-        log({ event: 'skip', reason: main ? 'previous cycle still running (lock < 3h old)' : 'lock contention' });
-        process.exit(0);
-    }
-}
-const MY_LOCK = sweepOnly ? SWEEP_LOCK : overflow ? OVERFLOW_LOCK : LOCK;
-const myInfo = { ...lockInfo, ...(overflow ? { overflow: true } : {}), ...(sweepOnly ? { sweep: true } : {}) };
-// Release only a lock this process still owns: never one another cycle took over after ours went stale.
-const unlock = () => { if (!dry) releaseLock(MY_LOCK, lockInfo); };
-process.on('exit', unlock);
-// The main cycle holds the sweep lock only around its PR sweeps; never leave it behind on an early exit.
-process.on('exit', () => { if (!dry && MY_LOCK !== SWEEP_LOCK) try { releaseLock(SWEEP_LOCK, lockInfo); } catch { /* not ours */ } });
-if (overflow) log({ event: 'overflow-start', mainBusy: lockBusyRepos(lockState(LOCK)?.text || '') });
-if (sweepOnly) log({ event: 'sweep-tick-start' });
-/**
- * Record which repos this cycle is working in (imps and fix rounds), so the other cycle leaves them alone,
- * and which issues it has picked but not started, so both cycles count them against the daily cap.
- */
-let myBusy = [];
-let myPicks = [];
-// Atomic (temp file + rename): the other cycle must never read a truncated lock as an empty busy list.
-const writeMine = () => { if (!dry && lockOwnedBy(MY_LOCK, lockInfo)) writeLockAtomic(MY_LOCK, { ...myInfo, busy: myBusy, picks: myPicks }); };
-const markBusy = (repos) => { myBusy = repos; writeMine(); };
-const markPicks = (picks) => { myPicks = picks; writeMine(); };
-const otherLock = () => {
-    const other = overflow ? LOCK : OVERFLOW_LOCK;
-    try {
-        const st = lockState(other);
-        return st && !stalenessOf(st) ? st.text : '';
-    } catch {
-        return '';
-    }
-};
-/** Repos the other cycle (main or overflow) or a sweep tick is working in right now. */
-const liveLockText = (file) => {
-    try {
-        const st = lockState(file);
-        return st && !stalenessOf(st) ? st.text : '';
-    } catch {
-        return '';
-    }
-};
-const otherBusy = () => [...new Set([LOCK, OVERFLOW_LOCK, SWEEP_LOCK].filter((f) => f !== MY_LOCK).flatMap((f) => lockBusyRepos(liveLockText(f))))];
-/**
- * Claim `repo` for this cycle, then check the other cycle has not: mark first, check second, so two cycles
- * racing for one repo can both back off but never both proceed. Returns false (and unclaims) on a clash.
- */
-const reserveRepo = (repo, base = []) => {
-    markBusy([...new Set([...base, repo])]);
-    if (!otherBusy().includes(repo)) return true;
-    markBusy(base);
-    return false;
-};
+import { keeper, lockInfo, acquire, overflow, SWEEP_LOCK, sweepOnly, myBusy, myPicks, markBusy, markPicks, otherBusy, reserveRepo, tailText } from './dispatch-lock.mjs';
+import { pickCycle } from './dispatch-pick.mjs';
 
 let stoppingOnSignal = false;
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
@@ -430,190 +316,7 @@ for (const name of new Set([...queued.map((i) => i.repo), ...impPRs])) {
     };
 }
 
-const picked = [];
-// Read the ledger again: the fix sweep above may have added rounds.
-// readLedger, not readFileSync: a fresh machine has no runs.jsonl yet.
-// Live GitHub state for the failures behind a cooldown. A failed lookup returns null: the failure still counts.
-const evidenceCache = new Map();
-const mergedPrCache = new Map();
-const cooldownEvidence = (repo, issue) => {
-    const key = `${repo}#${issue}`;
-    if (!evidenceCache.has(key)) {
-        let found = null;
-        try {
-            const slug = repoSlug(repo);
-            const data = ghJson(['issue', 'view', String(issue), '-R', slug, '--json', 'state,comments']);
-            const current = briefFromComments(data.comments || [], { allowedAuthors: briefAuthors });
-            found = { closed: data.state === 'CLOSED', mergedAt: null, briefHash: current ? briefSourceHash(current) : null };
-            // Looked up last: if it fails, what the issue itself showed still stands.
-            if (!mergedPrCache.has(repo)) mergedPrCache.set(repo, ghJson(['pr', 'list', '-R', slug, '--state', 'merged', '--limit', '100', '--json', 'body,mergedAt,closingIssuesReferences']));
-            found.mergedAt = coveringMergeAt(mergedPrCache.get(repo), issue, slug);
-        } catch (e) {
-            log({ event: 'cooldown-evidence-error', repo, number: issue, error: String(e.message).slice(0, 200) });
-        }
-        evidenceCache.set(key, found);
-    }
-    return evidenceCache.get(key);
-};
-const budget = loopBudget(readLedger(), Date.now(), { kit: PROVENANCE.kitSha, evidence: cooldownEvidence, cooldownMs: configNumber(HOME_CONFIG, 'cooldownMs', DEFAULTS.cooldownMs) });
-// The other cycle's accepted-but-unstarted picks have no ledger row yet; count them so main and overflow
-// together never exceed the daily cap.
-budget.runsLast24h += pendingPicks(otherLock(), readLedger());
-// An issue with no brief is skipped below, so it must not use up one of the --max
-// slots (with --max 1 a briefless issue at the head of the queue starved the cycle
-// every hour). Pick in batches until the slots hold issues that can run.
-function* pickable() {
-    let pool = queued;
-    while (picked.length < Number(o.max)) {
-        const taken = (repo) => picked.filter((p) => p.repo === repo).length;
-        const batch = pickIssues({
-            candidates: pool,
-            repos: Object.fromEntries(Object.entries(repos).map(([k, v]) => [k, { ...v, impPRs: (v.impPRs || 0) + taken(k) }])),
-            // wip is not reduced here: the impPRs bump above already counts what is picked.
-            max: Number(o.max) - picked.length, cycleMax: Number(o.max), wip: Number(o.wip), perRepo,
-            dailyCap: Number(o['daily-cap']) - picked.length, ...budget,
-        });
-        if (!batch.length) return;
-        pool = pool.filter((c) => !batch.includes(c));
-        yield* batch;
-    }
-}
-for (const i of pickable()) {
-    const issueData = ghJson(['issue', 'view', String(i.number), '-R', repoSlug(i.repo), '--json', 'body,comments,labels']);
-    const comments = issueData.comments || [];
-    const liveLabels = (issueData.labels || []).map((label) => label.name);
-    // Search lags by up to a minute: the other cycle may have run this issue since.
-    if (!liveLabels.includes('imp:ready')) {
-        log({ event: 'skip', repo: i.repo, number: i.number, reason: 'no longer imp:ready' });
-        continue;
-    }
-    if (isEpicIssueBody(issueData.body)) {
-        log({ event: 'skip-epic', repo: i.repo, number: i.number });
-        continue;
-    }
-    // A parked, epic, split or needs-human issue, or a generated tracker issue, is never run even with imp:ready on it.
-    const groomable = isGroomable({ labels: liveLabels, body: issueData.body });
-    if (!groomable.ok) {
-        log({ event: 'skip-not-groomable', repo: i.repo, number: i.number, reason: groomable.reason });
-        continue;
-    }
-    // Visual/UX work is never imp work, even when a brief is posted and imp:ready re-added.
-    if (isVisualWork(liveLabels)) {
-        log({ event: 'skip-visual', repo: i.repo, number: i.number });
-        if (!dry) {
-            try {
-                // Keep imp:ready until the durable explanation exists; a failed comment must be retryable.
-                if (!hasMark(comments, VISUAL_MARK))
-                    comment(i.repo, i.number, `${VISUAL_MARK}
-This issue is labelled \`ux-review\` (visual work: promo spots, screenshots), which imps never take. No test can verify it, and those runs end at the no-edit watchdog. Labelled \`imp:needs-human\`: do it in a \`/promo\` session, or remove \`ux-review\` if it's really a code task with a test.`);
-                relabel(i.repo, i.number, 'imp:needs-human', ['imp:ready']);
-            } catch (e) {
-                log({ event: 'issue-note-error', repo: i.repo, number: i.number, error: e.message });
-            }
-        }
-        continue;
-    }
-    const brief = briefFromComments(comments, { allowedAuthors: briefAuthors });
-    if (!brief) {
-        log({ event: 'no-brief', repo: i.repo, number: i.number });
-        if (!dry && missingBriefRequiresUnready(i.labels, brief)) {
-            try {
-                gh(['issue', 'edit', String(i.number), '-R', repoSlug(i.repo), '--remove-label', 'imp:ready']);
-                log({ event: 'unready-no-brief', repo: i.repo, number: i.number });
-            } catch (e) {
-                log({ event: 'label-cleanup-error', repo: i.repo, number: i.number, out: String(e.message).slice(-300) });
-            }
-        }
-        if (!hasMark(comments, NO_BRIEF_MARK)) {
-            try {
-                comment(i.repo, i.number, NO_BRIEF_MARK + "\nThis issue was labelled `imp:ready` but has no trusted marker-first brief comment, so the dispatcher skipped it. Keep `imp:ready` off until a trusted comment starting with `<!-- imp-brief -->` is added (see imps/STANDARD.md). Not repeating this note.");
-            } catch (e) {
-                log({ event: 'issue-note-error', repo: i.repo, number: i.number, error: e.message });
-            }
-        }
-        continue;
-    }
-    // Preflight: validate brief front matter has matching repo/issue before any run starts
-    const metaErr = validateBriefMeta(brief, i.repo, i.number);
-    if (metaErr) {
-        log({ event: 'invalid-brief', repo: i.repo, number: i.number, reason: metaErr });
-        if (!dry) {
-            try {
-                relabel(i.repo, i.number, 'imp:failed', ['imp:ready']);
-                comment(i.repo, i.number, `<!-- imp-invalid-brief -->\nInvalid brief:\n\n${metaErr}\n\nFix the \`<!-- imp-brief -->\` comment (\`node imps/brieflint.mjs <file>\` checks it) and re-add \`imp:ready\`. Front matter needs \`repo:\` and \`issue:\` matching this issue (e.g., \`repo: fire\`, \`issue: 166\`).`);
-            } catch (e) {
-                log({ event: 'issue-note-error', repo: i.repo, number: i.number, error: e.message });
-            }
-        }
-        continue;
-    }
-    // Per-issue attempt cap: stop feeding an issue that keeps failing. A newer
-    // brief comment (a human re-brief) resets the count.
-    const briefAt = briefCommentAt(comments, { allowedAuthors: briefAuthors });
-    i.briefAt = briefAt;
-    // Rate-limit cooldown: the issue stays imp:ready but is not picked until the old runs age out.
-    if (infraCooling(readLedger(), i.repo, i.number)) {
-        log({ event: 'infra-cooldown', repo: i.repo, number: i.number });
-        continue;
-    }
-    // 24-hour cap: stop picking this issue if it failed MAX_ISSUE_FAILURES_PER_24H times in the last rolling 24 hours, regardless of briefs.
-    if (dayCapped(readLedger(), i.repo, i.number, {})) {
-        log({ event: 'issue-day-cap', repo: i.repo, number: i.number });
-        continue;
-    }
-    // Repo-level pause: the last three runs here failed the same repo or toolchain way, so another issue would burn a run on the same cause.
-    // No relabel and no comment: the repo is picked again once those runs age out of the window.
-    if (process.env.IMPS_SIG_COOLING !== '0') {
-        const sc = repoSigCooling(readLedger(), i.repo, {});
-        if (sc) {
-            log({ event: 'repo-sig-cooling', repo: i.repo, number: i.number, sig: sc.sig, fix: sc.fix });
-            continue;
-        }
-    }
-    const fails = issueFailures(readLedger(), i.repo, i.number, briefAt);
-    if (fails >= DEFAULTS.maxIssueFailures) {
-        log({ event: 'issue-cap', repo: i.repo, number: i.number, failures: fails });
-        if (!dry) {
-            try {
-                // Relabel first so a failing comment cannot repeat every cycle.
-                relabel(i.repo, i.number, 'imp:needs-human', ['imp:ready']);
-                if (!hasMark(comments.filter((c) => Date.parse(c.createdAt || '') >= briefAt), CAP_MARK))
-                    comment(i.repo, i.number, `${CAP_MARK}
-${fails} imp attempts on this issue failed or were killed without a PR, so the dispatcher stops here. Labelled \`imp:needs-human\`: re-brief it (a new brief comment resets the count) or fix it by hand.`);
-            } catch (e) {
-                log({ event: 'issue-note-error', repo: i.repo, number: i.number, error: e.message });
-            }
-        }
-        continue;
-    }
-    // A brief can name issues it cannot start before (front matter `depends:`). Hold it until they are closed or merged.
-    const blockers = unmetDepends(parseDepends(parseBrief(brief).meta.depends, i.repo), {
-        rows: readLedger(),
-        isOpen: (dep) => {
-            try {
-                return ghJson(['issue', 'view', String(dep.number), '-R', dep.owner ? `${dep.owner}/${dep.repo}` : repoSlug(dep.repo), '--json', 'state']).state === 'OPEN';
-            } catch {
-                return true;
-            }
-        },
-    });
-    if (blockers.length) { blockedDep(i, blockers); continue; } // logs on a state change only (dispatch-quiet.mjs)
-    blockedDep(i, []); // no longer blocked: clear its note. Next: skip an issue another machine holds a live claim on
-    if (foreignLiveClaim(comments, MACHINE, Date.now()) || liveCommitRecoveryClaim(comments)) {
-        log({ event: 'skip-foreign-claim', repo: i.repo, number: i.number });
-        continue;
-    }
-    i.briefPath = join(HOME, 'briefs', `${refDirName(i.repo)}-${i.number}.md`);
-    i.sourceBriefHash = briefSourceHash(brief);
-    // A second attempt gets the first one's recorded failing output (see retry-feedback above).
-    let briefText = withKind(brief, i.labels);
-    if (process.env.IMPS_RETRY_FEEDBACK !== '0' && fails === 1) {
-        const prev = readLedger().filter((r) => r.repo === i.repo && Number(r.issue) === i.number && r.gate && r.gate.pass === false && feedbackEligible(r.gate)).at(-1);
-        if (prev) briefText += feedbackSection(prev.gate, prev.id);
-    }
-    writeFileSync(i.briefPath, briefText);
-    picked.push(i);
-}
+const { picked, budget } = pickCycle(queued, repos);
 log({ event: 'cycle', ...(overflow ? { overflow: true } : {}), queued: queued.length, queuedBeforePreflight: queuedRaw.length, skippedMissingCheckout: missingCheckoutRepos.size, openImpPRs: impPRs.length, runsLast24h: budget.runsLast24h, cooldown: budget.cooldown, repos, picked: picked.map((i) => `${i.repo}#${i.number}`) });
 if (dry) process.exit(0);
 // A low queue refills while this cycle's imps run. Overflow cycles too: a slow review can hold the main cycle for 20 minutes (2026-12-25).
@@ -704,22 +407,6 @@ if (overflow) process.exit(0);
 // and once a UTC day when config.json has `"rsi": true`: that setting existed
 // but nothing read it, so RSI never ran on the hourly loop (2026-11-19).
 // Kill switch: IMPS_RSI=0.
-/** The last `bytes` of a file as text ('' when missing). */
-function tailText(file, bytes) {
-    let fd;
-    try {
-        fd = openSync(file, 'r');
-        const size = statSync(file).size;
-        const start = Math.max(0, size - bytes);
-        const buf = Buffer.alloc(size - start);
-        readSync(fd, buf, 0, buf.length, start);
-        return buf.toString('utf8');
-    } catch {
-        return '';
-    } finally {
-        if (fd !== undefined) closeSync(fd);
-    }
-}
 if (keeper && rsiDue({ flag: o.rsi, env: process.env, config: loadHomeConfig(), dispatchLines: tailText(join(HOME, 'dispatch.jsonl'), 256 * 1024).split(/\r?\n/) })) {
     if (process.env.IMPS_RSI === '0') {
         log({ event: 'rsi-skip', reason: 'IMPS_RSI=0' });

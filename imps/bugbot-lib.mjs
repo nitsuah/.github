@@ -395,12 +395,22 @@ export function bugbotSummary(events = [], now = Date.now(), { open = null } = {
         accepted: threads.filter((e) => e.decision === 'accept').length,
         kept: threads.filter((e) => e.decision === 'keep').length,
         lifted: day.filter((e) => e.event === 'bugbot-dismiss').length,
-        errorsLastHour: events.filter((e) => e && e.event === 'bugbot-error' && now - ts(e.at) < 3600_000).length,
+        errorsLastHour: unrecoveredErrors(events, now),
         blocked,
         lastAt: last || null,
         lastSweepAt: lastSweep || null,
         lastReview: reviews.length ? { pr: prName(reviews[reviews.length - 1].pr), verdict: reviews[reviews.length - 1].verdict } : null,
     };
+}
+
+// PRs (or PR-less errors) that errored in the last hour with no review since: a later sweep's success clears the error.
+function unrecoveredErrors(events, now) {
+    const open = new Map();
+    for (const e of events) {
+        if (e?.event === 'bugbot-review') open.delete(e.pr);
+        else if (e?.event === 'bugbot-error' && now - Date.parse(e.at) < 3600_000) open.set(e.pr || e.error, e);
+    }
+    return open.size;
 }
 
 /** Full rows while something is happening or blocked; otherwise the dim idle line. */
