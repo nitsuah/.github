@@ -21,8 +21,10 @@ test('classify: no checks is gate, pending is ci since its start, green is merge
     assert.equal(classify(pr({ reviewDecision: 'REVIEW_REQUIRED' })).stage, 'review');
     assert.equal(classify(pr({ isDraft: true })).stage, 'review');
     const bad = classify(pr({ statusCheckRollup: [run({ conclusion: 'FAILURE' })] }));
-    assert.deepEqual([bad.stage, bad.need], ['ci', 'you']);
-    assert.deepEqual(classify(pr({ reviewDecision: 'CHANGES_REQUESTED' })).need, 'you');
+    assert.deepEqual([bad.stage, bad.need], ['ci', 'fix']);
+    assert.equal(classify(pr({ reviewDecision: 'CHANGES_REQUESTED' })).need, 'fix');
+    assert.equal(classify(pr({})).need, undefined);
+    for (const name of ['imp:needs-human', 'felguard:needs-austin']) assert.equal(classify(pr({ labels: [{ name }], reviewDecision: 'CHANGES_REQUESTED' })).need, 'owner');
     assert.equal(classify(pr({ statusCheckRollup: [{ state: 'PENDING' }] })).stage, 'ci');
 });
 

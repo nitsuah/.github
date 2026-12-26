@@ -14,17 +14,22 @@ export const LOCK_MS = 90_000;
 const OWNERS = ['nitsuah', 'Nitsuah-Labs'];
 const gh = (args) => JSON.parse(execFileSync('gh', args, { encoding: 'utf8', timeout: 30_000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] }));
 
-/** Stage for one PR from its checks and review state: gate (no checks yet), ci (pending), review, merge. */
+/**
+ * Stage for one PR from its checks and review state: gate (no checks yet), ci (pending or red), review, merge. `need`
+ * says who moves it: `owner` only for a needs-human label; `fix` for red checks or requested changes, which agents handle.
+ */
 export function classify(pr) {
     const checks = pr.statusCheckRollup || [];
     const pending = checks.filter((c) => (c.status ? c.status !== 'COMPLETED' : c.state === 'PENDING' || c.state === 'EXPECTED'));
     const failed = checks.filter((c) => /^(FAILURE|TIMED_OUT|ERROR)$/.test(c.conclusion || c.state || ''));
     const updated = Date.parse(pr.updatedAt) || Date.now();
-    const base = { ref: `${pr.repository?.name || pr.repo}#${pr.number}`, since: updated };
+    const owner = (pr.labels || []).some((l) => l.name === 'imp:needs-human' || l.name === 'felguard:needs-austin');
+    const need = owner ? 'owner' : failed.length || pr.reviewDecision === 'CHANGES_REQUESTED' ? 'fix' : null;
+    const base = { ref: `${pr.repository?.name || pr.repo}#${pr.number}`, since: updated, ...(need ? { need } : {}) };
     if (!checks.length) return { ...base, stage: 'gate' };
     if (pending.length) return { ...base, stage: 'ci', since: Math.min(...pending.map((c) => Date.parse(c.startedAt) || updated)) };
-    if (failed.length) return { ...base, stage: 'ci', need: 'you' };
-    if (pr.reviewDecision === 'CHANGES_REQUESTED') return { ...base, stage: 'review', need: 'you' };
+    if (failed.length) return { ...base, stage: 'ci' };
+    if (pr.reviewDecision === 'CHANGES_REQUESTED') return { ...base, stage: 'review' };
     return { ...base, stage: pr.isDraft || pr.reviewDecision === 'REVIEW_REQUIRED' ? 'review' : 'merge' };
 }
 
@@ -35,7 +40,7 @@ export function refresh(home, { run = gh, now = Date.now() } = {}) {
         const rows = run(['search', 'prs', ...OWNERS.flatMap((o) => ['--owner', o]), '--state', 'open', '--label', label, '--json', 'repository,number', '--limit', '40']);
         for (const r of rows) found.set(`${r.repository.nameWithOwner}#${r.number}`, r);
     }
-    const prs = [...found.values()].slice(0, 40).map((r) => classify({ ...run(['pr', 'view', String(r.number), '-R', r.repository.nameWithOwner, '--json', 'number,updatedAt,isDraft,reviewDecision,statusCheckRollup']), repo: r.repository.name || String(r.repository.nameWithOwner).split('/').pop() }));
+    const prs = [...found.values()].slice(0, 40).map((r) => classify({ ...run(['pr', 'view', String(r.number), '-R', r.repository.nameWithOwner, '--json', 'number,updatedAt,isDraft,reviewDecision,statusCheckRollup,labels']), repo: r.repository.name || String(r.repository.nameWithOwner).split('/').pop() }));
     const file = join(home, 'statusline-prs.json');
     writeFileSync(`${file}.tmp`, JSON.stringify({ at: now, prs }));
     renameSync(`${file}.tmp`, file);
