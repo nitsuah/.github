@@ -14,13 +14,19 @@ import { roleGate } from './roles.mjs';
 export const PREFIX = 'bugbot/followup-';
 const LABEL = 'bugbot:followup';
 const DEFAULTS = { followup: true, followupPerDay: 3, followupDays: 3, followupEveryHours: 6 };
+const RETRY_HOURS = 6; // a model or router failure earns one more try after this long; a failed fix is final
 
 /** Are the lines the finding was left on (the end of its diff hunk) still together in the file? Pure. */
 export function stillApplies(diffHunk = '', text = '') {
     const hunk = String(diffHunk).split('\n').filter((l) => !l.startsWith('@@'));
     if (!hunk.length || hunk.at(-1).startsWith('-')) return false; // left on a removed line: nothing to compare
     const anchor = hunk.filter((l) => !l.startsWith('-') && !l.startsWith('\\')).map((l) => l.slice(1).trimEnd()).slice(-3);
-    if (!anchor.some((l) => l.trim().length > 3)) return false; // braces and blanks alone match anywhere
+    return together(anchor, text);
+}
+
+/** Are these lines next to each other, in order, somewhere in the file? Braces and blanks alone match anywhere. Pure. */
+function together(anchor, text) {
+    if (!anchor.some((l) => l.trim().length > 3)) return false;
     const have = String(text).split('\n').map((l) => l.trimEnd());
     return have.some((_, i) => anchor.every((l, j) => have[i + j] === l));
 }
@@ -38,16 +44,26 @@ function openFindings(slug, pr, { gh }) {
     // Workflows run on a pushed branch, and a lockfile is not hand-edited.
     const prPaths = paths.currentPaths.filter((p) => !p.startsWith('.github/') && !isLockfileOnly([p]));
     const files = new Map();
-    const fileAt = (path) => {
-        if (!files.has(path)) {
-            const r = gh(['api', `repos/${slug}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${sha}`, '-H', 'Accept: application/vnd.github.raw']);
-            files.set(path, r.code ? '' : r.out); // gone from the default branch: the finding no longer applies
+    const fileAt = (path, ref = sha) => {
+        const key = `${ref}:${path}`;
+        if (!files.has(key)) {
+            const r = gh(['api', `repos/${slug}/contents/${path.split('/').map(encodeURIComponent).join('/')}?ref=${ref}`, '-H', 'Accept: application/vnd.github.raw']);
+            files.set(key, r.code ? '' : r.out); // gone from the default branch: the finding no longer applies
         }
-        return files.get(path);
+        return files.get(key);
     };
     const open = pr.threads.filter((t) => prPaths.includes(t.path) && stillApplies(t.comments.nodes[0].diffHunk, fileAt(t.path)));
     const findings = actionableFindings(open.map((t) => ({ path: t.path, line: t.line, comments: t.comments.nodes })))
-        .filter((f) => f.severity === 'blocker' || f.severity === 'major'); // the fix prompt takes only these
+        .filter((f) => f.severity === 'blocker' || f.severity === 'major'); // threads: minors never drive a follow-up
+    // A body finding names lines only, so compare the file at the reviewed commit with the default branch.
+    for (const f of pr.body || []) {
+        if (!f.commit || !prPaths.includes(f.file)) continue;
+        const then = fileAt(f.file, f.commit).split('\n').map((l) => l.trimEnd());
+        const anchor = then.slice(Math.max(0, f.start - 2), f.line);
+        if (f.line > then.length || !together(anchor, fileAt(f.file))) continue;
+        // The code goes first: it may be outside the PR's diff, and the prompt cuts a long detail.
+        findings.push({ severity: f.severity, title: f.title, file: f.file, line: f.line, quote: '', detail: `Code at the cited lines:\n${anchor.join('\n').slice(-400)}\n\n${f.detail}` });
+    }
     return findings.length ? { base, sha, prPaths, findings } : { reason: 'no blocker or major finding still applies' };
 }
 
@@ -57,7 +73,12 @@ function skipReason(slug, pr, ctx) {
     if (pr.isCrossRepository) return 'fork';
     if (String(pr.headRefName).startsWith('dependabot/')) return 'dependency bump'; // a fix would undo the upgrade
     if ((pr.labels || []).some((l) => l.name === ctx.cfg.skipLabel)) return ctx.cfg.skipLabel;
-    if (ctx.rows.some((e) => e.event === 'bugbot-followup' && !e.dryRun && e.pr === pr.url)) return 'already in the ledger';
+    const mine = ctx.rows.filter((e) => e.event === 'bugbot-followup' && !e.dryRun && e.pr === pr.url);
+    if (mine.length) {
+        const tries = mine.filter((e) => e.stage === 'attempt').length;
+        const last = mine.at(-1);
+        if (tries !== 1 || last.stage !== 'failed' || !last.outage || ctx.now - Date.parse(last.at) < RETRY_HOURS * 3600_000) return 'already in the ledger';
+    }
     const existing = JSON.parse(read(ctx.gh, ['pr', 'list', '-R', slug, '--head', `${PREFIX}${pr.number}`, '--state', 'all', '--json', 'url']));
     return existing.length ? `follow-up exists: ${existing[0].url}` : null;
 }
@@ -78,7 +99,7 @@ async function followUp(slug, pr, ctx) {
     const where = [...new Set(findings.map((f) => `\`${f.file}:${f.line || '?'}\``))];
     if (dryRun) return done('would-open', `${findings.length} finding(s) at ${where.join(', ')}`);
     const note = (stage, extra = {}) => log({ event: 'bugbot-followup', stage, pr: pr.url, branch, ...extra });
-    const fail = (reason) => { note('failed', { reason }); return done('failed', reason); };
+    const fail = (reason, outage) => { note('failed', { reason, outage }); return done('failed', reason); };
     note('attempt'); // the row goes first: a crash after this is never retried
     // Creating the ref is also the claim between machines: it fails when the branch is already there.
     const ref = gh(['api', `repos/${slug}/git/refs`, '-f', `ref=refs/heads/${branch}`, '-f', `sha=${sha}`]);
@@ -89,11 +110,11 @@ async function followUp(slug, pr, ctx) {
     } catch (e) { fix = { ok: false, reason: String(e.message).slice(0, 150) }; }
     if (!fix.ok) {
         gh(['api', '-X', 'DELETE', `repos/${slug}/git/refs/heads/${branch}`]); // nothing was pushed to it
-        return fail(fix.reason);
+        return fail(fix.reason, fix.outage);
     }
     const made = gh(['pr', 'create', '-R', slug, '--draft', '--head', branch, '--base', base,
         '--title', `fix: follow up on open review findings from #${pr.number}`,
-        '--body', `#${pr.number} merged with ${findings.length} review finding(s) still open, at ${where.join(', ')}. This is bugbot's auto-fix for them against \`${base}\`. Check it against the threads on #${pr.number} before marking it ready.`]);
+        '--body', `#${pr.number} merged with ${findings.length} review finding(s) still open, at ${where.join(', ')}. This is bugbot's auto-fix for them against \`${base}\`. Check it against the reviews on #${pr.number} before marking it ready.`]);
     if (made.code) return fail(`draft PR not opened (fix is on ${branch}): ${made.err.slice(0, 150)}`);
     const url = made.out.trim().split('\n').at(-1);
     gh(['label', 'create', LABEL, '-R', slug, '-c', 'c5def5', '-d', 'bugbot follow-up to a merged PR', '--force']);
@@ -112,7 +133,7 @@ export async function followupSweep({ repo = null, dryRun = false, force = false
     if (!dryRun && !force && !repo && rows.some((e) => e.event === 'bugbot-followup-sweep' && recent(e, cfg.followupEveryHours))) return { results: [] };
     // A dry run writes nothing, the ledger included.
     const say = dryRun ? (e) => print(JSON.stringify({ ...e, dryRun: true })) : log;
-    const ctx = { gh, log: say, dryRun, fix, cfg, rows, used: rows.filter((e) => e.event === 'bugbot-followup' && e.stage === 'attempt' && recent(e, 24)).length };
+    const ctx = { gh, log: say, dryRun, fix, cfg, rows, now, used: rows.filter((e) => e.event === 'bugbot-followup' && e.stage === 'attempt' && recent(e, 24)).length };
     const results = [];
     const error = (where, e) => say({ event: 'bugbot-followup-error', where, error: String(e.message).slice(0, 200) });
     const since = now - cfg.followupDays * 86400_000;
