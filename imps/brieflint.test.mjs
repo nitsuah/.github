@@ -259,7 +259,7 @@ test('briefScore: four measured features, advice never a problem', async () => {
 
 test('vitest file args outside config include globs are problems (motor-pool#313)', () => {
     const testBrief = brief(
-        'test: docker run x sh -c "npx vitest run dashboard/tests/a.test.mjs"\n',
+        'test: docker run x sh -c "npx vitest run tests/a.test.mjs"\n',
         '## Issue o/r#1\nFix it.\n'
     );
     const read = (p) => {
@@ -267,7 +267,7 @@ test('vitest file args outside config include globs are problems (motor-pool#313
         return null;
     };
     const r = lintBrief(testBrief, { read });
-    assert.ok(r.problems.some(p => p.includes('test path not collected by vitest include') && p.includes('dashboard/tests/a.test.mjs')));
+    assert.ok(r.problems.some(p => p.includes('test path not collected by vitest include') && p.includes('tests/a.test.mjs')));
 });
 
 test('vitest file args inside config include globs pass', () => {
