@@ -1,7 +1,7 @@
 // Machine roles: which loops this machine runs. `roles` in ~/.imps/config.json (or IMPS_ROLES=a,b), default all, so a
 // machine with no `roles` behaves exactly as before. Layout and role map: README "Machine roles".
 //   dispatch  the dispatcher (the warlock cycle: picks and runs imps, PR fix sweeps)
-//   warlocks  queue housekeeping: felguard, both groomers, the splitter
+//   warlocks  files and grooms: felguard, both groomers, the splitter, the feeder, RSI, lockfile and guard-pin PRs
 //   bugbot    bugbot review and sweep
 //   merge     the only role that runs `gh pr merge` (merge.mjs); other roles label `imps:merge-ready`
 //   swarm     swarm.mjs, the lead launcher

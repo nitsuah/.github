@@ -17,7 +17,7 @@ import { isGroomable } from './groom/groom-select.mjs';
 import { isPidAlive, touchDeadPid, overflowWasEmpty, overflowBackedOff, sharedLanes, sweepTickOn, tailSweepDue, sweepDue, reviewWhile, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, infraCooling, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, staleClaim, STALE_ON_CLOSE, lockIsStale, parseClaim, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, cloneMissingCheckout, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, NO_BRIEF_MARK, validateBriefMeta, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, repoSlug, refDirName } from './lib.mjs';
 import { parseImpResult } from './router-switch-park.mjs';
 import { originUrl, update as updateRun } from './runner.mjs';
-import { DEFAULTS } from './defaults.mjs';
+import { DEFAULTS } from './defaults.mjs'; import { roleOn } from './roles.mjs';
 import { dayCapped } from './attempts.mjs';
 import { repoSigCooling } from './run-signature.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
@@ -38,7 +38,7 @@ import { work } from './dispatch-work.mjs';
 // A crash or a reboot skips the exit handler, and a lock nobody can clear then
 // blocks every tick for three hours. Staleness is decided from the lock's own
 // contents — dead pid, or written before this boot — with age as the backstop (#68).
-const LOCK = join(HOME, 'dispatch.lock');
+const LOCK = join(HOME, 'dispatch.lock'), keeper = roleOn('warlocks', HOME_CONFIG); // files issues and PRs of its own: one machine only, or every one files the same
 const alive = (pid) => {
     try {
         process.kill(pid, 0);
@@ -329,7 +329,7 @@ if (!overflow) {
         }
     }
     // lockfile lane: deterministic npm update/override PRs for felguard:lockfile items (no model). IMPS_LOCKFILE_LANE=0 off.
-    if (process.env.IMPS_FELGUARD !== '0' && process.env.IMPS_LOCKFILE_LANE !== '0' && !dry) {
+    if (process.env.IMPS_FELGUARD !== '0' && process.env.IMPS_LOCKFILE_LANE !== '0' && keeper && !dry) {
         const ll = await node(['lockfile-lane'], 'lockfile-lane.mjs').catch((e) => ({ code: 1, out: e.message }));
         if (ll.code) log({ event: 'lockfile-lane-error', code: ll.code, out: String(ll.out || '').slice(-300) });
     }
@@ -617,7 +617,7 @@ ${fails} imp attempts on this issue failed or were killed without a PR, so the d
 log({ event: 'cycle', ...(overflow ? { overflow: true } : {}), queued: queued.length, queuedBeforePreflight: queuedRaw.length, skippedMissingCheckout: missingCheckoutRepos.size, openImpPRs: impPRs.length, runsLast24h: budget.runsLast24h, cooldown: budget.cooldown, repos, picked: picked.map((i) => `${i.repo}#${i.number}`) });
 if (dry) process.exit(0);
 // A low queue refills while this cycle's imps run. Overflow cycles too: a slow review can hold the main cycle for 20 minutes (2026-12-25).
-if (!o.only) {
+if (keeper && !o.only) {
     const ready = runnableCount(queued, join(HOME, 'blocked-dep.json')), pid = startFeeder({ home: HOME, here: HERE, config: loadHomeConfig(), ready });
     if (pid) log({ event: 'feed-start', ready, pid });
 }
@@ -720,7 +720,7 @@ function tailText(file, bytes) {
         if (fd !== undefined) closeSync(fd);
     }
 }
-if (rsiDue({ flag: o.rsi, env: process.env, config: loadHomeConfig(), dispatchLines: tailText(join(HOME, 'dispatch.jsonl'), 256 * 1024).split(/\r?\n/) })) {
+if (keeper && rsiDue({ flag: o.rsi, env: process.env, config: loadHomeConfig(), dispatchLines: tailText(join(HOME, 'dispatch.jsonl'), 256 * 1024).split(/\r?\n/) })) {
     if (process.env.IMPS_RSI === '0') {
         log({ event: 'rsi-skip', reason: 'IMPS_RSI=0' });
     } else {
@@ -731,7 +731,7 @@ if (rsiDue({ flag: o.rsi, env: process.env, config: loadHomeConfig(), dispatchLi
 
 // Weekly, from this machine's gh login (write access, no CI secret): open bump PRs for stale risk-guard pins (#650).
 // Stamped before the run so a failure waits a week too. Kill switch: IMPS_GUARD_PINS=0 or config guardPins:false.
-if (!dry) {
+if (keeper && !dry) {
     const stamp = join(HOME, 'guard-pins.stamp');
     const claim = `${stamp}.lock`;
     const lastRun = () => { try { return statSync(stamp).mtimeMs; } catch { return 0; } };

@@ -46,7 +46,7 @@ test('startFeeder starts feed.mjs detached when due, does nothing when not, and 
 
 test('every dispatch cycle, overflow included, starts the feeder, and feed.mjs records the try and skips excluded repos', () => {
     const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
-    assert.match(src('./dispatch.mjs'), /if \(dry\) process\.exit\(0\);\n[^\n]*\nif \(!o\.only\) \{/);
+    assert.match(src('./dispatch.mjs'), /if \(dry\) process\.exit\(0\);\n[^\n]*\nif \(keeper && !o\.only\) \{/);
     assert.doesNotMatch(src('./groom/groom.mjs'), /feed\.mjs/);
     assert.match(src('./feed.mjs'), /triedAt: new Date\(\)\.toISOString\(\)/);
     assert.match(src('./feed.mjs'), /discoverQueueCandidates\(rowsReady, normalizeRepoExclusions\(config\.excludeRepos\)\)/);

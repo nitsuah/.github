@@ -4,7 +4,7 @@
 // get the same guardrails (clean env, 9router only, no shell splitting).
 import { pinnedModelEnv } from './model-pin.mjs';
 import { applyRepoChecks } from './repo-checks.mjs';
-import { applyGitLf } from './git-lf.mjs';
+import { applyGitLf } from './git-lf.mjs'; import { homeConfig } from './roles.mjs';
 import { writeGuardSettings } from './guards/write-guard.mjs';
 import { approvedSwap, expectedFamilies, modelSwitched, shouldAbortModelSwitch, switchFlapping } from './served-model.mjs';
 import { watchdogLimits, stallVerdict, appendTail, stderrForLedger, noModelReason } from './stall.mjs';
@@ -74,7 +74,7 @@ export const kitSha = () => {
 export function resolveMachine(config = {}, env = process.env) {
     return (env.IMPS_MACHINE || '').trim() || config.machine || hostname();
 }
-export const machineName = () => resolveMachine({}, process.env);
+export const machineName = () => resolveMachine(homeConfig(), process.env);
 // How many edit-less tool calls a run may make: env, then ~/.imps/config.json, then defaults.
 export function resolveNoEditTurns(config = {}, env = process.env) {
     // An empty string is "unset", not 0 (Number('') is 0); only an explicit 0 disables.
