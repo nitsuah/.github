@@ -21,6 +21,8 @@ import { pathToFileURL } from 'node:url';
 // 3000 until 2026-12-25: it fired 4-6 times a run at 55-95 s each, about a third of the 15 minutes. In passing runs only 13 of
 // 1448 steps thought for 1500-3000 tokens and then acted, so 1500 cuts the wait in half and costs little.
 export const THINK_CAP_TOKENS = 1500;
+/** How long the second ask may take to answer at all; after that the first reply is delivered. */
+export const RETRY_HEADERS_MS = 60_000;
 const NUDGE = 'You have deliberated long enough. Take the next concrete step now with one tool call, or give the final answer.';
 const HOP = new Set(['host', 'connection', 'content-length', 'transfer-encoding', 'keep-alive', 'accept-encoding', 'content-encoding']);
 const copyHeaders = (h) => Object.fromEntries([...(h.entries ? h.entries() : Object.entries(h))].filter(([k]) => !HOP.has(k.toLowerCase())));
@@ -58,7 +60,7 @@ export function reasoningMeter(capTokens = THINK_CAP_TOKENS) {
     };
 }
 
-export async function startThinkCap({ upstream, capTokens = THINK_CAP_TOKENS, fetchImpl = fetch } = {}) {
+export async function startThinkCap({ upstream, capTokens = THINK_CAP_TOKENS, retryHeadersMs = RETRY_HEADERS_MS, fetchImpl = fetch } = {}) {
     const base = new URL(upstream);
     const stats = { requests: 0, capped: 0, retryFailed: 0 };
     const server = createServer(async (req, res) => {
@@ -98,7 +100,9 @@ export async function startThinkCap({ upstream, capTokens = THINK_CAP_TOKENS, fe
             }
             if (state === 'over') {
                 stats.capped++;
-                const again = await call(JSON.stringify(actNowBody(body)), gone.signal).catch((e) => { if (gone.signal.aborted) throw e; return null; });
+                const late = new AbortController(), timer = setTimeout(() => late.abort(), retryHeadersMs); // headers only: a long answer is not cut
+                const again = await call(JSON.stringify(actNowBody(body)), AbortSignal.any([gone.signal, late.signal]))
+                    .catch((e) => { if (gone.signal.aborted) throw e; return null; }).finally(() => clearTimeout(timer));
                 if (again?.status === 200) {
                     first.abort();
                     clearInterval(beat);
