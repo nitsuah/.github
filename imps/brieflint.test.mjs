@@ -362,6 +362,7 @@ test('general test command file args not on origin/main warn (felguard brief-bro
     // Plain config file not on origin/main - should warn (e.g. pytest.ini)
     const b5 = brief('test: docker run x sh -c "pytest --config=missing.ini"\n');
     const r5 = lintBrief(b5, { exists });
+}
     assert.ok(r5.warnings.some((w) => w.includes('test command references path not on origin/main') && w.includes('missing.ini')));
     // Flags with = don't trigger false positives
     const b6 = brief('test: docker run x sh -c "npx vitest run tests/a.test.mjs --reporter=verbose"\n');
