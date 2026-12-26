@@ -60,7 +60,7 @@ export const staleCodeRabbitBlock = (reviews = []) => {
     return blocking.length > 0 && blocking.every((r) => /^coderabbitai/i.test(r.author?.login || ''));
 };
 
-export const MERGE_DECISION = '<!-- merge-decision -->';
+export const MERGE_DECISION = '<!-- imp-decision -->';
 const OURS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 /**
  * Is the newest imp review "Changes needed" with nothing done about it? It is a plain comment review, so neither the checks nor
