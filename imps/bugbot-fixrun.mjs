@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { sh, git, chat } from './runner.mjs';
 import { editBlocksEnabled, extractEdits, applyEdits } from './edit-blocks.mjs';
 import { DEFAULT_MODEL } from './job-model.mjs';
-import { canAutoFix, extractPatch, patchStats } from './bugbot-lib.mjs';
+import { canAutoFix, extractPatch, patchStats, promptFindings } from './bugbot-lib.mjs';
 import { o, log, gh } from './bugbot-ctx.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -15,10 +15,13 @@ function cheapTests(dir, files) {
     return [...new Set((files || []).flatMap((f) => { const s = f.replace(/\.[^.]+$/, ''); return [`${s}.test.mjs`, `${s}.test.js`]; }))].filter((rel) => existsSync(join(dir, rel)));
 }
 
+/** Did the model or the router fail to answer, as opposed to answering with something that could not be used? */
+export const routerFailed = ({ end, finalText } = {}) => !end || /^(timeout|chat-error|http-(408|429|5\d\d))$/.test(end) || (end === 'success' && !String(finalText || '').trim());
+
 export async function applyAutoFix(pr, findings, prPaths, defaultBranch) {
     log({ event: 'bugbot-autofix-attempt', pr: pr.url, sha: pr.headSha });
     const diff = gh(['pr', 'diff', String(pr.number), '-R', pr.slug]).out || '';
-    const list = (findings || []).filter((f) => f.severity === 'blocker' || f.severity === 'major')
+    const list = promptFindings(findings || [], prPaths)
         .map((f) => `- **${f.severity}** \`${f.file}:${f.line || '?'}\` ${f.title}\n  ${String(f.detail || '').slice(0, 800)}`).join('\n');
     const useEdits = editBlocksEnabled(); // picks both the prompt and the parser
     const prompt = `${readFileSync(join(HERE, useEdits ? 'BUGBOT-FIX.md' : 'BUGBOT-FIX-DIFF.md'), 'utf8')}\n\n## Findings\n\n${list}\n\n## The diff (head ${pr.headSha})\n\n\`\`\`diff\n${diff.slice(0, 60_000)}\n\`\`\``;
@@ -30,8 +33,9 @@ export async function applyAutoFix(pr, findings, prPaths, defaultBranch) {
     // A cut-off or unparseable reply has neither edits nor a patch: pass '' so it is refused as empty (null means "edits, no patch yet").
     const check = canAutoFix({ fork: false, isDefaultBranch: false, findings, prPaths, patch: edits.length ? null : patch || '', attemptsThisHead: 0, attemptsToday: 0 });
     if (!check.ok) {
-        log({ event: 'bugbot-autofix-failed', pr: pr.url, sha: pr.headSha, reason: check.reason, format, served: metrics.served, tokens: metrics.tokens });
-        return { ok: false, reason: check.reason };
+        const outage = routerFailed(metrics);
+        log({ event: 'bugbot-autofix-failed', pr: pr.url, sha: pr.headSha, reason: check.reason, format, served: metrics.served, tokens: metrics.tokens, outage: outage || undefined });
+        return { ok: false, reason: outage ? `no reply from the model (${metrics.end || 'cut off'})` : check.reason, outage };
     }
     if (!pr.headRef || pr.headRef === defaultBranch) return { ok: false, reason: 'default branch' };
     const dir = mkdtempSync('/tmp/bugbot-fix-XXXXXX');

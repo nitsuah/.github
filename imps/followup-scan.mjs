@@ -7,10 +7,11 @@ import { pathToFileURL } from 'node:url';
 import { THREAD_MARK, ACCEPTED_MARK } from './bugbot-marks.mjs';
 import { isCodeRabbit } from './coderabbit.mjs';
 import { homeConfig } from './roles.mjs';
+import { bodyFindings } from './followup-body.mjs';
 
 const BUGBOT_SEVERE = /\*\*(?:blocker|major|minor)\*\*/;
 const CR_SEVERE = /Potential issue|🔴 Critical|🟠 Major/;
-const QUERY = 'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved path line comments(first:50){nodes{body diffHunk author{login}}}}}}}}';
+const QUERY = 'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved path line originalLine comments(first:50){nodes{body diffHunk author{login}}}}} reviews(last:50){nodes{body author{login} commit{oid}}}}}}';
 
 /** Who may write bugbot's marks: the gh account bugbot posts as, plus `bugbot.trustedAuthors`. Lower-cased. */
 export function trustedLogins(run, extra = homeConfig().bugbot?.trustedAuthors || []) {
@@ -37,7 +38,7 @@ export function actionableThreads(threads = [], trusted = new Set()) {
 const gh = (args) => { const r = spawnSync('gh', args, { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 }); return { code: r.status ?? 1, out: r.stdout || '', err: r.stderr || '' }; };
 const json = (run, args) => { const r = run(args); if (r.code) throw new Error(r.err || 'gh failed'); return JSON.parse(r.out); };
 
-/** [{ number, url, paths, threads, ... }] for PRs merged since `since` with open findings, and the numbers that could not be read. */
+/** [{ number, url, paths, threads, body, ... }] for PRs merged since `since` with open findings, and the numbers that could not be read. */
 export function scanMerged({ repo, since, run = gh, trusted = trustedLogins(run) }) {
     const [o, r] = repo.split('/');
     // Searched by merge date: a plain list is ordered by creation, so an old PR merged today could fall off the end.
@@ -47,10 +48,12 @@ export function scanMerged({ repo, since, run = gh, trusted = trustedLogins(run)
     for (const pr of prs.filter((p) => Date.parse(p.mergedAt) >= since)) {
         try {
             const data = json(run, ['api', 'graphql', '-f', `query=${QUERY}`, '-F', `o=${o}`, '-F', `r=${r}`, '-F', `n=${pr.number}`]);
-            const all = data.data.repository.pullRequest.reviewThreads;
+            const { reviewThreads: all, reviews } = data.data.repository.pullRequest;
             const threads = actionableThreads(all.nodes, trusted);
             if (all.pageInfo?.hasNextPage) unread.push(pr.number); // an unseen thread could be open
-            if (threads.length) found.push({ ...pr, paths: threads.map((t) => t.path), threads });
+            // With threads unread, a body finding cannot be told from one a thread already covers.
+            const body = all.pageInfo?.hasNextPage ? [] : bodyFindings(reviews?.nodes, all.nodes, trusted);
+            if (threads.length || body.length) found.push({ ...pr, paths: [...threads.map((t) => t.path), ...body.map((f) => f.file)], threads, body });
         } catch {
             unread.push(pr.number);
         }

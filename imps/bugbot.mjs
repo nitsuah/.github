@@ -286,6 +286,8 @@ async function handle(slug, number, { force = false, budget = { left: Infinity }
             });
             if (!post.code) {
                 writeStatus(pr, 'success', 'Findings answered (fallback review)', post.out);
+                // The hand-back's own label goes with the verdict; the merge sweep holds a PR that still carries it.
+                if (alreadyHandedBack(pr.comments, pr.headSha)) gh(['pr', 'edit', String(pr.number), '-R', pr.slug, '--remove-label', 'needs-human']);
                 log({ event: 'bugbot-verdict-cleared', pr: pr.url, sha: pr.headSha, url: post.out });
                 pr = loadPr(slug, number);
                 a = assess(pr);

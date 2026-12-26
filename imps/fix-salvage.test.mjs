@@ -46,7 +46,7 @@ test('only a gate result written now, for this commit, counts', () => {
 test('a prompt too long for a command line goes through stdin', () => {
     assert.equal(promptNeedsStdin('x'.repeat(PROMPT_ARG_MAX)), false);
     assert.equal(promptNeedsStdin('x'.repeat(PROMPT_ARG_MAX + 1)), true);
-    const src = readFileSync(new URL('./runner.mjs', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('./runner-claude.mjs', import.meta.url), 'utf8');
     assert.match(src, /if \(viaStdin\) child\.stdin\.end\(prompt\);/);
     assert.match(src, /if \(!viaStdin\) args\.splice\(1, 0, prompt\);/);
 });

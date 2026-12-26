@@ -191,6 +191,16 @@ test('runGroomDet caps promotions per cycle and holds with imp:needs-brief', () 
     assert.ok(calls.some((c) => c[1] === 'edit' && c.includes('imp:needs-brief')));
 });
 
+test('runGroomDet holds a brief whose base check says it cannot pass, and never checks on a dry run', () => {
+    const { gh, calls } = fakeGh([hit()]);
+    const r = runGroomDet({ gh, check: () => 'base check (exit 1): the test command names an npm script that does not exist.' });
+    assert.deepEqual([r.promoted, r.held], [0, 1]);
+    assert.ok(!calls.some((c) => c[1] === 'edit' && c.includes('imp:ready')));
+    const post = calls.find((c) => c[0] === 'issue' && c[1] === 'comment');
+    assert.match(post[post.indexOf('--body') + 1], /not queued for an imp yet[\s\S]*npm script that does not exist/);
+    assert.equal(runGroomDet({ gh: fakeGh([hit()]).gh, dry: true, check: () => assert.fail('dry') }).promoted, 1);
+});
+
 test('runGroomDet works higher-tier repos first (WSJF), not the oldest issue number', () => {
     const first = (wsjf) => {
         const { gh, calls } = fakeGh([hit({ number: 50, repository: { name: 'kryptos' } }), hit({ number: 55, repository: { name: 'merman' } })]); // fakeGh lists both repos
