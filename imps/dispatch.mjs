@@ -14,7 +14,7 @@ import { readLock, lockOwnedBy, acquireLock, releaseLock, writeLockAtomic } from
 import { hostname, uptime } from 'node:os';
 import { join } from 'node:path';
 import { isGroomable } from './groom/groom-select.mjs';
-import { isPidAlive, touchDeadPid, overflowWasEmpty, overflowBackedOff, sharedLanes, sweepTickOn, tailSweepDue, sweepDue, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, infraCooling, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, staleClaim, STALE_ON_CLOSE, lockIsStale, parseClaim, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, cloneMissingCheckout, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, NO_BRIEF_MARK, validateBriefMeta, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, repoSlug, refDirName } from './lib.mjs';
+import { isPidAlive, touchDeadPid, overflowWasEmpty, overflowBackedOff, sharedLanes, sweepTickOn, tailSweepDue, sweepDue, reviewWhile, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, infraCooling, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, staleClaim, STALE_ON_CLOSE, lockIsStale, parseClaim, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, cloneMissingCheckout, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, NO_BRIEF_MARK, validateBriefMeta, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, repoSlug, refDirName } from './lib.mjs';
 import { parseImpResult } from './router-switch-park.mjs';
 import { originUrl, update as updateRun } from './runner.mjs';
 import { DEFAULTS } from './defaults.mjs';
@@ -211,11 +211,11 @@ async function fixSweep(openImp, { onlyDue = false } = {}) {
 
 // See the bugbot note in the main cycle. Kill switch: IMPS_BUGBOT=0.
 let lastBugbotSweepAt = 0;
-async function bugbotSweep() {
+async function bugbotSweep(args = []) {
     if (process.env.IMPS_BUGBOT === '0' || dry) return;
     lastBugbotSweepAt = Date.now();
     try {
-        const bb = await node(['bugbot', 'sweep'], 'bugbot.mjs');
+        const bb = await node(['bugbot', 'sweep', ...args], 'bugbot.mjs');
         if (bb.code) log({ event: 'bugbot-error', code: bb.code, out: String(bb.out || '').slice(-300) });
     } catch (e) {
         log({ event: 'bugbot-error', error: String(e.message).slice(0, 200) });
@@ -229,7 +229,7 @@ if (sweepOnly) {
         if (reclaimed.length) console.log(`reclaimed ${reclaimed.length}: ${reclaimed.join(', ')}`);
         const openImp = searchOwners('prs', ['--state', 'open', '--label', 'imp', '--limit', '100', '--json', 'url,labels,body,number,repository,updatedAt'])
             .filter((p) => !p.labels.some((l) => l.name === 'imp:needs-human'));
-        await fixSweep(openImp, { onlyDue: true });
+        await reviewWhile(() => fixSweep(openImp, { onlyDue: true }), () => bugbotSweep(['--skip-imp']));
         await bugbotSweep();
     } catch (e) {
         log({ event: 'sweep-tick-error', error: String(e.message).slice(0, 200) });
@@ -293,7 +293,7 @@ if (!overflow) {
     const openImp = openImpAll.filter((p) => !p.closed && !p.labels.some((l) => l.name === 'imp:needs-human'));
     // The fix sweep and bugbot run under the sweep lock, so a sweep tick never runs them alongside this cycle.
     const sweepHeld = acquire(SWEEP_LOCK, { ...lockInfo, sweep: true });
-    if (sweepHeld) await fixSweep(openImp);
+    if (sweepHeld) await reviewWhile(() => fixSweep(openImp), () => bugbotSweep(['--skip-imp']));
     else log({ event: 'fix-sweep-skip', reason: 'a sweep tick is running the PR sweeps' });
 
     // demonguard: the deterministic watch over imp PRs that linger. imp.mjs decides about auto-merge once, when it

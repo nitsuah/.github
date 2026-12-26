@@ -32,6 +32,7 @@ export const BUGBOT_DEFAULTS = {
     always: false, // opt-in: review every head, not only when CodeRabbit is stalled
     graceMinutes: 5, // a new head with no CodeRabbit activity is stalled after this
     pendingMaxMinutes: 10, // a CodeRabbit check still pending after this long counts as stalled
+    parallel: 3, // PRs handled at once in a sweep (one at a time, six reviews took 20 min)
     maxPerSweep: 6, // bugbot reviews per sweep (each one is a 9router completion)
     perPrPerDay: 6, // bugbot reviews of one PR in 24 h, so a fix/re-review loop cannot spin
     skipLabel: 'bugbot:skip',
