@@ -1,0 +1,16 @@
+# Copy to .github/dependabot.yml (merge into any existing `updates:` list).
+# Groups @playwright/test so a bump lands as one PR. Dependabot does not edit a
+# caller's `image:`; the journeys lockstep check fails that PR until it matches
+# (see journeys/templates/journeys.yml, pull_request paths include package-lock.json).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      playwright:
+        patterns:
+          - "@playwright/test"

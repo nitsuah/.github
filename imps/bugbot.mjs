@@ -17,25 +17,23 @@
 //      stale CHANGES_REQUESTED. A fresh CodeRabbit review is never dismissed.
 //   4. On blocker/major findings: one auto-fix (≤30 lines, PR branch only) or a hand-back comment.
 // Kill switch: IMPS_BUGBOT=0. Events go to ~/.imps/bugbot.jsonl. Contract: imps/STANDARD.md § Bugbot.
-// Arguments, config and gh are in bugbot-ctx.mjs, the PR snapshot in bugbot-pr.mjs, thread replies in bugbot-threads.mjs.
-import { REVIEW_ATTEMPTS } from './review-attempts.mjs';
-import { readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { parseReview, maxRisk } from './lib.mjs';
+// Arguments, config and gh are in bugbot-ctx.mjs, the PR snapshot in bugbot-pr.mjs, thread replies in bugbot-threads.mjs,
+// head-bound writes in bugbot-head.mjs, the review run and carried verdicts in bugbot-review.mjs.
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { maxRisk } from './lib.mjs';
 import { prRisk, fetchPrPaths, fetchAckEvents, ownerAcknowledged, riskMergeGate } from './checks.mjs';
 import { HOME, chat, rows, machineName } from './runner.mjs';
 import { mergedByAgentCommitBody, mergePr } from './merge.mjs';
 import { roleGate } from './roles.mjs';
 import {
-    STATUS_CONTEXT, codeRabbitStatus, bugbotVerdictFor, buildBugbotReview, shouldDismissCodeRabbit,
+    STATUS_CONTEXT, codeRabbitStatus, bugbotVerdictFor, shouldDismissCodeRabbit,
     reviewGate, sweepCandidates, prioritizeCandidates, shouldReviewHead, shouldApproveInPlace, isDependabot, isLockfileOnly,
     canAutoFix, autofixAttempts, buildHandoffComment, alreadyHandedBack, findingsFromThreads, actionableFindings, isImpPr,
-    reviewsInLastDay, isCodeRabbit, THREAD_MARK,
-    settledFindings, withoutSettled, requireEvidence, canClearVerdict, APPROVE_ASK_MARK, shouldAskCodeRabbitApproval,
-    latestPassedVerdict, ownChanges, sameOwnChanges, diffPaths,
-    canRerollVerdict, REFUSED_ANCHORS_HEADING, splitDiff, mergeReviews, shouldSupersedePartial,
-    planUnjam, unjamRecord, unjamHeads, staleWriteReason, UNJAM_HOLD_REASONS,
+    reviewsInLastDay, THREAD_MARK,
+    settledFindings, canClearVerdict, APPROVE_ASK_MARK, shouldAskCodeRabbitApproval,
+    canRerollVerdict, shouldSupersedePartial,
+    planUnjam, unjamRecord, unjamHeads, UNJAM_HOLD_REASONS,
     matchesSettled,
 } from './bugbot-lib.mjs';
 import { standoffPlan, standoffRecord, plainText, STANDOFF_MARK, FOLLOWUP_MARK } from './standoff-lib.mjs';
@@ -48,25 +46,10 @@ import { eachLimit } from './sweep.mjs';
 import { loadTiers } from './tiers.mjs';
 import { applyAutoFix } from './bugbot-fixrun.mjs';
 import { isSwarmBranch } from './lease.mjs';
+import { ghOnHead, trustedAuthors, statusDescription, writeStatus, dismissCodeRabbit } from './bugbot-head.mjs';
+import { runReview, carryOverVerdict } from './bugbot-review.mjs';
 
-const HERE = dirname(fileURLToPath(import.meta.url));
 const [cmd = 'sweep', target] = positionals;
-
-/**
- * gh for a write tied to one head: re-read the PR first and refuse (bugbot-skip-stale) when it closed, merged or
- * moved on since the snapshot. Returns gh's { code, out, err }; a refused write is { code: 1, err: 'stale: …' }.
- */
-function ghOnHead(pr, sha, args, opts) {
-    const v = gh(['pr', 'view', String(pr.number), '-R', pr.slug, '--json', 'state,headRefOid']);
-    let view = null;
-    try { view = v.code ? null : JSON.parse(v.out); } catch { /* unreadable: refuse */ }
-    const why = staleWriteReason(view, sha);
-    if (why) {
-        log({ event: 'bugbot-skip-stale', pr: pr.url, sha, reason: why, write: args.slice(0, 2).join(' ') });
-        return { code: 1, out: '', err: `stale: ${why}` };
-    }
-    return gh(args, opts);
-}
 
 const standoffOn = () => process.env.IMPS_STANDOFF !== '0';
 const standoffDismissed = (url) => events().filter((e) => e.event === 'bugbot-standoff' && e.stage === 'dismissed' && e.pr === url).map((e) => e.sha);
@@ -78,128 +61,6 @@ function assess(pr) {
     const standoff = standoffPlan({ pr, bugbot, enabled: standoffOn(), dismissedHeads: standoffDismissed(pr.url) });
     const dismiss = shouldDismissCodeRabbit({ crLatestState: pr.crLatestState, crStatus, bugbot, openThreads: pr.openThreads, checksGreen: pr.checksGreen, standoff });
     return { crStatus, bugbot, gate, dismiss, standoff };
-}
-
-const MAX_DIFF = 60_000; // one prompt's worth of diff
-const MAX_PARTS = 8; // a diff beyond MAX_PARTS prompts is reviewed in part and never passes
-
-/** Who may write bugbot markers: the gh account bugbot posts as, plus any configured extra. */
-let trusted = null;
-function trustedAuthors() {
-    if (trusted) return trusted;
-    const me = gh(['api', 'user', '--jq', '.login']);
-    const list = [...(me.code ? [] : [me.out.trim()]), ...(C.trustedAuthors || [])].filter(Boolean);
-    if (!me.code) trusted = list; // cache only a successful lookup, so a transient gh failure is retried
-    return list;
-}
-
-const statusDescription = (verdict, partial) => (partial ? 'Diff too large for a complete fallback review'
-    : verdict === 'request_changes' ? 'Changes needed (fallback review)' : 'Passed fallback review');
-
-function writeStatus(pr, state, description, url) {
-    const res = gh(['api', `repos/${pr.slug}/statuses/${pr.headSha}`, '-X', 'POST', '-f', `state=${state}`, '-f', `context=${STATUS_CONTEXT}`,
-        '-f', `description=${description}`, ...(url ? ['-f', `target_url=${url}`] : [])]);
-    if (res.code) log({ event: 'bugbot-error', pr: pr.url, sha: pr.headSha, error: `status write failed: ${res.err.slice(0, 200)}` });
-    return !res.code;
-}
-
-async function runReview(pr, reason, { reroll = false } = {}) {
-    const d = gh(['pr', 'diff', String(pr.number), '-R', pr.slug]);
-    if (d.code || !d.out.trim()) {
-        // No diff, no verdict: an empty prompt would "approve" code nobody read.
-        log({ event: 'bugbot-error', pr: pr.url, sha: pr.headSha, error: `diff unavailable: ${(d.err || 'empty diff').slice(0, 200)}` });
-        return null;
-    }
-    const fullDiff = d.out;
-    const { parts, truncated: partial } = splitDiff(fullDiff, MAX_DIFF, MAX_PARTS);
-    const settled = settledFindings(pr.threads);
-    const issues = pr.issues.map((i) => `### Issue #${i.number}: ${i.title}\n\n${(i.body || '').slice(0, 4000)}`).join('\n\n') || '(no linked issue)';
-    const promptFor = (diff, index) => [
-        readFileSync(join(HERE, 'BUGBOT.md'), 'utf8'),
-        `---\n\n## PR ${pr.slug}#${pr.number}: ${pr.title}\n\n${pr.body.slice(0, 6000)}`,
-        `## Linked issues (background)\n\n${issues}`,
-        parts.length > 1 ? `## Part ${index + 1} of ${parts.length}\n\nThe diff is split; the other parts are reviewed separately. Do not report something as missing because it may be in another part. Files changed in the whole PR:\n\n${[...diffPaths(fullDiff)].map((f) => `- \`${f}\``).join('\n')}` : '',
-        `## The diff (head ${pr.headSha})\n\n\`\`\`diff\n${diff}\n\`\`\``,
-        settled.length ? `## Already settled on this PR\n\nYou raised these on an earlier head and accepted the pushback. Do not raise them again.\n\n${settled.map((x) => `- \`${x.path}\`: ${x.title}. Answer: ${x.reply.replace(/\s+/g, ' ')}`).join('\n')}` : '',
-    ].filter(Boolean).join('\n\n');
-    let metrics;
-    let rv;
-    const reviews = [];
-    const served = new Set();
-    const tokens = {};
-    for (const [index, diff] of parts.entries()) {
-        const prompt = promptFor(diff, index);
-        for (const { maxTokens, extra, effort } of REVIEW_ATTEMPTS) {
-            metrics = await chat({ model: o.model, maxTokens, effort, minutes: 12, stream: true, prompt: prompt + extra });
-            rv = parseReview(metrics.finalText);
-            if (!rv.error) break;
-        }
-        // One unread part means unread code: no verdict at all, and the next sweep tries again.
-        if (rv.error) break;
-        reviews.push(rv);
-        for (const m of [metrics.served].flat().filter(Boolean)) served.add(m);
-        for (const [k, v] of Object.entries(metrics.tokens || {})) if (typeof v === 'number') tokens[k] = (tokens[k] || 0) + v;
-    }
-    if (rv.error) {
-        log({ event: 'bugbot-error', pr: pr.url, sha: pr.headSha, error: rv.error, end: metrics.end, served: metrics.served, tokens: metrics.tokens, detail: metrics.error ? String(metrics.error).slice(0, 200) : undefined });
-        return null;
-    }
-    if (reviews.length > 1) rv = mergeReviews(reviews);
-    // Deterministic backstop: the model may raise a settled finding anyway.
-    const kept = withoutSettled(rv, settled);
-    if (kept.dropped.length) log({ event: 'bugbot-settled-dropped', pr: pr.url, sha: pr.headSha, dropped: kept.dropped.map((f) => `${f.file}: ${f.title}`) });
-    rv = kept.rv;
-    const proven = requireEvidence(rv, fullDiff);
-    if (proven.downgraded.length) log({ event: 'bugbot-downgraded', pr: pr.url, sha: pr.headSha, downgraded: proven.downgraded.map((f) => `${f.file}: ${f.title} (${f.why})`) });
-    rv = proven.rv;
-    const payload = buildBugbotReview(rv, { diff: fullDiff, headSha: pr.headSha, reason, model: o.model, served: [...served], partial, reroll, parts: parts.length });
-    let url = null;
-    if (!o['dry-run']) {
-        const post = (comments) => ghOnHead(pr, pr.headSha, ['api', `repos/${pr.slug}/pulls/${pr.number}/reviews`, '-X', 'POST', '--input', '-', '--jq', '.html_url'], {
-            input: JSON.stringify({ commit_id: pr.headSha, event: 'COMMENT', body: payload.body, comments }),
-        });
-        let res = post(payload.comments);
-        if (String(res.err || '').startsWith('stale:')) return null; // logged as bugbot-skip-stale; nothing to retry on a gone head
-        if (res.code && payload.comments.length) {
-            // GitHub refuses the whole review if one line is off the diff; fall back to a summary-only review.
-            // Keep each finding whole (evidence and fix), minus the thread marker.
-            const listed = payload.comments.map((c) => `#### \`${c.path}:${c.line}\`\n\n${c.body.split(THREAD_MARK).join('').trim()}`).join('\n\n');
-            payload.body += `\n\n${REFUSED_ANCHORS_HEADING}\n\n${listed}`;
-            res = post([]);
-        }
-        if (res.code) {
-            log({ event: 'bugbot-error', pr: pr.url, sha: pr.headSha, error: `post failed: ${res.err.slice(0, 200)}` });
-            return null;
-        }
-        url = res.out;
-        // A failed write is retried by the next sweep from the posted review (handle → restore status).
-        writeStatus(pr, payload.statusState, statusDescription(rv.verdict, partial), url);
-    } else {
-        console.log(payload.body);
-        for (const c of payload.comments) console.log(`  inline ${c.path}:${c.line} ${c.body.split('\n')[0]}`);
-    }
-    log({ event: 'bugbot-review', pr: pr.url, sha: pr.headSha, reason, verdict: rv.verdict, partial: partial || undefined, counts: rv.counts, inline: payload.comments.length, reroll: reroll || undefined, url, parts: parts.length > 1 ? parts.length : undefined, served: [...served], tokens, dryRun: o['dry-run'] || undefined });
-    return { verdict: rv.verdict, url, findings: rv.findings || [] };
-}
-
-/**
- * Dismiss only the CodeRabbit reviews the assessment saw: CHANGES_REQUESTED on an older commit. Each one is
- * re-read first, so a review CodeRabbit submits after the snapshot (it came back) is never touched.
- */
-function dismissCodeRabbit(pr, why, { before = null } = {}) {
-    // The standoff path may lift a review of the head too, but only one submitted before its record (a later one is new).
-    const snapshot = pr.reviews.filter((r) => isCodeRabbit(r.author) && r.state === 'CHANGES_REQUESTED' && r.id && (before ? Date.parse(r.submittedAt) < Date.parse(before) : r.commit !== pr.headSha));
-    for (const s of snapshot) {
-        const r = ghJson(['api', `repos/${pr.slug}/pulls/${pr.number}/reviews/${s.id}`]);
-        if (!r || r.state !== 'CHANGES_REQUESTED' || (!before && r.commit_id === pr.headSha)) continue;
-        if (o['dry-run']) {
-            console.log(`would dismiss CodeRabbit review ${r.id}`);
-            continue;
-        }
-        const res = ghOnHead(pr, pr.headSha, ['api', '-X', 'PUT', `repos/${pr.slug}/pulls/${pr.number}/reviews/${r.id}/dismissals`, '-f', 'event=DISMISS',
-            '-f', `message=${before ? `Review standoff: ${why}. Bugbot approved the head, checks are green, concerns kept as follow-up issues; see the bugbot-standoff record.` : `CodeRabbit could not review the head (${why}). Bugbot reviewed it instead, every thread is resolved and checks are green.`}`]);
-        log({ event: res.code ? 'bugbot-dismiss-error' : 'bugbot-dismiss', pr: pr.url, sha: pr.headSha, review: r.id, error: res.code ? res.err.slice(0, 200) : undefined });
-    }
 }
 
 const unjamEnabled = () => process.env.IMPS_UNJAM !== '0' && C.unjam !== false;
@@ -396,44 +257,6 @@ function signOff(pr, a) {
 }
 
 /** One PR: review the head when shouldReviewHead says so, then lift a stalled CodeRabbit block if the gate passed. */
-/** The PR's own changes at a commit (base...sha, so measured from the merge base), or null. */
-function ownChangesAt(pr, sha) {
-    if (!pr.baseRef) return null;
-    const cmp = gh(['api', `repos/${pr.slug}/compare/${encodeURIComponent(pr.baseRef)}...${sha}`]);
-    if (cmp.code) return null;
-    try {
-        return ownChanges(JSON.parse(cmp.out).files || []);
-    } catch {
-        return null;
-    }
-}
-
-/**
- * A head that only merged the base branch in (the PR's own changes identical to a
- * commit bugbot already passed) inherits that verdict instead of a full re-review.
- * Posts a trusted marker review on the head, so the usual gate reads it.
- * @returns {object|null} the carried verdict, or null when it cannot be carried.
- */
-function carryOverVerdict(pr) {
-    const prior = latestPassedVerdict(pr.reviews, { trustedAuthors: trustedAuthors() });
-    if (!prior || prior.sha === pr.headSha) return null;
-    const before = ownChangesAt(pr, prior.sha);
-    const now = ownChangesAt(pr, pr.headSha);
-    if (!sameOwnChanges(before, now)) return null;
-    const body = `<!-- bugbot sha=${pr.headSha} verdict=${prior.verdict} scope=full -->\n### Bugbot review: carried over\n\nThe PR's own changes at this commit are identical to ${prior.sha.slice(0, 7)}, which bugbot already reviewed ([verdict](${prior.url})); the new commits only bring in \`${pr.baseRef}\`. The verdict carries over.\n\n<sub>bugbot</sub>`;
-    if (o['dry-run']) return { ...prior, carriedFrom: prior.sha, sha: pr.headSha };
-    const post = ghOnHead(pr, pr.headSha, ['api', `repos/${pr.slug}/pulls/${pr.number}/reviews`, '-X', 'POST', '--input', '-', '--jq', '.html_url'], {
-        input: JSON.stringify({ commit_id: pr.headSha, event: 'COMMENT', body }),
-    });
-    if (post.code) {
-        log({ event: 'bugbot-error', pr: pr.url, sha: pr.headSha, error: `carry-over post failed: ${post.err.slice(0, 200)}` });
-        return null;
-    }
-    writeStatus(pr, 'success', statusDescription(prior.verdict, false), post.out);
-    log({ event: 'bugbot-carried', pr: pr.url, sha: pr.headSha, from: prior.sha, verdict: prior.verdict, url: post.out });
-    return { ...prior, carriedFrom: prior.sha, sha: pr.headSha, url: post.out };
-}
-
 async function handle(slug, number, { force = false, budget = { left: Infinity }, pr: preloaded } = {}) {
     let pr = preloaded || loadPr(slug, number);
     if (pr.state !== 'OPEN' || pr.isDraft) return { pr: pr.url, action: 'none', reason: pr.isDraft ? 'draft' : pr.state.toLowerCase() };

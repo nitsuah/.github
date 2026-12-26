@@ -265,6 +265,8 @@ async function workClaimed(issue, { repo, number, slug, beat }) {
             relabel(repo, number, 'imp:ready', ['imp:working']);
             return;
         }
+        // A gate that crashed leaves no verdict: keep its exit code and output in the local ledger, or nothing says why.
+        if (!row.gate) updateRun(id, { gateError: { code: gateRun.code, tail: String(gateRun.out).slice(-600) } });
         const m = row.metrics || {};
         const stats = `${m.turns ?? '?'} turns, ${m.toolErrors ?? '?'} tool errors, served ${(m.served || []).join(', ') || '?'}`;
         if (row.gate?.pass) {
@@ -338,7 +340,7 @@ async function workClaimed(issue, { repo, number, slug, beat }) {
             if (url) {
                 beat(url);
                 relabel(repo, number, 'imp:pr', ['imp:working']);
-                note(repo, number, "The imp didn't pass the gate (run " + id + ": " + stats + "): " + row.gate.reasons.join('; ') + "." + diagSummary + "\n\nKept the committed work as draft PR " + url + ": the fix sweep finishes it from the gate output and CI, then marks it ready for review.");
+                note(repo, number, "The imp didn't pass the gate (run " + id + ": " + stats + "): " + row.gate.reasons.join('; ') + "." + diagSummary + failurePointBlock(row) + "\n\nKept the committed work as draft PR " + url + ": the fix sweep finishes it from the gate output and CI, then marks it ready for review.");
                 return log({ event: 'salvaged', repo, number, id, url, reasons: row.gate.reasons });
             }
             log({ event: 'salvage-error', repo, number, id, out: String(sv.out || '').slice(-300) });
