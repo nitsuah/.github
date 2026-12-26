@@ -15,7 +15,7 @@ test('every root-level .ps1 is scanned', () => {
     for (const f of readdirSync(DIR).filter((n) => n.endsWith('.ps1'))) assert.ok(PS1.includes(f), `${f} is not scanned`);
 });
 test('the install scripts under install/ are scanned too', () => {
-    for (const f of ['doctor.ps1', 'router-env.ps1', 'setup.ps1', 'uninstall.ps1', 'update.ps1']) assert.ok(PS1.includes(`install/${f}`), `install/${f} is not scanned`);
+    for (const f of ['doctor.ps1', 'router-env.ps1', 'setup.ps1', 'setup-wrappers.ps1', 'uninstall.ps1', 'update.ps1']) assert.ok(PS1.includes(`install/${f}`), `install/${f} is not scanned`);
 });
 
 for (const f of PS1) {

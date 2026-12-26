@@ -8,7 +8,7 @@ import { dirname, join } from 'node:path';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-const ps1 = readFileSync(join(__dirname, 'setup.ps1'), 'utf8');
+const ps1 = ['setup.ps1', 'setup-wrappers.ps1'].map((f) => readFileSync(join(__dirname, f), 'utf8')).join('\n'); // setup.ps1 dot-sources the second
 const sh = readFileSync(join(__dirname, 'setup.sh'), 'utf8');
 
 test('setup.ps1 contains -AtLogOn', () => {
