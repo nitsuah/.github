@@ -123,7 +123,7 @@ test('review --dry-run: an unusable judgement is retried once, and nothing is wr
 test('status and merge-check read config.json, and a failed gh read is reported', posix, async () => {
     const status = await bugbot(['status', 'o/r#7'], { ghRules: rules() });
     const merge = await bugbot(['merge-check', 'o/r#7'], { ghRules: rules(), config: { owner: 'o' } });
-    const sweep = await bugbot(['sweep'], { ghRules: [['api user', 'kit'], ['search prs', '[]']], config: { owner: 'someone', bugbot: { always: true } } });
+    const sweep = await bugbot(['sweep'], { ghRules: [['api user', 'kit'], ['search prs', '[]']], config: { owner: 'someone', bugbot: { always: true } }, env: { IMPS_FOLLOWUP: '0' } });
     const broken = await bugbot(['status', 'o/r#7'], { ghRules: [['api graphql', 'boom', 1]] });
     const got = {
         status: { code: status.code, out: JSON.parse(status.out), calls: status.calls },
