@@ -95,7 +95,10 @@ export function classify(ev = {}) {
     if (missing >= comments.length - 3 && missing > lastIdx(/<!-- imp-(?:run \{|invalid-brief|brief-broken|script-failed|rate-limit)|imp-router-switch/)) {
         return { cls: 'infra', why: 'the target repo was not cloned on the runner' };
     }
-    if (/\block ?file|dependabot|npm audit|maintainer-only|\bbump\b.*\bto\b \d/i.test(text)) return { cls: 'lockfile', why: 'dependency/lockfile change: deterministic lane' };
+    // Judge only what people wrote: the kit's notes say "lockfiles" when they refuse a path, and every pnpm brief runs
+    // `--frozen-lockfile`. Both parked feature work here, and the lane's PR then closed motor-pool#403 unfixed (2026-12-26).
+    const written = [ev.title, ev.body, ...comments.slice(-3).filter((c) => !/^\s*<!-- (?:imp-|felguard)/.test(String(c)))].join('\n').replace(/--(?:no-)?frozen-lockfile/g, '');
+    if (/\block ?file|dependabot|npm audit|maintainer-only|\bbump\b.*\bto\b \d/i.test(written)) return { cls: 'lockfile', why: 'dependency/lockfile change: deterministic lane' };
     if (has(/<!-- imp-invalid-brief -->/)) return { cls: 'brief-invalid', why: "the brief's front matter failed brieflint, so no run started" };
     if (has(/<!-- imp-brief-broken -->|<!-- imp-script-failed -->/)) return { cls: 'brief-broken', why: "the brief's test command fails on the unchanged base" };
     if (has(/<!-- imp-rate-limit -->|imp-router-switch/)) return { cls: 'infra', why: 'router rate limit or model switch' };
