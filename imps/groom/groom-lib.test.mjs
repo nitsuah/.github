@@ -16,6 +16,8 @@ import {
     NEEDS_BRIEF_LABEL,
     runGroom,
     postGroomed,
+    draftBrief,
+    unfence,
 } from './groom-lib.mjs';
 import { DEFAULTS } from '../defaults.mjs';
 import { mkdtempSync } from 'node:fs';
@@ -148,26 +150,51 @@ test('alreadyGroomed: draft older than TTL is not groomed', () => {
     assert.equal(alreadyGroomed([recentDraft], { now, ttlDays: 1 }), false);
 });
 
-test('runGroom attempts each issue once even when search leaks other repos', async () => {
+test('runGroom attempts each issue once, from one search', async () => {
     process.env.IMPS_HOME = mkdtempSync(join(tmpdir(), 'groom-'));
     const leak = [
         { repository: { name: 'repo-a' }, number: 1, title: 'Bug', body: '', labels: [{ name: 'bug' }], createdAt: '', author: { login: 'nitsuah' } },
         { repository: { name: 'repo-b' }, number: 2, title: 'Bug', body: '', labels: [{ name: 'bug' }], createdAt: '', author: { login: 'nitsuah' } },
     ];
+    let searches = 0;
     const ghJson = (args) => {
-        if (args[0] === 'search' && args[1] === 'issues') return leak; // same results for every repo query
+        if (args[0] === 'search' && args[1] === 'issues') { if (args.includes('1000')) searches++; return leak; }
         if (args[0] === 'issue' && args[1] === 'view') return { comments: [] };
         return [];
     };
     const gh = () => { throw new Error('no network in tests'); };
-    // Port 9 refuses at once, so each draft fails fast and shows up once in errors per attempt.
+    // Every model call fails, so each issue tried shows up once in errors.
     const results = await runGroom({
         gh, ghJson, owner: 'nitsuah', repos: { 'repo-a': {}, 'repo-b': {}, 'repo-c': {} },
-        router: { baseUrl: 'http://127.0.0.1:9/v1', key: 'k' }, dryRun: true, dailyCap: 10, searchPaceMs: 0,
+        router: { baseUrl: 'http://r/v1', key: 'k' }, dryRun: true, dailyCap: 10, ask: async () => ({ end: 'http-502' }),
     });
     const tried = results.errors.filter((e) => e.startsWith('draft failed for')).map((e) => e.split(' ')[3].replace(/:$/, ''));
     assert.deepEqual(tried.sort(), ['repo-a#1', 'repo-b#2']);
     assert.equal(results.candidates, 2);
+    assert.equal(searches, 1);
+});
+
+test('draftBrief asks once, with room for a long answer, and reads the brief out of its fence', async () => {
+    const calls = [];
+    const brief = '---\nrepo: fire\nissue: 1\ntest: x\nmaxLines: 5\nallow: a.js\n---\n## The fix\nx';
+    const ask = async (q) => { calls.push(q); return { end: 'success', finalText: `\`\`\` \n\n${brief}` }; };
+    const draft = await draftBrief({ router: { baseUrl: 'http://r/v1', key: 'k' }, owner: 'o', repo: 'fire', issue: 1, title: 't', body: 'b', context: {}, maxLines: 5, allow: 'a', ask });
+    assert.match(draft, /^---\nrepo: fire/);
+    assert.deepEqual([calls.length, calls[0].baseUrl, calls[0].stream, calls[0].minutes], [1, 'http://r/v1', true, 8]);
+    assert.match(calls[0].prompt, /You are an imps groomer/);
+});
+
+test('a plain call opts out of the router rewriting its prompt', async () => {
+    const { chat } = await import('../chat.mjs');
+    let sent;
+    await chat({ prompt: 'x', model: 'm', baseUrl: 'http://r', apiKey: 'k', fetchImpl: async (_, o) => { sent = o.headers; return { ok: false, status: 400, text: async () => '' }; } });
+    assert.equal(sent['x-9router-token-saver'], 'off');
+});
+
+test('unfence keeps inner fences and copes with a missing closing one', () => {
+    assert.equal(unfence('Here:\n```markdown\na\n```js\nb\n```\nc\n```'), 'a\n```js\nb\n```\nc');
+    assert.equal(unfence('```\n\n---\nrepo: x'), '---\nrepo: x');
+    assert.equal(unfence('plain'), 'plain');
 });
 
 test('postGroomed: comment ok, label ok -> ok true, no DELETE', async () => {

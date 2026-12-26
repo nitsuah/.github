@@ -1,6 +1,6 @@
 import { foldChatStream } from './lib.mjs';
 import { withFallback } from './job-model.mjs';
-import { resolveRouter } from './router-config.mjs';
+import { RAW_ROUTE_HEADERS, resolveRouter } from './router-config.mjs';
 
 const TRANSIENT_CODES = new Set([429, 502, 503, 504]);
 const TRANSIENT_MESSAGES = ['fetch failed', 'ECONNRESET', 'socket hang up', 'AbortError', 'TimeoutError'];
@@ -73,6 +73,7 @@ async function chatOnce({
                 headers: {
                     'Content-Type': 'application/json',
                     'Authorization': `Bearer ${key}`,
+                    ...RAW_ROUTE_HEADERS, // else 9router adds "respond ultra-terse" to the prompt, and MAX often answers nothing
                 },
                 body: JSON.stringify(body),
                 signal: controller.signal,
