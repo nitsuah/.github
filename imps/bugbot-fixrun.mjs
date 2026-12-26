@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { sh, git, chat } from './runner.mjs';
 import { editBlocksEnabled, extractEdits, applyEdits } from './edit-blocks.mjs';
 import { DEFAULT_MODEL } from './job-model.mjs';
-import { canAutoFix, extractPatch, patchStats } from './bugbot-lib.mjs';
+import { canAutoFix, extractPatch, patchStats, promptFindings } from './bugbot-lib.mjs';
 import { o, log, gh } from './bugbot-ctx.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -18,7 +18,7 @@ function cheapTests(dir, files) {
 export async function applyAutoFix(pr, findings, prPaths, defaultBranch) {
     log({ event: 'bugbot-autofix-attempt', pr: pr.url, sha: pr.headSha });
     const diff = gh(['pr', 'diff', String(pr.number), '-R', pr.slug]).out || '';
-    const list = (findings || []).filter((f) => f.severity === 'blocker' || f.severity === 'major')
+    const list = promptFindings(findings || [], prPaths)
         .map((f) => `- **${f.severity}** \`${f.file}:${f.line || '?'}\` ${f.title}\n  ${String(f.detail || '').slice(0, 800)}`).join('\n');
     const useEdits = editBlocksEnabled(); // picks both the prompt and the parser
     const prompt = `${readFileSync(join(HERE, useEdits ? 'BUGBOT-FIX.md' : 'BUGBOT-FIX-DIFF.md'), 'utf8')}\n\n## Findings\n\n${list}\n\n## The diff (head ${pr.headSha})\n\n\`\`\`diff\n${diff.slice(0, 60_000)}\n\`\`\``;

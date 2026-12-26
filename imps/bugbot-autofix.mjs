@@ -50,6 +50,11 @@ export function canAutoFix({ fork = false, isDefaultBranch = false, findings = [
     }
     return { ok: true, reason: 'eligible' };
 }
+/** What the fix prompt lists: the blockers and majors, or, when minors alone drive the fix, those in the PR's own files. */
+export function promptFindings(findings = [], prPaths = []) {
+    const severe = findings.filter((f) => f.severity === 'blocker' || f.severity === 'major');
+    return severe.length ? severe : findings.filter((f) => f.severity === 'minor' && prPaths.includes(f.file));
+}
 export function autofixAttempts(events = [], prUrl, sha, now = Date.now()) {
     const day = events.filter((e) => e && e.event === 'bugbot-autofix-attempt' && !e.dryRun && e.pr === prUrl && now - ts(e.at) < 24 * 3600_000);
     return { today: day.length, thisHead: day.filter((e) => e.sha === sha).length };
