@@ -46,7 +46,7 @@ const fake = (fail = [], more = false, seen = []) => (args) => {
 test('scans only recently merged PRs and reports what it could not read', () => {
     const seen = [];
     const out = scanMerged({ repo: 'nitsuah/fire', since: NOW - 7 * 86400_000, run: fake([3], false, seen) });
-    assert.deepEqual(out, { found: [{ ...merged[0], paths: ['a.js'], threads: [thread(bug)] }], unread: [3] });
+    assert.deepEqual(out, { found: [{ ...merged[0], paths: ['a.js'], threads: [thread(bug)], body: [] }], unread: [3] });
     assert.ok(seen.some((a) => a.includes('merged:>=2026-12-13')));
     assert.deepEqual(scanMerged({ repo: 'nitsuah/fire', since: NOW - 7 * 86400_000, run: fake([], true) }).unread, [1, 3]);
 });
