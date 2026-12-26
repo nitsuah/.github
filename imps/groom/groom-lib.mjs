@@ -9,6 +9,7 @@ import { promotionVerdict, groomedComment } from './groom-promote.mjs';
 import { groomEligible, namedPaths, fetchNamedFiles, fetchRepoTree, treeExists, treeContext, DRAFT_CHECKLIST } from './groom-select.mjs';
 import { finishDraft } from './groom-normalize.mjs';
 import { fitCommand } from './groom-profile.mjs';
+import { DEFAULT_MODEL, jobModel } from '../job-model.mjs';
 import { RAW_ROUTE_HEADERS } from '../router-config.mjs';
 
 export const DRAFT_MARK = '<!-- imp-brief-draft -->';
@@ -180,7 +181,7 @@ Output ONLY the brief as a fenced markdown block. No explanation.`;
                     ...RAW_ROUTE_HEADERS,
                 },
                 body: JSON.stringify({
-                    model: 'MAX',
+                    model: attempt ? DEFAULT_MODEL : jobModel('brief'), // the retry asks MAX
                     max_tokens: 8000,
                     stream: false,
                     system: sys,

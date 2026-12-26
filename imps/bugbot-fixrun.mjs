@@ -5,6 +5,7 @@ import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sh, git, chat } from './runner.mjs';
 import { editBlocksEnabled, extractEdits, applyEdits } from './edit-blocks.mjs';
+import { DEFAULT_MODEL } from './job-model.mjs';
 import { canAutoFix, extractPatch, patchStats } from './bugbot-lib.mjs';
 import { o, log, gh } from './bugbot-ctx.mjs';
 
@@ -21,7 +22,7 @@ export async function applyAutoFix(pr, findings, prPaths, defaultBranch) {
         .map((f) => `- **${f.severity}** \`${f.file}:${f.line || '?'}\` ${f.title}\n  ${String(f.detail || '').slice(0, 800)}`).join('\n');
     const useEdits = editBlocksEnabled(); // picks both the prompt and the parser
     const prompt = `${readFileSync(join(HERE, useEdits ? 'BUGBOT-FIX.md' : 'BUGBOT-FIX-DIFF.md'), 'utf8')}\n\n## Findings\n\n${list}\n\n## The diff (head ${pr.headSha})\n\n\`\`\`diff\n${diff.slice(0, 60_000)}\n\`\`\``;
-    const metrics = await chat({ model: o.model, maxTokens: 8000, minutes: 8, stream: true, prompt });
+    const metrics = await chat({ model: DEFAULT_MODEL, maxTokens: 8000, minutes: 8, stream: true, prompt });
     // Edit blocks first (exact SEARCH/REPLACE, applied in code); a unified diff stays accepted as the fallback.
     const edits = useEdits && metrics.end === 'success' ? extractEdits(metrics.finalText || '') : []; // a truncated reply may stop between blocks
     const format = edits.length ? 'edits' : 'diff';

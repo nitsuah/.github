@@ -227,6 +227,18 @@ $env:IMPS_GROOM = '1'; node imps/groom.mjs --dry-run   # one-off manual run: pri
 - Kill switches: `IMPS_GROOM=0` / `false` (checked first in the wrapper), `-SkipGroomer` (deprecated; off is the default), or `~/.imps/config.json` `"groom": false`, which wins even when `IMPS_GROOM=1`.
 - `warlock.mjs` reports the task as informational and does not fail when it is absent.
 
+## Reviews and briefs on your own GPU
+
+A spare GPU machine can serve a model for the imps (motor-pool `scripts/model-node.ps1`). Add it to 9router as an OpenAI-compatible provider, then name it in `~/.imps/config.json` as 9router lists it:
+
+```
+{ "reviewModel": "desktop/flint", "briefModel": "desktop/flint" }
+```
+
+- `reviewModel`: imp reviews and bugbot. `briefModel`: the feeder and the groomer. Remove the key to go back to `MAX`.
+- Imps, fix rounds and bugbot's auto-fix write code and always ask for `MAX` (`job-model.mjs`).
+- A desktop that is off, slow or gives no answer is asked once, then `MAX` answers.
+
 ## Felguard (resolve stuck work)
 
 Each main cycle, after bugbot, `felguard.mjs` scans open `imp:failed` / `imp:needs-human` issues and PRs across the queue owners, classifies the blocker from the evidence (the `imp-run` record, kit marks, labels, checks) and applies the next rung of that class's remedy ladder (`felguard-lib.mjs`): requeue (router stalls, green-but-dirty gates), a sharper brief (`focusBrief`, brieflint-checked; a new brief resets the attempt count), rerun failed CI, update a conflicted branch, hand a PR back to the fix sweep, route visual/verification work to an agent lane, link kit work, or queue a lockfile bump. **A human is the last resort**: only a credential or dashboard login, a paid/billing or destructive account action, outreach in Austin's name, or hands on YOKAI/GHASTLY. Those go to one issue, **Felguard: needs Austin**, rebuilt each cycle with the exact ask.
