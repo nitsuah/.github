@@ -160,7 +160,7 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
                 const r = await rebrief({ repo: it.repo, slug, number: it.number, title: j.title, brief, comments: ev.comments, tries: n });
                 if (!r.brief) { status = 'skipped'; write({ event: 'rebrief-refused', ref, why: r.why, tries: n + 1 }); }
                 else status = (dry || gh(['issue', 'comment', String(it.number), '-R', slug, '--body', `${BRIEF_MARK}\n\`\`\`markdown\n${r.brief}\n\`\`\`\n${mark}`]).code === 0)
-                    ? requeue(`An agent rewrote the brief from the gate failures and reviews (re-brief ${n + 1} of 3; a new brief resets the attempt count).`) : 'error';
+                    ? requeue(r.fitted ? "Rewrote the brief's commands for the repo's package manager and test config (no model)." : `An agent rewrote the brief from the gate failures and reviews (re-brief ${n + 1} of 3; a new brief resets the attempt count).`) : 'error';
             }
         } else if (remedy === 'rerun-ci') {
             const runs = parse(gh(['run', 'list', '-R', slug, '--branch', String(j.headRefName || ''), '--status', 'failure', '--limit', '1', '--json', 'databaseId']).out, []);
@@ -233,11 +233,11 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     if (gate.skip) { console.log(`felguard: skipped, ${gate.why}`); process.exit(0); }
     const max = Number(o.max ?? process.env.IMPS_FELGUARD_MAX ?? config.felguardMax ?? 6) || 6;
     // The agent re-brief (rebrief.mjs) asks 9router; "felguardRebrief": false or IMPS_FELGUARD_REBRIEF=0 turns it off.
-    const { chat } = await import('./runner.mjs');
+    const { chat, rows: readRows } = await import('./runner.mjs');
     const { plainAnswer } = await import('./planner.mjs');
     const { makeRebrief } = await import('./rebrief.mjs');
     const readMemory = (name) => { try { return readFileSync(new URL(`./memory/${name}.md`, import.meta.url), 'utf8'); } catch { return ''; } };
-    const rebrief = config.felguardRebrief === false || process.env.IMPS_FELGUARD_REBRIEF === '0' ? null : makeRebrief({ gh, chat, plainAnswer, readMemory });
+    const rebrief = config.felguardRebrief === false || process.env.IMPS_FELGUARD_REBRIEF === '0' ? null : makeRebrief({ gh, chat, plainAnswer, readMemory, readRows });
     const { decideEnabled: on } = await import('./felguard-act.mjs');
     const judge = on(config, process.env) ? (prompt) => plainAnswer(chat, { prompt, maxTokens: 900 }) : null;
     const r = await runFelguard({ gh, home: HOME, config, max, dry: Boolean(o['dry-run']), log: (row) => console.log(JSON.stringify(row)), rebrief, judge });
