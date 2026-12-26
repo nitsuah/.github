@@ -123,8 +123,8 @@ export function fetchThreads(slug, number, run = gh) {
     return d.data.repository.pullRequest.reviewThreads.nodes.map((t) => ({ isResolved: t.isResolved, author: t.comments.nodes[0]?.author?.login }));
 }
 
-/** Runs the sweep. Everything external is injectable; returns the log rows. */
-export async function sweep({ run = gh, repos, tiers = {}, dry = true, max = 10, now = Date.now(), history = [], log = (r) => r, riskAck = null, stale = null, machine = machineName(), prove = null } = {}) {
+/** Runs the sweep (`only`: a single PR number, for land.mjs). Everything external is injectable; returns the log rows. */
+export async function sweep({ run = gh, repos, tiers = {}, dry = true, max = 10, now = Date.now(), history = [], log = (r) => r, riskAck = null, stale = null, machine = machineName(), prove = null, only = null } = {}) {
     const rows = [];
     const ordered = [...repos].sort((a, b) => getTier(a.split('/')[1], tiers) - getTier(b.split('/')[1], tiers) || a.localeCompare(b));
     let merged = 0;
@@ -133,7 +133,7 @@ export async function sweep({ run = gh, repos, tiers = {}, dry = true, max = 10,
         if (!prs) { rows.push(log({ event: 'merge-sweep-error', repo: slug, error: 'pr list failed' })); continue; }
         const approvals = history.filter((e) => e.event === 'approve' && e.repo === slug && now - Date.parse(e.at) < 3600_000).length;
         let mergedHere = false, asked = 0;
-        for (const pr of prs.sort((a, b) => a.number - b.number)) {
+        for (const pr of prs.filter((p) => !only || p.number === only).sort((a, b) => a.number - b.number)) {
             let plan;
             if (!pr.isDraft && (isSwarmBranch(pr.headRefName) || ciState(currentChecks(pr)).state === 'green')) {
                 const d = json(['pr', 'view', String(pr.number), '-R', slug, '--json', DETAIL_FIELDS], run);
