@@ -1,6 +1,7 @@
 // Brief parsing and validation: front matter, required fields, unrunnable test commands, lint/format and depends.
 // Pure.
 // Moved out of lib.mjs unchanged (pure move); lib.mjs re-exports the public names.
+import { uncoveredNewFile } from './brief-cover.mjs';
 import { DEFAULTS } from './defaults.mjs';
 import { exitHint } from './diagnostics.mjs';
 import { isDeniedPath } from './gate.mjs';
@@ -164,6 +165,8 @@ export function briefProblem(brief) {
     if (String(meta.allow || '').trim() && !allowFiles.length && !NAMED_FILE.test(body)) {
         return 'Brief names no exact file: `allow:` lists only directories (or tracking docs) and the body names no file path. Name the file and the function or line to change (STANDARD "A brief": "## The fix"); a directory-only brief makes the imp search until the no-edit watchdog stops it.';
     }
+    const untested = process.env.IMPS_BRIEF_COVER !== '0' && uncoveredNewFile(meta, body);
+    if (untested) return `Brief creates \`${untested}\`, but its \`test:\` does not name it and \`allow:\` has no test file, so the gate would pass whatever is written. Add a test file to \`allow:\` and run it in \`test:\`.`;
     const ask = process.env.IMPS_BRIEF_GHREAD !== '0' && briefAsksGitHubRead(body);
     if (ask) return `Brief asks the imp to read GitHub items it cannot open ("${ask}"). Imps have no GitHub or web access; paste the evidence (reasons, records, comments) into the brief instead.`;
     return null;
