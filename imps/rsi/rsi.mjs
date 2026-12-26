@@ -19,6 +19,7 @@ import { BRIEF_MARK, report } from '../lib.mjs';
 import { DEFAULTS } from '../defaults.mjs';
 import { proposeRsiIssues, loadRsiConfig, rsiEnabled } from './rsi-lib.mjs';
 import { reviewFixes, rearmed, summary } from './effect.mjs';
+import { nudgeProposals, refresh } from '../nudges.mjs';
 import { rows, resolveVaultPrompt } from '../runner.mjs';
 import { strugglingRepos, curatedMemory } from '../memory.mjs';
 
@@ -124,6 +125,12 @@ const proposals = proposeRsiIssues({
     retries: rearmed(effect),
     struggling: strugglingRepos(ledger, { hasLessons: (repo) => curatedMemory(join(import.meta.dirname, '..'), repo) !== '' }),
 });
+
+// Work sessions still do by hand, after the failures above and under the same cap.
+try {
+    const taken = new Set([...filedState.keys, ...openRsi.map((i) => i.title)]);
+    proposals.push(...nudgeProposals(await refresh()).filter((p) => !taken.has(p.key) && !taken.has(p.title)).slice(0, Math.max(0, remaining - proposals.length)));
+} catch (e) { console.error('manual-work count skipped:', e.message); }
 
 const vault = resolveVaultPrompt(config);
 if (o.json) console.log(JSON.stringify({ proposals, effect, remaining, vault, report: report(ledger) }, null, 2));

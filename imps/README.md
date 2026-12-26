@@ -174,6 +174,10 @@ After review **approve**, the runner waits until **every** check returned by `gh
 
 Per-repo **earned trust**: `max(local ledger clean merges, GitHub-seeded history)`. The seed counts past merged `imp` PRs whose checks were all green and that were not later reverted. Seed query errors **fail closed** (no auto-merge). Threshold: `DEFAULTS.autoMergeTrust`. Kill: `IMPS_AUTO_MERGE=0`.
 
+### What needs attention
+
+`node imps/agenda.mjs` prints, in one call, every red default branch, held issue and open PR with its reason and next command, and only what changed since the last call (`--all` for everything). `node imps/nudges.mjs` counts the maintenance work sessions still do by hand, from local Claude Code transcripts; it stores category names and daily counts only (`~/.imps/nudges.json`). RSI files the ones that stay above 60 calls a week, once a month each. Kill switch: `IMPS_NUDGES=0`.
+
 ## Kit self-work loop
 
 Each run should make the next one better. When RSI (or a human brief) targets the kit (`repo: .github`):
