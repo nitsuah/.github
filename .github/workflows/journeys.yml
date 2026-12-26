@@ -89,25 +89,25 @@ jobs:
       - name: Install
         run: ${{ inputs.setup }}
 
-      # Fail fast with one clear line when the image tag and the caller's @playwright/test
-      # lockfile version drift apart (browsers then fail to launch and the run looks like a
-      # harness failure). Skipped when the lockfile or the package is not at the repo root.
+      - name: Fetch journey kit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: nitsuah/.github
+          ref: ${{ inputs.kit-ref || job.workflow_sha }}
+          path: .journeys-kit
+          sparse-checkout: journeys
+          persist-credentials: false
+
+      # Fails fast on image/lockfile drift; warns when no version can be read. Removed
+      # afterwards so the caller's test globs never see the kit.
       - name: Check Playwright image matches the lockfile
         env:
           IMAGE: ${{ inputs.image }}
+          SETUP: ${{ inputs.setup }}
+          COMMAND: ${{ inputs.command }}
         run: |
-          node -e '
-            const fs = require("fs");
-            const want = (process.env.IMAGE.match(/playwright:v(\d+\.\d+\.\d+)/) || [])[1];
-            let have;
-            try {
-              const lock = JSON.parse(fs.readFileSync("package-lock.json", "utf8"));
-              have = lock.packages && lock.packages["node_modules/@playwright/test"] && lock.packages["node_modules/@playwright/test"].version;
-            } catch { }
-            if (!want || !have) { console.log("Playwright pin check skipped (no root lockfile entry or no version in the image tag)."); process.exit(0); }
-            if (want !== have) { console.log("::error::bump image to v" + have + " (image pins v" + want + ", package-lock has @playwright/test " + have + ")"); process.exit(1); }
-            console.log("Playwright image v" + want + " matches the lockfile.");
-          '
+          node .journeys-kit/journeys/lockstep.mjs
+          rm -rf .journeys-kit
 
       - name: Run journeys
         id: run

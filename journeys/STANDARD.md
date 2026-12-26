@@ -28,6 +28,7 @@ Files in this folder:
 |---|---|
 | `reporter.mjs` | Playwright JSON report → issues, BUGS.md, metrics. No deps, Node 18+. |
 | `metrics.mjs` | Monthly table: flaky rate, reopen rate, time-to-fix, coverage. No deps. |
+| `lockstep.mjs` | Fails the run when `image` and the locked `@playwright/test` version differ. |
 | `attachments.mjs` | Which report attachments the report job may publish. The report is untrusted input. |
 | `lib.mjs` / `lib.test.mjs` | Pure logic (fingerprints, plan, BUGS.md). `node --test journeys/*.test.mjs` |
 | `templates/journey.js` | The `step()` helper each repo vendors into `tests/journeys/journey.js`. |
@@ -70,7 +71,7 @@ Pilot: **nitsuah/fire** (`tests/journeys/`, `.github/workflows/journeys.yml`). C
 - **Journey didn't run** (deleted, renamed, skipped) → issue untouched. Close it by hand if the journey is gone.
 - **Flaky** (failed, then passed on the CI retry) → no issue, counted in metrics. A flaky rate above ~5% is an RSI finding.
 - **Harness failure** (no report, webServer didn't start, config error) → one `(harness)` issue, which closes after N runs that produce journeys again. If the report upload does not succeed, the run fails and nothing is filed or closed. A second suite in the same repo (a live crawl) passes `suite:` (`suite: live-crawl`), so each suite opens and closes only its own harness issue.
-- **Infra failure** (the first error line is `browserType.launch…:`, e.g. missing browser binary or system deps) → one `(harness): infra` issue for the whole run, not one per journey. The usual cause is a Dependabot bump of `@playwright/test` without the caller's `image`; vigil got five identical issues (#300–#304) from 1.63 → 1.64.
+- **Infra failure** (the first error line is `browserType.launch…:`, e.g. missing browser binary or system deps) → one `(harness): infra` issue for the whole run, not one per journey. The usual cause is a Dependabot bump of `@playwright/test` without the caller's `image`; vigil got five identical issues (#300–#304) from 1.63 → 1.64. The test job checks this before running: it compares `image` with `@playwright/test` in the `package-lock.json` or `pnpm-lock.yaml` where the install runs (`cd dir` / `--prefix dir` in `setup` or `command`, else the root), fails with the version to bump to, and warns when it cannot read one.
 - Issues are filed only on `schedule` / `workflow_dispatch` runs of the default branch. PR runs write the step summary only.
 
 ## Adopting it in a repo
