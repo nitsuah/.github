@@ -119,6 +119,7 @@ for (const [name, change, why] of [
             assert.equal(gate.pass, false);
             assert.equal(gate.scopeHeld, true);
             assert.match(gate.reasons.join(), why);
+            assert.equal(gate.scopeMissing, name === 'no recorded scope' ? true : undefined);
             assert.equal(s.git(wt, 'rev-parse', 'HEAD'), head);
             assert.equal(readFileSync(join(wt, 'junk.txt'), 'utf8'), 'x\n');
             assert.equal(readFileSync(join(wt, 'other.txt'), 'utf8'), 'changed\n');

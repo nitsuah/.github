@@ -321,6 +321,11 @@ async function workClaimed(issue, { repo, number, slug, beat }) {
             note(repo, number, `The model ended the run without committing anything (run ${id}: ${stats}). That is not counted against this issue; retrying automatically.` + failurePointBlock(row));
             return log({ event: 'retry-noop', repo, number, id });
         }
+        if (row.gate?.scopeMissing) {
+            relabel(repo, number, 'imp:ready', ['imp:working']);
+            note(repo, number, `Run ${id} was not gated: ${row.gate.reasons.join('; ')}. That is not counted against this issue; retrying automatically.`);
+            return log({ event: 'retry-scope-missing', repo, number, id });
+        }
         const diagSummary = failureDiagnosticSummary(row.gate);
         // One automatic second attempt, with the failing output in the brief, when a second try can plausibly fix it.
         // The same safe summary is included on retry and terminal failure comments.

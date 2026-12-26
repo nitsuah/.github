@@ -32,7 +32,8 @@ export function gateScope(id, r, meta) {
     }
     const reasons = [`scope not verified: ${why}; the gate stopped and left the worktree as it was`];
     const head = git(r.worktree, 'rev-parse', 'HEAD').out;
-    update(id, { gate: { pass: false, scopeHeld: true, reasons, files: [], lines: 0, head, at: new Date().toISOString() } });
+    // `scopeMissing` (a run from before the records) does not count against the issue (attempts.mjs, queue.mjs).
+    update(id, { gate: { pass: false, scopeHeld: true, ...(r.scope ? {} : { scopeMissing: true }), reasons, files: [], lines: 0, head, at: new Date().toISOString() } });
     writeTelemetry({ home: HOME, runId: id, repo: r.repo, event: 'gate-end', outcome: 'gate-fail', failureSignatures: gateFailureSignatures(reasons) });
     console.log(`gate failed: ${reasons[0]}`);
     return null;

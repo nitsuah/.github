@@ -5,6 +5,8 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { issueFailures } from './attempts.mjs';
+import { loopBudget } from './queue.mjs';
 import { acceptScope, normalizeAllow, scopePaths, scopeProblem, SCOPE_VERSION } from './scope.mjs';
 
 process.env.IMPS_HOME = mkdtempSync(join(tmpdir(), 'scope-home-'));
@@ -103,6 +105,17 @@ test('the fix round checks the recorded scope before the model runs, and never r
     const src = readFileSync(new URL('./fix.mjs', import.meta.url), 'utf8');
     assert.ok(src.indexOf('scopeProblem(r.scope') > 0 && src.indexOf('scopeProblem(r.scope') < src.indexOf('await runClaude'));
     assert.equal(src.match(/scopeHeld/g).length, 2);
+});
+
+test('a gate stopped only for want of a record costs the issue no attempt and no cooldown', () => {
+    const run = (n, gate) => ({ id: `imp_${n}`, repo: 'r', issue: 1, startedAt: new Date(Date.now() - n * 1000).toISOString(), endedAt: new Date().toISOString(), metrics: { end: 'success', turns: 9, toolTurns: 9 }, gate });
+    const missing = { pass: false, scopeHeld: true, scopeMissing: true, reasons: ['scope not verified'] };
+    const rows = [run(1, missing), run(2, missing)];
+    assert.equal(issueFailures(rows, 'r', 1), 0);
+    assert.deepEqual(loopBudget(rows).cooldown, {});
+    const differs = rows.map((r) => ({ ...r, gate: { ...missing, scopeMissing: undefined } }));
+    assert.equal(issueFailures(differs, 'r', 1), 2);
+    assert.ok(loopBudget(differs).cooldown.r);
 });
 
 test.after(() => rmSync(process.env.IMPS_HOME, { recursive: true, force: true }));
