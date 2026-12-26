@@ -153,6 +153,12 @@ describe('heldBase', () => {
         strictEqual(held.baseTest.heldFrom, 'a');
         strictEqual(held.baseTest.tail, 't');
     });
+    // `{wt}` is filled with a path holding the run id before the key is taken.
+    test('another run of the same brief matches although its worktree path differs', () => {
+        const at = (wt) => ({ ...meta, test: `docker run -v ${wt}:/app x npm test` });
+        const old = { ...prior, baseTest: { ...prior.baseTest, key: baseKey(at('C:/code/fire-imp_1'), 'C:\\code\\fire-imp_1') } };
+        strictEqual(heldBase([old], { ...row, worktree: 'C:\\code\\fire-imp_2' }, at('C:/code/fire-imp_2'), {}).baseTest.heldFrom, 'a');
+    });
     test('a new commit, command, allow list, issue or kit releases it', () => {
         for (const [r, m] of [[{ ...row, baseSha: 'def' }, meta], [row, { ...meta, test: 'npm run t' }], [row, { ...meta, allow: 'b.js' }], [{ ...row, issue: 8 }, meta], [{ ...row, kitSha: 'z' }, meta]])
             strictEqual(heldBase([prior], r, m, {}), null);

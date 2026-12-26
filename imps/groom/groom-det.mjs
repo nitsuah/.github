@@ -19,6 +19,7 @@ import { rateGate } from '../rate-gate.mjs';
 import { ghCache, withCacheSync } from '../gh-cache.mjs';
 import { withLeases } from '../lease.mjs';
 import { roleGate } from '../roles.mjs';
+import { runnerBaseCheck } from './groom-base.mjs';
 
 export const GROOM_MARK = '<!-- imp-groom';
 const SKIP_LABEL = /^(?:parked|safety-critical|ux-review|security|needs-review|blocked|wontfix|duplicate|epic|tracking|vuln:.*|bot:.*|felguard:(?:lane-.*|needs-austin|lockfile))$/i;
@@ -226,7 +227,7 @@ const onlyHeld = (labels) => labels.includes(HELD) && labels.every((l) => l === 
 const templateHold = (comments, briefAuthors) => marks(comments).at(-1)?.action === 'hold' && !marks(comments).at(-1).hash && !briefFromComments(comments, { allowedAuthors: briefAuthors });
 
 /** One grooming pass. gh(args) -> { code, out }. Returns { promoted, requeued, held, skipped, rows }. */
-export function runGroomDet({ gh, config = {}, briefAuthors = ['nitsuah'], max = 3, holdMax = 5, dry = false, log = () => {}, wsjf = wsjfOn() }) {
+export function runGroomDet({ gh, config = {}, briefAuthors = ['nitsuah'], max = 3, holdMax = 5, dry = false, log = () => {}, wsjf = wsjfOn(), check = null }) {
     const parse = (s, d) => { try { return JSON.parse(s || ''); } catch { return d; } }, text = (args) => { const r = gh(args); if (r.code) throw new Error(r.out); return r.out; };
     const excluded = new Set((config.excludeRepos || []).map((x) => String(x).toLowerCase()));
     const sum = { promoted: 0, requeued: 0, held: 0, skipped: 0, errors: 0, rows: [] };
@@ -260,11 +261,13 @@ export function runGroomDet({ gh, config = {}, briefAuthors = ['nitsuah'], max =
         if (held && !templateHold(comments, briefAuthors)) { sum.skipped++; continue; }
         const ck = owner + '/' + issue.repo;
         if (!ctx.has(ck)) ctx.set(ck, { tree: fetchRepoTree(text, owner, issue.repo), example: recentBrief((a) => parse(text(a), null), owner, issue.repo, { exclude: h.number }) });
-        const d = decide({ issue, comments, briefAuthors, owner, poster, ...ctx.get(ck) });
+        let d = decide({ issue, comments, briefAuthors, owner, poster, ...ctx.get(ck) });
         if (d.action === 'skip') { sum.skipped++; continue; }
-        const ready = d.action !== 'hold', plan = !ready && Boolean(d.plan); // no file named: the feeder explores the repo and plans a slice
+        let ready = d.action !== 'hold'; const plan = !ready && Boolean(d.plan); // no file named: the feeder explores the repo and plans a slice
         if (held && !ready && !plan) { sum.skipped++; continue; } // still held, already said so
         if (ready ? sum.promoted + sum.requeued >= max : sum.held >= holdMax) continue;
+        const broken = d.action === 'promote' && !dry && check?.(d.brief); // the test is tried once on the base (groom-base.mjs)
+        if (broken) { d = { action: 'hold', hash: d.hash, reasons: [broken] }; ready = false; }
         const mark = `${GROOM_MARK} ${JSON.stringify({ action: d.action, hash: d.hash || null })} -->`;
         const note = d.action === 'promote' ? `${BRIEF_MARK}\n\`\`\`markdown\n${d.brief.trim()}\n\`\`\`\n${mark}\nDeterministic groom: templated from the issue; passed brieflint and the groomer's safety checks. Remove \`imp:ready\` to stop it.`
             : d.action === 'requeue' ? `${mark}\n**Groom:** this issue had a passing brief but no \`imp:*\` label, so nothing would run it. Back on \`imp:ready\`.`
@@ -293,7 +296,8 @@ export async function main() {
     const config = withLeases(baseConfig, baseGh, { owners: resolveQueueOwners(baseConfig, null, DEFAULTS.owner) }); // leased repos join excludeRepos
     const gate = process.env.IMPS_RATE_GATE === '0' ? { skip: false } : rateGate(gh, { min: Number(config.minCoreRemaining) || undefined });
     if (gate.skip) { console.log(`groom: skipped, ${gate.why}`); process.exit(0); }
-    const r = runGroomDet({ gh, config, briefAuthors: parseBriefAuthors(process.env.IMPS_BRIEF_AUTHORS), dry: Boolean(o['dry-run']) || process.env.IMPS_GROOM_DRY === '1',
+    const check = await runnerBaseCheck(config);
+    const r = runGroomDet({ gh, config, check, briefAuthors: parseBriefAuthors(process.env.IMPS_BRIEF_AUTHORS), dry: Boolean(o['dry-run']) || process.env.IMPS_GROOM_DRY === '1',
         max: groomCap(o.max ?? process.env.IMPS_GROOM_MAX ?? config.groomMax, 3), holdMax: groomCap(process.env.IMPS_GROOM_HOLD_MAX, 5), log: (row) => console.log(JSON.stringify(row)) });
     console.log(`groom: promoted ${r.promoted}, requeued ${r.requeued}, held ${r.held}, skipped ${r.skipped}${r.errors ? `, lookup errors ${r.errors}` : ''}`);
 }
