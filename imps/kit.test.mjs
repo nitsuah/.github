@@ -24,6 +24,7 @@ const exported = (f, seen = new Set()) => {
     const names = new Set([...text.matchAll(/^export\s+(?:async\s+)?(?:function\*?|const|let|class)\s+(\w+)/gm)].map((m) => m[1]));
     // `export const { values: o } = parseArgs(...)`: the destructured names are exports too.
     for (const m of text.matchAll(/^export\s+(?:const|let)\s+\{([^}]*)\}\s*=/gm)) for (const part of m[1].split(',')) if (part.trim()) names.add(part.split(':').pop().trim());
+    for (const m of text.matchAll(/^export\s+(?:const|let)\s+\[([^\]]*)\]\s*=/gm)) for (const part of m[1].split(',')) if (part.trim()) names.add(part.trim().replace(/^\.\.\./, ''));
     for (const m of text.matchAll(/^export\s*\*\s*from\s*'(\.{1,2}\/[\w./-]+\.mjs)'/gm)) for (const n of exported(resolveSpec(f, m[1]), seen)) names.add(n);
     for (const m of text.matchAll(/^export\s*\{([^}]*)\}\s*from\s*'\.{1,2}\/[\w./-]+\.mjs'/gm))
         for (const part of m[1].split(',').map((x) => x.trim()).filter(Boolean)) names.add(part.split(/\s+as\s+/).pop());
@@ -118,7 +119,7 @@ test('dispatch skips missing target checkouts before pickIssues and logs only lo
 });
 
 test('imp gate attaches failure diagnostics to non-zero test/lint command results', () => {
-    const imp = src('imp.mjs');
+    const imp = src('imp-gate.mjs');
     assert.match(imp, /extractFailureDiagnostic/);
     assert.match(imp, /if \(p\.status !== 0 \|\| p\.signal \|\| p\.error\)/);
     assert.match(imp, /diagnostic:\s*extractFailureDiagnostic\(/);

@@ -50,5 +50,5 @@ test('reviews and briefs use their setting; anything that writes code stays on M
     for (const f of ['./review.mjs', './bugbot-ctx.mjs']) assert.match(src(f), /model: \{ type: 'string', default: jobModel\('review'\) \}/, f);
     for (const f of ['./feed.mjs', './groom/groom-lib.mjs']) assert.match(src(f), /jobModel\('brief'/, f);
     assert.match(src('./bugbot-fixrun.mjs'), /chat\(\{ model: DEFAULT_MODEL,/);
-    for (const f of ['./imp.mjs', './fix.mjs']) assert.doesNotMatch(src(f), /jobModel/, f);
+    for (const f of ['./imp.mjs', './imp-gate.mjs', './fix.mjs']) assert.doesNotMatch(src(f), /jobModel/, f);
 });

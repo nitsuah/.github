@@ -23,7 +23,7 @@ test('the imp-run record carries dirty counts (never paths)', () => {
 });
 
 test('the gate cleans untracked test/lint artifacts outside allow in normal mode, behind a kill switch', () => {
-    const src = readFileSync(new URL('./imp.mjs', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('./imp-gate.mjs', import.meta.url), 'utf8');
     assert.match(src, /IMPS_GATE_CLEAN_ARTIFACTS !== '0'/);
     const i = src.indexOf("IMPS_GATE_CLEAN_ARTIFACTS !== '0'");
     const j = src.indexOf('const dirtyAfterChecks', i);
@@ -40,7 +40,7 @@ test('checkRewrites: tracked files outside allow rewritten by the checks, only f
 });
 
 test('the gate restores check-rewritten tracked files before the final dirty check, behind a kill switch', () => {
-    const src = readFileSync(new URL('./imp.mjs', import.meta.url), 'utf8');
+    const src = readFileSync(new URL('./imp-gate.mjs', import.meta.url), 'utf8');
     const i = src.indexOf("IMPS_GATE_RESTORE_TRACKED === '0'");
     const j = src.indexOf('const dirtyAfterChecks', i);
     assert.ok(i > 0 && j > i, 'restore runs before the final dirty check');

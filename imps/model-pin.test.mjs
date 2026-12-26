@@ -71,7 +71,7 @@ test('the pinned id is what gets reserved and launched, in the run and in commit
     const combo = { prefer: [], fallback: ['MAX'] };
     assert.deepEqual(quotaPool(A, combo).fallback, [A]);
     assert.equal(quotaPool('MAX', combo), combo);
-    assert.doesNotMatch(readFileSync(new URL('./imp.mjs', import.meta.url), 'utf8'), /reserveQuota\(MODEL_POOL/);
+    for (const f of ['./imp.mjs', './imp-gate.mjs']) assert.doesNotMatch(readFileSync(new URL(f, import.meta.url), 'utf8'), /reserveQuota\(MODEL_POOL/);
 });
 
 test('background model names are pinned for a concrete id and untouched for a combo', () => {
