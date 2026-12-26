@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-    reviewsInLastDay, THREAD_MARK, ACCEPTED_MARK, isDependabot, isLockfileOnly, isImpPr, canAutoFix, patchStats, extractPatch, autofixAttempts, buildHandoffComment, parseHandoffComment, alreadyHandedBack, findingsFromThreads, actionableFindings, HANDOFF_MARK, AUTOFIX_MAX_LINES, settledFindings, matchesSettled,
+    reviewsInLastDay, THREAD_MARK, ACCEPTED_MARK, isDependabot, isLockfileOnly, isImpPr, canAutoFix, patchStats, extractPatch, autofixAttempts, buildHandoffComment, parseHandoffComment, alreadyHandedBack, findingsFromThreads, actionableFindings, promptFindings, HANDOFF_MARK, AUTOFIX_MAX_LINES, settledFindings, matchesSettled,
 } from './bugbot-lib.mjs';
 
 const HEAD = 'a'.repeat(40);
@@ -201,4 +201,10 @@ test('actionableFindings: CodeRabbit and bugbot threads both become findings; re
     assert.equal(found[0].file, 'src/a.js');
     assert.match(found[0].title, /^Functional Correctness/);
     assert.equal(found[1].title, 'Missing trim');
+});
+
+test('promptFindings: minors are listed only when they alone drive the fix', () => {
+    const f = (severity, file = 'a.js') => ({ severity, file });
+    assert.deepEqual(promptFindings([f('minor'), f('major'), f('nit')], ['a.js']), [f('major')]);
+    assert.deepEqual(promptFindings([f('minor'), f('minor', 'other.js'), f('nit')], ['a.js']), [f('minor')]);
 });
