@@ -13,7 +13,8 @@ export const LADDERS = {
     // rebrief-agent (rebrief.mjs) may run up to REBRIEF_MAX times; a ladder that still has not landed the issue ends with the owner.
     'slow-explore': ['rebrief-focus', 'rebrief-agent', 'split', 'kit-proposal', 'digest'],
     'missing-path': ['rebrief-focus', 'rebrief-agent', 'split', 'kit-proposal', 'digest'],
-    'brief-broken': ['rebrief-focus', 'split', 'kit-proposal'],
+    // Not rebrief-focus: added prose leaves the base result as it was. The re-brief reads the base output from the issue note.
+    'brief-broken': ['rebrief-agent', 'split', 'kit-proposal'],
     // The dispatcher rejected the brief's front matter before any run (imp-invalid-brief note): fix the brief, never split
     // (nitsuah-io#680: a 20-line brief went to imp:split over depends: []).
     'brief-invalid': ['rebrief-focus', 'kit-proposal'],
