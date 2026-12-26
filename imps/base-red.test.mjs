@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import { strictEqual, deepStrictEqual, ok } from 'node:assert';
-import { awaitedFiles, awaitsNewTest, baseRedProblem, baseTail, failingTests, preflightProblem, MAIN_RED } from './base-red.mjs';
+import { awaitedFiles, awaitsNewTest, baseRedProblem, baseTail, failingFiles, failingTests, preflightProblem, MAIN_RED } from './base-red.mjs';
 
 describe('baseRedProblem', () => {
     test('status 0 returns null', () => {
@@ -141,4 +141,9 @@ describe('the install fails on the base', () => {
     test('the kept output drops npm notices so the cause survives the tail', () => {
         strictEqual(baseTail(`No tests found\n${'npm notice New major version of npm available!\n'.repeat(40)}npm warn deprecated x`), 'No tests found');
     });
+});
+
+test('failingFiles names only test files the repo or allow: has, and nothing else from the output', () => {
+    const out = ' FAIL  src/a.test.ts > does x\nnot ok 2 - /app/imps/b.test.mjs\n FAIL  ../../etc/c.test.js\n FAIL  made/up-secret.test.js\n ✓ src/passed.test.ts\nFAILED tests/test_new.py::t - token=abc';
+    deepStrictEqual(failingFiles(out, 'tests/test_new.py', (p) => !p.includes('made') && !p.includes('new')), ['src/a.test.ts', 'imps/b.test.mjs', 'tests/test_new.py']);
 });

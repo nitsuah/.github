@@ -1,12 +1,10 @@
 // Text of the <!-- imp-brief-broken --> issue note. why is metrics.finalText from the base preflight; row is the run's ledger row.
-import { redactSecrets, sanitizeDiagnostic } from './diagnostics.mjs';
-
-/** The base run's exit code and last lines, secrets and machine paths removed. "exit 1" alone tells the next author nothing. */
-export function baseOutput(row = {}) {
-    const { exit, tail } = row.baseTest || {};
-    if (!tail) return '';
-    const text = String(sanitizeDiagnostic({ output: redactSecrets(tail) }, row.worktree).output).replace(/<!--/g, '<! --').replace(/```/g, "'''");
-    return `\n\nBase run: exit ${exit ?? 'none'}. Last lines (untrusted command output):\n\`\`\`\n${text.split('\n').slice(-12).join('\n').slice(-900)}\n\`\`\``;
+/** The structured facts of the base run that may be posted: its exit code and failing test files. Never its output. */
+export function baseFacts(row = {}) {
+    const { exit, files = [] } = row.baseTest || {};
+    if (exit === undefined) return '';
+    const named = files.length ? ` Failing test files: ${files.map((f) => `\`${f}\``).join(', ')}.` : '';
+    return `\n\nBase run: exit ${Number.isInteger(exit) ? exit : 'none'}.${named}`;
 }
 
 export function briefBrokenNote(id, why, row) {
@@ -18,5 +16,5 @@ export function briefBrokenNote(id, why, row) {
         return `<!-- imp-brief-broken -->\nNo model ran: the brief's \`test:\` command runs Playwright without browsers on the unchanged base (run \`${id}\`).\n\n- ${why}\n\nDo not split the issue. Change the \`test:\` image from \`node:22\` to \`mcr.microsoft.com/playwright:v<ver>-noble\`, where <ver> is the repo's installed @playwright/test version (package-lock.json), and re-add \`imp:ready\`.`;
     }
     // TEST_COMMAND_TEXT: move the existing template literal from imps/dispatch-work.mjs here unchanged.
-    return `<!-- imp-brief-broken -->\nNo model ran: the brief's \`test:\` command fails on the unchanged base before any change (run \`${id}\`).\n\n- ${why}\n\nFix the command in the \`<!-- imp-brief -->\` comment (try it on main first) and re-add \`imp:ready\`.${baseOutput(row)}`;
+    return `<!-- imp-brief-broken -->\nNo model ran: the brief's \`test:\` command fails on the unchanged base before any change (run \`${id}\`).\n\n- ${why}\n\nThe command's output is kept in the runner's local ledger, not posted here. Fix the command in the \`<!-- imp-brief -->\` comment (try it on main first) and re-add \`imp:ready\`.${baseFacts(row)}`;
 }
