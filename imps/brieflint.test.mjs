@@ -569,3 +569,14 @@ test('## The fix that hedges its target is a problem (#706)', () => {
     assert.ok(!hedged('## The fix\nEdit `app/a.js`, function `render()`.\n'), 'exact target');
     assert.ok(!hedged('## Why\nAn or equivalent fix failed.\n\n## The fix\nEdit `app/a.js`, function `render()`.\n'), 'only ## Why hedges');
 });
+
+// The brief-broken runs of 2026-12: a command shaped for another repo.
+test('a command that cannot run in this repo is a problem at write time, with the command to use', () => {
+    const cmd = (k, c) => `---\nrepo: r\nissue: 1\n${k}: docker run --rm node:22 sh -c "${c}"\nmaxLines: 60\nallow: a.js\n---\nx\n`;
+    const has = (files) => ({ exists: (p) => files.includes(p) });
+    const found = (text, o) => lintBrief(text, o).problems.join('\n');
+    assert.match(found(cmd('test', 'npm ci && npm test'), has(['pnpm-lock.yaml'])), /use: .*pnpm install --frozen-lockfile && npm test/);
+    assert.match(found(cmd('test', 'npm ci && npx vitest run a.test.ts'), has(['package-lock.json', 'config/vitest.config.ts'])), /vitest run --config config\/vitest\.config\.ts/);
+    assert.doesNotMatch(found(cmd('test', 'npm ci && npm test'), has(['package-lock.json'])), /will not run/);
+    assert.match(found(cmd('lint', 'npm ci && npx semgrep --error'), {}), /semgrep is not an npm program/);
+});
