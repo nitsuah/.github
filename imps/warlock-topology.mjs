@@ -15,11 +15,13 @@ export function swarmChecks(home, { now = Date.now(), pidAlive = alive } = {}) {
     const lockFile = join(home, 'swarm.lock');
     if (!existsSync(dir) && !existsSync(lockFile)) return [row('swarm topology', true, 'not set up on this machine')];
     const out = [];
-    if (!existsSync(lockFile)) out.push(row('swarm lock', true, 'idle'));
+    // One stat, so a cycle that ends while this runs reads as idle instead of throwing.
+    const stat = statSync(lockFile, { throwIfNoEntry: false });
+    if (!stat) out.push(row('swarm lock', true, 'idle'));
     else {
         let lock = null;
         try { lock = JSON.parse(readFileSync(lockFile, 'utf8')); } catch { /* unreadable counts as stale */ }
-        const held = Boolean(lock) && now - statSync(lockFile).mtimeMs <= SWARM_STALE_MS && pidAlive(lock.pid);
+        const held = Boolean(lock) && now - stat.mtimeMs <= SWARM_STALE_MS && pidAlive(lock.pid);
         out.push(row('swarm lock', held, held ? `held by pid ${lock.pid} (a cycle is running)` : `stale: its cycle died; delete ${lockFile}`));
     }
     for (const name of ['LEAD.md', 'QUEUE.md']) {
