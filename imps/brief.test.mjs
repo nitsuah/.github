@@ -183,6 +183,8 @@ test('brokenCommandSignature detects "no tests ran" and "No test files found" pa
     assert.match(brokenCommandSignature(1, 'No test files found, exiting with code 1'), /selects no tests/);
     assert.equal(brokenCommandSignature(1, 'FAILED tests/test_x.py::test_a\n1 failed in 0.2s'), null);
     assert.equal(brokenCommandSignature(0, 'no tests ran in 0.1s'), null);
+    assert.match(brokenCommandSignature(1, 'ok\n/usr/local/bin/python: No module named pytest\n'), /never installs/);
+    assert.equal(brokenCommandSignature(1, "E   ModuleNotFoundError: No module named 'bot.skills.loop'"), null);
 });
 
 test('brokenCommandSignature detects npx tsc stub and spaced pytest prefix', async () => {

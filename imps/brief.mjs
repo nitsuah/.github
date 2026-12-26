@@ -215,6 +215,8 @@ export function brokenCommandSignature(status, output = '') {
         // kryptos#381 (2026-12-01): pytest could not load conftest.py for a missing package, so 9 attempts had no chance.
         // Only pytest's own exit 4: a failing test (exit 1) may print the same line from a nested pytest.
         [status === 4 ? all : '', /^ImportError while loading conftest /m, 'pytest cannot load conftest.py on the unchanged base (the test command does not install a package it imports)'],
+        // osrs#104 (2026-12-26): the command installed the app's requirements but not pytest, and an imp spent 15 minutes on it.
+        [all, /^\S*python[\d.]*: No module named (?:pytest|unittest|ruff)\s*$/im, 'the test command runs a Python tool it never installs'],
         [all, /^(?:#\d+ )?ERROR: failed to solve\b/im,'the docker build in the test command fails on the unchanged base'],
         [all, /^(?:ERROR: )?(?:unable to prepare context|failed to read dockerfile)\b/im, 'the docker build context or Dockerfile path is wrong'],
         [all, /^npm warn exec The following package was not found and will be installed: tsc@/im, 'the test command runs `npx tsc` but the repo does not depend on typescript, so npx fetched the unrelated `tsc` stub (add typescript as a dev dependency, or call the repo script that runs tsc)'],
