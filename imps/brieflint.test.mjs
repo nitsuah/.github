@@ -367,6 +367,7 @@ test('general test command file args not on origin/main warn (felguard brief-bro
     const b6 = brief('test: docker run x sh -c "npx vitest run tests/a.test.mjs --reporter=verbose"\n');
     assert.deepEqual(lintBrief(b6, { exists }).warnings.filter(w => w.includes('test command references path not on origin/main')), []);
 });
+// Test added for brief-broken detection (felguard issue)
 
 test('vitest config with no include array skips the check', () => {
     const testBrief = brief(
