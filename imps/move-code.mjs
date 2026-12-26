@@ -3,7 +3,6 @@
 // needs move along, so the new file never imports the old one. Anything unclear throws. Pure.
 const DECL = /^(export\s+)?(default\s+)?(?:declare\s+)?(?:abstract\s+)?(?:async\s+)?(function\*?|class|const|let|var|interface|type|enum)\s+([A-Za-z_$][\w$]*)/;
 const REGEX_AFTER = /(?:^|[(,=:[!&|?{};+\-*%~^<>]|=>|\b(?:return|typeof|case|in|of|do|else|throw|void|new|delete|await|yield))\s*$/;
-const esc = (s) => s.replace(/\$/g, '\\$');
 
 /** The text with strings, comments and regexes blanked (same length), and for each line whether it starts at top level. */
 export function scan(text) {
@@ -54,12 +53,12 @@ export function statements(text) {
     });
 }
 
-/** Whether masked code uses `name` as a value or type: not as `.name` and not as an object key `{ name: …`. */
-export const uses = (code, name) => [...code.matchAll(new RegExp(`(?<![\\w$])${esc(name)}(?![\\w$])`, 'g'))].some((m) => {
-    const before = code.slice(0, m.index).trimEnd();
-    if (/(?<!\.\.)\.$/.test(before)) return false;
-    return !(/[{,]$/.test(before) && /^\s*\??:/.test(code.slice(m.index + name.length)));
-});
+/** The places masked code names `name`, as [text before, text after]; `.name` and an object key `{ name: …` do not count. */
+const places = (code, name) => [...code.matchAll(/[A-Za-z_$][\w$]*/g)].filter((m) => m[0] === name && !/[\w$]/.test(code[m.index - 1] || ''))
+    .map((m) => [code.slice(Math.max(0, m.index - 200), m.index).trimEnd(), code.slice(m.index + name.length, m.index + name.length + 200)])
+    .filter(([before, after]) => !/(?<!\.\.)\.$/.test(before) && !(/[{,]$/.test(before) && /^\s*\??:/.test(after)));
+export const uses = (code, name) => places(code, name).length > 0;
+const reassigns = (code, name) => places(code, name).some(([before, after]) => /^\s*(?:(?:[-+*/%&|^?]|\*\*|&&|\|\||\?\?|<<|>>>?)?=(?![=>])|\+\+|--)/.test(after) || /(?:\+\+|--)$/.test(before));
 
 /** An import statement as { from, typeOnly, parts: [{ local, text, kind }] }; null for a side-effect import. */
 export function parseImport(text) {
@@ -87,7 +86,7 @@ export function moveCode({ text, names, specifier, maxLines = 400 }) {
         const s = decls.get(n);
         if (!s) throw new Error(`${n} is not a top-level declaration`);
         if (s.isDefault) throw new Error(`${n} is the default export`);
-        if (/^(?:const|let|var)$/.test(s.kind) && !new RegExp(`(?:const|let|var)\\s+${esc(n)}\\s*[:=;]`).test(s.code)) throw new Error(`${n} is not a plain declaration`);
+        if (/^(?:const|let|var)$/.test(s.kind) && !/^(?:export\s+)?(?:declare\s+)?(?:const|let|var)\s+[\w$]+\s*[:=;]/.test(s.code)) throw new Error(`${n} is not a plain declaration`);
         for (const d of decls.keys()) if (!want.has(d) && uses(s.code, d)) want.add(d);
     }
     const moved = all.filter((s) => want.has(s.name)), rest = all.filter((s) => !want.has(s.name));
@@ -96,7 +95,7 @@ export function moveCode({ text, names, specifier, maxLines = 400 }) {
     const imports = rest.filter((s) => /^import\b/.test(s.code) && !/^import\s*\(/.test(s.code)).map((s) => ({ s, im: parseImport(s.text) }));
     const body = rest.filter((s) => !imports.some((x) => x.s === s));
     const movedCode = moved.map((s) => s.code).join('\n'), restCode = body.map((s) => s.code).join('\n');
-    for (const s of moved) if (/^(?:let|var)$/.test(s.kind) && new RegExp(`(?<![\\w$.])${esc(s.name)}\\s*(?:[-+*/%&|^?]{0,2}=(?!=)|\\+\\+|--)|(?:\\+\\+|--)${esc(s.name)}\\b`).test(restCode)) throw new Error(`${s.name} is reassigned by code that stays`);
+    for (const s of moved) if (/^(?:let|var)$/.test(s.kind) && reassigns(restCode, s.name)) throw new Error(`${s.name} is reassigned by code that stays`);
     const drop = new Set(), swap = new Map(), head = [];
     for (const { s, im } of imports) {
         if (!im) continue; // a side-effect import stays where it is
