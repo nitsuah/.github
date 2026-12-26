@@ -195,7 +195,7 @@ node imps/rsi.mjs --dry-run
 #   or IMPS_RSI=1
 ```
 
-`rsi.mjs` turns recurring gate failures, fix-loop `needs-human` spikes, and open `bot:journey` / `bot:review` issues into capped `imp:ready` issues with briefs (including kit briefs against `.github`). Kill switch: `IMPS_RSI=0` or `~/.imps/config.json` → `"rsi": false`. Still inside the normal gate / path deny / caps.
+`rsi.mjs` turns recurring gate failures, fix-loop `needs-human` spikes, and open `bot:journey` / `bot:review` issues into capped `imp:ready` issues with briefs (including kit briefs against `.github`). Kill switch: `IMPS_RSI=0` or `~/.imps/config.json` → `"rsi": false`. Still inside the normal gate / path deny / caps. Each run also checks whether earlier fixes worked (`rsi/effect.mjs`): a gate failure that is still common 3 days and 40 runs after its issue closed is filed again as `imp:needs-brief` with the before and after rates, at most 3 times. Results: `~/.imps/rsi-effect.json`.
 
 ## Priority: repo tiers and WSJF
 

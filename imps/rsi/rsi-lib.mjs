@@ -2,6 +2,7 @@
 // File I/O is limited to loadRsiConfig. Tested in rsi-lib.test.mjs.
 import { readFileSync, existsSync } from 'node:fs';
 import { DEFAULTS } from '../defaults.mjs';
+import { retryBody } from './effect.mjs';
 import { BRIEF_MARK } from '../lib.mjs';
 
 export const KIT_TEST = 'docker run --rm -v {wt}://app -w //app node:22 node --test "imps/**/*.test.mjs"';
@@ -173,9 +174,10 @@ export function proposeRsiIssues({
     dailyCap = DEFAULTS.rsiDailyIssueCap,
     testsByRepo = {},
     struggling = [],
+    retries = {}, // effect.mjs rearmed(): filed before, still failing
 } = {}) {
     const openTitles = new Set(openRsi.map((i) => i.title));
-    const used = new Set(filedKeys);
+    const used = new Set(filedKeys.filter((k) => !retries[k]));
     const out = [];
     const targetKit = kitRepo === '.github' ? '.github' : kitRepo;
 
@@ -203,6 +205,10 @@ export function proposeRsiIssues({
     for (const [sig, v] of ranked) {
         const title = `imps RSI: reduce gate failure "${sig}"`;
         const key = `gate:${sig}`;
+        if (retries[key]) {
+            take({ key, title: `imps RSI: "${sig}" still fails after its fix`, repo: targetKit, body: retryBody(retries[key]), brief: null, kind: 'gate-retry' });
+            continue;
+        }
         const isSize = /^diff N lines/.test(sig);
         const allow = isSize ? 'imps/PREAMBLE.md, imps/STANDARD.md' : 'imps/PREAMBLE.md, imps/gate.mjs, imps/FIX.md, imps/REVIEW.md';
         const brief = [
