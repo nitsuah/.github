@@ -77,8 +77,9 @@ for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(130)
 const STATE = join(HOME, 'feed.json');
 const state = { fed: [], rejected: {}, ...readJson(STATE, {}), triedAt: new Date().toISOString() };
 const save = () => { if (!dry) writeFileSync(STATE, `${JSON.stringify(state, null, 2)}\n`); };
-const today = new Date().toISOString().slice(0, 10);
-const fedToday = () => state.fed.filter((f) => f.at.startsWith(today)).length;
+// Asked each time: a pass can cross UTC midnight.
+const today = () => new Date().toISOString().slice(0, 10);
+const fedToday = () => state.fed.filter((f) => f.at.startsWith(today())).length;
 
 // A run that died mid-filing left an issue with no brief: close it and free the task (it still counts for the day).
 for (const f of state.fed.filter((x) => x.filing)) {
@@ -134,7 +135,8 @@ for (const repo of new Set(merged.map((r) => r.repo))) {
 const lastFed = (repo) => state.fed.findLast((f) => f.repo === repo)?.at || '';
 const wanted = o.repo ? [o.repo] : (Array.isArray(config.feedRepos) ? config.feedRepos : [...recipes.keys()]);
 // Tier 1-2 only; Tier 3 joins at the end and is fed only when nothing above it filed (repo-tiers.json "feed").
-const fair = wanted.filter((r) => recipes.has(r)).sort((a, b) => lastFed(a).localeCompare(lastFed(b)));
+// Each repo once: two lanes on one repo would share its checkout and could file the same task.
+const fair = [...new Set(wanted)].filter((r) => recipes.has(r)).sort((a, b) => lastFed(a).localeCompare(lastFed(b)));
 const tiered = o.repo ? { order: fair, fallback: new Set() } : feedOrder(fair); // an explicit --repo is the owner's call
 const repos = tiered.order;
 let poster = null;
@@ -169,7 +171,7 @@ const tasteOn = config.tastemaker === true || dry;
 let tasteTries = 0; // up to RETRY_TRIES repos a pass, until one spec is filed
 let tasted = false;
 async function taste({ repo, all, tree, why }) {
-    const tastedToday = (state.taste || []).filter((t) => t.at.startsWith(today)).length;
+    const tastedToday = (state.taste || []).filter((t) => t.at.startsWith(today())).length;
     if (!tasteOn || tasted || tasteTries >= RETRY_TRIES || tastedToday >= configNumber(config, 'tasteDailyCap', TASTE_DEFAULTS.dailyCap)) return null;
     const items = tasteCandidates(all, { repo, state });
     if (!items.length) return null;
@@ -186,7 +188,7 @@ async function taste({ repo, all, tree, why }) {
     }
     const item = items[t.item];
     if (bad) { setAside(repo, item ? `taste:${item.key}` : 'taste', bad); why.push(`taste: ${bad}`); return null; }
-    const body = tasteBody(t, item, today);
+    const body = tasteBody(t, item, today());
     const critic = parseVerdict(await ask(tasteCriticPrompt({ item, spec: `${t.title}\n${body}` }), 8000, { repo }));
     if (!critic.ok) { setAside(repo, `taste:${item.key}`, `critic: ${critic.why}`); why.push(`taste critic: ${critic.why}`); return null; }
     if (tasted) return null; // another repo's spec was filed while this one was planned

@@ -87,3 +87,20 @@ test('inPool runs every item, in order, and never more than its lanes at once', 
     await inPool([6], 0, work);
     assert.deepEqual([seen.at(-1), seen.length], [6, 6]);
 });
+
+test('inPool lets running items finish before it throws, and starts no more', async () => {
+    const done = [];
+    const work = async (x) => {
+        if (x === 1) throw new Error('disk full');
+        await new Promise((r) => setTimeout(r, 5));
+        done.push(x);
+    };
+    await assert.rejects(inPool([1, 2, 3], 2, work), /disk full/);
+    assert.deepEqual(done, [2]);
+});
+
+test('a pass takes each repo once and asks for the date each time', () => {
+    const src = readFileSync(new URL('./feed.mjs', import.meta.url), 'utf8');
+    assert.match(src, /const fair = \[\.\.\.new Set\(wanted\)\]\.filter/);
+    assert.match(src, /const today = \(\) => new Date\(\)/);
+});

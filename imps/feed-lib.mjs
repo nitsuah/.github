@@ -34,10 +34,13 @@ export function epicDone({ parent, slug, threshold }) {
 export const refusedBefore = (r) => (r?.whys?.length ? `\n\nEarlier answers for this were refused: ${r.whys.map((w, i) => `(${i + 1}) ${w}`).join(' ')}. Do not repeat those mistakes.` : '');
 export const FEED_DEFAULTS = { below: 6, perRun: 4, dailyCap: 16, everyMinutes: 60, retryDays: 7, maxFileLines: 1000, maxEditLines: 60, maxNewLines: 120, pauseDays: 3, readyPerRepo: 2 };
 
-/** Run `work` over `items` in order, at most `lanes` at a time. An error in one item is the caller's to catch. */
+/** Run `work` over `items` in order, at most `lanes` at a time. After an error no new item starts; the ones running finish, then it is thrown. */
 export async function inPool(items, lanes, work) {
     const queue = [...items];
-    await Promise.all(Array.from({ length: Math.min(Math.max(1, lanes), queue.length) }, async () => { while (queue.length) await work(queue.shift()); }));
+    const errors = [];
+    const lane = async () => { while (queue.length && !errors.length) await Promise.resolve(queue.shift()).then(work).catch((e) => errors.push(e)); };
+    await Promise.all(Array.from({ length: Math.min(Math.max(1, lanes), queue.length) }, lane));
+    if (errors.length) throw errors[0];
 }
 
 // Lines of text, a trailing newline not counting as one more: '' is 0, 'a' and 'a\n' are 1, '\n' is 1.
