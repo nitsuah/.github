@@ -218,13 +218,15 @@ export function widenAllow(brief = '', paths = []) {
 }
 
 /** The one consolidated "needs Austin" digest: each item with its exact ask. */
-export function digestBody(items = [], { at = new Date().toISOString(), resolved = 0, decided = [] } = {}) {
+export function digestBody(items = [], { at = new Date().toISOString(), resolved = 0, decided = [], paused = [] } = {}) {
     const lines = ['<!-- felguard-digest -->', `_Rebuilt by felguard each cycle (${at}). It resolved ${resolved} item(s) on its own this cycle; only what truly needs you is listed._`, ''];
     if (!items.length) lines.push('Nothing needs you right now.');
     for (const i of items) lines.push(`- [ ] **${i.ref}**: ${i.title ? `${i.title.slice(0, 90)}. ` : ''}Needs ${i.ask}. Ask: ${i.exact || 'do the step, then remove `imp:needs-human`'}.`);
     if (decided.length) {
-        lines.push('', '**Decided for you.** To undo one within 7 days: comment `veto`, reopen the issue, or remove its `felguard:decided` label.');
-        for (const d of decided) lines.push(`- ${d.ref}: ${d.decision}. ${d.why || ''}`.trim());
+        const flat = (s) => String(s || '').replace(/\s+/g, ' ').replace(/</g, '&lt;').replace(/>/g, '&gt;').trim();
+        lines.push('', '## Decided for you (veto within 7 days)', 'To veto one: comment `veto`, reopen it, or remove its `felguard:decided` or `parked` label.');
+        for (const d of decided) lines.push(`- **${d.ref}**: ${d.decision}. ${d.title ? `${flat(d.title).slice(0, 90)}. ` : ''}${d.why ? `Why: ${flat(d.why)}` : ''}`.trim());
     }
+    if (paused.length) lines.push('', `Paused (vetoed twice in 14 days, so these go to you instead): ${paused.join(', ')}.`);
     return lines.join('\n');
 }
