@@ -101,19 +101,26 @@ export function diffLineSet(diff = '') {
     return out;
 }
 
-/** Downgrade unproven blockers/majors to minor and recompute the verdict. Pure. */
+const TEST_FILE = /(?:^|\/)(?:__tests__|tests?)\/|\.(?:test|spec)\.[^/]+$/;
+
+/** Removed lines of a unified diff, whitespace-squashed: a test line that is both here and added was only moved. Pure. */
+export const removedLineSet = (diff = '') => new Set(String(diff).split('\n').filter((l) => l.startsWith('-') && !l.startsWith('---')).map((l) => squash(l.slice(1))).filter((l) => l.length >= 20));
+
+/** Downgrade unproven blockers/majors to minor, ones about a moved test line to nit, and recompute the verdict. Pure. */
 export function requireEvidence(rv, diff = '') {
     if (!rv?.findings) return { rv, downgraded: [] };
-    const lines = diffLineSet(diff);
+    const lines = diffLineSet(diff), removed = removedLineSet(diff);
     const downgraded = [];
     const findings = rv.findings.map((f) => {
         if (f.severity !== 'blocker' && f.severity !== 'major') return f;
         const q = squash(f.quote).replace(/^[+ ]/, '').trim();
         const quoted = q.length >= 6 && [...lines].some((l) => l.includes(q));
-        const why = !quoted ? 'no quoted diff line' : EXISTENCE_CLAIM.test(`${f.title} ${f.detail}`) ? 'existence claim without a reproduction' : null;
+        // PRs were held on 2026-12-26 by findings about tests that were moved unchanged (ats-fill#433, darkmoon#713).
+        const moved = TEST_FILE.test(f.file || '') && lines.has(q) && removed.has(q);
+        const why = moved ? 'the PR only moves this test line' : !quoted ? 'no quoted diff line' : EXISTENCE_CLAIM.test(`${f.title} ${f.detail}`) ? 'existence claim without a reproduction' : null;
         if (!why) return f;
         downgraded.push({ ...f, why });
-        return { ...f, severity: 'minor', detail: `${f.detail}\n\n_Downgraded from ${f.severity}: ${why}._` };
+        return { ...f, severity: moved ? 'nit' : 'minor', detail: `${f.detail}\n\n_Downgraded from ${f.severity}: ${why}._` };
     });
     return { rv: downgraded.length ? recount(rv, findings) : rv, downgraded };
 }
