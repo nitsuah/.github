@@ -141,6 +141,8 @@ jobs:
       image: mcr.microsoft.com/playwright:v1.63.0-jammy # the same image as journeys.yml
 ```
 
+Pilot: **nitsuah/fire** (fire#905), 2026-12-26. With nothing changed ([run](https://github.com/nitsuah/fire/actions/runs/51925064204)): 7 journeys passed, no artifact, the PR job was skipped. With one baseline altered on a throwaway branch ([run](https://github.com/nitsuah/fire/actions/runs/51925611110)): the patch passed from job to job and validation, and draft fire#907 (closed unmerged) targeted that branch with only that PNG, redrawn from the app. The PR's checks did not start by themselves: its `pull_request` runs waited for approval (`action_required`) and no `pull_request_target` run appeared. Closing and reopening the PR, as its description says, has not been tried.
+
 ## The fix loop (AI-once part 2)
 
 Fix routines (stash `agent/prompts/MINI.md`, `ENG.md`) take open `bot:journey` issues before other backlog. Each issue is self-contained: journey, step, error, screenshots, repro command. The routine:
