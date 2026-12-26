@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -74,7 +75,8 @@ test('no free lane, low memory, a held lock or the kill switch: nothing runs', (
 
 test('runCapped returns at the cap even when a grandchild keeps the output open', () => {
     const t0 = Date.now();
-    const p = runCapped('echo hi; sleep 8 & sleep 8', { cwd: tmpdir(), shell: true, ms: 700 });
+    const shell = (cwd, cmd, ms) => spawnSync('sh', ['-c', cmd], { cwd, timeout: ms, killSignal: 'SIGKILL' }); // piped, like briefShell
+    const p = runCapped('echo hi; sleep 8 & sleep 8', { cwd: tmpdir(), shell, ms: 700 });
     assert.ok(Date.now() - t0 < 6_000);
     assert.equal(p.error.code, 'ETIMEDOUT');
     assert.match(p.output, /hi/);

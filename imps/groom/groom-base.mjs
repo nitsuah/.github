@@ -2,7 +2,7 @@
 // its author instead of spending an imp. It takes a free lane (one check at a time, no container of its own beyond that lane)
 // and records the result for the preflight (base-red.mjs heldBase). Anything it cannot do is left to the preflight.
 import { spawnSync } from 'node:child_process';
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { CHECKS_FILE, MAIN_RED, baseKey, baseTail, failingFiles, preflightProblem, readChecks } from '../base-red.mjs';
@@ -23,15 +23,17 @@ export function baseCheckBusy(home, { alive = isPidAlive, now = Date.now() } = {
     } catch { return false; }
 }
 
-/** Runs `cmd` for at most `ms`. Output goes to a file: a docker client that outlives the shell cannot hold the call open. */
+/**
+ * Runs `cmd` for at most `ms` through `shell` (imp-worktree briefShell, the way the gate does). Output goes to a file: a
+ * docker client that outlives the shell cannot hold the call open.
+ */
 export function runCapped(cmd, { cwd, shell, ms }) {
     const dir = mkdtempSync(join(tmpdir(), 'imps-base-'));
-    const fd = openSync(join(dir, 'out'), 'w');
+    const out = join(dir, 'out').replaceAll('\\', '/');
     try {
-        const p = spawnSync(cmd, { cwd, shell, stdio: ['ignore', fd, fd], windowsHide: true, timeout: ms, killSignal: 'SIGKILL', env: { ...process.env, MSYS_NO_PATHCONV: '1' } });
-        return { status: p.status, error: p.error, output: readFileSync(join(dir, 'out'), 'utf8') };
+        const p = shell(cwd, `( ${cmd} ) >"${out}" 2>&1`, ms);
+        return { status: p.status, error: p.error, output: existsSync(out) ? readFileSync(out, 'utf8') : '' };
     } finally {
-        closeSync(fd);
         try { rmSync(dir, { recursive: true, force: true }); } catch { /* a leftover client still has it open */ }
     }
 }
@@ -43,7 +45,7 @@ const removeContainers = () => {
 
 /**
  * check(briefText) -> why the brief must not be queued, or null (passes, no verdict, or skipped).
- * deps: home, codeRoot, git(dir, ...args) -> { code, out }, loadBrief(path, wt), kitSha(), machine, rows(), shell.
+ * deps: home, codeRoot, git(dir, ...args) -> { code, out }, loadBrief(path, wt), kitSha(), machine, rows(), shell(cwd, cmd, ms).
  */
 export function makeBaseCheck(deps) {
     const { home, codeRoot, git, loadBrief, kitSha, rows, config = {}, env = process.env, run = runCapped, hw = hardware, cleanup = removeContainers, machine = hostname() } = deps;
@@ -110,5 +112,6 @@ export function makeBaseCheck(deps) {
 /** The check wired to this runner's ledger, checkouts and shell. */
 export async function runnerBaseCheck(config = {}) {
     const r = await import('../runner.mjs');
-    return makeBaseCheck({ home: r.HOME, codeRoot: r.CODE, git: r.git, loadBrief: r.loadBrief, kitSha: r.kitSha, machine: r.machineName(), rows: r.rows, shell: r.gateShell(), config });
+    const { briefShell } = await import('../imp-worktree.mjs');
+    return makeBaseCheck({ home: r.HOME, codeRoot: r.CODE, git: r.git, loadBrief: r.loadBrief, kitSha: r.kitSha, machine: r.machineName(), rows: r.rows, shell: briefShell, config });
 }
