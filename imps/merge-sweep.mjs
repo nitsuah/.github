@@ -4,7 +4,8 @@
 //   - merge (squash, delete branch, head-matched, via mergePr(): the merge role only) when every check is green, the PR
 //     is mergeable and no non-bot review thread is unresolved;
 //   - a stale CodeRabbit CHANGES_REQUESTED whose threads are all resolved gets one `@coderabbitai approve` (25/hour/repo);
-//   - a failing `risk:high needs risk-ack` check is handed to the risk-ack generator hook (none yet: logged as needed);
+//   - a PR whose only red check is the risk guard goes to risk-ack.mjs, which acknowledges or holds it (IMPS_RISK_ACK=0
+//     turns it off); a kit `risk-ack` given to an older head is removed before any merge;
 //   - swarm/* branches pushed in the last 2 h are left to their lead; leased repos are skipped;
 //   - before a merge, prove-green.mjs runs the main-only and path-filtered workflows on the PR branch (IMPS_PROVE_GREEN=0 turns it off).
 // Never --admin, never --auto. One merge per repo per run (the base moved; the next run re-reads the rest).
@@ -23,13 +24,24 @@ import { resolveQueueOwners } from './checkout.mjs';
 import { withLeases, isSwarmBranch } from './lease.mjs';
 import { machineName } from './runner.mjs';
 import { proveGreen } from './prove-green.mjs';
+import { riskAck as judgeRisk, staleAck } from './risk-ack.mjs';
 
 export const SWARM_QUIET_MS = 2 * 3600_000;
 export const APPROVE_CAP = 25; // CodeRabbit's `approve` command, per repo per hour
 const RED = new Set(['FAILURE', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE', 'ERROR']);
 const OK = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
-const RISK_ACK = /risk-ack/i;
+const RISK_ACK = /risk-ack|risk[- ]guard/i;
 const isBot = (login = '') => /\[bot\]$|^coderabbitai$|^github-actions$/i.test(login);
+
+/**
+ * The guard runs again when `risk-ack` is added, and its old failure stays in the rollup: on a labelled PR, drop a guard
+ * failure that a later run of the same workflow and check passed. Pure.
+ */
+export function currentChecks(pr) {
+    const rollup = pr.statusCheckRollup || [];
+    if (!(pr.labels || []).some((l) => l.name === 'risk-ack')) return rollup;
+    return rollup.filter((c) => !(RED.has(c.conclusion) && RISK_ACK.test(c.name) && rollup.some((l) => l.name === c.name && l.workflowName === c.workflowName && l.conclusion === 'SUCCESS' && Date.parse(l.startedAt) > Date.parse(c.startedAt))));
+}
 
 /** 'green' | 'red' | 'pending' | 'none' from a statusCheckRollup, plus the names of the red checks. Pure. */
 export function ciState(rollup = []) {
@@ -56,8 +68,12 @@ export function planPr(pr, { now = Date.now(), threads = () => [], approvalsLast
     if (mergedHere) return skip('this repo already merged one PR this run; the rest are re-read next run');
     const last = (pr.commits || []).at(-1)?.committedDate;
     if (isSwarmBranch(pr.headRefName) && (!last || now - Date.parse(last) < SWARM_QUIET_MS)) return skip('swarm branch pushed within 2 h: its lead merges it');
-    const ci = ciState(pr.statusCheckRollup);
-    if (ci.state === 'red') return ci.red.every((n) => RISK_ACK.test(n)) ? { action: 'risk-ack', reason: ci.red.join(', ') } : skip(`checks failing: ${ci.red.join(', ')}`);
+    const ci = ciState(currentChecks(pr));
+    if (ci.state === 'red') {
+        if (!ci.red.every((n) => RISK_ACK.test(n))) return skip(`checks failing: ${ci.red.join(', ')}`);
+        if (pr.mergeable !== 'MERGEABLE') return skip(`not mergeable (${String(pr.mergeable).toLowerCase()})`);
+        return threads().some((t) => !t.isResolved && !isBot(t.author)) ? skip('unresolved review threads') : { action: 'risk-ack', reason: ci.red.join(', ') };
+    }
     if (ci.state !== 'green') return skip(ci.state === 'none' ? 'no checks reported' : 'checks pending');
     if (pr.mergeable !== 'MERGEABLE') return skip(`not mergeable (${String(pr.mergeable).toLowerCase()})`);
     const open = threads().filter((t) => !t.isResolved);
@@ -74,7 +90,7 @@ const gh = (args) => { const r = spawnSync('gh', args, { encoding: 'utf8', windo
 const json = (args, run) => { const r = run(args); try { return r.code ? null : JSON.parse(r.out); } catch { return null; } };
 // The list call stays light: `commits` and `latestReviews` (author connections) push `gh pr list --limit 100` over GitHub's
 // 500,000-node GraphQL limit, so they are read per PR with `gh pr view`, only for a PR that could act or sits on a swarm branch.
-export const LIST_FIELDS = 'number,title,isDraft,headRefName,headRefOid,mergeable,reviewDecision,statusCheckRollup';
+export const LIST_FIELDS = 'number,title,isDraft,headRefName,headRefOid,mergeable,reviewDecision,statusCheckRollup,labels';
 export const DETAIL_FIELDS = 'commits,latestReviews';
 const THREADS = 'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{isResolved comments(first:1){nodes{author{login}}}}}}}}';
 
@@ -86,7 +102,7 @@ export function fetchThreads(slug, number, run = gh) {
 }
 
 /** Runs the sweep. Everything external is injectable; returns the log rows. */
-export async function sweep({ run = gh, repos, tiers = {}, dry = true, max = 10, now = Date.now(), history = [], log = (r) => r, riskAck = null, machine = machineName(), prove = null } = {}) {
+export async function sweep({ run = gh, repos, tiers = {}, dry = true, max = 10, now = Date.now(), history = [], log = (r) => r, riskAck = null, stale = null, machine = machineName(), prove = null } = {}) {
     const rows = [];
     const ordered = [...repos].sort((a, b) => getTier(a.split('/')[1], tiers) - getTier(b.split('/')[1], tiers) || a.localeCompare(b));
     let merged = 0;
@@ -97,7 +113,7 @@ export async function sweep({ run = gh, repos, tiers = {}, dry = true, max = 10,
         let mergedHere = false, asked = 0;
         for (const pr of prs.sort((a, b) => a.number - b.number)) {
             let plan;
-            if (!pr.isDraft && (isSwarmBranch(pr.headRefName) || ciState(pr.statusCheckRollup).state === 'green')) {
+            if (!pr.isDraft && (isSwarmBranch(pr.headRefName) || ciState(currentChecks(pr)).state === 'green')) {
                 const d = json(['pr', 'view', String(pr.number), '-R', slug, '--json', DETAIL_FIELDS], run);
                 if (d) { pr.commits = d.commits; pr.latestReviews = d.latestReviews; }
                 else pr.detailFailed = true;
@@ -105,7 +121,9 @@ export async function sweep({ run = gh, repos, tiers = {}, dry = true, max = 10,
             try { if (pr.detailFailed) throw new Error('could not read PR details'); plan = planPr(pr, { now, mergedHere, approvalsLastHour: approvals + asked, threads: () => fetchThreads(slug, pr.number, run) }); }
             catch (e) { plan = { action: 'skip', reason: e.message }; }
             const row = { repo: slug, pr: pr.number, ...plan, dry };
-            if (plan.action === 'merge' && prove) { const pg = prove({ run, repo: slug, pr: pr.number, dry }); if (pg.state !== 'pass') { row.action = 'skip'; row.reason = `prove-green: ${pg.reason}`; } } // main-only workflows run on the PR branch first
+            const old = plan.action === 'merge' && stale ? stale({ run, repo: slug, pr: pr.number, head: pr.headRefOid, labels: pr.labels, dry }) : null;
+            if (old) { row.action = 'skip'; row.reason = old; }
+            if (row.action === 'merge' && prove) { const pg = prove({ run, repo: slug, pr: pr.number, dry }); if (pg.state !== 'pass') { row.action = 'skip'; row.reason = `prove-green: ${pg.reason}`; } } // main-only workflows run on the PR branch first
             if (row.action === 'merge' && merged >= max) { row.action = 'skip'; row.reason = `merge cap ${max} reached this run`; }
             else if (!dry && row.action === 'merge') {
                 const body = mergedByAgentCommitBody(pr.commits, machine);
@@ -114,7 +132,11 @@ export async function sweep({ run = gh, repos, tiers = {}, dry = true, max = 10,
                 if (res.code) row.error = String(res.err).slice(0, 200); else { merged++; mergedHere = true; }
             } else if (row.action === 'merge') { merged++; mergedHere = true; }
             if (!dry && plan.action === 'approve') { const res = run(['pr', 'comment', String(pr.number), '-R', slug, '--body', '@coderabbitai approve']); row.event = 'approve'; row.result = res.code ? 'failed' : 'asked'; asked++; }
-            if (!dry && plan.action === 'risk-ack') row.result = riskAck ? riskAck({ slug, pr }) : 'needs-generator';
+            if (!dry && plan.action === 'risk-ack') {
+                if (!riskAck) row.result = 'needs-generator';
+                else try { const r = await riskAck({ repo: slug, pr: pr.number, run }); row.result = r.result; row.verdict = String(r.reason).slice(0, 300); }
+                catch (e) { row.result = 'failed'; row.error = String(e.message).slice(0, 200); }
+            }
             rows.push(log({ event: row.event || `merge-sweep-${row.action}`, ...row }));
         }
     }
@@ -136,7 +158,7 @@ export async function main(argv = process.argv.slice(2)) {
     mkdirSync(dirname(file), { recursive: true });
     const log = (row) => { const e = { at: new Date().toISOString(), ...row }; appendFileSync(file, JSON.stringify(e) + '\n'); return e; };
     const dry = Boolean(o['dry-run']);
-    const rows = await sweep({ repos, tiers: (await loadTiers()).tiers, dry, max: Number(o.max) || 10, history, log, prove: process.env.IMPS_PROVE_GREEN === '0' ? null : proveGreen });
+    const rows = await sweep({ repos, tiers: (await loadTiers()).tiers, dry, max: Number(o.max) || 10, history, log, stale: staleAck, riskAck: process.env.IMPS_RISK_ACK === '0' ? null : judgeRisk, prove: process.env.IMPS_PROVE_GREEN === '0' ? null : proveGreen });
     for (const r of rows) console.log(`${dry ? '[dry] ' : ''}${r.repo}#${r.pr ?? ''} ${r.action ?? r.event}: ${r.reason ?? r.error ?? ''}${r.result ? ` (${r.result})` : ''}`);
     return rows;
 }

@@ -8,6 +8,11 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BRIEF_MARK, briefFromComments, parseBrief, parseDepends, isDeniedPath, dockerGitProblem, briefProblem } from './lib.mjs';
+import { fitCommand } from './groom/groom-profile.mjs';
+
+// The root and config/ files that decide how a repo installs and where its vitest config is (groom-profile.mjs reads them).
+const SHAPE_FILES = ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock',
+    ...['', 'config/'].flatMap((d) => ['vitest', 'vite'].flatMap((n) => ['ts', 'mts', 'js', 'mjs'].map((e) => `${d}${n}.config.${e}`)))];
 
 // A brief that spells out N lines of code leads to a diff of about 2.5x that once the tests and
 // wiring are written (vigil#359: 56 inline lines, 136-line diff; fire#335: 107 lines, 160-line diff).
@@ -152,7 +157,15 @@ export function lintBrief(text, { exists, read } = {}) {
     if (meta.depends && !/^(none|n\/a|-|\[\s*\])\s*(;|$)/i.test(meta.depends.trim()) && !parseDepends(meta.depends, meta.repo || '').length) problems.push(`depends: has no parseable reference (start with #N or repo#N, no quotes; notes go after a ;): ${meta.depends}`);
     const code = codeLines(body);
     if (max >= 20 && code * SIZE_FACTOR > max) warnings.push(`${code} inline code lines but maxLines ${max}; expect a diff near ${Math.round(code * SIZE_FACTOR)}. Suggest maxLines: ${Math.ceil((code * SIZE_FACTOR) / 10) * 10}, or split the issue`);
+    // skyview#349, ats-fill#393: semgrep is a Python tool, so `npx semgrep` fails before it runs.
+    for (const k of ['test', 'lint']) if (/\bnpx (?:--yes |-y )?semgrep\b/.test(meta[k] || '')) problems.push(`${k}: semgrep is not an npm program; run it from the semgrep/semgrep image`);
     if (exists) {
+        // farm-3j#551-#565 (`npm ci` in a pnpm repo) and darkmoon#642 (vitest without config/) failed on the base every time.
+        const tree = SHAPE_FILES.filter(exists);
+        for (const k of ['test', 'lint']) {
+            const fitted = fitCommand(meta[k] || '', tree);
+            if (fitted !== (meta[k] || '')) problems.push(`${k}: will not run in this repo (package manager or vitest config); use: ${fitted}`);
+        }
         for (const p of (meta.allow || '').split(',').map((s) => s.trim()).filter(Boolean)) if (!exists(p)) warnings.push(`allow path not on origin/main (new file?): ${p}`);
         for (const m of (meta.test || '').matchAll(/--config\s+(\S+)/g)) if (!exists(m[1])) problems.push(`test config not on origin/main: ${m[1]}`);
         // Test files explicitly named in the test command must exist on origin/main;

@@ -16,7 +16,7 @@ test('the first attempt fits a long review, and the retry has more room and less
 });
 
 test('bugbot and the imp reviewer both use them, streamed: a long completion outlives the 300 s headers timeout', () => {
-    for (const f of ['./bugbot.mjs', './review.mjs']) {
+    for (const f of ['./bugbot-review.mjs', './review.mjs']) {
         assert.match(src(f), /of REVIEW_ATTEMPTS\)/, f);
         assert.match(src(f), /chat\(\{[^}]*\beffort\b[^}]*stream: true|chat\(\{[^}]*stream: true[^}]*\beffort\b/, f);
     }

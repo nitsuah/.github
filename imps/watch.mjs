@@ -128,9 +128,14 @@ export const DISPATCH_TAIL = 1024 * KB;
 
 /** True when an open imp PR waits on a person. A fix round that pushed afterwards answers both an old review and an old park. */
 export function prNeedsYou(row, sweep = null) {
+    return (row.review?.verdict === 'request_changes' && !row.review.handled) || prParked(row, sweep);
+}
+
+/** The subset only a person can move: parked as needs-human, with no fix round pushed since. */
+export function prParked(row, sweep = null) {
     const pushedAt = Date.parse([...(row.fixes || [])].reverse().find((f) => f.pushed && f.pushedAt)?.pushedAt || '') || 0;
     const parked = /needs-human/.test(sweep?.result || '') && !(Date.parse(sweep.at) < pushedAt);
-    return (row.review?.verdict === 'request_changes' && !row.review.handled) || parked || row.outcome === 'needs-human';
+    return parked || row.outcome === 'needs-human';
 }
 
 export function collect(home, now = Date.now()) {
@@ -155,8 +160,8 @@ export function collect(home, now = Date.now()) {
         if (!r.id || seen.has(r.id)) continue;
         seen.add(r.id);
         if (r.pr && !CLOSED.has(r.outcome)) {
-            const needsYou = prNeedsYou(r, sweep.get(prNumber(r.pr) + '@' + clean(r.pr, 200)));
-            d.prs.push({ repo: r.repo, issue: r.issue, pr: prNumber(r.pr), needsYou, review: r.review?.verdict || null });
+            const swept = sweep.get(prNumber(r.pr) + '@' + clean(r.pr, 200));
+            d.prs.push({ repo: r.repo, issue: r.issue, pr: prNumber(r.pr), needsYou: prNeedsYou(r, swept), parked: prParked(r, swept), review: r.review?.verdict || null });
         }
         const t0 = Date.parse(r.startedAt);
         if (r.endedAt || !Number.isFinite(t0) || now - t0 > STALE_RUN_MS || !alive(r.pid)) continue;

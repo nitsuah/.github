@@ -187,3 +187,34 @@ test('lockfile class ignores the kit\'s own notes and pnpm\'s --frozen-lockfile 
     assert.notEqual(classify(ev([], 'Run `pnpm install --frozen-lockfile` first.')).cls, 'lockfile');
     assert.equal(classify(ev(['The lockfile needs a new version of ws.'])).cls, 'lockfile');
 });
+
+// Samples from the ledger, Dec 2026 (.github#874, #948): items these rules used to file as unknown or slow-explore.
+const item = (comments, extra = {}) => ({ kind: 'issue', repo: 'games', number: 1, title: 'fix: x', labels: ['imp:failed'], comments, kitRepo: '.github', ...extra });
+const claim = (outcome) => `<!-- imp-claim -->\n<!-- {"machine":"YOKAI","outcome":"${outcome}"} -->`;
+
+test('no run record: the dispatcher notes name the cause', () => {
+    const brief = '<!-- imp-brief -->\nbrief';
+    assert.equal(classify(item([brief, '<!-- imp-note -->\nevery `allow:` entry is under `.github/workflows/`, which the gate always denies'])).cls, 'session');
+    for (const out of ['infra-fail', 'run-error']) assert.equal(classify(item([brief, claim(out)])).cls, 'infra', out);
+    assert.equal(classify(item([brief, claim('infra-giveup'), 'Stopped retrying: 3 runs in 6 hours ended on a router failure (router-stall).'])).cls, 'infra');
+    assert.equal(classify(item([brief, claim('infra-fail'), claim('gate-fail')])).cls, 'unknown');
+});
+
+test('a committed-nothing run with no green test is no-commit, not unknown', () => {
+    const c = classify(item([run({ phase: 'commit', end: 'success', toolTurns: 7, firstEditTurn: 3, testExit: null })]));
+    assert.equal(c.cls, 'no-commit');
+    assert.equal(chooseRemedy(c.cls), 'rebrief-focus');
+});
+
+test('a run applied by code is not slow exploring', () => {
+    const script = (phase) => classify(item([run({ phase, end: 'script', toolTurns: 0, firstEditTurn: null })])).cls;
+    assert.equal(script('explore'), 'gate-artifact');
+    assert.equal(script('test'), 'test-fail');
+});
+
+test('an over-budget diff is too-big, not an out-of-scope edit', () => {
+    const note = (reason, phase = 'scope') => `The imp didn't pass the gate.\n\n- ${reason}\n\n${run({ phase, end: 'success', toolTurns: 5, firstEditTurn: 2 })}`;
+    assert.equal(classify(item([note('diff 991 lines > 360 (tests)')])).cls, 'too-big');
+    assert.equal(classify(item([note('outside scope a.js\n- diff 200 lines > 180')])).cls, 'scope');
+    assert.equal(classify(item([note('denied path package-lock.json')])).cls, 'scope');
+});
