@@ -16,7 +16,7 @@ import { join } from 'node:path';
 import { isGroomable } from './groom/groom-select.mjs';
 import { isPidAlive, touchDeadPid, overflowWasEmpty, overflowBackedOff, sharedLanes, sweepTickOn, tailSweepDue, sweepDue, reviewWhile, feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, infraCooling, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, staleClaim, STALE_ON_CLOSE, lockIsStale, parseClaim, duplicateImpPrs, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, resolveImpsCodeRoot, targetCheckout, cloneMissingCheckout, withKind, outcomeFromPr, CAP_MARK, VISUAL_MARK, isVisualWork, NO_BRIEF_MARK, validateBriefMeta, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryFailureBlocksReclaim, mayOverflow, lockBusyRepos, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, repoSlug, refDirName } from './lib.mjs';
 import { parseImpResult } from './router-switch-park.mjs';
-import { originUrl, update as updateRun } from './runner.mjs';
+import { originUrl, update as updateRun } from './runner.mjs'; import { machineLanes, reclaimDockerCache } from './capacity.mjs';
 import { DEFAULTS } from './defaults.mjs';
 import { dayCapped } from './attempts.mjs';
 import { repoSigCooling } from './run-signature.mjs';
@@ -645,8 +645,8 @@ if (picked.length) {
     const pool = [...byRepo.values()];
     // --concurrency pins it; otherwise float between `concurrency` and `concurrency + concurrencyBurst`
     // by queue depth and the last hour's infra (429/503) rate.
-    const base = configNumber(HOME_CONFIG, 'concurrency', DEFAULTS.concurrency);
-    const burst = configNumber(HOME_CONFIG, 'concurrencyBurst', DEFAULTS.concurrencyBurst);
+    if (reclaimDockerCache()) { log({ event: 'docker-cache-dropped' }); await new Promise((r) => { setTimeout(r, 20_000); }); }
+    const { base, burst } = machineLanes(HOME_CONFIG); // sized to this machine (capacity.mjs)
     const running = readLedger().filter((r) => !r.endedAt && r.machine === MACHINE && isPidAlive(r.pid)).length;
     const lanes = o.concurrency !== undefined
         ? Math.max(1, Math.min(Number(o.concurrency), pool.length))
