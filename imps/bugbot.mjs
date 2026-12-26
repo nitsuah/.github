@@ -39,11 +39,12 @@ import {
     matchesSettled,
 } from './bugbot-lib.mjs';
 import { standoffPlan, standoffRecord, plainText, STANDOFF_MARK, FOLLOWUP_MARK } from './standoff-lib.mjs';
-import { o, positionals, C, always, owner, log, events, gh, ghJson } from './bugbot-ctx.mjs';
+import { o, positionals, C, always, owner, sweepOwners, log, events, gh, ghJson } from './bugbot-ctx.mjs';
 import { loadPr, riskFacts, ackAddedAfter } from './bugbot-pr.mjs';
 import { riskScan } from './risk-scan.mjs';
 import { riskHunks, riskPrompt, parseRiskReview, riskDecision, coverageGap, modelText } from './bugbot-risk.mjs';
 import { answerThreads, resolveThread } from './bugbot-threads.mjs';
+import { eachLimit } from './sweep.mjs';
 import { loadTiers } from './tiers.mjs';
 import { applyAutoFix } from './bugbot-fixrun.mjs';
 import { isSwarmBranch } from './lease.mjs';
@@ -589,12 +590,12 @@ async function main() {
         return;
     }
     if (cmd !== 'sweep') throw new Error(`unknown command ${cmd}`);
-    const found = sweepCandidates(ghJson(['search', 'prs', '--owner', owner, '--state', 'open', '--limit', '100',
-        '--json', 'number,repository,author,labels,isDraft,url']), { skipRepos: C.skipRepos, skipLabel: C.skipLabel });
+    const found = sweepCandidates(ghJson(['search', 'prs', ...sweepOwners.flatMap((x) => ['--owner', x]), '--state', 'open', '--limit', '100',
+        '--json', 'number,repository,author,labels,isDraft,url']), { skipRepos: C.skipRepos, skipLabel: C.skipLabel }).filter((p) => !(o['skip-imp'] && isImpPr(p.labels)));
     const loaded = [];
     for (const p of found) {
         try {
-            const pr = loadPr(`${owner}/${p.repository.name}`, p.number);
+            const pr = loadPr(p.repository.nameWithOwner || `${owner}/${p.repository.name}`, p.number);
             if (pr.state === 'OPEN' && !pr.isDraft && !pr.crossRepository) {
                 pr.stalled = codeRabbitStatus({
                     headSha: pr.headSha, headAt: pr.headAt, reviews: pr.reviews, comments: pr.comments,
@@ -608,18 +609,18 @@ async function main() {
     }
     const prs = prioritizeCandidates(loaded, { tiers: (await loadTiers()).tiers });
     // For the status line, which never calls GitHub: which PRs are still open as of this sweep.
-    try {
+    if (!o['skip-imp']) try {
         writeFileSync(join(HOME, 'bugbot-open.json'), JSON.stringify({ at: new Date().toISOString(), prs: prs.map((p) => p.url) }));
     } catch { /* best effort */ }
     const budget = { left: Number(o.max ?? C.maxPerSweep) };
     const results = [];
-    for (const p of prs) {
+    await eachLimit(prs, C.parallel, async (p) => {
         try {
             results.push(await handle(p.slug, p.number, { budget, pr: p }));
         } catch (e) {
             log({ event: 'bugbot-error', pr: p.url, error: String(e.message).slice(0, 200) });
         }
-    }
+    });
     const acted = results.filter((r) => !['wait', 'none', 'reviewed'].includes(r.action));
     // Heartbeat for the status line, even when nothing needed doing.
     log({ event: 'bugbot-sweep', prs: prs.length, acted: acted.length, always });
