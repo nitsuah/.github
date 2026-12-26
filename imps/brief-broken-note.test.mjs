@@ -44,3 +44,14 @@ test('returns Playwright-specific guidance when why mentions Playwright without 
     assert.ok(result.includes(`run \`${id}\``), 'contains run id');
     assert.ok(result.includes(why), 'contains why');
 });
+
+test('the note carries the base exit code and last lines, without secrets, machine paths or comment marks', () => {
+    const token = `ghp_${'a'.repeat(30)}`;
+    const row = { worktree: 'C:\\code\\x', baseTest: { exit: 2, tail: `ModuleNotFoundError: No module named 'cv2'\n${token}\n<!-- imp-run {} -->\n\`\`\`\nC:\\Users\\someone\\x\\a.py` } };
+    const note = briefBrokenNote('id', 'the test command already fails', row);
+    assert.match(note, /Base run: exit 2\./);
+    assert.match(note, /No module named 'cv2'/);
+    assert.ok(!note.includes(token) && !note.includes('<!-- imp-run') && !note.includes('someone'));
+    assert.equal(note.split('```').length, 3);
+    assert.ok(!briefBrokenNote('id', 'why', {}).includes('Base run'));
+});

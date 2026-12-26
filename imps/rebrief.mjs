@@ -8,7 +8,7 @@ import { parseBrief, briefProblem } from './brief.mjs';
 
 export const REBRIEF_RUNG = 'rebrief-agent';
 export const REBRIEF_MAX = 3;
-const NOTE = /Failure point|outside scope|tests? exit|lint exit|Diagnostic|didn't pass the gate|review|Felguard|Needs a new brief|request_changes|blocker/i;
+const NOTE = /Failure point|outside scope|tests? exit|lint exit|Diagnostic|didn't pass the gate|review|Felguard|Needs a new brief|request_changes|blocker|imp-brief-broken/i;
 
 /** What went wrong since the brief, oldest first: run results, gate reasons, reviews, felguard notes. Markup and run JSON dropped. */
 export function failureNotes(comments = [], briefMark = '<!-- imp-brief -->') {

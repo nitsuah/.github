@@ -1,10 +1,33 @@
 // Base preflight: a test that is already red on the unchanged base cannot gate the fix. Pure. STANDARD "Brief checklist".
 import { brokenCommandSignature } from './brief.mjs';
+import { tailOutput } from './diagnostics.mjs';
 
 const TEST_FILE = /[\w./@-]+\.(?:test|spec)\.[cm]?[jt]sx?|[\w./-]*test_\w+\.py|[\w./-]+_test\.py/g;
 const INFRA = /ENOTEMPTY|Docker Desktop isn't running|Cannot connect to the Docker daemon|ETIMEDOUT|ECONNRESET|EAI_AGAIN/i;
 
 export const MAIN_RED = 'main is red';
+
+// The install failed before any test: the default branch's manifest or lockfile, not the brief. darkmoon#660-662: a TypeScript
+// major bump broke `npm ci`, and six runs on 2026-12-25 told the brief's author to fix the command.
+const INSTALL_RED = /^npm (?:ERR!|error) code ERESOLVE\b|`npm ci` can only install packages when your package\.json|ERR_PNPM_OUTDATED_LOCKFILE/m;
+// What a test file looks like by name or folder, for files with no `.test.` in them (motor-pool#348: tests/exec-inprocess-production.js).
+const TESTISH = /(?:^|\/)(?:tests?|__tests__|e2e)\/|\.(?:test|spec)\.|(?:^|\/)test_[\w-]+\.py$|_test\.py$/;
+
+/**
+ * Test files the brief will create that the command already names: listed in `allow:`, absent at the base, and written in the
+ * command in full, from a subfolder (`-w /app/dashboard`), or as a name filter (`vitest run content-gen-nonroot`).
+ */
+export function awaitedFiles({ test = '', allow = '', exists = () => false } = {}) {
+    const words = String(test).split(/[\s"'=]+/).map((w) => w.replace(/^\.\//, '')).filter((w) => w.length > 3);
+    return String(allow || '').split(',').map((a) => a.trim()).filter((f) => {
+        if (!TESTISH.test(f) || f.endsWith('/') || exists(f)) return false;
+        const stem = f.replace(/(?:\.(?:test|spec))?\.(?:[cm]?[jt]sx?|py)$/, '');
+        return words.some((w) => [f, stem].some((s) => s === w || s.endsWith(`/${w}`)));
+    });
+}
+
+/** The base run's output for the ledger and the issue note: npm's notices and warnings would otherwise fill the whole tail. */
+export const baseTail = (output = '') => tailOutput(String(output).split(/\r?\n/).filter((l) => !/^npm (?:notice|warn)\b/i.test(l)).join('\n'), 900);
 
 /** Names of failing tests in TAP or vitest/jest output, without the ones about `missing` files (a new test file is expected to be absent). */
 export function failingTests(output = '', missing = []) {
@@ -21,12 +44,12 @@ export function failingTests(output = '', missing = []) {
 }
 
 /** A reason string when the base test is red and nothing in the brief can make it green, else null. */
-export function baseRedProblem(status, { test = '', expectRed = '', output = '', exists = () => false } = {}) {
+export function baseRedProblem(status, { test = '', allow = '', expectRed = '', output = '', exists = () => false } = {}) {
     if (!status) return null;
     if (/^(?:1|true|yes)$/i.test(String(expectRed).trim())) return null;
     if (INFRA.test(String(output))) return null;
     const files = [...new Set(String(test).match(TEST_FILE) || [])];
-    const missing = files.filter((f) => !exists(f));
+    const missing = [...files.filter((f) => !exists(f)), ...awaitedFiles({ test, allow, exists })];
     if (missing.length) {
         // The brief adds a test file, so red is expected, but only because that file is absent. Tests that already exist and
         // fail are main's problem: ~125 runs started like this from 2026-12-13 to 12-23 and none could pass.
@@ -41,13 +64,15 @@ export function baseRedProblem(status, { test = '', expectRed = '', output = '',
  * `allow:`. kryptos#511 (2026-12-26) was called broken twice for this and could never start.
  */
 export function awaitsNewTest({ test = '', allow = '', exists = () => false } = {}) {
+    if (awaitedFiles({ test, allow, exists }).length) return true;
     const scopes = String(allow || '').split(',').map((a) => a.trim()).filter(Boolean);
     return (String(test).match(TEST_FILE) || []).some((f) => !exists(f) && scopes.some((a) => f === a || (a.endsWith('/') && f.startsWith(a))));
 }
 
 /** Why the base run means no imp can pass this brief, or null. `meta` is the brief's front matter. */
 export function preflightProblem(status, output, meta = {}, exists = () => false) {
+    if (status && INSTALL_RED.test(String(output))) return `${MAIN_RED}: the dependency install fails on the unchanged base, so no change can pass. Fix main first`;
     const why = brokenCommandSignature(status, output);
     if (why && !(/selects no tests/.test(why) && awaitsNewTest({ test: meta.test, allow: meta.allow, exists }))) return why;
-    return baseRedProblem(status, { test: meta.test, expectRed: meta.expectRed, output, exists });
+    return baseRedProblem(status, { test: meta.test, allow: meta.allow, expectRed: meta.expectRed, output, exists });
 }
