@@ -1,4 +1,6 @@
 // Base preflight: a test that is already red on the unchanged base cannot gate the fix. Pure. STANDARD "Brief checklist".
+import { brokenCommandSignature } from './brief.mjs';
+
 const TEST_FILE = /[\w./@-]+\.(?:test|spec)\.[cm]?[jt]sx?|[\w./-]*test_\w+\.py|[\w./-]+_test\.py/g;
 const INFRA = /ENOTEMPTY|Docker Desktop isn't running|Cannot connect to the Docker daemon|ETIMEDOUT|ECONNRESET|EAI_AGAIN/i;
 
@@ -32,4 +34,20 @@ export function baseRedProblem(status, { test = '', expectRed = '', output = '',
         return failing.length ? `${MAIN_RED}: ${failing.length} existing test(s) fail on the unchanged base, so no change can pass. Fix main first` : null;
     }
     return `the test command already fails on the unchanged base (exit ${status}) and the brief creates no new test file, so the imp cannot get it green. Narrow \`test:\` to one test file that passes on the base, or add \`expectRed: true\` when the brief's own repro is meant to fail first`;
+}
+
+/**
+ * "No tests ran" is expected when the file the command names is the one the brief creates: absent at the base, listed in
+ * `allow:`. kryptos#511 (2026-12-26) was called broken twice for this and could never start.
+ */
+export function awaitsNewTest({ test = '', allow = '', exists = () => false } = {}) {
+    const scopes = String(allow || '').split(',').map((a) => a.trim()).filter(Boolean);
+    return (String(test).match(TEST_FILE) || []).some((f) => !exists(f) && scopes.some((a) => f === a || (a.endsWith('/') && f.startsWith(a))));
+}
+
+/** Why the base run means no imp can pass this brief, or null. `meta` is the brief's front matter. */
+export function preflightProblem(status, output, meta = {}, exists = () => false) {
+    const why = brokenCommandSignature(status, output);
+    if (why && !(/selects no tests/.test(why) && awaitsNewTest({ test: meta.test, allow: meta.allow, exists }))) return why;
+    return baseRedProblem(status, { test: meta.test, expectRed: meta.expectRed, output, exists });
 }

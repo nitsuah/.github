@@ -95,3 +95,13 @@ describe('fixSymbols declarations in ~~~ blocks', () => {
         deepEqual(fixSymbols(body), []);
     });
 });
+
+describe('fixSymbols: names a sentence creates (osrs#104)', () => {
+    test('everything listed after "Create x with" is new, and so is a module-level entry point', () => {
+        deepEqual(fixSymbols('## The fix\nCreate `bot/loop.py` with `SkillLoop` base class: `__init__(self)`, `_main_iteration()`, pause handling.\nAdd module\u2011level `Woodcut()` entry point.'), []);
+    });
+
+    test('the next sentence, and a plain edit, are still checked', () => {
+        deepEqual(fixSymbols('## The fix\nCreate `a.py` with `Loop`. In `runAll()` call it.\nChange `oldName()` to use it.'), ['runAll', 'oldName']);
+    });
+});

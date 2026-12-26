@@ -80,7 +80,9 @@ export function fixRepo({ slug, alerts, sh, workdir, dry = false, issue = null, 
     if (g('-c', 'user.name=felguard', '-c', 'user.email=felguard@users.noreply.github.com', 'commit', '-q', '-m', `fix(deps): patch ${real.length} npm alert(s) (felguard lockfile lane)\n\n${lines.join('\n')}`).code) return { fixed, failed, pr: null, error: 'commit failed' };
     if (g('push', '-q', '-u', 'origin', branch).code) return { fixed, failed, pr: null, error: 'push failed' };
     const body = [`Deterministic lockfile fix from the felguard lockfile lane (no model). Each alert was re-checked against the new lockfile.`, '', ...lines, ...(failed.length ? ['', `Not fixed here: ${failed.map((a) => `#${a.number} ${a.name}${a.why === 'major' ? ' (needs a major bump: owner call)' : ''}`).join(', ')}.`] : []), ...(issue ? ['', `Closes #${issue}`] : [])].join('\n');
-    const pr = sh('gh', ['pr', 'create', '-R', slug, '--head', branch, '--title', `fix(deps): patch ${real.length} npm alert(s) (felguard lockfile lane)`, '--body', body]);
+    // A lockfile-only change has no changelog line, so without this label the risk guard fails every lane PR (motor-pool#433).
+    sh('gh', ['label', 'create', 'no-changelog', '-R', slug, '-c', 'cfd3d7', '-d', 'No CHANGELOG entry needed']);
+    const pr = sh('gh', ['pr', 'create', '-R', slug, '--label', 'no-changelog', '--head', branch, '--title', `fix(deps): patch ${real.length} npm alert(s) (felguard lockfile lane)`, '--body', body]);
     return { fixed, failed, pr: pr.code ? null : String(pr.out).trim() };
 }
 

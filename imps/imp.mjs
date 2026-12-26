@@ -28,8 +28,8 @@ import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { gateTail } from './failure-excerpt.mjs'; import { movedCheck } from './moved-check.mjs';
-import { isNpmEnotempty, parseBrief, summarizeRun, effectiveMaxLines, effectiveMaxTestLines, checkRewrites, dirtyBreakdown, gate, humanOnlyPaths, report, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, tailOutput, deriveFormat, uniqueImpBranchName, extractFailureDiagnostic, resolveRouter, briefRepoName, brokenCommandSignature, riskClass, maxRisk, targetCheckout, refDirName, salvageEligible, SALVAGE_LABEL } from './lib.mjs';
-import { baseRedProblem, MAIN_RED } from './base-red.mjs';
+import { isNpmEnotempty, parseBrief, summarizeRun, effectiveMaxLines, effectiveMaxTestLines, checkRewrites, dirtyBreakdown, gate, humanOnlyPaths, report, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, tailOutput, deriveFormat, uniqueImpBranchName, extractFailureDiagnostic, resolveRouter, briefRepoName, riskClass, maxRisk, targetCheckout, refDirName, salvageEligible, SALVAGE_LABEL } from './lib.mjs';
+import { preflightProblem, MAIN_RED } from './base-red.mjs';
 import { mergedByAgentCommitBody, mergePr } from './merge.mjs';
 import { expectedFamilies, mismatchLine, auditServed, auditLine, MODEL_MISMATCH_MARK } from './served-model.mjs';
 import { runWithSwitchRecovery } from './switch-recover.mjs';
@@ -191,7 +191,7 @@ async function run() {
         const timedOut = p.error?.code === 'ETIMEDOUT';
         const broken = timedOut
             ? `the test command did not finish within ${limitMin} min on the unchanged base`
-            : p.error ? `could not start the test command: ${p.error.code || 'spawn error'}` : brokenCommandSignature(p.status, out) || baseRedProblem(p.status, { test: bm.test, expectRed: bm.expectRed, output: out, exists: (f) => existsSync(join(wt, f)) });
+            : p.error ? `could not start the test command: ${p.error.code || 'spawn error'}` : preflightProblem(p.status, out, bm, (f) => existsSync(join(wt, f)));
         // The test may have written files (snapshots, reports): the imp starts from a clean base.
         git(wt, 'reset', '-q', '--hard');
         git(wt, 'clean', '-qfd');
