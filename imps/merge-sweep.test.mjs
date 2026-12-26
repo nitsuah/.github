@@ -92,11 +92,11 @@ test('sweep: the merge cap, a thread lookup failure, an approve and a risk-ack h
     const prs = { 'o/a': [pr({ number: 1 })], 'o/b': [pr({ number: 2, ...cr })], 'o/c': [pr({ number: 3, statusCheckRollup: [...green, ack] })] };
     const f = fakeRun(prs);
     const hooked = [];
-    const rows = await sweep({ run: f.run, repos: ['o/a', 'o/b', 'o/c'], dry: false, max: 0, now: NOW, machine: 'm', riskAck: (x) => (hooked.push(x.pr.number), 'hooked') });
+    const rows = await sweep({ run: f.run, repos: ['o/a', 'o/b', 'o/c'], dry: false, max: 0, now: NOW, machine: 'm', riskAck: async (x) => (hooked.push(x.pr), { result: 'acked', reason: 'ok' }) });
     assert.match(rows[0].reason, /merge cap 0/);
     assert.equal(rows[1].event, 'approve');
     assert.deepEqual(f.calls.find((c) => c[1] === 'comment').slice(-2), ['--body', '@coderabbitai approve']);
-    assert.deepEqual([rows[2].action, rows[2].result, hooked], ['risk-ack', 'hooked', [3]]);
+    assert.deepEqual([rows[2].action, rows[2].result, hooked], ['risk-ack', 'acked', [3]]);
     const bad = { run: (a) => (a[0] === 'api' ? { code: 1, out: '', err: 'x' } : fakeRun(prs).run(a)) };
     assert.throws(() => fetchThreads('o/a', 1, bad.run), /review threads/);
     const skipped = await sweep({ run: bad.run, repos: ['o/a'], dry: false, now: NOW, machine: 'm' });
@@ -137,4 +137,30 @@ test('prove-green gates the merge: pending and failed proofs skip it, a pass mer
     const pass = await at('pass');
     assert.equal(pass.row.action, 'merge');
     assert.deepEqual(pass.asked, [1]);
+});
+
+test('the real guard check names reach the generator, only on a mergeable PR with no open human thread', () => {
+    const guard = { status: 'COMPLETED', conclusion: 'FAILURE', name: 'Trusted guard / Risk guard', workflowName: 'Risk guard', startedAt: '2026-12-18T01:00:00Z' };
+    const red = pr({ statusCheckRollup: [...green, guard] });
+    assert.equal(plan(red).action, 'risk-ack');
+    assert.equal(plan({ ...red, mergeable: 'CONFLICTING' }).action, 'skip');
+    assert.equal(plan(red, { threads: () => [{ isResolved: false, author: 'alice' }] }).action, 'skip');
+    const passed = { ...guard, conclusion: 'SUCCESS', startedAt: '2026-12-18T02:00:00Z' };
+    const rerun = pr({ statusCheckRollup: [...green, guard, passed] });
+    assert.equal(plan(rerun).action, 'risk-ack'); // no label: the old failure still counts
+    assert.equal(plan({ ...rerun, labels: [{ name: 'risk-ack' }] }).action, 'merge');
+    assert.equal(plan({ ...rerun, labels: [{ name: 'risk-ack' }], statusCheckRollup: [...green, guard, { ...passed, workflowName: 'Other' }] }).action, 'risk-ack');
+});
+
+test('sweep: a stale ack blocks the merge; a dry sweep never calls the generator; a generator error is logged', async () => {
+    const prs = { 'o/a': [pr({ number: 1 })] };
+    const stale = await sweep({ run: fakeRun(prs).run, repos: ['o/a'], dry: false, now: NOW, machine: 'm', stale: () => 'risk-ack was given to 1234567' });
+    assert.deepEqual([stale[0].action, stale[0].reason], ['skip', 'risk-ack was given to 1234567']);
+    const red = { 'o/a': [pr({ number: 2, statusCheckRollup: [...green, { status: 'COMPLETED', conclusion: 'FAILURE', name: 'guard / Risk guard' }] })] };
+    let calls = 0;
+    const boom = async () => { calls++; throw new Error('boom'); };
+    await sweep({ run: fakeRun(red).run, repos: ['o/a'], dry: true, now: NOW, machine: 'm', riskAck: boom });
+    assert.equal(calls, 0);
+    const rows = await sweep({ run: fakeRun(red).run, repos: ['o/a'], dry: false, now: NOW, machine: 'm', riskAck: boom });
+    assert.deepEqual([rows[0].result, rows[0].error], ['failed', 'boom']);
 });

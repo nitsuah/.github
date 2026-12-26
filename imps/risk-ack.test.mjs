@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { diffFacts, parseJudgement, riskAck, main, renderRiskAck, RISK_ACK_MARK, HOLD_MARK } from './risk-ack.mjs';
+import { diffFacts, parseJudgement, riskAck, main, renderRiskAck, staleAck, RISK_ACK_MARK, HOLD_MARK } from './risk-ack.mjs';
 
 const diff = (path, lines) => `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1,${lines.length} @@\n${lines.join('\n')}\n`;
 const row = (path, lines, status = 'modified') => ({ path, previous: '', status, added: lines.filter((l) => l[0] === '+').length, removed: lines.filter((l) => l[0] === '-').length });
@@ -120,4 +120,24 @@ test('the CLI dry run prints the comment and writes nothing; a live run needs th
     assert.deepEqual(live.calls, []);
     assert.equal(await main(['o/r'], { print: () => {} }), 2);
     assert.match(renderRiskAck(null, { ok: false, reason: 'no facts' }), /unknown/);
+});
+
+test('staleAck: a record for another head removes the label; a later ack or a matching head stays; unreadable blocks', () => {
+    const at = '2026-12-18T01:00:00Z';
+    const check = ({ head = 'bbbbbbbb', mine = true, added = at, fail = false, dry = false } = {}) => {
+        const calls = [];
+        const run = (args) => {
+            calls.push(args.join(' '));
+            if (fail) return { code: 1, out: '', err: 'boom' };
+            if (args[1] === 'view') return { code: 0, out: JSON.stringify({ comments: [{ body: '<!-- bugbot-unjam sha=aaaaaaaa -->', viewerDidAuthor: mine, createdAt: at }] }), err: '' };
+            return { code: 0, out: args[0] === 'api' ? `${added}\n` : '', err: '' };
+        };
+        return { why: staleAck({ repo: 'o/r', pr: 7, head, labels: [{ name: 'risk-ack' }], dry, run }), removed: calls.some((c) => c.includes('--remove-label risk-ack')) };
+    };
+    assert.match(check().why, /given to aaaaaaa/);
+    assert.equal(check().removed, true);
+    assert.equal(check({ dry: true }).removed, false);
+    for (const opts of [{ head: 'aaaaaaaa' }, { mine: false }, { added: '2026-12-18T05:00:00Z' }]) assert.equal(check(opts).why, null, JSON.stringify(opts));
+    assert.match(check({ fail: true }).why, /could not check/);
+    assert.equal(staleAck({ repo: 'o/r', pr: 7, head: 'x', labels: [], run: () => assert.fail('no read') }), null);
 });
