@@ -19,6 +19,9 @@ import { unstickPr, bugbotStatus } from './unstick.mjs';
 export const MIN_DECISION = 40; // a reason, not "ok"
 const WAIT = /^(checks pending|not mergeable \(unknown\)|prove-green: .*\(pending\)|could not read)/;
 
+// A decision stands in for a review that is missing, never for one that found something or a check that failed.
+const REVIEW_MISSING = /bugbot has not reviewed the head|bugbot only reviewed part|needs a bugbot approve verdict|needs a CodeRabbit approval/;
+
 /**
  * The next step, from what is known now. Pure.
  *   check   `bugbot.mjs merge-check` output; `plan` this PR's merge-sweep dry-run row; `done` the steps already taken for this head
@@ -32,8 +35,14 @@ export function nextStep({ state = 'OPEN', check = null, plan = null, decision =
     if (plan.action === 'skip') return WAIT.test(plan.reason) ? s('wait', plan.reason) : s('stop', plan.reason);
     if (plan.action === 'risk-ack') return done.has('sweep') ? s('wait', 'risk check done; waiting for the guard to run again') : s('sweep', 'the risk check judges the guard');
     if (!check) return s('wait', 'could not run merge-check');
-    if (!check.ok && !done.has('review')) return s('review', check.reviewGate?.ok ? check.riskGate?.reason : check.reviewGate?.reason);
-    if (!check.ok && !done.has('decide')) return decision ? s('decide', 'recording your decision') : s('stop', `${check.reviewGate?.ok ? check.riskGate?.reason : check.reviewGate?.reason}. Read the diff, then pass --decision "what you checked"`);
+    if (!check.ok) {
+        const why = (check.reviewGate?.ok ? check.riskGate?.reason : check.reviewGate?.reason) || 'the merge check failed';
+        if (/^waiting for CodeRabbit/.test(why)) return s('wait', why);
+        if (!REVIEW_MISSING.test(why)) return s('stop', why);
+        if (!done.has('review')) return s('review', why);
+        if (!decision) return s('stop', `${why}. Read the diff, then pass --decision "what you checked"`);
+        if (!done.has('decide')) return s('decide', 'recording your decision');
+    }
     // CodeRabbit is asked once to lift its own stale block. Only a recorded decision may dismiss it, and only when nobody else blocks.
     if (plan.action === 'approve') {
         if (!done.has('sweep')) return s('sweep', 'asking CodeRabbit to lift its stale block');
