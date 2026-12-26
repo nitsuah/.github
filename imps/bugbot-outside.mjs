@@ -1,5 +1,4 @@
-// bugbot: findings outside the diff have no thread. They are checked by code before posting, and a trusted reply that quotes
-// one's title is judged like a thread reply (bugbot-threads.mjs answerOutside). Pure, no I/O.
+// bugbot: findings outside the diff have no thread: code checks them, and a quoted reply is judged (answerOutside). Pure.
 import { createHash } from 'node:crypto';
 import { rightSideLines } from './bugbot-diff.mjs';
 import { recount } from './bugbot-findings.mjs';
@@ -13,10 +12,21 @@ const IMPORTS = [/^[ \t]*import\s+([^'"]*?)\s+from\s*['"]/gm, /\b(?:const|let|va
 const imported = (text) => new Set(IMPORTS.flatMap((re) => [...text.matchAll(re)].flatMap((m) => m[1].match(/[A-Za-z_$][\w$]*/g) || [])));
 const declared = (text) => new Set([...text.matchAll(/\b(?:function\*?|const|let|var|class|def)\s+([A-Za-z_$][\w$]*)/g)].map((m) => m[1]));
 
-/** Why the file at the head disproves a finding, or null. */
-function disproof(f, text) {
-    if (Number.isInteger(f.line) && f.line > text.replace(/\n$/, '').split('\n').length) return 'line is past the end of the file';
-    const quote = squash(f.quote).replace(/^\+ ?/, '');
+/** The lines the diff removes from `path`, without their markers. */
+function removedFrom(diff, path) {
+    return String(diff).split(/^(?=diff --git )/m).flatMap((part) => {
+        const lines = part.split(/\r?\n/);
+        const hunks = lines.findIndex((l) => l.startsWith('@@'));
+        if (hunks < 0 || !lines.slice(0, hunks).some((l) => l.trimEnd() === `+++ b/${path}`)) return [];
+        return lines.slice(hunks).filter((l) => l.startsWith('-')).map((l) => l.slice(1));
+    });
+}
+
+/** Why the head file disproves a finding, or null; one about deleted code may quote a removed line or cite an old number. */
+function disproof(f, text, removed) {
+    const quote = squash(f.quote).replace(/^[+-] ?/, '');
+    if (quote && squash(removed.join('\n')).includes(quote)) return null;
+    if (!removed.length && Number.isInteger(f.line) && f.line > text.replace(/\n$/, '').split('\n').length) return 'line is past the end of the file';
     if (quote && !squash(text).includes(quote)) return 'quote is not in the file';
     const claim = `${f.title} ${f.detail}`;
     if (!MISSING_IMPORT.test(claim)) return null;
@@ -26,10 +36,7 @@ function disproof(f, text) {
     return names.some((n) => has.has(n)) && names.every((n) => has.has(n) || own.has(n)) ? 'the name it calls missing is imported there' : null;
 }
 
-/**
- * Drop outside-diff findings the file at the head disproves, and recompute the verdict. `read(path)` returns the text or
- * null; an unread file proves nothing, so its findings stay.
- */
+/** Drop outside-diff findings the head file disproves and recompute. A file `read` returns null for proves nothing. */
 export function withoutDisproven(rv, { diff = '', read = () => null } = {}) {
     if (!rv?.findings) return { rv, dropped: [] };
     const lines = rightSideLines(diff);
@@ -37,7 +44,7 @@ export function withoutDisproven(rv, { diff = '', read = () => null } = {}) {
     const findings = rv.findings.filter((f) => {
         if (!f.file || lines.get(f.file)?.has(f.line)) return true; // inline: it gets a thread
         const text = read(f.file);
-        const why = text === null ? null : disproof(f, text);
+        const why = text === null ? null : disproof(f, text, removedFrom(diff, f.file));
         if (why) dropped.push({ ...f, why });
         return !why;
     });
@@ -57,10 +64,7 @@ export function outsideFindings(body = '') {
 
 export const outsideMark = (sha, title, decision) => `<!-- bugbot-outside sha=${sha} key=${createHash('sha1').update(title).digest('hex').slice(0, 12)} decision=${decision} -->`;
 
-const by = (trusted) => {
-    const set = new Set(trusted.map((a) => String(a).toLowerCase()));
-    return (c) => set.has(String(c.author || '').toLowerCase());
-};
+const by = (trusted) => (c) => trusted.some((a) => String(a).toLowerCase() === String(c.author || '').toLowerCase());
 
 /** Titles of this head's outside findings whose answer bugbot accepted. */
 export function acceptedOutside(findings = [], { sha, comments = [], trusted = [] } = {}) {

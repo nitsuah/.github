@@ -24,6 +24,16 @@ test('an outside finding that may be true stays', () => {
     assert.equal(withoutDisproven(review([claim]), { diff, read: () => file }).rv.findings.length, 1); // inline: a thread answers it
 });
 
+test('a finding about code the PR deletes stays: it quotes a removed line, or its line number is the old one', () => {
+    const diff = 'diff --git a/imps/runner.mjs b/imps/runner.mjs\n--- a/imps/runner.mjs\n+++ b/imps/runner.mjs\n@@ -600,3 +5,2 @@\n x\n-    checkQuota(model);\n y\n';
+    const gone = { ...claim, title: 'Quota check removed', detail: 'x', line: 646, quote: '-    checkQuota(model);' };
+    for (const f of [gone, { ...gone, quote: 'checkQuota(model);' }, { ...gone, quote: '' }])
+        assert.equal(withoutDisproven(review([f]), { diff, read: () => file }).rv.findings.length, 1);
+    // Removed lines do not excuse an invented quote, another file's removal, or the #1036 import claim.
+    for (const f of [{ ...gone, quote: 'return nothing();' }, { ...gone, file: 'imps/other.mjs' }, { ...claim, line: 646 }])
+        assert.equal(withoutDisproven(review([f]), { diff, read: () => file }).rv.findings.length, 0);
+});
+
 const posted = buildBugbotReview({ verdict: 'request_changes', summary: 's', findings: [{ ...claim, title: 'Missing | import in loadBrief' }] }, { headSha: 'abc' }).body;
 const found = outsideFindings(posted);
 const reply = (body, at, author = 'owner') => ({ author, createdAt: `2026-12-26T0${at}:00:00Z`, body });

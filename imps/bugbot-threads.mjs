@@ -72,10 +72,7 @@ async function judge(ask) {
     return { j, metrics };
 }
 
-/**
- * Judge trusted replies that quote the title of a finding in `review`'s "outside the diff" list, answering each with a PR
- * comment whose mark records the decision (canClearVerdict reads the accepted ones).
- */
+/** Judge trusted replies quoting a finding `review` lists outside the diff; the answer comment's mark records the decision. */
 export async function answerOutside(pr, review, budget) {
     const waiting = outsideWaiting(outsideFindings(review?.body), {
         sha: pr.headSha, since: review?.submittedAt, trusted: trustedAuthors(),
