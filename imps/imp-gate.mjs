@@ -1,6 +1,5 @@
 // `imp.mjs gate <run-id>`: runGate, moved out of imp.mjs unchanged.
 import { gateV2Reasons } from './guards/gate-v2.mjs';
-import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { o } from './imp-args.mjs';
 import { gateTail } from './failure-excerpt.mjs'; import { movedCheck } from './moved-check.mjs';
@@ -8,10 +7,10 @@ import { isNpmEnotempty, effectiveMaxLines, effectiveMaxTestLines, checkRewrites
 import { expectedFamilies, auditServed, auditLine } from './served-model.mjs';
 import { quotaPool } from './model-pin.mjs';
 import { ensureFinalNewlines } from './eol.mjs';
-import { HOME, rows, update, git, runClaude, loadBrief, reserveQuota, MODEL_POOL, gateShell, waitForFreeVolumes, claimCommitRecovery, autoCommitScoped } from './runner.mjs';
+import { HOME, rows, update, git, runClaude, loadBrief, reserveQuota, MODEL_POOL, waitForFreeVolumes, claimCommitRecovery, autoCommitScoped } from './runner.mjs';
 import { writeTelemetry, gateFailureSignatures } from './telemetry.mjs';
 import { loadHomeConfig, noteCommitRecovery } from './imp-support.mjs';
-import { removeStrayUntracked, porcelainStatus, revertOutOfScope, gateScope } from './imp-worktree.mjs';
+import { removeStrayUntracked, porcelainStatus, revertOutOfScope, gateScope, briefShell } from './imp-worktree.mjs';
 
 export const COMMIT_RECOVERY_TOOLS = ['Read', 'Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git add:*)', 'Bash(git commit:*)', 'Bash(git log:*)'];
 
@@ -26,7 +25,7 @@ export async function runGate(id) {
     const tails = {};
     const ends = {};
     const shell = (c, key) => {
-        const spawnStep = () => spawnSync(c, { cwd: r.worktree, shell: gateShell(), stdio: ['inherit', 'pipe', 'pipe'], encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true, env: { ...process.env, MSYS_NO_PATHCONV: '1' } });
+        const spawnStep = () => briefShell(r.worktree, c);
         if (key) waitForFreeVolumes(c);
         let p = spawnStep();
         // npm's ENOTEMPTY (exit 217) is a race on the shared node_modules volume, not the imp's code:
