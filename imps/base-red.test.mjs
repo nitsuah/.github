@@ -1,6 +1,6 @@
 import { test, describe } from 'node:test';
 import { strictEqual, deepStrictEqual, ok } from 'node:assert';
-import { awaitedFiles, awaitsNewTest, baseRedProblem, baseTail, failingFiles, failingTests, preflightProblem, MAIN_RED } from './base-red.mjs';
+import { awaitedFiles, awaitsNewTest, baseKey, baseRedProblem, baseTail, failingFiles, failingTests, heldBase, preflightProblem, MAIN_RED } from './base-red.mjs';
 
 describe('baseRedProblem', () => {
     test('status 0 returns null', () => {
@@ -140,6 +140,25 @@ describe('the install fails on the base', () => {
     });
     test('the kept output drops npm notices so the cause survives the tail', () => {
         strictEqual(baseTail(`No tests found\n${'npm notice New major version of npm available!\n'.repeat(40)}npm warn deprecated x`), 'No tests found');
+    });
+});
+
+describe('heldBase', () => {
+    const meta = { test: 'npm test', allow: 'a.js' };
+    const row = { id: 'b', repo: 'fire', issue: 7, baseSha: 'abc', kitSha: 'k' };
+    const prior = { ...row, id: 'a', baseTest: { key: baseKey(meta), exit: 1, broken: 'why', tail: 't' }, metrics: { end: 'brief-broken', finalText: 'why', durationMs: 9 } };
+    test('the same commit and command is not run again', () => {
+        const held = heldBase([prior], row, { ...meta, maxLines: '99' }, {});
+        strictEqual(held.metrics.finalText, 'why');
+        strictEqual(held.baseTest.heldFrom, 'a');
+        strictEqual(held.baseTest.tail, 't');
+    });
+    test('a new commit, command, allow list, issue or kit releases it', () => {
+        for (const [r, m] of [[{ ...row, baseSha: 'def' }, meta], [row, { ...meta, test: 'npm run t' }], [row, { ...meta, allow: 'b.js' }], [{ ...row, issue: 8 }, meta], [{ ...row, kitSha: 'z' }, meta]])
+            strictEqual(heldBase([prior], r, m, {}), null);
+        strictEqual(heldBase([prior], row, meta, { IMPS_BASE_HOLD: '0' }), null);
+        strictEqual(heldBase([prior], row, meta, { IMPS_BASE_PREFLIGHT: '0' }), null);
+        strictEqual(heldBase([{ ...prior, baseTest: { ...prior.baseTest, timedOut: true } }], row, meta, {}), null);
     });
 });
 
