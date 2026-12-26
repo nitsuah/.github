@@ -178,6 +178,10 @@ Per-repo **earned trust**: `max(local ledger clean merges, GitHub-seeded history
 
 `unstick.mjs` runs just before each merge sweep, with no model. It removes a `needs-human` that bugbot's hand-back added once bugbot's own gate passes on the head (a label added by a person or the risk check stays), and it puts an issue whose imp PR was closed unmerged back to `imp:ready` (`imp:needs-human` after 2). One PR now: `node imps/unstick.mjs --pr owner/repo#n [--dry-run]`. Log: `~/.imps/unstick.jsonl`. Kill switch: `IMPS_UNSTICK=0`.
 
+### Land one PR now
+
+`node imps/land.mjs owner/repo#n` walks one PR to its merge: it releases a stale hold, gets a bugbot verdict when the risk class needs one, asks CodeRabbit to lift a stale block, has the risk check judge a red guard, waits for checks, and merges through the merge sweep's own rules. It stops with one line saying what is missing (exit 2) instead of guessing. When only review coverage is missing and you have read the diff, `--decision "what you checked"` records that on the PR and continues; it never overrides a red check, an open thread, a conflict, a person's change request or a hold. `--dry-run` shows the next step.
+
 ## Kit self-work loop
 
 Each run should make the next one better. When RSI (or a human brief) targets the kit (`repo: .github`):

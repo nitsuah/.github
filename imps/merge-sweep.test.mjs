@@ -5,7 +5,7 @@ import { ciState, planPr, sweep, openImpReview, MERGE_DECISION, staleCodeRabbitB
 
 const NOW = Date.parse('2026-12-18T12:00:00Z');
 const green = [{ status: 'COMPLETED', conclusion: 'SUCCESS', name: 'test' }, { state: 'SUCCESS', context: 'CodeRabbit' }];
-const pr = (over = {}) => ({ number: 1, isDraft: false, headRefName: 'feat/x', headRefOid: 'abc', mergeable: 'MERGEABLE', reviewDecision: '', latestReviews: [], statusCheckRollup: green, commits: [{ committedDate: '2026-12-18T01:00:00Z', messageHeadline: 'feat: x', messageBody: 'Co-Authored-By: A <a@b>' }], ...over });
+const pr = (over = {}) => ({ number: 1, isDraft: false, headRefName: 'feat/x', headRefOid: 'abc', mergeable: 'MERGEABLE', reviewDecision: '', reviews: [], statusCheckRollup: green, commits: [{ committedDate: '2026-12-18T01:00:00Z', messageHeadline: 'feat: x', messageBody: 'Co-Authored-By: A <a@b>' }], ...over });
 const plan = (p, o) => planPr(p, { now: NOW, ...o });
 
 test('ciState: green, red, pending and none', () => {
@@ -40,12 +40,12 @@ test('swarm branches: left alone for 2 h after the last push, merged after', () 
 });
 
 test('stale CodeRabbit block: all threads resolved -> one approve, respecting the hourly cap; open threads or a human block -> skip', () => {
-    const cr = { reviewDecision: 'CHANGES_REQUESTED', latestReviews: [{ state: 'CHANGES_REQUESTED', author: { login: 'coderabbitai' } }] };
+    const cr = { reviewDecision: 'CHANGES_REQUESTED', reviews: [{ state: 'CHANGES_REQUESTED', author: { login: 'coderabbitai' } }] };
     assert.equal(plan(pr(cr), { threads: () => [{ isResolved: true, author: 'coderabbitai[bot]' }] }).action, 'approve');
     assert.equal(plan(pr(cr)).action, 'approve');
     assert.match(plan(pr(cr), { approvalsLastHour: APPROVE_CAP }).reason, /cap reached/);
     assert.match(plan(pr(cr), { threads: () => [{ isResolved: false, author: 'coderabbitai[bot]' }] }).reason, /CodeRabbit threads still open/);
-    const human = { reviewDecision: 'CHANGES_REQUESTED', latestReviews: [{ state: 'CHANGES_REQUESTED', author: { login: 'alice' } }] };
+    const human = { reviewDecision: 'CHANGES_REQUESTED', reviews: [{ state: 'CHANGES_REQUESTED', author: { login: 'alice' } }] };
     assert.equal(plan(pr(human)).reason, 'changes requested by a human');
     assert.equal(staleCodeRabbitBlock([]), false);
 });
@@ -60,8 +60,8 @@ function fakeRun(prs, { threads = [] } = {}) {
     const calls = [];
     const run = (args) => {
         calls.push(args);
-        if (args[0] === 'pr' && args[1] === 'list') return { code: 0, out: JSON.stringify((prs[args[args.indexOf('-R') + 1]] || []).map(({ commits, latestReviews, ...light }) => light)), err: '' };
-        if (args[0] === 'pr' && args[1] === 'view') { const p = (prs[args[args.indexOf('-R') + 1]] || []).find((x) => x.number === Number(args[2])); return { code: 0, out: JSON.stringify({ commits: p.commits, latestReviews: p.latestReviews }), err: '' }; }
+        if (args[0] === 'pr' && args[1] === 'list') return { code: 0, out: JSON.stringify((prs[args[args.indexOf('-R') + 1]] || []).map(({ commits, reviews, ...light }) => light)), err: '' };
+        if (args[0] === 'pr' && args[1] === 'view') { const p = (prs[args[args.indexOf('-R') + 1]] || []).find((x) => x.number === Number(args[2])); return { code: 0, out: JSON.stringify({ commits: p.commits, reviews: p.reviews }), err: '' }; }
         if (args[0] === 'api') return { code: 0, out: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: threads } } } } }), err: '' };
         return { code: 0, out: '', err: '' };
     };
@@ -88,7 +88,7 @@ test('sweep: repos in tier order; a live run merges one PR per repo with the hea
 
 test('sweep: the merge cap, a thread lookup failure, an approve and a risk-ack hook', async () => {
     const ack = { status: 'COMPLETED', conclusion: 'FAILURE', name: 'risk:high needs risk-ack' };
-    const cr = { reviewDecision: 'CHANGES_REQUESTED', latestReviews: [{ state: 'CHANGES_REQUESTED', author: { login: 'coderabbitai' } }] };
+    const cr = { reviewDecision: 'CHANGES_REQUESTED', reviews: [{ state: 'CHANGES_REQUESTED', author: { login: 'coderabbitai' } }] };
     const prs = { 'o/a': [pr({ number: 1 })], 'o/b': [pr({ number: 2, ...cr })], 'o/c': [pr({ number: 3, statusCheckRollup: [...green, ack] })] };
     const f = fakeRun(prs);
     const hooked = [];
@@ -104,7 +104,7 @@ test('sweep: the merge cap, a thread lookup failure, an approve and a risk-ack h
 });
 
 test('sweep: approvals from the last hour count against the cap', async () => {
-    const cr = { reviewDecision: 'CHANGES_REQUESTED', latestReviews: [{ state: 'CHANGES_REQUESTED', author: { login: 'coderabbitai' } }] };
+    const cr = { reviewDecision: 'CHANGES_REQUESTED', reviews: [{ state: 'CHANGES_REQUESTED', author: { login: 'coderabbitai' } }] };
     const history = Array.from({ length: APPROVE_CAP }, () => ({ event: 'approve', repo: 'o/a', at: new Date(NOW - 600_000).toISOString() }));
     const f = fakeRun({ 'o/a': [pr({ number: 1, ...cr })] });
     const rows = await sweep({ run: f.run, repos: ['o/a'], dry: false, now: NOW, history, machine: 'm' });
@@ -181,4 +181,11 @@ test('an unanswered imp review or a hold label stops the merge (bb-mcp#286)', ()
     assert.equal(openImpReview(said(MERGE_DECISION, { authorAssociation: 'NONE' })), true);
     assert.equal(openImpReview(said('<!-- imp-fix -->\nFix round 1 failed: Fix round left feedback decisions unanswered: r0.')), true);
     for (const name of ['needs-human', 'imp:needs-human', 'imp:failed']) assert.match(plan(pr({ labels: [{ name }] })).reason, new RegExp('held by the ' + name));
+});
+
+test('staleCodeRabbitBlock: a later comment neither lifts a block nor makes it look like a person\'s (darkmoon#717)', () => {
+    const r = (login, state) => ({ author: { login }, state });
+    assert.equal(staleCodeRabbitBlock([r('coderabbitai', 'CHANGES_REQUESTED'), r('coderabbitai', 'COMMENTED')]), true);
+    assert.equal(staleCodeRabbitBlock([r('coderabbitai', 'CHANGES_REQUESTED'), r('coderabbitai', 'APPROVED')]), false);
+    assert.equal(staleCodeRabbitBlock([r('coderabbitai', 'CHANGES_REQUESTED'), r('alice', 'CHANGES_REQUESTED'), r('alice', 'COMMENTED')]), false);
 });
