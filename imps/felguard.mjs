@@ -160,7 +160,7 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
                 const r = await rebrief({ repo: it.repo, slug, number: it.number, title: j.title, brief, comments: ev.comments, tries: n });
                 if (!r.brief) { status = 'skipped'; write({ event: 'rebrief-refused', ref, why: r.why, tries: n + 1 }); }
                 else status = (dry || gh(['issue', 'comment', String(it.number), '-R', slug, '--body', `${BRIEF_MARK}\n\`\`\`markdown\n${r.brief}\n\`\`\`\n${mark}`]).code === 0)
-                    ? requeue(`An agent rewrote the brief from the gate failures and reviews (re-brief ${n + 1} of 3; a new brief resets the attempt count).`) : 'error';
+                    ? requeue(r.fitted ? "Rewrote the brief's commands for the repo's package manager and test config (no model)." : `An agent rewrote the brief from the gate failures and reviews (re-brief ${n + 1} of 3; a new brief resets the attempt count).`) : 'error';
             }
         } else if (remedy === 'rerun-ci') {
             const runs = parse(gh(['run', 'list', '-R', slug, '--branch', String(j.headRefName || ''), '--status', 'failure', '--limit', '1', '--json', 'databaseId']).out, []);

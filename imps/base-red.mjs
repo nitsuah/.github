@@ -1,4 +1,5 @@
 // Base preflight: a test that is already red on the unchanged base cannot gate the fix. Pure. STANDARD "Brief checklist".
+import { createHash } from 'node:crypto';
 import { brokenCommandSignature } from './brief.mjs';
 import { tailOutput } from './diagnostics.mjs';
 
@@ -79,6 +80,22 @@ export function awaitsNewTest({ test = '', allow = '', exists = () => false } = 
     if (awaitedFiles({ test, allow, exists }).length) return true;
     const scopes = String(allow || '').split(',').map((a) => a.trim()).filter(Boolean);
     return (String(test).match(TEST_FILE) || []).some((f) => !exists(f) && scopes.some((a) => f === a || (a.endsWith('/') && f.startsWith(a))));
+}
+
+/** What decides the base result, apart from the commit: prose and line limits do not. */
+export const baseKey = (meta = {}) => createHash('sha1').update(JSON.stringify([meta.test || '', meta.expectRed || '', meta.allow || ''])).digest('hex').slice(0, 12);
+
+/**
+ * The earlier broken base run that `row` would only repeat: same issue, commit, kit and baseKey. Every brief-broken item of
+ * 2026-12-13..26 ran at least twice with the same result. Returns { baseTest, metrics } to record instead of running, or null.
+ * A new commit on the default branch, a changed command or `allow:`, or a kit update releases it. IMPS_BASE_HOLD=0 turns it off.
+ */
+export function heldBase(rows = [], row = {}, meta = {}, env = process.env) {
+    if (env.IMPS_BASE_HOLD === '0' || env.IMPS_BASE_PREFLIGHT === '0') return null;
+    const key = baseKey(meta);
+    const prior = rows.findLast((r) => r.id !== row.id && r.repo === row.repo && r.issue === row.issue && r.baseSha === row.baseSha
+        && r.kitSha === row.kitSha && r.baseTest?.key === key && r.baseTest.broken && !r.baseTest.timedOut && r.metrics?.end === 'brief-broken');
+    return prior ? { baseTest: { ...prior.baseTest, ms: 0, heldFrom: prior.baseTest.heldFrom || prior.id }, metrics: { ...prior.metrics, durationMs: 0 } } : null;
 }
 
 /** Why the base run means no imp can pass this brief, or null. `meta` is the brief's front matter. */

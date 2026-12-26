@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { chooseRemedy, LADDERS } from './felguard-lib.mjs';
-import { REBRIEF_MAX, checkRebrief, failureNotes, localBaseTail, makeRebrief, rebriefPrompt } from './rebrief.mjs';
+import { REBRIEF_MAX, checkRebrief, failureNotes, fitBrief, localBaseTail, makeRebrief, rebriefPrompt } from './rebrief.mjs';
 
 const TEST = 'docker run --rm -v {wt}:/app -v imp-nm-fire:/app/node_modules -w /app node:22 sh -c "npm ci && npx vitest run tests/unit/a.test.mjs"';
 const brief = (over = {}) => {
@@ -53,7 +53,7 @@ test('the agent re-brief rung runs up to 3 times, then the ladder goes on to the
     assert.equal(chooseRemedy('test-fail', [...tried, ...Array(REBRIEF_MAX - 1).fill('rebrief-agent')]), 'rebrief-agent');
     assert.equal(chooseRemedy('test-fail', [...tried, ...Array(REBRIEF_MAX).fill('rebrief-agent')]), 'split');
     assert.equal(chooseRemedy('test-fail', [...tried, ...Array(REBRIEF_MAX).fill('rebrief-agent'), 'split']), 'digest');
-    assert.equal(LADDERS['brief-broken'].includes('rebrief-agent'), false, 'its commands are broken, and a re-brief keeps them');
+    assert.equal(chooseRemedy('brief-broken'), 'rebrief-agent', 'added prose cannot change the base result');
 });
 
 test('makeRebrief gathers files, the salvaged diff and the lessons, then checks the answer', async () => {
@@ -72,6 +72,16 @@ test('makeRebrief gathers files, the salvaged diff and the lessons, then checks 
     for (const s of ['// repos/nitsuah/fire/contents/app/a.js', '+salvaged line', 'lessons for fire', '- tests exit 1']) assert.ok(prompt.includes(s), s);
     assert.deepEqual(calls, ['api repos/nitsuah/fire/contents/app/a.js', 'api repos/nitsuah/fire/contents/tests/unit/a.test.mjs', 'pr list', 'pr diff']);
     assert.match(rebriefPrompt({ repo: 'fire', number: 7, title: 't', oldBrief: 'b', notes: [], tries: 1 }), /re-brief 2 of 3/);
+});
+
+// farm-3j#551-#565: `npm ci` in a pnpm repo, run again after each sharper brief.
+test('a broken npm command in a pnpm repo is rewritten by code, with no model call', async () => {
+    const npm = brief().replace(/^test: .*$/m, 'test: docker run --rm -v {wt}:/app -w /app node:22 sh -c "npm ci --no-audit && npm test"');
+    const gh = (args) => (args[1].includes('git/trees') ? { code: 0, out: 'package.json\npnpm-lock.yaml' } : { code: 1, out: '' });
+    const r = await makeRebrief({ gh, chat: null, plainAnswer: async () => assert.fail('no model') })({ repo: 'fire', slug: 'nitsuah/fire', number: 7, title: 't', brief: npm, comments: ['<!-- imp-brief-broken -->\nno lockfile'] });
+    assert.equal(r.fitted, true);
+    assert.match(r.brief, /corepack enable && pnpm install --frozen-lockfile && npm test/);
+    assert.equal(fitBrief(npm, ['package-lock.json']), null);
 });
 
 // The base output can echo arguments, so it reaches the model from the local ledger and never the issue.

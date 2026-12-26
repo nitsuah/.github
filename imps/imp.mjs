@@ -29,7 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { gateTail } from './failure-excerpt.mjs'; import { movedCheck } from './moved-check.mjs';
 import { isNpmEnotempty, parseBrief, summarizeRun, effectiveMaxLines, effectiveMaxTestLines, checkRewrites, dirtyBreakdown, gate, humanOnlyPaths, report, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_IN_PROGRESS, shouldPromptCommitRecovery, verifyCommitRecovery, prGuard, tailOutput, deriveFormat, uniqueImpBranchName, extractFailureDiagnostic, resolveRouter, briefRepoName, riskClass, maxRisk, targetCheckout, refDirName, salvageEligible, SALVAGE_LABEL } from './lib.mjs';
-import { preflightProblem, baseTail, failingFiles, MAIN_RED } from './base-red.mjs';
+import { preflightProblem, baseTail, failingFiles, baseKey, heldBase, MAIN_RED } from './base-red.mjs';
 import { mergedByAgentCommitBody, mergePr } from './merge.mjs';
 import { expectedFamilies, mismatchLine, auditServed, auditLine, MODEL_MISMATCH_MARK } from './served-model.mjs';
 import { runWithSwitchRecovery } from './switch-recover.mjs';
@@ -178,10 +178,11 @@ async function run() {
     console.log(`${id}  ${wt}`);
 
     if (scripted) return finishRun(id, meta, scriptRun(id, wt, bm, row.scope));
-    // Base preflight: run the brief's test once on the unchanged base, before any model time. A command
-    // that cannot run at all (bad flag, missing script, broken docker build) fails here in seconds as
-    // `brief-broken` instead of after a full model run (vhs#178, 2026-11-19). An ordinary failing test is
-    // expected on a bug's base and only recorded. Kill switch: IMPS_BASE_PREFLIGHT=0.
+    // Base preflight: run the brief's test once on the unchanged base, before any model time. A command that cannot run at
+    // all (bad flag, missing script, broken docker build) ends `brief-broken` in seconds (vhs#178, 2026-11-19); an ordinary
+    // failing test is expected on a bug's base and only recorded. Kill switch: IMPS_BASE_PREFLIGHT=0.
+    const held = bm.test && heldBase(rows(), row, bm); // the same broken base run is not repeated
+    if (held) { update(id, { baseTest: held.baseTest }); return finishRun(id, meta, held.metrics); }
     if (bm.test && process.env.IMPS_BASE_PREFLIGHT !== '0') {
         const t0 = Date.now();
         // Bounded: a hanging test would otherwise hold the dispatch cycle with no model clock running.
@@ -195,7 +196,7 @@ async function run() {
         // The test may have written files (snapshots, reports): the imp starts from a clean base.
         git(wt, 'reset', '-q', '--hard');
         git(wt, 'clean', '-qfd');
-        update(id, { baseTest: { exit: p.status, ms: Date.now() - t0, ...(timedOut ? { timedOut: true } : {}), ...(broken ? { broken } : {}), tail: baseTail(out), files: failingFiles(out, bm.allow, (f) => existsSync(join(wt, f))) } });
+        update(id, { baseTest: { key: baseKey(bm), exit: p.status, ms: Date.now() - t0, ...(timedOut ? { timedOut: true } : {}), ...(broken ? { broken } : {}), tail: baseTail(out), files: failingFiles(out, bm.allow, (f) => existsSync(join(wt, f))) } });
         console.log(`base preflight: test exit ${p.status} in ${Math.round((Date.now() - t0) / 1000)}s${broken ? ` — broken: ${broken}` : ''}`);
         if (broken) {
             return finishRun(id, meta, { end: broken.startsWith(MAIN_RED) ? 'main-red' : 'brief-broken', isError: true, turns: 0, toolTurns: 0, toolErrors: 0, tools: {}, served: [], durationMs: Date.now() - t0, finalText: broken });
