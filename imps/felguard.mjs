@@ -7,7 +7,7 @@
 // Every triage, remedy and outcome is a row in IMPS_HOME/felguard.jsonl; outcomes feed remedy success rates.
 //   node felguard.mjs [--dry-run] [--max 6]
 // Bounded (--max, IMPS_FELGUARD_MAX), idempotent (unchanged items are skipped by signature), kill switch IMPS_FELGUARD=0.
-import { appendFileSync, readFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
@@ -204,6 +204,8 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
     const open = [...human.values()].filter((h) => h.cls === 'human' && items.has(h.ref));
     const body = digestBody(open.map((h) => ({ ref: h.ref, title: h.title, ask: h.ask || 'a decision', exact: h.exact })), { at: new Date(now).toISOString(), resolved, decided: pendingDecisions(dry ? history : readJsonl(logFile), now) });
     if (!dry) {
+        // The status line's `need you` reads this: the same items the digest lists.
+        writeFileSync(join(home, 'felguard-owner.json'), JSON.stringify({ at: new Date(now).toISOString(), refs: open.map((h) => h.ref) }));
         const found = parse(gh(['issue', 'list', '-R', kitRepo, '--state', 'open', '--search', `"${DIGEST_TITLE}" in:title`, '--json', 'number,title']).out, []).find((i) => i.title === DIGEST_TITLE);
         gh(found ? ['issue', 'edit', String(found.number), '-R', kitRepo, '--body', body] : ['issue', 'create', '-R', kitRepo, '--title', DIGEST_TITLE, '--body', body]);
     }
