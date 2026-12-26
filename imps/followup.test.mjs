@@ -17,13 +17,13 @@ test('a finding applies only while its lines are still together', () => {
 
 /** A fake gh over one repo with one merged PR; `over` changes what it answers. Records every call. */
 function world(over = {}) {
-    const w = { author: 'nitsuah', path: 'a.js', body: `${THREAD_MARK}\n**major** · subtracts`, file: HEAD, existing: [], labels: 'bugbot:followup', archived: false, calls: [], rows: [], fixed: [], fixOk: true, ...over };
+    const w = { head: 'feat/x', author: 'nitsuah', path: 'a.js', body: `${THREAD_MARK}\n**major** · subtracts`, file: HEAD, existing: [], labels: 'bugbot:followup', archived: false, calls: [], rows: [], fixed: [], fixOk: true, ...over };
     const ok = (out) => ({ code: 0, out: typeof out === 'string' ? out : JSON.stringify(out), err: '' });
     w.gh = (args) => {
         w.calls.push(args.join(' '));
         const [a, b] = args;
         if (a === 'repo') return ok([{ nameWithOwner: 'nitsuah/fire', pushedAt: '2026-12-19T00:00:00Z' }, { nameWithOwner: 'nitsuah/security-program', pushedAt: '2026-12-19T00:00:00Z' }]);
-        if (a === 'pr' && b === 'list') return ok(args.includes('--head') ? w.existing : [{ number: 7, url: URL, mergedAt: '2026-12-19T00:00:00Z', headRefName: 'feat/x', labels: [] }]);
+        if (a === 'pr' && b === 'list') return ok(args.includes('--head') ? w.existing : [{ number: 7, url: URL, mergedAt: '2026-12-19T00:00:00Z', headRefName: w.head, labels: [] }]);
         if (a === 'pr' && b === 'create') return ok('https://github.com/nitsuah/fire/pull/8\n');
         if (a === 'pr' && b === 'view') return ok(w.labels);
         if (a === 'pr' || a === 'label') return ok('');
@@ -73,6 +73,12 @@ test('leaves alone what it should', async () => {
 test("an outsider's marked thread never becomes a candidate", async () => {
     const w = world({ author: 'stranger' });
     assert.deepEqual((await w.run()).results, []);
+    assert.deepEqual(w.writes(), []);
+});
+
+test('a dependency bump is left alone', async () => {
+    const w = world({ head: 'dependabot/npm_and_yarn/x-2.0.0' });
+    assert.equal(await action(w), 'skip');
     assert.deepEqual(w.writes(), []);
 });
 

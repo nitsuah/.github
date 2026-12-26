@@ -55,6 +55,7 @@ function openFindings(slug, pr, { gh }) {
 function skipReason(slug, pr, ctx) {
     if (String(pr.headRefName).startsWith(PREFIX)) return 'is itself a follow-up';
     if (pr.isCrossRepository) return 'fork';
+    if (String(pr.headRefName).startsWith('dependabot/')) return 'dependency bump'; // a fix would undo the upgrade
     if ((pr.labels || []).some((l) => l.name === ctx.cfg.skipLabel)) return ctx.cfg.skipLabel;
     if (ctx.rows.some((e) => e.event === 'bugbot-followup' && !e.dryRun && e.pr === pr.url)) return 'already in the ledger';
     const existing = JSON.parse(read(ctx.gh, ['pr', 'list', '-R', slug, '--head', `${PREFIX}${pr.number}`, '--state', 'all', '--json', 'url']));
