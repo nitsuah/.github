@@ -63,11 +63,17 @@ test('dry run changes nothing', async () => {
 });
 
 test('leaves alone what it should', async () => {
-    for (const over of [{ existing: [{ url: 'x' }] }, { author: 'stranger' }, { file: 'rewritten' }, { archived: true }, { path: '.github/workflows/ci.yml' }, { path: 'package-lock.json' }, { body: `${THREAD_MARK}\n**minor** · style` }]) {
+    for (const over of [{ existing: [{ url: 'x' }] }, { file: 'rewritten' }, { archived: true }, { path: '.github/workflows/ci.yml' }, { path: 'package-lock.json' }, { body: `${THREAD_MARK}\n**minor** · style` }]) {
         const w = world(over);
         assert.equal(await action(w), 'skip', JSON.stringify(over));
         assert.deepEqual(w.writes(), []);
     }
+});
+
+test("an outsider's marked thread never becomes a candidate", async () => {
+    const w = world({ author: 'stranger' });
+    assert.deepEqual((await w.run()).results, []);
+    assert.deepEqual(w.writes(), []);
 });
 
 test('kill switches, the daily cap and the interval hold it back', async () => {
