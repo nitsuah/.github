@@ -20,7 +20,7 @@ const REQUIRED = ['dispatch.mjs', 'imp.mjs', 'runner.mjs', 'lib.mjs', 'defaults.
     // The modules dispatch.mjs is split into.
     'dispatch-ctx.mjs', 'dispatch-router.mjs', 'dispatch-github.mjs', 'dispatch-proc.mjs', 'dispatch-claims.mjs', 'dispatch-sweeps.mjs', 'dispatch-work.mjs', 'dispatch-lock.mjs', 'dispatch-pick.mjs',
     // The modules imp.mjs is split into.
-    'imp-support.mjs', 'imp-worktree.mjs'];
+    'imp-support.mjs', 'imp-worktree.mjs', 'imp-gate.mjs', 'imp-args.mjs'];
 
 const missing = REQUIRED.filter((f) => !existsSync(join(HERE, f)));
 

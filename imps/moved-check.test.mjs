@@ -53,5 +53,5 @@ test('movedCheck reads a worktree: committed or not, only code files, and only a
 });
 
 test('the gate and runtest both use it', () => {
-    for (const f of ['./imp.mjs', './runtest.mjs']) assert.match(readFileSync(new URL(f, import.meta.url), 'utf8'), /movedCheck\(\{ wt: /);
+    for (const f of ['./imp-gate.mjs', './runtest.mjs']) assert.match(readFileSync(new URL(f, import.meta.url), 'utf8'), /movedCheck\(\{ wt: /);
 });

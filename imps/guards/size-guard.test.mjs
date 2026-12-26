@@ -78,7 +78,7 @@ test('switches and tuning', () => {
     assert.equal(ratchetOn({ IMPS_SIZE_RATCHET: '0' }), false);
     assert.deepEqual(ratchetLimits({}), { threshold: 650, growth: 20 });
     assert.deepEqual(ratchetLimits({ IMPS_SIZE_THRESHOLD: '1000', IMPS_SIZE_GROWTH: 'x' }), { threshold: 1000, growth: 20 });
-    const imp = readFileSync(join(ROOT, 'imps', 'imp.mjs'), 'utf8');
+    const imp = readFileSync(join(ROOT, 'imps', 'imp-gate.mjs'), 'utf8');
     // The gate's ratchet now runs from gate v2 (guards/gate-v2.mjs), which reads the same files and limits.
     assert.match(imp, /gateV2Reasons\(\{ wt: r\.worktree, base: r\.baseSha, head: impHead, files: g\.files/);
     const v2 = readFileSync(join(ROOT, 'imps', 'guards', 'gate-v2.mjs'), 'utf8');
