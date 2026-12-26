@@ -177,7 +177,7 @@ async function workClaimed(issue, { repo, number, slug, beat }) {
             // arguments); the output itself stays in the local ledger as baseTest.tail.
             const why = String(ledgerRow(id)?.metrics?.finalText || 'test command broken').slice(0, 300);
             relabel(repo, number, 'imp:failed', ['imp:working']);
-            note(repo, number, briefBrokenNote(id, why));
+            note(repo, number, briefBrokenNote(id, why, ledgerRow(id)));
             return log({ event: 'brief-broken', repo, number, id, reason: why });
         }
         const sm = ledgerRow(id)?.metrics;

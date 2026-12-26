@@ -217,6 +217,9 @@ export function brokenCommandSignature(status, output = '') {
         [status === 4 ? all : '', /^ImportError while loading conftest /m, 'pytest cannot load conftest.py on the unchanged base (the test command does not install a package it imports)'],
         // osrs#104 (2026-12-26): the command installed the app's requirements but not pytest, and an imp spent 15 minutes on it.
         [all, /^\S*python[\d.]*: No module named (?:pytest|unittest|ruff)\s*$/im, 'the test command runs a Python tool it never installs'],
+        // farm-3j#551-#565 (2026-12-25): `npm ci` in a pnpm repo. skyview#349, ats-fill#393: `npx semgrep`, which is not an npm program.
+        [all, /^npm (?:ERR!|error) The `npm ci` command can only install with an existing package-lock/m, 'the test command runs `npm ci` but the repo has no package-lock.json (install with the package manager whose lockfile it has, e.g. `pnpm install --frozen-lockfile`)'],
+        [all, /^npm (?:ERR!|error) could not determine executable to run\b/m, 'the test command runs `npx` on a package that provides no program'],
         [all, /^(?:#\d+ )?ERROR: failed to solve\b/im,'the docker build in the test command fails on the unchanged base'],
         [all, /^(?:ERROR: )?(?:unable to prepare context|failed to read dockerfile)\b/im, 'the docker build context or Dockerfile path is wrong'],
         [all, /^npm warn exec The following package was not found and will be installed: tsc@/im, 'the test command runs `npx tsc` but the repo does not depend on typescript, so npx fetched the unrelated `tsc` stub (add typescript as a dev dependency, or call the repo script that runs tsc)'],
