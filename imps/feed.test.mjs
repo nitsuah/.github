@@ -99,7 +99,8 @@ test('inPool lets running items finish before it throws, and starts no more', as
     assert.deepEqual(done, [2]);
 });
 
-test('a pass takes each repo once and asks for the date each time', () => {
+test('a pass takes each repo once and asks for the date each time', async () => {
+    const { readFileSync } = await import('node:fs');
     const src = readFileSync(new URL('./feed.mjs', import.meta.url), 'utf8');
     assert.match(src, /const fair = \[\.\.\.new Set\(wanted\)\]\.filter/);
     assert.match(src, /const today = \(\) => new Date\(\)/);
