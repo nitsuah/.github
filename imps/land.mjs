@@ -65,13 +65,13 @@ export async function land({ slug, number, decision = '', dry = false, minutes =
     const until = now() + minutes * 60_000;
     let head = null, done = new Set(), last = '';
     for (;;) {
-        const pr = json(run(['pr', 'view', String(number), '-R', slug, '--json', 'state,headRefOid,labels,latestReviews']));
+        const pr = json(run(['pr', 'view', String(number), '-R', slug, '--json', 'state,headRefOid,labels,reviews']));
         // Every step was judged on one commit: a new head starts over, and a decision about the old one no longer counts.
         if (pr && head && pr.headRefOid !== head) return { code: 2, reason: `the head moved from ${head.slice(0, 7)} to ${pr.headRefOid.slice(0, 7)}: run it again` };
         head ??= pr?.headRefOid ?? null;
         if (pr?.state === 'OPEN' && pr.labels.some((l) => l.name === 'needs-human') && !dry) print(`unstick: ${unstickPr({ run, slug, number, status }).reason}`);
         const open = pr?.state === 'OPEN';
-        const n = nextStep({ state: pr?.state, decision, done, crOnlyBlock: staleCodeRabbitBlock(pr?.latestReviews), plan: open ? (await sweepOne(true))[0] : null, check: open ? json(bot('merge-check', ref)) : null });
+        const n = nextStep({ state: pr?.state, decision, done, crOnlyBlock: staleCodeRabbitBlock(pr?.reviews), plan: open ? (await sweepOne(true))[0] : null, check: open ? json(bot('merge-check', ref)) : null });
         if (`${n.step} ${n.reason}` !== last) print(`${ref} ${n.step}: ${n.reason}`);
         last = `${n.step} ${n.reason}`;
         if (n.step === 'merged') return { code: 0, reason: n.reason };

@@ -47,7 +47,7 @@ test('nextStep: CodeRabbit is asked first; only a decision dismisses its block, 
 
 /** A fake GitHub whose PR merges when the sweep runs for real. */
 function world({ heads = ['aaaaaaa1'], checks = [ok], plans = [merge], failComment = false } = {}) {
-    const calls = [], pr = { state: 'OPEN', labels: [], latestReviews: [{ state: 'CHANGES_REQUESTED', author: { login: 'coderabbitai' } }] };
+    const calls = [], pr = { state: 'OPEN', labels: [], reviews: [{ state: 'CHANGES_REQUESTED', author: { login: 'coderabbitai' } }] };
     let view = 0, c = 0, p = 0, clock = 0;
     const at = (list, i) => list[Math.min(i, list.length - 1)];
     return {

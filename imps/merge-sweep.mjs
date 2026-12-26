@@ -55,9 +55,14 @@ export function ciState(rollup = []) {
     return { state: rollup.every(done) ? 'green' : 'pending', red: [] };
 }
 
-/** True when the only reviews blocking the PR are CodeRabbit's CHANGES_REQUESTED. */
+/**
+ * True when the only reviews blocking the PR are CodeRabbit's CHANGES_REQUESTED. Takes every review, oldest first: a later comment
+ * does not lift its author's block, but it does replace it in `latestReviews`, which made this read as a person's (darkmoon#717).
+ */
 export const staleCodeRabbitBlock = (reviews = []) => {
-    const blocking = reviews.filter((r) => r.state === 'CHANGES_REQUESTED');
+    const verdict = new Map();
+    for (const r of reviews) if (['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'].includes(r.state)) verdict.set(r.author?.login, r);
+    const blocking = [...verdict.values()].filter((r) => r.state === 'CHANGES_REQUESTED');
     return blocking.length > 0 && blocking.every((r) => /^coderabbitai/i.test(r.author?.login || ''));
 };
 
@@ -101,7 +106,7 @@ export function planPr(pr, { now = Date.now(), threads = () => [], approvalsLast
     if (open.some((t) => !isBot(t.author))) return skip('unresolved review threads');
     if (openImpReview(pr)) return skip('the imp review asked for changes and nothing has answered it');
     if (pr.reviewDecision === 'CHANGES_REQUESTED') {
-        if (!staleCodeRabbitBlock(pr.latestReviews)) return skip('changes requested by a human');
+        if (!staleCodeRabbitBlock(pr.reviews)) return skip('changes requested by a human');
         if (open.length) return skip('CodeRabbit threads still open');
         return approvalsLastHour >= APPROVE_CAP ? skip('CodeRabbit approve cap reached for this repo') : { action: 'approve', reason: 'stale CodeRabbit block, all threads resolved' };
     }
@@ -113,7 +118,7 @@ const json = (args, run) => { const r = run(args); try { return r.code ? null : 
 // The list call stays light: `commits` and `latestReviews` (author connections) push `gh pr list --limit 100` over GitHub's
 // 500,000-node GraphQL limit, so they are read per PR with `gh pr view`, only for a PR that could act or sits on a swarm branch.
 export const LIST_FIELDS = 'number,title,isDraft,headRefName,headRefOid,mergeable,reviewDecision,statusCheckRollup,labels';
-export const DETAIL_FIELDS = 'commits,latestReviews,reviews,comments';
+export const DETAIL_FIELDS = 'commits,reviews,comments';
 const THREADS = 'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{isResolved comments(first:1){nodes{author{login}}}}}}}}';
 
 export function fetchThreads(slug, number, run = gh) {
