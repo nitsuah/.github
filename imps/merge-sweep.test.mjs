@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { ciState, planPr, sweep, staleCodeRabbitBlock, fetchThreads, SWARM_QUIET_MS, APPROVE_CAP, LIST_FIELDS } from './merge-sweep.mjs';
+import { ciState, planPr, sweep, openImpReview, MERGE_DECISION, staleCodeRabbitBlock, fetchThreads, SWARM_QUIET_MS, APPROVE_CAP, LIST_FIELDS } from './merge-sweep.mjs';
 
 const NOW = Date.parse('2026-12-18T12:00:00Z');
 const green = [{ status: 'COMPLETED', conclusion: 'SUCCESS', name: 'test' }, { state: 'SUCCESS', context: 'CodeRabbit' }];
@@ -163,4 +163,22 @@ test('sweep: a stale ack blocks the merge; a dry sweep never calls the generator
     assert.equal(calls, 0);
     const rows = await sweep({ run: fakeRun(red).run, repos: ['o/a'], dry: false, now: NOW, machine: 'm', riskAck: boom });
     assert.deepEqual([rows[0].result, rows[0].error], ['failed', 'boom']);
+});
+
+test('an unanswered imp review or a hold label stops the merge (bb-mcp#286)', () => {
+    const at = (min) => new Date(NOW + min * 60_000).toISOString();
+    const review = (verdict, min = 0, authorAssociation = 'OWNER') => ({ body: `<!-- imp-review -->\n### Imp review: ${verdict}\n`, submittedAt: at(min), authorAssociation });
+    const reviews = [review('⛔ Changes needed')];
+    const said = (body, over = {}) => ({ reviews, comments: [{ body, createdAt: at(5), authorAssociation: 'OWNER', ...over }] });
+    assert.match(plan(pr({ reviews })).reason, /imp review asked for changes/);
+    assert.equal(plan(pr({ reviews: [...reviews, review('✅ No issues found', 9)] })).action, 'merge');
+    assert.equal(openImpReview({ reviews: [review('⛔ Changes needed', 0, 'NONE')] }), false, 'only our own reviews count');
+    const push = (messageHeadline) => ({ reviews, commits: [{ committedDate: at(5), messageHeadline }] });
+    assert.equal(openImpReview(push('fix: emit the event')), false);
+    assert.equal(openImpReview(push("Merge branch 'main' into x")), true);
+    assert.equal(openImpReview(said('<!-- imp-fix -->\n**r0: Pushing back:** it is emitted in events.ts')), false);
+    assert.equal(openImpReview(said(`${MERGE_DECISION}\nThe finding is about part 2.`)), false);
+    assert.equal(openImpReview(said(MERGE_DECISION, { authorAssociation: 'NONE' })), true);
+    assert.equal(openImpReview(said('<!-- imp-fix -->\nFix round 1 failed: Fix round left feedback decisions unanswered: r0.')), true);
+    for (const name of ['needs-human', 'imp:needs-human', 'imp:failed']) assert.match(plan(pr({ labels: [{ name }] })).reason, new RegExp('held by the ' + name));
 });
