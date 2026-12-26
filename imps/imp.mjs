@@ -42,7 +42,7 @@ import { writeTelemetry, gateFailureSignatures } from './telemetry.mjs';
 import { lockPush, pushUnlocked } from './push-lock.mjs';
 import { loadHomeConfig, assertCodeRepoBase, validateBrief, finishRun, noteCommitRecovery, waitForChecks, outcome } from './imp-support.mjs';
 import { NL, briefShell, scriptRun, removeStrayUntracked, porcelainStatus, revertOutOfScope } from './imp-worktree.mjs';
-import { missingFixSymbols } from './fix-symbols.mjs'; import { codeLanes } from './apply-lane.mjs';
+import { missingFixSymbols } from './fix-symbols.mjs'; import { codeLanes } from './apply-lane.mjs'; import { runSection } from './run-section.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const COMMIT_RECOVERY_TOOLS = ['Read', 'Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git add:*)', 'Bash(git commit:*)', 'Bash(git log:*)'];
@@ -575,9 +575,7 @@ function openPr(id, { salvage = false } = {}) {
         'A `risk:low` PR (tests and docs only) is squash-merged when the imp reviewer approves, every check (required *and* optional) is green, ' +
         'and the repo has earned auto-merge trust. Other risk classes are never auto-merged. Nothing merges on red or pending CI.', '',
         '### Imp summary', m.finalText || '(none)', '',
-        '### Run', `| run | model | served | turns | minutes | tool errors | tokens in / cache read / out |`, '| --- | --- | --- | --- | --- | --- | --- |',
-        `| \`${r.id}\` | ${r.model} | ${m.served.join(', ')} | ${m.turns} | ${(m.durationMs / 60000).toFixed(1)} | ${m.toolErrors} | ${m.tokens.input} / ${m.tokens.cacheRead} / ${m.tokens.output} |`, '',
-        `Authored by model: \`${(m.served || []).join(', ') || r.model}\` (requested \`${r.model}\`).`, '',
+        ...runSection(r),
         `Gate: ${r.gate.lines} lines in ${r.gate.files.join(', ')}. Brief \`${r.briefHash.slice(0, 7)}\`.`, '',
         '🤖 Generated with [Claude Code](https://claude.com/claude-code) imps',
     ].join('\n');
