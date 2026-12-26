@@ -155,7 +155,7 @@ export function autoCommitScoped(wt, allow = [], issue = '') {
     // 12 runs to this. The hook is never skipped, so one that still fails ends the attempt, and its name is the reason.
     for (let attempt = 1; ; attempt++) {
         for (const p of paths) {
-            if (git(wt, 'add', '--', p).code) return { pass: false, reason: 'git add failed', paths };
+            if (git(wt, 'add', '--', `:(literal)${p}`).code) return { pass: false, reason: 'git add failed', paths };
         }
         const c = git(wt, 'commit', '-q', '-m', [subject, '', RUNNER_COMMIT_TRAILER].join(String.fromCharCode(10)));
         if (!c.code) break;

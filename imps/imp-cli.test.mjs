@@ -8,6 +8,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { acceptScope } from './scope.mjs';
 
 const IMP = fileURLToPath(new URL('./imp.mjs', import.meta.url));
 const posix = { skip: process.platform === 'win32' ? 'the fake gh and docker are shebang scripts' : false };
@@ -61,7 +62,7 @@ function gateRun(s, brief) {
     s.git(wt, '-c', 'user.name=9router imp', 'commit', '-qm', `imp: work\n\n${TRAILER}`);
     const briefPath = join(s.dir, 'brief.md');
     writeFileSync(briefPath, brief);
-    writeFileSync(join(s.dir, 'imps', 'runs.jsonl'), `${JSON.stringify({ id: 'run1', repo: 'r', issue: 5, base: 'main', baseSha, branch: 'imp/5-x', worktree: wt, brief: briefPath, model: 'MAX' })}\n`);
+    writeFileSync(join(s.dir, 'imps', 'runs.jsonl'), `${JSON.stringify({ id: 'run1', repo: 'r', issue: 5, base: 'main', baseSha, branch: 'imp/5-x', worktree: wt, brief: briefPath, model: 'MAX', scope: acceptScope('src/', briefPath) })}\n`);
     return wt;
 }
 
@@ -96,6 +97,35 @@ test('gate: strays outside allow are deleted and tracked edits there restored', 
         assert.deepEqual(got, EXPECT().gate);
     } finally { s.done(); }
 });
+
+// A run started before scope records, or gated by a kit that reads the contract differently (.github#829).
+for (const [name, change, why] of [
+    ['no recorded scope', () => undefined, /no accepted scope is recorded/],
+    ['another contract version', (scope) => ({ ...scope, version: 99 }), /contract version 99/],
+    ['another recorded allow list', (scope) => ({ ...scope, paths: ['lib/'] }), /different allow list/],
+]) {
+    test(`gate: ${name} stops before touching the worktree`, posix, () => {
+        const s = sandbox();
+        try {
+            const wt = gateRun(s, BRIEF);
+            const ledger = join(s.dir, 'imps', 'runs.jsonl');
+            const [row] = s.ledger();
+            writeFileSync(ledger, `${JSON.stringify({ ...row, scope: change(row.scope) })}\n`);
+            writeFileSync(join(wt, 'junk.txt'), 'x\n');
+            writeFileSync(join(wt, 'other.txt'), 'changed\n');
+            const head = s.git(wt, 'rev-parse', 'HEAD');
+            assert.equal(s.imp(['gate', 'run1']).code, 0);
+            const { gate } = s.ledger()[0];
+            assert.equal(gate.pass, false);
+            assert.equal(gate.scopeHeld, true);
+            assert.match(gate.reasons.join(), why);
+            assert.equal(gate.scopeMissing, name === 'no recorded scope' ? true : undefined);
+            assert.equal(s.git(wt, 'rev-parse', 'HEAD'), head);
+            assert.equal(readFileSync(join(wt, 'junk.txt'), 'utf8'), 'x\n');
+            assert.equal(readFileSync(join(wt, 'other.txt'), 'utf8'), 'changed\n');
+        } finally { s.done(); }
+    });
+}
 
 test('gate: a recovery note that cannot be posted releases the claim', posix, () => {
     const s = sandbox();
@@ -139,6 +169,7 @@ test('run in script mode: brief checks, the runner-as-base refusal, then one scr
             log: s.git(row.worktree, 'log', '-1', '--format=%an%n%B'), files: s.git(row.worktree, 'show', '--name-only', '--format=', 'HEAD'), status: s.git(row.worktree, 'status', '--porcelain'),
         };
         assert.deepEqual(got, EXPECT().script);
+        assert.deepEqual([row.scope.version, row.scope.paths], [1, ['src/']]);
     } finally { s.done(); }
 });
 

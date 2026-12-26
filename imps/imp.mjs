@@ -41,7 +41,7 @@ import { HOME, LEDGER, CODE, rows, save, update, appendRow, sh, git, runClaude, 
 import { writeTelemetry, gateFailureSignatures } from './telemetry.mjs';
 import { lockPush, pushUnlocked } from './push-lock.mjs';
 import { loadHomeConfig, assertCodeRepoBase, validateBrief, finishRun, noteCommitRecovery, waitForChecks, outcome } from './imp-support.mjs';
-import { NL, briefShell, scriptRun, removeStrayUntracked, porcelainStatus, revertOutOfScope } from './imp-worktree.mjs';
+import { NL, briefShell, scriptRun, removeStrayUntracked, porcelainStatus, revertOutOfScope, acceptScope, gateScope } from './imp-worktree.mjs';
 import { missingFixSymbols } from './fix-symbols.mjs'; import { codeLanes } from './apply-lane.mjs'; import { runSection } from './run-section.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -166,7 +166,7 @@ async function run() {
 
     const row = {
         id, repo: meta.repo, issue: Number(meta.issue), base, baseSha: git(wt, 'rev-parse', 'HEAD').out,
-        branch, worktree: wt, brief: resolve(o.brief), briefHash: hash, model: o.model,
+        branch, worktree: wt, brief: resolve(o.brief), briefHash: hash, scope: acceptScope(bm.allow, o.brief), model: o.model,
         // Which kit produced this row. Without it, a behaviour change after a
         // kit fix is unattributable — you cannot tell a bad brief from a
         // machine 40 commits behind (#61).
@@ -177,7 +177,7 @@ async function run() {
     appendRow(row);
     console.log(`${id}  ${wt}`);
 
-    if (scripted) return finishRun(id, meta, scriptRun(id, wt, bm));
+    if (scripted) return finishRun(id, meta, scriptRun(id, wt, bm, row.scope));
     // Base preflight: run the brief's test once on the unchanged base, before any model time. A command
     // that cannot run at all (bad flag, missing script, broken docker build) fails here in seconds as
     // `brief-broken` instead of after a full model run (vhs#178, 2026-11-19). An ordinary failing test is
@@ -224,6 +224,8 @@ const ENOTEMPTY_WAIT_MS = Number(process.env.IMPS_ENOTEMPTY_WAIT_MS) >= 0 ? Numb
 async function runGate(id) {
     const r = rows().find((x) => x.id === id);
     const { meta } = loadBrief(r.brief, r.worktree);
+    const scope = gateScope(id, r, meta);
+    if (!scope) return;
     // Output is echoed as before, and the tail of 'test' and 'lint' runs is kept for the ledger and the issue comment.
     const tails = {};
     const ends = {};
@@ -288,17 +290,17 @@ async function runGate(id) {
     // Stray untracked files outside `allow:` are deleted first (never tracked
     // files): they are never the fix, and leaving them turns a finished run
     // into a commit-recovery failure (vhs#169).
-    const strays = removeStrayUntracked(r.worktree, meta.allow);
+    const strays = removeStrayUntracked(r.worktree, scope);
     if (strays.length) {
         console.log(`removed ${strays.length} stray untracked file(s) outside allow: ${strays.slice(0, 5).join(', ')}`);
         update(id, (current) => ({ strayRemoved: [...(current.strayRemoved || []), ...strays].slice(0, 20) }));
     }
     // Uncommitted edits to tracked files outside `allow:` could only ever fail
     // the gate; restore them so the gate judges what the imp committed (fire#483).
-    const reverted = revertOutOfScope(r.worktree, meta.allow);
+    const reverted = revertOutOfScope(r.worktree, scope);
     // Unstage+checkout cannot remove an added path that did not exist in HEAD;
     // after reset it is untracked, so run the scoped cleanup again before recovery.
-    const postRestoreStrays = removeStrayUntracked(r.worktree, meta.allow);
+    const postRestoreStrays = removeStrayUntracked(r.worktree, scope);
     if (postRestoreStrays.length) {
         console.log(`removed ${postRestoreStrays.length} staged-addition stray file(s): ${postRestoreStrays.slice(0, 5).join(', ')}`);
         update(id, (current) => ({ strayRemoved: [...(current.strayRemoved || []), ...postRestoreStrays].slice(0, 20) }));
@@ -388,8 +390,8 @@ async function runGate(id) {
             }
         }
         const afterHead = git(r.worktree, 'rev-parse', 'HEAD').out;
-        removeStrayUntracked(r.worktree, meta.allow);
-        revertOutOfScope(r.worktree, meta.allow);
+        removeStrayUntracked(r.worktree, scope);
+        revertOutOfScope(r.worktree, scope);
         const dirtyAfter = git(r.worktree, 'status', '--porcelain').out;
         const commitCount = afterHead === beforeHead ? 0 : (Number(git(r.worktree, 'rev-list', '--count', beforeHead + '..' + afterHead).out) || 0);
         const recoveryDiff = commitCount === 1 ? git(r.worktree, 'diff', '--stat', afterHead + '^..' + afterHead).out : '';
@@ -490,13 +492,13 @@ async function runGate(id) {
     // leaves outside `allow:` is scratch (reports, logs) and is cleaned first. A change it makes inside
     // `allow:` still counts as dirty, because that means the script's output is not reproducible.
     if (String(meta.mode || '').trim() === 'script') {
-        removeStrayUntracked(r.worktree, meta.allow);
-        revertOutOfScope(r.worktree, meta.allow);
+        removeStrayUntracked(r.worktree, scope);
+        revertOutOfScope(r.worktree, scope);
     } else if ((testExit !== null || lintExit !== null) && process.env.IMPS_GATE_CLEAN_ARTIFACTS !== '0') {
         // Test and lint runs leave caches and reports (pytest/ruff/coverage/build output) as untracked files outside
         // `allow:`. They are never the imp's work, and counting them as "edits left uncommitted" failed osrs#86 with
         // tests and lint green (.github#500). Tracked changes and anything inside `allow:` still count.
-        const artifacts = removeStrayUntracked(r.worktree, meta.allow);
+        const artifacts = removeStrayUntracked(r.worktree, scope);
         if (artifacts.length) {
             console.log(`removed ${artifacts.length} untracked test/lint artifact(s) outside allow: ${artifacts.slice(0, 5).join(', ')}`);
             update(id, (current) => ({ testArtifactsRemoved: [...(current.testArtifactsRemoved || []), ...artifacts].slice(0, 20) }));
@@ -504,7 +506,7 @@ async function runGate(id) {
         // Tracked files the checks rewrote outside allow: are artifacts too; restore them so a green run is judged on
         // its commits. Kill switch: IMPS_GATE_RESTORE_TRACKED=0.
         const rewritten = process.env.IMPS_GATE_RESTORE_TRACKED === '0' ? [] : checkRewrites(dirtyBeforeChecks, porcelainStatus(r.worktree), String(meta.allow || '').split(',').map((x) => x.trim()).filter(Boolean));
-        for (const p of rewritten) git(r.worktree, 'checkout', 'HEAD', '--', p);
+        for (const p of rewritten) git(r.worktree, 'checkout', 'HEAD', '--', `:(literal)${p}`);
         if (rewritten.length) {
             console.log(`restored ${rewritten.length} tracked file(s) the checks rewrote outside allow: ${rewritten.slice(0, 5).join(', ')}`);
             update(id, { testRewritesRestored: rewritten.slice(0, 20) });
@@ -665,7 +667,7 @@ function ingest(transcript) {
     const metrics = summarizeRun(events);
     const row = {
         id, repo: meta.repo, issue: Number(meta.issue), model: o.model, brief: resolve(o.brief),
-        briefHash: createHash('sha1').update(readFileSync(o.brief)).digest('hex'), transcript: resolve(transcript),
+        briefHash: createHash('sha1').update(readFileSync(o.brief)).digest('hex'), scope: acceptScope(meta.allow, o.brief), transcript: resolve(transcript),
         worktree: o.worktree ? resolve(o.worktree) : null, metrics, ingested: true,
         pid: process.pid,
     };
