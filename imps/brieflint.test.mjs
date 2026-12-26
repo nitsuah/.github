@@ -343,7 +343,7 @@ test('python test files (test_*.py, *_test.py) checked for existence on origin/m
 });
 
 test('general test command file args not on origin/main warn (felguard brief-broken)', () => {
-    const exists = (p) => p === 'a.go' || p === 'tests/b_test.go';
+    const exists = (p) => p === 'a.go' || p === 'tests/b_test.go' || p === 'tests/new_test.go' || p === 'tests/new_test.rs' || p === 'NewTest.java' || p === 'missing.ini';
     // Go test file not on origin/main - should warn
     const b1 = brief('test: docker run x sh -c "go test ./tests/new_test.go"\n');
     const r1 = lintBrief(b1, { exists });
