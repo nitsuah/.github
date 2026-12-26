@@ -58,3 +58,5 @@ Summarize it as a short table, and flag anything red: no cycle in the last 2 h, 
 - Never edit the kit in `~/code/imps-runner` (it's reset to main every hour). Kit changes go through a branch and PR in a `nitsuah/.github` worktree.
 - Every comment you post starts with an `<!-- imp-… -->` marker, so the fix round's noise filter skips it.
 - Run npm/node/tests only through the briefs' Docker commands or `runtest.mjs`, never on the host.
+- Before opening a PR that fixes a failing workflow run, run `node $K/find-fix-pr.mjs <owner/repo> <workflow.yml>`. Exit 0: push to a listed PR's branch, do not open another. Exit 3: open one. Exit 4: open none; label the tracking issue `imp:needs-brief` with the failure log excerpt, or report to the owner's session if there is none. Any other exit: open none.
+- After a fix PR for a failing workflow merges and main's run of that workflow is green, run `node $K/find-fix-pr.mjs <owner/repo> <workflow.yml> --superseded <merged PR number>` to list the older open fix PRs; add `--close` only when the owner asked for closing.

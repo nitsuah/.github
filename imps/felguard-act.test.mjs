@@ -31,8 +31,8 @@ test('close: record, label, close as not planned', async () => {
     assert.ok(calls.some((c) => c[1] === 'close' && c.includes('not planned')));
 });
 
-test('owner kinds, rescope, invalid answers and judge errors change nothing', async () => {
-    for (const [answer, outcome] of [['OWNER: billing\nWHY: a paid plan', 'owner'], ['DECIDE: rescope\nWHY: too wide', 'skipped'], ['maybe', 'skipped']]) {
+test('owner kinds, invalid answers and judge errors change nothing', async () => {
+    for (const [answer, outcome] of [['OWNER: billing\nWHY: a paid plan', 'owner'], ['maybe', 'skipped']]) {
         const { gh, calls } = recorder();
         assert.equal((await decideItem({ ...base, gh, judge: async () => answer })).outcome, outcome);
         assert.equal(calls.length, 0);
@@ -82,7 +82,7 @@ test('decideEnabled honours the config switch and the env switch', () => {
 test('digestBody lists what was decided for the owner', () => {
     const body = digestBody([], { decided: [{ ref: 'games#9', decision: 'close', why: 'superseded' }] });
     assert.match(body, /Decided for you/);
-    assert.match(body, /games#9: close\. superseded/);
+    assert.match(body, /games#9\*\*: close\. Why: superseded/);
 });
 
 test('runFelguard: an exhausted-ladder issue is parked by the judge and leaves the digest', async () => {
@@ -103,4 +103,97 @@ test('runFelguard: an exhausted-ladder issue is parked by the judge and leaves t
     assert.match(readFileSync(join(home, 'felguard.jsonl'), 'utf8'), /"event":"decision"/);
     assert.equal(r.human, 0);
     assert.match(r.digest, /Decided for you/);
+});
+
+const SPEC = `ITEM: 1
+TITLE: Show the last sync time on the status page
+DECISION: Show only the last sync time under the status heading, in the existing muted text style, because it is the part people ask about.
+IN: the status page line
+OUT: history and charts
+ACCEPTANCE:
+- the line shows the last sync time
+- it says never when there was no sync
+- the format matches the other dates
+SLICES:
+1. add the formatter and its test
+2. render the line on the status page`;
+
+test('rescope files a narrower imp:split child, then records and closes the parent', async () => {
+    const { gh, calls } = recorder({ 'issue create': { code: 0, out: 'https://github.com/nitsuah/games/issues/12' } });
+    const r = await decideItem({ ...base, gh, judge: async (p) => (p.includes('ITEM: 1') ? SPEC : 'DECIDE: rescope\nWHY: too wide') });
+    assert.equal(r.outcome, 'rescoped');
+    const made = calls.find((c) => c[1] === 'create' && c[0] === 'issue');
+    assert.ok(made.includes('imp:split') && made.includes('taste'));
+    assert.match(made[made.indexOf('--body') + 1], /## Acceptance[\s\S]*## Slices[\s\S]*Rescoped from #9/);
+    assert.match(calls.find((c) => c[1] === 'comment').join(' '), /Superseded by #12/);
+    assert.ok(calls.some((c) => c[1] === 'close'));
+});
+
+test('a refused rescope spec or a paused rescope changes nothing', async () => {
+    for (const suspended of [[], ['rescope']]) {
+        const { gh, calls } = recorder();
+        const r = await decideItem({ ...base, gh, suspended, judge: async (p) => (p.includes('ITEM: 1') ? 'NONE: it needs a paid plan' : 'DECIDE: rescope\nWHY: too wide') });
+        assert.equal(r.outcome, suspended.length ? 'suspended' : 'skipped');
+        assert.equal(calls.length, 0);
+    }
+});
+
+test('owner-only kinds are never verified or judged; a machine step elsewhere is not verified', async () => {
+    const met = { body: 'Set `IMPS_X=1`.', env: { IMPS_X: '1' }, judge: async () => { throw new Error('not called'); } };
+    for (const human of ['credential', 'billing', 'destructive']) {
+        const { gh, calls } = recorder();
+        assert.equal((await decideItem({ ...base, ...met, gh, human })).outcome, 'owner');
+        assert.equal(calls.length, 0);
+    }
+    const { gh, calls } = recorder();
+    assert.equal((await decideItem({ ...base, ...met, gh, human: 'machine', title: 'GHASTLY-side step', host: 'YOKAI' })).outcome, 'owner');
+    assert.equal(calls.length, 0);
+});
+
+const cycle = async (issue, opts = {}, history = []) => {
+    const home = mkdtempSync(join(tmpdir(), 'fg-'));
+    writeFileSync(join(home, 'felguard.jsonl'), history.map((r) => JSON.stringify(r) + '\n').join(''));
+    const calls = [];
+    const gh = (args) => {
+        calls.push(args);
+        if (args[1] === 'issues' && args.includes('imp:needs-human') && args.includes('nitsuah')) return { code: 0, out: JSON.stringify([{ repository: { name: 'games' }, number: 9, updatedAt: '2026-12-01T00:00:00Z' }]) };
+        if (args[0] === 'issue' && args[1] === 'view') return { code: 0, out: JSON.stringify({ state: 'OPEN', ...issue, labels: [{ name: 'imp:needs-human' }] }) };
+        return { code: 0, out: '[]' };
+    };
+    const r = await runFelguard({ gh, home, now: NOW, config: { owner: 'nitsuah' }, host: 'YOKAI', ...opts });
+    const again = await runFelguard({ gh, home, now: NOW + 60_000, config: { owner: 'nitsuah' }, host: 'YOKAI', ...opts });
+    return { r, again, calls };
+};
+
+test('runFelguard: a machine item whose env var is already set is closed with the evidence', async () => {
+    process.env.IMPS_FG_PROBE = '1';
+    try {
+        const { r, calls } = await cycle({ title: 'YOKAI-side follow-ups', body: 'On YOKAI set `IMPS_FG_PROBE=1`.' }, { judge: async () => 'unused' });
+        assert.equal(r.human, 0);
+        assert.match(calls.find((c) => c[1] === 'comment').join(' '), /Evidence:\*\* `IMPS_FG_PROBE=1`/);
+        assert.ok(calls.some((c) => c[1] === 'close' && c.includes('completed')));
+    } finally { delete process.env.IMPS_FG_PROBE; }
+});
+
+test('runFelguard: an outreach match is judged, and the decision stays out of the digest next cycle too', async () => {
+    const issue = { title: 'triage: docs/TASKS.md items', body: 'One item: send an email to the publisher.' };
+    const { r, again } = await cycle(issue, { judge: async () => 'DECIDE: park\nWHY: a triage list' });
+    assert.equal(r.human, 0);
+    assert.equal(again.human, 0);
+    assert.equal((await cycle(issue)).r.human, 1, 'without the judge it is still listed');
+});
+
+test('runFelguard: the owner checklist is never listed, even when an old cycle logged it', async () => {
+    const old = { event: 'triage', ref: 'games#9', cls: 'human', ask: 'a paid or billing action', title: 'Owner checklist (things only Austin can do)', at: '2026-12-10T00:00:00Z' };
+    const { r, calls } = await cycle({ title: old.title, body: 'cancel the billing subscription' }, {}, [old]);
+    assert.equal(r.human, 0);
+    assert.ok(!calls.some((c) => c[1] === 'edit' && c[2] === '9'), 'not relabelled');
+});
+
+test('digestBody: the veto section is one escaped line per decision, and paused kinds are named', () => {
+    const body = digestBody([], { decided: [{ ref: 'games#9', decision: 'park', title: 'Old <idea>', why: 'no\nneed' }], paused: ['close'] });
+    assert.match(body, /## Decided for you \(veto within 7 days\)/);
+    assert.match(body, /- \*\*games#9\*\*: park\. Old &lt;idea&gt;\. Why: no need/);
+    assert.match(body, /Paused \(vetoed twice in 14 days[^)]*\): close\./);
+    assert.ok(!digestBody([]).includes('Paused'));
 });

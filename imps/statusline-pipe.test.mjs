@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { felguardState, conciseRows, pipelineRow, agentsRow, attentionRow, fit, readPrCache, swarmState, stageCounts } from './statusline-pipe.mjs';
+import { felguardState, dayOutcomes, readOwnerItems, waiting, conciseRows, pipelineRow, agentsRow, attentionRow, fit, readPrCache, swarmState, stageCounts } from './statusline-pipe.mjs';
 
 const MIN = 60_000;
 const now = Date.parse('2026-12-16T12:00:00Z');
@@ -13,12 +13,16 @@ const d = { now, lock: null, health: { state: 'ok', lastCycle: now - 10 * MIN },
 const pr = (stage, ageMin, extra = {}) => ({ ref: `r#${ageMin}`, stage, since: now - ageMin * MIN, ...extra });
 const cache = (prs) => ({ at: now, prs });
 const strip = (s) => s.replace(/\u001b\[[0-9;]*m/g, '');
+const iso = (min) => new Date(now - min * MIN).toISOString();
+let seq = 0;
+const run = (issue, o = {}) => ({ id: `imp_${++seq}`, repo: 'r', issue, startedAt: iso(120), endedAt: iso(100), gate: { pass: false, reasons: ['tests exit 1'] }, ...o });
+const landed = (issue, o = {}) => run(issue, { gate: { pass: true }, pr: `https://x/pull/${issue}`, outcome: 'merged', mergedAt: iso(30), ...o });
 const rows = (o) => conciseRows({ d, swarm, color: false, now, ...o });
 
 test('all healthy: pipeline and agents rows only, no attention row', () => {
-    const out = rows({ cache: cache([pr('gate', 2), pr('review', 5), pr('ci', 8), pr('ci', 9), pr('merge', 1)]) });
+    const out = rows({ cache: cache([pr('gate', 2), pr('review', 5), pr('ci', 8), pr('ci', 9), pr('merge', 1)]), runs: [landed(1), run(2), run(3), run(4)] });
     assert.equal(out.length, 2);
-    assert.equal(out[0], '⛭ queue 4 → build 4/7 → gate 1 → review 1 → ci 2 → merge 1 ▸ 24h 12✓ 3✗');
+    assert.equal(out[0], '⛭ queue 4 → build 4/7 → gate 1 → review 1 → ci 2 → merge 1 ▸ 24h 13✓ 3✗');
     assert.equal(out[1], '● warlock ● imps ○ bugbot ● swarm 4·3');
 });
 
@@ -50,12 +54,51 @@ test('a stale agent is red: warlock cycle older than 2 h with a skip reason, bug
     assert.equal(rows({ d: { ...stale, lock: { startedAt: now } } })[1].slice(0, 9), '● warlock');
 });
 
+test('24h ✓ is PRs merged in the window, whenever the run started', () => {
+    const late = landed(1, { startedAt: iso(5 * 1440), endedAt: iso(5 * 1440), mergedAt: iso(10) });
+    const runs = [late, landed(2), landed(2), landed(3, { mergedAt: iso(25 * 60) }), landed(4, { outcome: 'open', mergedAt: undefined })];
+    assert.deepEqual(dayOutcomes(runs, now), { merged: 2, failed: 0 });
+});
+
+test('24h ✗ is issues that truly failed: once each, no infra, retries, skips or later successes', () => {
+    const failed = (runs) => dayOutcomes(runs, now).failed;
+    assert.equal(failed([run(1), run(1), run(2)]), 2, 'repeated attempts count once per issue');
+    assert.equal(failed([run(1, { infra: 'api-error' }), run(2, { retriedBy: 'imp_9' }), run(3, { gate: null, metrics: { end: 'brief-broken' } }),
+        run(4, { gate: null, metrics: { end: 'spawn-failed' } }), run(5, { gate: null, outcome: 'commit-recovery-failed' }), run(6, { gate: null, endedAt: null })]), 0);
+    assert.equal(failed([run(1, { gate: { pass: false, reasons: ['no commits'] }, metrics: { end: 'success', turns: 1 } })]), 0, 'free stall');
+    assert.equal(failed([run(1), landed(1, { startedAt: iso(60) }), run(2), landed(2, { startedAt: iso(60), outcome: 'open' })]), 0, 'a later attempt landed');
+    assert.equal(failed([landed(1, { startedAt: iso(300), mergedAt: iso(200) }), run(1)]), 1, 'a failure after an earlier merge still counts');
+    assert.equal(failed([run(1, { gate: null, metrics: { end: 'script-failed' } }), landed(2, { outcome: 'abandoned', mergedAt: undefined }),
+        landed(3, { outcome: 'closed-duplicate', mergedAt: undefined })]), 2);
+    assert.equal(failed([run(1, { startedAt: iso(30 * 60), endedAt: iso(29 * 60) })]), 0, 'outside the window');
+});
+
+test('need you is owner-only; bot review fixes and red checks are counted as to fix', () => {
+    const c = cache([pr('ci', 70, { need: 'fix', ref: 'a#1' }), pr('review', 5, { need: 'owner', ref: 'a#2' }), pr('review', 5, { need: 'fix', ref: 'a#3' })]);
+    const out = waiting({
+        cache: c, owner: ['nitsuah/b#4', 'b#5'],
+        d: { prs: [{ repo: 'a', pr: 1, needsYou: true, parked: true }, { repo: 'a', pr: 6, needsYou: true, parked: true }, { repo: 'a', pr: 7, needsYou: true }] },
+        bugbot: { blocked: [{ pr: 'a#3' }, { pr: 'a#2' }] },
+        vuln: { attention: [{ r: { repo: 'o/v', number: 8 }, a: { action: 'needs-human' } }, { r: { repo: 'o/v', number: 9 }, a: { action: 'needs-fix' } }] },
+    });
+    assert.deepEqual(out.you, ['b#4', 'b#5', 'a#2', 'a#6', 'v#8']);
+    assert.equal(out.fix, 4, 'a#1, a#3, a#7, v#9');
+});
+
+test('readOwnerItems: the felguard digest refs while fresh', () => {
+    const h = mkdtempSync(join(tmpdir(), 'sl-own-'));
+    assert.deepEqual(readOwnerItems(h, now), []);
+    writeFileSync(join(h, 'felguard-owner.json'), JSON.stringify({ at: iso(60), refs: ['a#1'] }));
+    assert.deepEqual(readOwnerItems(h, now), ['a#1']);
+    assert.deepEqual(readOwnerItems(h, now + 3 * 24 * 60 * MIN), []);
+});
+
 test('attention row: count, first two refs, +N, and aggregated error counts', () => {
-    const c = cache([pr('ci', 70), pr('ci', 80), pr('review', 5, { need: 'you', ref: 'stash#9' })]);
-    const dd = { ...d, prs: [{ repo: 'ats-fill', pr: 373, needsYou: true }, { repo: '.github', pr: 836, needsYou: true }] };
+    const c = cache([pr('ci', 70), pr('ci', 80), pr('ci', 90, { need: 'fix' }), pr('review', 5, { need: 'owner', ref: 'stash#9' })]);
+    const dd = { ...d, prs: [{ repo: 'ats-fill', pr: 373, needsYou: true, parked: true }, { repo: '.github', pr: 836, needsYou: true, parked: true }] };
     const bug = { errorsLastHour: 1, blocked: [{ pr: 'vigil#3', why: '2 blocking' }], lastAt: now };
     const out = rows({ d: dd, cache: c, bugbot: bug });
-    assert.equal(out[2], '⚠ 4 need you: ats-fill#373 .github#836 +2 · 2 stale CI · 1 bugbot err/h');
+    assert.equal(out[2], '⚠ 3 need you: stash#9 ats-fill#373 +1 · 2 to fix · 2 stale CI · 1 bugbot err/h');
     assert.equal(attentionRow({ you: [], errors: [{ n: 0, what: 'x' }] }), null);
     assert.equal(strip(attentionRow({ you: [], errors: [{ n: 2, what: 'stale CI' }] })), '⚠ 2 stale CI');
 });
@@ -66,7 +109,7 @@ test('fit: cuts to the visible width with an ellipsis and closes colour; short r
     assert.equal(strip(cut).length, 110);
     assert.ok(strip(cut).endsWith('…') && cut.endsWith('\u001b[0m'));
     assert.equal(fit('short', 110), 'short');
-    assert.ok(rows({ cache: cache([]), d: { ...d, prs: Array.from({ length: 9 }, (_, i) => ({ repo: 'x'.repeat(30), pr: i, needsYou: true })) } }).every((r) => r.length <= 110));
+    assert.ok(rows({ cache: cache([]), d: { ...d, prs: Array.from({ length: 9 }, (_, i) => ({ repo: 'x'.repeat(30), pr: i, parked: true })) } }).every((r) => r.length <= 110));
 });
 
 test('swarmState: leads from running:, runners without summary or exit= inside 3 h, 24 h ledger totals', () => {
@@ -76,7 +119,7 @@ test('swarmState: leads from running:, runners without summary or exit= inside 3
     mkdirSync(pmo);
     writeFileSync(join(h, 'swarm', 'QUEUE.md'), 'running: fire (2), vigil, stash\nnext (approved): a, b\n');
     writeFileSync(join(h, 'swarm', 'ledger.jsonl'), [
-        { date: '2026-12-16', merged: 4, runner_fail: 1 }, { date: '2026-12-16', merged: 3, runner_fail: 0 }, { date: '2026-12-01', merged: 9, runner_fail: 9 },
+        { date: '2026-12-16', merged: 4, runner_fail: 7, closed_unmerged: 2, merged_imp: 1, closed_imp: 1 }, { date: '2026-12-16', merged: 4, runner_fail: 3 }, { date: '2026-12-01', merged: 9, closed_unmerged: 9 },
     ].map((e) => JSON.stringify(e)).join('\n') + '\n');
     const mk = (name, { log, summary, ageH = 0 }) => {
         writeFileSync(join(pmo, `${name}.prompt.md`), 'p');

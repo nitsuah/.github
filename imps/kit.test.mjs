@@ -12,7 +12,7 @@ import { kitFiles } from './kit-files.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const src = (f) => readFileSync(join(HERE, f), 'utf8');
 // The dispatcher: the script and the modules split from it (dispatch-ctx.mjs holds the shared state).
-const DISPATCH = ['dispatch.mjs', 'dispatch-router.mjs', 'dispatch-github.mjs', 'dispatch-proc.mjs', 'dispatch-claims.mjs', 'dispatch-sweeps.mjs', 'dispatch-work.mjs'];
+const DISPATCH = ['dispatch.mjs', 'dispatch-router.mjs', 'dispatch-github.mjs', 'dispatch-proc.mjs', 'dispatch-claims.mjs', 'dispatch-sweeps.mjs', 'dispatch-work.mjs', 'dispatch-lock.mjs', 'dispatch-pick.mjs'];
 // Follows `export * from './x.mjs'` and `export { a, b as c } from './x.mjs'`, so a module split into
 // siblings (pure moves + re-exports, e.g. lib.mjs -> claims.mjs) still satisfies every importer.
 // `f` is a kit-relative POSIX path (`lib.mjs`, `groom/groom-lib.mjs`); specifiers resolve against the importing file's folder, so `./sub/x.mjs` and `../x.mjs` work.
@@ -106,7 +106,8 @@ test('max-turn cap is configurable and zero disables it', async () => {
 test('dispatch skips missing target checkouts before pickIssues and logs only locally', () => {
     const dispatch = src('dispatch.mjs');
     const preflightAt = dispatch.indexOf('targetCheckout(i.repo');
-    const pickAt = dispatch.indexOf('const batch = pickIssues');
+    const pickAt = dispatch.indexOf('= pickCycle(queued, repos)');
+    assert.match(src('dispatch-pick.mjs'), /const batch = pickIssues/);
     assert.ok(preflightAt >= 0, 'dispatcher invokes the checkout preflight');
     assert.ok(pickAt > preflightAt, 'preflight occurs before pickIssues slot accounting');
     assert.match(dispatch, /event: 'skip-missing-checkout'/);

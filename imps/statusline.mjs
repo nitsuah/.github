@@ -30,7 +30,7 @@ import { pathToFileURL } from 'node:url';
 import { collect, tailLines } from './watch.mjs';
 import { bugbotSummary, bugbotActive } from './bugbot-lib.mjs';
 import { findBottlenecks } from './bottleneck.mjs';
-import { conciseRows, readPrCache, swarmState } from './statusline-pipe.mjs';
+import { conciseRows, readOwnerItems, readPrCache, swarmState } from './statusline-pipe.mjs';
 import { refreshIfStale } from './statusline-prs.mjs';
 
 const COLOR = { green: 32, yellow: 33, red: 31, cyan: 36, grey: 90, dim: 2, bold: 1 };
@@ -202,14 +202,15 @@ export async function statusRows({ home, vuln, color = true, verbose = false } =
     try { d = collect(home); } catch { d = null; }
     const events = readTail(join(home, 'dispatch.jsonl'), 512 * 1024);
     const merged = new Map();
-    for (const r of readTail(join(home, 'runs.jsonl'), 512 * 1024)) if (r.id) merged.set(r.id, { ...merged.get(r.id), ...r });
+    // 2 MB is about a week of runs: a PR can merge days after its run, and the 24 h counts must still see it.
+    for (const r of readTail(join(home, 'runs.jsonl'), 2048 * 1024)) if (r.id) merged.set(r.id, { ...merged.get(r.id), ...r });
     const v = vuln ? await vulnState(vuln) : null;
     const bugbot = bugbotState(home);
     if (verbose) return layout({ d, events, runs: [...merged.values()], bugbot, vuln: v, color }).join('\n');
     refreshIfStale(home); // detached and lock-guarded; the render never waits on it
     const lanes = [...events].reverse().find((e) => e.event === 'lanes')?.lanes ?? 3;
     const swarm = swarmState({ swarm: join(home, 'swarm'), pmo: join(home, 'pmo', 'swarm') });
-    return conciseRows({ d, bugbot, vuln: v, felguard: readTail(join(home, 'felguard.jsonl'), 64 * 1024), dispatch: events, swarm, cache: readPrCache(home), lanes, color }).join('\n');
+    return conciseRows({ d, bugbot, vuln: v, felguard: readTail(join(home, 'felguard.jsonl'), 64 * 1024), dispatch: events, swarm, cache: readPrCache(home), runs: [...merged.values()], owner: readOwnerItems(home), lanes, color }).join('\n');
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

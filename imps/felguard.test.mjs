@@ -67,6 +67,8 @@ test('first cycle: infra requeued, missing path re-briefed, visual routed, YOKAI
     assert.equal(r2.triaged, 0);
     assert.equal(again.calls.filter((c) => c[1] === 'comment' || (c[1] === 'edit' && c[0] !== 'issue') ).length, 0);
     assert.equal(r2.human, 1, 'the digest keeps the open human item');
+    const own = JSON.parse(readFileSync(join(home, 'felguard-owner.json'), 'utf8'));
+    assert.deepEqual([own.refs.length, own.refs[0].endsWith('#489')], [1, true], 'the status line gets the same owner items');
 }));
 
 test('an open circuit defers requeues (nothing relabelled, nothing logged as tried)', () => withHome(async (home) => {

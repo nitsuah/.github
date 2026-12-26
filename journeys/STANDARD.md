@@ -34,6 +34,7 @@ Files in this folder:
 | `templates/journeys.yml` | Caller workflow for a repo. |
 | `templates/playwright.journeys.config.js` | Journeys config that extends a repo's Playwright config. |
 | `../.github/workflows/journeys.yml` | The reusable workflow: a read-only job runs the journeys in Docker; a second job files issues. |
+| `../.github/workflows/journeys-snapshots.yml`, `snapshot-patch.mjs` | Reusable workflow that refreshes baselines and opens a draft PR. |
 
 Pilot: **nitsuah/fire** (`tests/journeys/`, `.github/workflows/journeys.yml`). Copy from there when a template isn't enough.
 
@@ -93,7 +94,7 @@ Pilot: **nitsuah/fire** (`tests/journeys/`, `.github/workflows/journeys.yml`). C
    - Set the viewport inside `projects[].use`, not top-level `use`: a project's `devices['Desktop Chrome']` silently overrides it with 1280×720.
    - `"type": "module"` repos (skyview): the templates are CommonJS; port them to `journey.ts` / `playwright.journeys.config.ts`.
    - No Playwright yet (motor-pool): add `@playwright/test` pinned to the journeys image's version, and keep any other e2e Docker image on the same version (ats-fill had 1.62.1 vs 1.64.0).
-4. Copy `templates/journeys.yml` → `.github/workflows/journeys.yml`. Set `image` to the Playwright version in package.json **and the same OS flavour as the image that drew the baselines** (a repo whose `Dockerfile.test` is `-noble` needs a `-noble` caller, or baselines drift). Add the app's source paths (`src/**`, `public/**`) to the PR trigger so UI changes run the journeys, and replace `KIT_SHA` with the current `nitsuah/.github` main commit (the workflow ref and `kit-ref` stay equal; without `kit-ref` the reporter comes from the workflow's own commit). Never call it `@main`. Pull requests get a read-only job and only nightly or manual runs get write permissions: a PR run needs nothing more (skyview#191 review). Inside the shared workflow, repo code (`npm ci`, the journeys) runs only in a `contents: read` job. The write-capable job runs just the kit's reporter and treats the test job's artifact as untrusted. A report forged by that code can still open or close `bot:journey` issues, so those issues are not a security signal.
+4. Copy `templates/journeys.yml` → `.github/workflows/journeys.yml`. Set `image` to the Playwright version in package.json **and the same OS flavour as the image that drew the baselines** (a repo whose `Dockerfile.test` is `-noble` needs a `-noble` caller, or baselines drift). Add the app's source paths (`src/**`, `public/**`) to the PR trigger so UI changes run the journeys, and replace `KIT_SHA` with the current `nitsuah/.github` main commit (the workflow ref and `kit-ref` stay equal; without `kit-ref` the reporter comes from the workflow's own commit). Never call it `@main`. Pull requests get a read-only job and only nightly or manual runs get write permissions: a PR run needs nothing more (skyview#191 review). Inside the shared workflow, repo code (`npm ci`, the journeys) runs only in a `contents: read` job. The write-capable job runs just the kit's reporter and treats the test job's artifact as untrusted. A report forged by that code can still open or close `bot:journey` issues, so those issues are not a security signal. Copy `templates/dependabot/dependabot.yml` into `.github/dependabot.yml` (merge its `updates:`) so `@playwright/test` bumps arrive as one PR, which the lockstep check then fails until `image` matches.
    - If the repo already has a `playwright-nightly.yml` (ats-fill, nitsuah-io), **replace it** with the caller rather than running both.
 5. Write the journeys (see below), generate baselines in Docker, and soak them: `CI=true … --retries 0 --repeat-each 3`, three times, 0 failures. Don't merge a journey that fails the soak.
 6. In the same PR: README Testing line, CHANGELOG, TASKS/ROADMAP rollout item, FEATURES.md Testing bullet. Then trigger the workflow once by hand (`gh workflow run journeys.yml`) and check the summary.
@@ -119,6 +120,25 @@ Pilot: **nitsuah/fire** (`tests/journeys/`, `.github/workflows/journeys.yml`). C
 ### Baselines and fix PRs
 
 A fix that changes the UI fails its own journey's visual step. That's intended: the PR must regenerate the affected baselines in Docker (`--update-snapshots`, with `tests/journeys` mounted) and commit them, so the reviewer sees the before/after PNG diff in the PR. Known bugs are visible in baselines until fixed (fire: the clipped allocation legend, #167).
+
+### Refreshing baselines from the Actions tab
+
+Add this as `.github/workflows/journeys-snapshots.yml` in the repo and run it from the Actions tab. It opens a draft PR with the changed PNGs into `ref`; with no changes it opens none. It uses the repo's own `GITHUB_TOKEN` (`contents` and `pull-requests` write in the PR job only) and needs no secret, but the repo must allow Actions to create pull requests (Settings → Actions → General).
+
+```yaml
+name: Journeys snapshots
+on:
+  workflow_dispatch:
+    inputs:
+      ref: { description: Branch to refresh, default: main }
+jobs:
+  snapshots:
+    permissions: { contents: write, pull-requests: write }
+    uses: nitsuah/.github/.github/workflows/journeys-snapshots.yml@KIT_SHA
+    with:
+      ref: ${{ inputs.ref }}
+      image: mcr.microsoft.com/playwright:v1.63.0-jammy # the same image as journeys.yml
+```
 
 ## The fix loop (AI-once part 2)
 
