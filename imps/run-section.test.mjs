@@ -5,7 +5,7 @@ import { runSection } from './run-section.mjs';
 
 test('a run finished by code reports no model and does not need token counts', () => {
     const body = runSection({ id: 'imp_1', model: 'MAX', metrics: { end: 'script', turns: 0, served: [], durationMs: 121000, unmetered: true } }).join('\n');
-    assert.match(body, /by code from the brief, with no model: run `imp_1`, 2\.0 minutes/);
+    assert.match(body, /by code from the brief; no model wrote the change\. Run `imp_1`, 2\.0 minutes/);
     assert.doesNotMatch(body, /Authored by model/);
     assert.doesNotThrow(() => runSection({ id: 'imp_2' }));
 });
