@@ -6,18 +6,30 @@ import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { THREAD_MARK, ACCEPTED_MARK } from './bugbot-marks.mjs';
 import { isCodeRabbit } from './coderabbit.mjs';
+import { homeConfig } from './roles.mjs';
 
 const BUGBOT_SEVERE = /\*\*(?:blocker|major|minor)\*\*/;
 const CR_SEVERE = /Potential issue|🔴 Critical|🟠 Major/;
 const QUERY = 'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved path line comments(first:50){nodes{body diffHunk author{login}}}}}}}}';
 
-/** Unresolved threads that open with a bugbot or CodeRabbit finding above nit level and were not accepted as answered. Pure. */
-export function actionableThreads(threads = []) {
+/** Who may write bugbot's marks: the gh account bugbot posts as, plus `bugbot.trustedAuthors`. Lower-cased. */
+export function trustedLogins(run, extra = homeConfig().bugbot?.trustedAuthors || []) {
+    const me = run(['api', 'user', '--jq', '.login']);
+    return new Set([...(me.code ? [] : [me.out]), ...extra].map((a) => String(a).trim().toLowerCase()).filter(Boolean));
+}
+
+/**
+ * Unresolved threads that open with a bugbot or CodeRabbit finding above nit level and were not accepted as answered. Pure.
+ * Both bots post one finding per thread, as its opening comment. These repos are public, so bugbot's marks count only
+ * from a `trusted` login.
+ */
+export function actionableThreads(threads = [], trusted = new Set()) {
+    const ours = (c) => trusted.has(String(c.author?.login || '').toLowerCase());
     return threads.filter((t) => {
         const comments = t.comments?.nodes || [];
         const first = comments[0];
-        if (t.isResolved || !first || comments.some((c) => String(c.body).includes(ACCEPTED_MARK))) return false;
-        if (String(first.body).includes(THREAD_MARK)) return BUGBOT_SEVERE.test(first.body);
+        if (t.isResolved || !first || comments.some((c) => ours(c) && String(c.body).includes(ACCEPTED_MARK))) return false;
+        if (ours(first) && String(first.body).includes(THREAD_MARK)) return BUGBOT_SEVERE.test(first.body);
         return isCodeRabbit(first.author?.login) && CR_SEVERE.test(first.body);
     });
 }
@@ -26,7 +38,7 @@ const gh = (args) => { const r = spawnSync('gh', args, { encoding: 'utf8', windo
 const json = (run, args) => { const r = run(args); if (r.code) throw new Error(r.err || 'gh failed'); return JSON.parse(r.out); };
 
 /** [{ number, url, paths, threads, ... }] for PRs merged since `since` with open findings, and the numbers that could not be read. */
-export function scanMerged({ repo, since, run = gh }) {
+export function scanMerged({ repo, since, run = gh, trusted = trustedLogins(run) }) {
     const [o, r] = repo.split('/');
     // Searched by merge date: a plain list is ordered by creation, so an old PR merged today could fall off the end.
     const prs = json(run, ['pr', 'list', '-R', repo, '--state', 'merged', '--search', `merged:>=${new Date(since).toISOString().slice(0, 10)}`,
@@ -36,7 +48,7 @@ export function scanMerged({ repo, since, run = gh }) {
         try {
             const data = json(run, ['api', 'graphql', '-f', `query=${QUERY}`, '-F', `o=${o}`, '-F', `r=${r}`, '-F', `n=${pr.number}`]);
             const all = data.data.repository.pullRequest.reviewThreads;
-            const threads = actionableThreads(all.nodes);
+            const threads = actionableThreads(all.nodes, trusted);
             if (all.pageInfo?.hasNextPage) unread.push(pr.number); // an unseen thread could be open
             if (threads.length) found.push({ ...pr, paths: threads.map((t) => t.path), threads });
         } catch {
