@@ -1,4 +1,4 @@
-# Runs join.ps1 or bootstrap.ps1 against fakes, for join.test.mjs. Every outside command is a function here and PATH is
+# Runs join.ps1 or bootstrap.ps1 ("script" in the scenario) against fakes, for join.test.mjs. Every outside command is a function here and PATH is
 # empty, so a tool is "installed" only when the scenario says so. Nothing outside -Root is written.
 #   pwsh -NoProfile -File imps/install/join.harness.ps1 -Root <empty dir> -Scenario '{"have":["git"]}'
 param([Parameter(Mandatory)][string]$Root, [string]$Scenario = '{}')
@@ -10,6 +10,7 @@ $envFile = Join-Path $Root 'user-env.json'
 if (Test-Path $envFile) { (Get-Content $envFile -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $UserEnv[$_.Name] = $_.Value } }
 foreach ($d in 'imps/install', 'appdata', 'local', 'profile', 'nopath') { New-Item -ItemType Directory -Force (Join-Path $Root $d) | Out-Null }
 Copy-Item (Join-Path $PSScriptRoot 'join.ps1') (Join-Path $Root 'imps/install/join.ps1') -Force
+Copy-Item (Join-Path $PSScriptRoot '../bootstrap.ps1') (Join-Path $Root 'imps/bootstrap.ps1') -Force
 "Add-Content (Join-Path `$global:FakeRoot 'calls.txt') 'setup.ps1'; exit 0" | Set-Content (Join-Path $Root 'imps/install/setup.ps1')
 foreach ($v in 'NINEROUTER_URL', 'NINEROUTER_KEY', 'IMPS_HOME', 'IMPS_CODE', 'IMPS_CLAUDE_BIN') { Remove-Item "env:$v" -ErrorAction SilentlyContinue }
 $env:APPDATA = Join-Path $Root 'appdata'; $env:LOCALAPPDATA = Join-Path $Root 'local'; $env:USERPROFILE = Join-Path $Root 'profile'
@@ -23,10 +24,16 @@ $global:Fakes = @{
     git    = { Log "git $args"; $global:LASTEXITCODE = 0; if ($args -contains 'rev-parse' -and $args[1] -like '*broken*') { $global:LASTEXITCODE = 1 } }
     node   = { Log "node $args"; $global:LASTEXITCODE = [int]$S.trial }
     npm    = { Log "npm $args"; Add-Claude }
+    pwsh   = { Log "pwsh $args"; $global:LASTEXITCODE = 0 }
+    wsl    = { Log "wsl $args"; $global:LASTEXITCODE = if ($S.noWsl) { 1 } else { 0 } }
     docker = { Log "docker $args"; $global:LASTEXITCODE = if ($S.dockerDown) { 1 } else { 0 } }
     gh     = {
         Log "gh $args"; $global:LASTEXITCODE = 0; $line = "$args"
-        if ($line -like 'issue list*') { @($S.beats) | Where-Object { $_ } }
+        if ($line -eq 'auth status') {
+            if ($S.signedOut -and -not $global:SignedIn) { $global:LASTEXITCODE = 1 } else { "Token scopes: 'repo', 'workflow'" }
+        }
+        elseif ($line -like 'auth login*') { $global:SignedIn = $true }
+        elseif ($line -like 'issue list*') { @($S.beats) | Where-Object { $_ } }
         elseif ($line -like 'api -i*') { "Date: $([DateTime]::UtcNow.ToString('r'))" }
         elseif ($line -like 'repo list nitsuah *') { 'alpha', 'broken', 'gone', 'security-program' }
         elseif ($line -like 'repo clone*gone*') { $global:LASTEXITCODE = 1 }
@@ -36,9 +43,12 @@ $global:Fakes = @{
 foreach ($t in @($S.have)) { if ($Fakes[$t]) { Set-Item "function:global:$t" $Fakes[$t] } elseif ($t -eq 'claude') { Add-Claude } }
 function global:winget {
     Log "winget $args"; $global:LASTEXITCODE = 0
-    $name = @{ 'Git.Git' = 'git'; 'OpenJS.NodeJS.LTS' = 'node'; 'GitHub.cli' = 'gh'; 'Docker.DockerDesktop' = 'docker' }[$args[3]]
-    if ($name) { Set-Item "function:global:$name" $Fakes[$name]; if ($name -eq 'node') { Set-Item function:global:npm $Fakes.npm } }
+    $name = @{ 'Git.Git' = 'git'; 'OpenJS.NodeJS.LTS' = 'node'; 'GitHub.cli' = 'gh'; 'Docker.DockerDesktop' = 'docker'; 'Microsoft.PowerShell' = 'pwsh' }[$args[3]]
+    if ($name) { Set-Item "function:global:$name" $Fakes[$name]; if ($name -eq 'node') { Set-Item function:global:npm $Fakes.npm; Set-Item function:global:npm.cmd $Fakes.npm } }
 }
+function global:Update-Path { }
+function global:Start-Process { Log "start $args" }
+if (@($S.have) -contains 'npm') { Set-Item function:global:npm.cmd $Fakes.npm }
 function global:powercfg { Log "powercfg $args"; $global:LASTEXITCODE = 0 }
 function global:Get-CimInstance($class) { [pscustomobject]@{ TotalPhysicalMemory = 32GB; NumberOfLogicalProcessors = 16; HypervisorPresent = -not $S.noVirtualization; VirtualizationFirmwareEnabled = -not $S.noVirtualization } }
 function global:Read-Host { Log 'read-host'; ConvertTo-SecureString "$(if ($S.badKey) { 'bad' } else { 'good' })" -AsPlainText -Force }
@@ -51,9 +61,10 @@ function global:Invoke-WebRequest($Uri, $Headers, $TimeoutSec, [switch]$SkipHttp
 
 $params = @{}
 if ($S.params) { $S.params.PSObject.Properties | ForEach-Object { $params[$_.Name] = $_.Value } }
-$params.HomePath = Join-Path $Root 'home'; $params.CodePath = Join-Path $Root 'code'
+$target = if ($S.script -eq 'bootstrap') { 'imps/bootstrap.ps1' } else { 'imps/install/join.ps1' }
+if ($S.script -ne 'bootstrap') { $params.HomePath = Join-Path $Root 'home'; $params.CodePath = Join-Path $Root 'code' }
 $global:LASTEXITCODE = 0
-& (Join-Path $Root 'imps/install/join.ps1') @params
+& (Join-Path $Root $target) @params
 $code = $LASTEXITCODE
 $UserEnv | ConvertTo-Json | Set-Content $envFile
 exit $code

@@ -1,5 +1,5 @@
 // node --test imps/install/join.test.mjs   (needs pwsh; skipped without it)
-// The whole join against fakes (join.harness.ps1): nothing on the machine that runs this changes.
+// The whole join, and the bootstrap before it, against fakes (join.harness.ps1): nothing on the machine that runs this changes.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const harness = join(dirname(fileURLToPath(import.meta.url)), 'join.harness.ps1');
 const skip = spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0']).status !== 0 && 'pwsh not found';
-const ALL = ['git', 'node', 'gh', 'docker', 'claude'];
+const ALL = ['git', 'node', 'gh', 'docker', 'claude', 'winget'];
 
 function machine(t) {
   const root = mkdtempSync(join(tmpdir(), 'join-'));
@@ -98,4 +98,32 @@ test('a refused key is forgotten so the rerun asks again', { skip }, (t) => {
   assert.equal(r.code, 1);
   assert.match(r.out, /refused that key/);
   assert.equal(m.json('user-env.json').NINEROUTER_KEY, undefined);
+});
+
+const boot = (extra) => ({ script: 'bootstrap', params: { RouterUrl: 'http://CONTROLPC:20128' }, ...extra });
+
+test('bootstrap: from a bare PC it stops for the WSL restart, then installs everything and hands over to join', { skip }, (t) => {
+  const m = machine(t);
+  const first = m.run(boot({ have: ['winget', 'wsl'], noWsl: true }));
+  assert.equal(first.code, 2, first.out);
+  assert.match(first.out, /RESTART/);
+  assert.match(first.calls, /start wsl\.exe/);
+  assert.doesNotMatch(first.calls, /winget install/);
+  const r = m.run(boot({ have: ['wsl'], signedOut: true }));
+  assert.equal(r.code, 0, r.out);
+  for (const id of ['Git.Git', 'GitHub.cli', 'Microsoft.PowerShell', 'OpenJS.NodeJS.LTS', 'Docker.DockerDesktop']) assert.ok(r.calls.includes(id), id);
+  assert.match(r.calls, /auth login .*--scopes workflow/);
+  assert.match(r.calls, /git clone -q https:\/\/github\.com\/nitsuah\/\.github\.git/);
+  assert.match(r.calls, /pwsh .*join\.ps1 -RouterUrl http:\/\/CONTROLPC:20128/);
+});
+
+test('bootstrap: virtualization off or Docker not running says what to do; -Check installs nothing', { skip }, (t) => {
+  const m = machine(t);
+  assert.match(m.run(boot({ have: ['winget', 'wsl'], noVirtualization: true })).out, /SVM Mode/);
+  const down = m.run(boot({ have: [...ALL, 'pwsh', 'wsl'], dockerDown: true }));
+  assert.equal(down.code, 2, down.out);
+  assert.match(down.out, /accept the terms/);
+  const check = m.run(boot({ have: ['winget', 'wsl'], params: { Check: true } }));
+  assert.match(check.out, /Not installed yet/);
+  assert.doesNotMatch(check.calls, /winget install|start |clone/);
 });

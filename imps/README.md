@@ -33,15 +33,14 @@ pwsh -File $env:LOCALAPPDATA\imps-runner\imps\uninstall.ps1 # remove tasks; keep
 
 ## Add a worker machine (Windows)
 
-One **control** machine files, grooms, reviews and merges; every other machine only runs imps from the same GitHub queue. On the new PC:
+One **control** machine files, grooms, reviews and merges; every other machine only runs imps from the same GitHub queue. On the new PC, in the PowerShell it came with (not as Administrator):
 
 ```powershell
-winget install -e --id Git.Git; winget install -e --id GitHub.cli   # then open a new terminal
-gh auth login
-gh repo clone nitsuah/.github $env:TEMP\github-kit
-pwsh -File $env:TEMP\github-kit\imps\join.ps1 -Install -Check      # installs what is missing; rerun until it says ready
-pwsh -File $env:TEMP\github-kit\imps\join.ps1 -RouterUrl http://<control PC ip>:20128
+irm https://raw.githubusercontent.com/nitsuah/.github/main/imps/bootstrap.ps1 -OutFile $HOME\imps-bootstrap.ps1
+powershell -ExecutionPolicy Bypass -File $HOME\imps-bootstrap.ps1 -RouterUrl http://<control PC name>:20128
 ```
+
+[`bootstrap.ps1`](./bootstrap.ps1) installs WSL 2, Git, GitHub CLI, PowerShell 7, Node, Docker Desktop and Claude Code and signs `gh` in. It stops when something needs you (BIOS virtualization, a restart, the Docker terms) and says what: do that and run the second line again, until it says **joined**. If the name does not resolve from the new PC, use the control PC's IP address.
 
 `join.ps1` checks the hardware, machine name and router, asks once for the 9router key (hidden), writes a worker-only `config.json` (`"roles": ["dispatch"]`), gives Docker 60% of the memory, clones the repos and runs `setup.ps1`. It keeps any file that already exists. Lanes size themselves to the machine (`capacity.mjs`: one per 3 GB of memory and 2 threads, 2 to 14, fewer when memory is short); `concurrency` in `config.json` overrides that. Turn off sleep on it (a claim that stops beating for 90 minutes is released). Leave with `uninstall.ps1`.
 
