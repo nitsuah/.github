@@ -114,7 +114,9 @@ export function importProblems(file, src, { root, io, ignored }) {
     for (const { spec, names, index } of checkedImports(src)) {
         const line = src.slice(0, index).split('\n').length;
         if (spec.startsWith('node:')) {
-            if (/\.([mc]?js|jsx)$/.test(file)) out.push(...builtinProblems(spec, names, line));
+            // Only a statement, which starts its line or follows `;`: not JSX text such as <p>import {x} from '...'</p>.
+            const statement = /(?:^|;)[ \t]*$/.test(src.slice(src.lastIndexOf('\n', index - 1) + 1, index));
+            if (statement && /\.([mc]?js|jsx)$/.test(file)) out.push(...builtinProblems(spec, names, line));
             continue;
         }
         const found = target(file, spec, io);
