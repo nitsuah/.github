@@ -201,7 +201,8 @@ foreach ($o in $Owners) {
 & (Join-Path $PSScriptRoot 'setup.ps1') -HomePath $HomePath -CodePath $CodePath
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $trial = Join-Path $PSScriptRoot '../model-trial.mjs'
-if (Test-Path -LiteralPath $trial) {
+# Only for a model of its own: the control PC's router already runs imps, and one slow reply must not idle this PC.
+if ($LocalModel -and (Test-Path -LiteralPath $trial)) {
     Write-Host "`nmodel trial (can this model write code?):" -ForegroundColor Cyan
     & node $trial --write
     $verdict = $LASTEXITCODE
