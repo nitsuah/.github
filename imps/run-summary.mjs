@@ -178,6 +178,29 @@ export function writeStreamJsonMessage(stream, message, state) {
         return false;
     }
 }
+/**
+ * A follow-up for an Edit that failed again. `state` is a Map local to one run; `read` returns a file's text.
+ * Returns the message to send, or null.
+ */
+export function editRetryNudge(input = {}, error = '', state = new Map(), read = (f) => readFileSync(f, 'utf8')) {
+    const same = /No changes to make/i.test(error);
+    if (!same && !/String to replace not found/i.test(error)) return null;
+    const { file_path: file = '', old_string: old = '' } = input;
+    const key = `${file}\n${old}`;
+    const n = (state.get(key) || 0) + 1;
+    state.set(key, n);
+    if (n !== 2 && n !== 4) return null;
+    if (same) return 'old_string and new_string are identical, so this Edit can never change anything: the file already holds that text. Do not send it again. Run the runtest command, or change a different line.';
+    let lines;
+    try { lines = String(read(file)).split(/\r?\n/); } catch { return null; }
+    const words = new Set(String(old).match(/\w+/g) || []);
+    const score = (l) => (l.match(/\w+/g) || []).filter((w) => words.has(w)).length;
+    let best = 0;
+    lines.forEach((l, i) => { if (score(l) > score(lines[best])) best = i; });
+    const from = Math.max(0, best - 3);
+    const excerpt = lines.slice(from, from + 12).join('\n');
+    return `That exact Edit has failed ${n} times and will fail again. These are the current lines of the file from line ${from + 1}:\n${excerpt}\nCopy old_string from these lines exactly, or make a different change.`;
+}
 
 /**
  * The agent's own words for the salvage step, untruncated: the full `result`

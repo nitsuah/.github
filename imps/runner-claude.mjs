@@ -7,7 +7,7 @@ import { watchdogLimits, stallVerdict, appendTail, stderrForLedger, noModelReaso
 import { spawn } from 'node:child_process';
 import { readFileSync, existsSync, createWriteStream } from 'node:fs';
 import { join } from 'node:path';
-import { summarizeRun, resolveRouter, errorKind, repeatFailureGuard, progressNudge, writeStreamJsonMessage, cliTransportEnv } from './lib.mjs';
+import { summarizeRun, resolveRouter, errorKind, repeatFailureGuard, progressNudge, writeStreamJsonMessage, editRetryNudge, cliTransportEnv } from './lib.mjs';
 import { capFor } from './think-cap.mjs';
 import { HOME, rows } from './runner-ledger.mjs';
 
