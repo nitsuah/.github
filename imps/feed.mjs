@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { feedLanes, reclaimDockerCache } from './capacity.mjs';
 import { DEFAULTS } from './defaults.mjs';
+import { missingImports, snapFinds } from './feed-repair.mjs';
 import { feedOrder, feedPaused, pausedLine } from './feed-tiers.mjs';
 import { BRIEF_MARK, configNumber, isPidAlive, normalizeRepoExclusions, parseBriefAuthors } from './lib.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
@@ -212,15 +213,15 @@ async function taste({ repo, all, tree, why }) {
 const setAside = (repo, key, why) => { state.rejected[`${repo}:${key}`] = refusal(state.rejected[`${repo}:${key}`], why, [...scratch.getStore().planned].join('+'), new Date().toISOString()); };
 
 /** Two tries at a draft: the second one sees exactly which checks the first one failed. */
-async function draftFor(repo, prompt, pick, contents, testOnly) {
+async function draftFor(repo, prompt, pick, contents, testOnly, tree) {
     let problems = [];
     for (let n = 0; n < 2; n++) {
         const text = await ask(problems.length ? `${prompt}\n\nYour last answer was refused: ${problems.join('; ')}. Answer again in full.` : prompt, 16_000, { repo: testOnly ? null : repo });
         if (/^\W*NONE\W*:/m.test(text)) return { why: `drafter: ${text.trim().slice(0, 160)}` };
-        const draft = parseDraft(text);
+        const draft = parseDraft(text, contents);
         // Test code in an edit block is only an illustration: the TESTS list is what the imp works from.
-        draft.edits = draft.edits.filter((e) => e.file !== pick.test);
-        problems = draftProblems(draft, contents, limits, testOnly);
+        draft.edits = snapFinds(draft.edits.filter((e) => e.file !== pick.test), contents);
+        problems = [...draftProblems(draft, contents, limits, testOnly), ...missingImports(draft.edits, tree, pick.create)];
         if (!problems.length) return { draft };
     }
     return { why: problems.join('; ') };
@@ -245,7 +246,7 @@ async function fromTask({ repo, recipe, tree, items, why }) {
         contents[p] = t;
     }
     const testExists = tree.includes(pick.test);
-    const r = await draftFor(repo, draftPrompt({ repo, item, pick, contents, testText: testExists ? file(repo, pick.test) || '' : '' }), pick, contents, false);
+    const r = await draftFor(repo, draftPrompt({ repo, item, pick, contents, testText: testExists ? file(repo, pick.test) || '' : '' }), pick, contents, false, tree);
     return r.draft ? { item, pick, contents, draft: r.draft, testExists, testOnly: false } : no(r.why);
 }
 
@@ -285,7 +286,7 @@ async function fromSlice({ repo, recipe, tree, item, why }) {
     const pick = { sources: s.sources, create: s.create, test: s.test };
     const work = { ...item, text: `${item.text}\n\nWrite only this slice of it: ${s.slice}` };
     const testExists = tree.includes(s.test);
-    const r = await draftFor(repo, draftPrompt({ repo, item: work, pick, contents, testText: testExists ? file(repo, s.test) || '' : '' }), pick, contents, false);
+    const r = await draftFor(repo, draftPrompt({ repo, item: work, pick, contents, testText: testExists ? file(repo, s.test) || '' : '' }), pick, contents, false, tree);
     if (r.draft?.edits.some((e) => !s.sources.includes(e.file) && e.file !== s.create)) return no('edits a file it was only given to read');
     return r.draft ? { item: work, pick, contents, draft: r.draft, testExists, testOnly: false, slice: s.slice } : no(r.why);
 }
@@ -337,7 +338,7 @@ async function fromModule({ repo, recipe, tree, fresh, why }) {
         drafts++;
         const pick = { sources: [m.path], test: m.test };
         const contents = { [m.path]: text };
-        const r = await draftFor(repo, testPrompt({ repo, pick, contents, example }), pick, contents, true);
+        const r = await draftFor(repo, testPrompt({ repo, pick, contents, example }), pick, contents, true, tree);
         const title = `No test file covers \`${m.path}\`.`;
         if (r.draft) return { item: { title, text: title, key: taskKey(m.path) }, pick, contents, draft: r.draft, testExists: false, testOnly: true };
         setAside(repo, taskKey(m.path), r.why);
