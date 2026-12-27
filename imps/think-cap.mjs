@@ -17,6 +17,7 @@
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { helpFailedEdits } from './edit-help.mjs';
 
 // 3000 until 2026-12-25: it fired 4-6 times a run at 55-95 s each, about a third of the 15 minutes. In passing runs only 13 of
 // 1448 steps thought for 1500-3000 tokens and then acted, so 1500 cuts the wait in half and costs little.
@@ -60,9 +61,10 @@ export function reasoningMeter(capTokens = THINK_CAP_TOKENS) {
     };
 }
 
-export async function startThinkCap({ upstream, capTokens = THINK_CAP_TOKENS, retryHeadersMs = RETRY_HEADERS_MS, fetchImpl = fetch } = {}) {
+export async function startThinkCap({ upstream, capTokens = THINK_CAP_TOKENS, retryHeadersMs = RETRY_HEADERS_MS, fetchImpl = fetch, cwd = process.cwd(), editHelp = process.env.IMPS_EDIT_HELP !== '0' } = {}) {
     const base = new URL(upstream);
     const stats = { requests: 0, capped: 0, retryFailed: 0 };
+    const seen = new Map(); // failed Edits already explained in this run
     const server = createServer(async (req, res) => {
         const gone = new AbortController();
         res.on('close', () => { if (!res.writableEnded) gone.abort(); });
@@ -70,13 +72,18 @@ export async function startThinkCap({ upstream, capTokens = THINK_CAP_TOKENS, re
         try {
             const chunks = [];
             for await (const c of req) chunks.push(c);
-            const raw = Buffer.concat(chunks);
+            let raw = Buffer.concat(chunks);
             const headers = copyHeaders(req.headers);
             const call = (body, signal) => fetchImpl(base.origin + req.url, { method: req.method, headers, signal, ...(body?.length ? { body } : {}) });
             const pipe = async (r) => { for await (const c of r.body || []) res.write(c); };
             let body = null;
             if (req.method === 'POST' && /\/messages(\?|$)/.test(req.url)) try { body = JSON.parse(raw); } catch { /* passed through as is */ }
             stats.requests++;
+            if (body && editHelp) try {
+                const added = helpFailedEdits(body, { seen, cwd });
+                if (added) stats.editHelp = (stats.editHelp || 0) + added;
+                if ([...seen.values()].some(Boolean)) raw = Buffer.from(JSON.stringify(body));
+            } catch { /* the request goes on as it was */ }
             const first = new AbortController();
             const r = await call(raw, AbortSignal.any([gone.signal, first.signal]));
             const sse = /event-stream/.test(r.headers.get('content-type') || '');
@@ -132,11 +139,11 @@ export async function startThinkCap({ upstream, capTokens = THINK_CAP_TOKENS, re
 }
 
 /** { env, stats, close } for one run: `env` goes through a cap when it can. A cap that cannot start never stops the run; IMPS_THINK_CAP=0 turns it off. */
-export async function capFor(env, { start = startThinkCap, src = process.env } = {}) {
+export async function capFor(env, { start = startThinkCap, src = process.env, cwd } = {}) {
     const plain = { env, stats: null, close: async () => {} };
     if (src.IMPS_THINK_CAP === '0' || !env.ANTHROPIC_BASE_URL) return plain;
     try {
-        const cap = await start({ upstream: env.ANTHROPIC_BASE_URL, capTokens: Number(src.IMPS_THINK_CAP_TOKENS) || THINK_CAP_TOKENS });
+        const cap = await start({ upstream: env.ANTHROPIC_BASE_URL, capTokens: Number(src.IMPS_THINK_CAP_TOKENS) || THINK_CAP_TOKENS, cwd });
         return { env: { ...env, ANTHROPIC_BASE_URL: cap.url }, stats: cap.stats, close: cap.close };
     } catch (e) {
         console.error(`think-cap not started (${e.message}); running without it`);
