@@ -7,7 +7,7 @@ import { watchdogLimits, stallVerdict, appendTail, stderrForLedger, noModelReaso
 import { spawn } from 'node:child_process';
 import { readFileSync, existsSync, createWriteStream } from 'node:fs';
 import { join } from 'node:path';
-import { summarizeRun, resolveRouter, errorKind, repeatFailureGuard, progressNudge, writeStreamJsonMessage, cliTransportEnv } from './lib.mjs';
+import { summarizeRun, resolveRouter, errorKind, repeatFailureGuard, progressNudge, writeStreamJsonMessage, cliTransportEnv, editRetryNudge } from './lib.mjs';
 import { capFor } from './think-cap.mjs';
 import { HOME, rows } from './runner-ledger.mjs';
 
@@ -139,6 +139,8 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     // Guard state (local to this run). A failed/backpressured stdin write disables
     // only future guard messages; it never terminates or gates the worker.
     const guardState = { counts: new Map(), nudged: new Set() };
+    const editCalls = new Map();
+    const editFailures = new Map();
     const progressSent = new Set();
     const stdinState = { disabled: false, closed: false };
     let promptSent = false;
