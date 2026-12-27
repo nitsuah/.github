@@ -2,7 +2,7 @@
 # when to restart or open a new terminal, and hands over to install/join.ps1. Run it again until it says joined.
 #   powershell -ExecutionPolicy Bypass -File imps-bootstrap.ps1 -RouterUrl http://<control PC name>:20128
 [CmdletBinding()]
-param([string]$RouterUrl = '', [switch]$Check)
+param([string]$RouterUrl = '', [switch]$Check, [switch]$LocalModel)
 # Not 'Stop': 5.1 turns any line a native command writes to stderr into a terminating error. Exit codes are checked.
 $ErrorActionPreference = 'Continue'
 if (-not (Test-Path function:Update-Path)) {
@@ -70,5 +70,6 @@ if ($LASTEXITCODE -ne 0) { Stop-Here "Could not fetch the kit into $kit (delete 
 $join = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $kit 'imps/install/join.ps1'))
 if ($RouterUrl) { $join += '-RouterUrl', $RouterUrl }
 if ($Check) { $join += '-Check' }
+if ($LocalModel) { $join += '-LocalModel' }
 & pwsh @join
 exit $LASTEXITCODE

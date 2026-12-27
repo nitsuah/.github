@@ -12,7 +12,8 @@ foreach ($d in 'imps/install', 'appdata', 'local', 'profile', 'nopath') { New-It
 Copy-Item (Join-Path $PSScriptRoot 'join.ps1') (Join-Path $Root 'imps/install/join.ps1') -Force
 Copy-Item (Join-Path $PSScriptRoot '../bootstrap.ps1') (Join-Path $Root 'imps/bootstrap.ps1') -Force
 "Add-Content (Join-Path `$global:FakeRoot 'calls.txt') 'setup.ps1'; exit 0" | Set-Content (Join-Path $Root 'imps/install/setup.ps1')
-foreach ($v in 'NINEROUTER_URL', 'NINEROUTER_KEY', 'IMPS_HOME', 'IMPS_CODE', 'IMPS_CLAUDE_BIN') { Remove-Item "env:$v" -ErrorAction SilentlyContinue }
+if ($null -ne $S.trial) { '' | Set-Content (Join-Path $Root 'imps/model-trial.mjs') }
+foreach ($v in 'IMPS_CLI_CONTEXT_TOKENS', 'NINEROUTER_URL', 'NINEROUTER_KEY', 'IMPS_HOME', 'IMPS_CODE', 'IMPS_CLAUDE_BIN') { Remove-Item "env:$v" -ErrorAction SilentlyContinue }
 $env:APPDATA = Join-Path $Root 'appdata'; $env:LOCALAPPDATA = Join-Path $Root 'local'; $env:USERPROFILE = Join-Path $Root 'profile'
 $env:COMPUTERNAME = 'NEWPC'; $env:PATH = Join-Path $Root 'nopath'
 
@@ -40,7 +41,7 @@ $global:Fakes = @{
         elseif ($line -like 'repo clone*') { New-Item -ItemType Directory -Force $args[3] | Out-Null }
     }
 }
-foreach ($t in @($S.have)) { if ($Fakes[$t]) { Set-Item "function:global:$t" $Fakes[$t] } elseif ($t -eq 'claude') { Add-Claude } }
+foreach ($t in @($S.have | Where-Object { $_ })) { if ($Fakes[$t]) { Set-Item "function:global:$t" $Fakes[$t] } elseif ($t -eq 'claude') { Add-Claude } }
 function global:winget {
     Log "winget $args"; $global:LASTEXITCODE = 0
     $name = @{ 'Git.Git' = 'git'; 'OpenJS.NodeJS.LTS' = 'node'; 'GitHub.cli' = 'gh'; 'Docker.DockerDesktop' = 'docker'; 'Microsoft.PowerShell' = 'pwsh' }[$args[3]]
@@ -56,7 +57,24 @@ function global:Invoke-WebRequest($Uri, $Headers, $TimeoutSec, [switch]$SkipHttp
     Log "web $Uri"
     if ($S.routerDown) { throw 'unreachable' }
     $key = if ($Headers) { $Headers['x-api-key'] }
-    [pscustomobject]@{ StatusCode = $(if ($key -eq 'good') { 200 } else { 401 }); Content = '{"data":[{"id":"local-coder:30b"}]}' }
+    $ok = $key -in 'good', ('ab' * 32)
+    if ($S.gateNoMessages -and "$Uri" -like '*/messages') { $ok = $false }
+    [pscustomobject]@{ StatusCode = $(if ($ok) { 200 } else { 401 }); Content = '{"data":[{"id":"local-coder:30b"}]}' }
+}
+
+if ($S.script -eq 'live') {
+    $stateDir = Join-Path $Root 'home'; New-Item -ItemType Directory -Force $stateDir | Out-Null
+    $runner = $Root; $router = @{ BaseUrl = 'http://router/v1' }; $claudeBin = 'fake-claude'; $failed = $false
+    function Ok($m) { "ok $m" }
+    function Bad($m) { "!! $m"; $script:failed = $true }
+    function Info($m) { ".. $m" }
+    function fake-claude { Log "claude $env:ANTHROPIC_BASE_URL $args"; $global:LASTEXITCODE = 0; if (-not $S.silent) { 'ready' } }
+    function schtasks { Log "schtasks $args"; $global:LASTEXITCODE = 0; if ($args[0] -eq '/Run') { @($S.taskSees) | Set-Content (Join-Path $stateDir 'task-probe.txt') } }
+    function docker { $global:LASTEXITCODE = 0 }
+    function node { "heartbeat -> fake ($env:COMPUTERNAME)" }
+    function Start-Sleep { }
+    . (Join-Path $PSScriptRoot 'doctor-live.ps1')
+    exit [int]$failed
 }
 
 $params = @{}
