@@ -218,7 +218,7 @@ async function draftFor(repo, prompt, pick, contents, testOnly) {
     for (let n = 0; n < 2; n++) {
         const text = await ask(problems.length ? `${prompt}\n\nYour last answer was refused: ${problems.join('; ')}. Answer again in full.` : prompt, 16_000, { repo: testOnly ? null : repo });
         if (/^\W*NONE\W*:/m.test(text)) return { why: `drafter: ${text.trim().slice(0, 160)}` };
-        const draft = parseDraft(text);
+        const draft = parseDraft(text, contents);
         // Test code in an edit block is only an illustration: the TESTS list is what the imp works from.
         draft.edits = snapFinds(draft.edits.filter((e) => e.file !== pick.test), contents);
         problems = draftProblems(draft, contents, limits, testOnly);

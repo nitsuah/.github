@@ -149,9 +149,9 @@ export function moduleProblem(text = '') {
 }
 
 /** The drafter's answer: { title, why, edits: [{ file, find, replace }], tests }. */
-export function parseDraft(text = '') {
+export function parseDraft(text = '', contents = {}) {
     // A new file has an empty FIND, with or without a blank line in it.
-    const src = repairBlocks(String(text).replace(/\r\n/g, '\n')).replace(/^(<{5,} FIND)\n(={5,})$/gm, '$1\n\n$2');
+    const src = repairBlocks(String(text).replace(/\r\n/g, '\n'), contents).replace(/^(<{5,} FIND)\n(={5,})$/gm, '$1\n\n$2');
     const edits = [];
     // One block per match: neither part may run across another block's FIND/REPLACE marker or FILE header,
     // so a malformed block is dropped without swallowing the valid one after it.

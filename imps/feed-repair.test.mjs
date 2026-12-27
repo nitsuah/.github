@@ -57,3 +57,28 @@ test('snapFinds rewrites a FIND that differs only in indentation, and only when 
     same('if x:\nreturn 1', '  if x:\n      return 1\n'); // the indent is not one shift
     same('  a();', 'a();\n', 'b();'); // the new code is indented less than the block it came from
 });
+
+test('a second block without its FILE line goes to the one file that holds its FIND once', () => {
+    const contents = { 'a.js': 'const a = 1;\nconst b = 1;\n', 'b.js': 'const c = 1;\n' };
+    const block = (find, to) => ['<<<<<<< FIND', find, '=======', to, '>>>>>>> REPLACE'];
+    const d = parseDraft([...head, 'FILE: a.js', ...block('const a = 1;', 'const a = 2;'), ...block('const c = 1;', 'const c = 2;'), ...tests].join('\n'), contents);
+    assert.deepEqual(d.edits.map((e) => e.file), ['a.js', 'b.js']);
+    assert.equal(d.unread, undefined);
+    for (const find of ['const', 'const z = 1;']) {
+        const bad = parseDraft([...head, ...block(find, 'x'), ...tests].join('\n'), contents);
+        assert.deepEqual([bad.edits.length, bad.unread], [0, 1], find);
+    }
+});
+
+test('a missing end line is supplied before the test list or the next file, and SEARCH reads as FIND', () => {
+    const d = parseDraft([...head, 'FILE: a.js', '```js', '<<<<<<< SEARCH', 'const a = 1;', '=======', 'const a = 2;', '```', '', 'FILE: b.js', '<<<<<<< FIND', 'const c = 1;', '<<<<<<< REPLACE', 'const c = 2;', '```', ...tests].join('\n'));
+    assert.deepEqual(d.edits, [{ file: 'a.js', find: 'const a = 1;', replace: 'const a = 2;' }, { file: 'b.js', find: 'const c = 1;', replace: 'const c = 2;' }]);
+    assert.equal(d.unread, undefined);
+    assert.equal(d.tests.length, 2);
+    const cut = parseDraft([...head, 'FILE: a.js', '<<<<<<< FIND', 'const a = 1;', '=======', 'const a ='].join('\n'));
+    assert.deepEqual([cut.edits.length, cut.unread], [0, 1], 'an answer that just stops is not closed');
+});
+
+test('a kept <type> placeholder in the title is read as the type', () => {
+    assert.equal(tidyTitle('<fix>(rsi): remove the early exit'), 'fix(rsi): remove the early exit');
+});
