@@ -80,3 +80,14 @@ test('host globals, plain scripts, JSX and declared names are not reported', () 
         assert.equal(one('d.mjs', 'export default (a) => a;\n'), '');
     });
 });
+
+test('comments, custom-element JSX and quoted methods stay silent; the line is the call, not a string', () => {
+    repo({}, ({ put, say }) => {
+        const one = (f, text) => { put({ [f]: text }); return say(f, 'Write'); };
+        assert.equal(one('script.js', '/*\nexport const x = 1;\n*/\nsharedHelper();\n'), '');
+        assert.equal(one('view.js', 'export const v = () => <my-element>click (here)</my-element>;\n'), '');
+        assert.equal(one('q.mjs', 'export const o = { "run"(cb) { cb(); } };\n'), '');
+        assert.equal(one('c.mjs', 'export const o = { [Symbol.iterator](cb) { cb(); } };\n'), '');
+        assert.match(one('s.mjs', 'export const s = "missing()";\nmissing?.();\n'), /s\.mjs:2: 'missing\(\)'/);
+    });
+});

@@ -129,7 +129,7 @@ const HOST = new Set(('alert confirm prompt requestAnimationFrame cancelAnimatio
 const HOST_LIKE = /^(?:HTML\w*Element|\w+(?:Event|Observer))$/;
 
 // A name followed by `(` that is not a member call.
-const CALL = /(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g;
+const CALL = /(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?:\?\.\s*)?\(/g;
 
 /**
  * Calls of a name the file never declares or imports: a ReferenceError at run time, which an empty `catch` can hide
@@ -137,15 +137,18 @@ const CALL = /(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g;
  * ES modules only, because a plain script shares its globals with other files. JSX is left alone.
  */
 export function uncalledProblems(file, src) {
-    const esm = file.endsWith('.mjs') || (file.endsWith('.js') && /^\s*(?:import|export)\b/m.test(src));
-    // JSX text reads as code. mask() keeps a closing tag and blanks one inside a string.
-    if (!esm || /<\/(?:[A-Za-z][\w.]*)?>/.test(mask(src).code)) return [];
+    // mask() keeps code and tags and blanks comments and string text, at the same length.
+    const { code } = mask(src);
+    const esm = file.endsWith('.mjs') || (file.endsWith('.js') && /^\s*(?:import|export)\b/m.test(code));
+    // Left alone: JSX text reads as code, and the scanner cannot see the parameters of a quoted or computed method.
+    if (!esm || /<\/(?:[A-Za-z][\w.:-]*)?>/.test(code) || /["'\]]\s*\([^()]*\)\s*\{/.test(code)) return [];
     const declared = new Set([...src.matchAll(/\/\*\s*globals?\s+([^*]+)\*\//g)].flatMap((m) => m[1].split(/[\s,]+/).map((g) => g.split(':')[0])));
-    const lines = src.split('\n');
+    const calls = [...code.matchAll(CALL)];
     return undefinedCalls(src)
         .filter((n) => !HOST.has(n) && !HOST_LIKE.test(n) && !declared.has(n) && !(n === 'require' && !file.endsWith('.mjs')))
         .map((n) => {
-            const line = lines.findIndex((l) => !/^\s*(?:\/\/|\*|\/\*)/.test(l) && [...l.matchAll(CALL)].some((m) => m[1] === n)) + 1;
-            return { line: line || 1, key: `call ${n}`, message: `'${n}()' is called but never imported or declared in this file` };
+            const at = calls.find((m) => m[1] === n)?.index;
+            const line = at === undefined ? 1 : code.slice(0, at).split('\n').length;
+            return { line, key: `call ${n}`, message: `'${n}()' is called but never imported or declared in this file` };
         });
 }
