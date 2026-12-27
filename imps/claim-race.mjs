@@ -6,6 +6,7 @@ import { claimExpired, parseClaim } from './claims.mjs';
 
 export const CLAIM_SETTLE_MS = 4000;
 const TAKEN = ['imp:working', 'imp:pr', 'imp:failed', 'imp:needs-human'];
+const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
 /** Pure: why claim `cid` does not hold the issue, or null when it does. */
 export function claimLost({ labels = [], comments = [], cid, machine, now = Date.now() }) {
@@ -20,7 +21,7 @@ export function claimLost({ labels = [], comments = [], cid, machine, now = Date
 }
 
 /** Reads the issue back after our claim is posted. Returns why we must leave it (our comment is then gone), or null. A failed read also leaves it. */
-export async function settleClaim({ gh, slug, number, cid, machine, now = Date.now, pause = (ms) => new Promise((r) => { setTimeout(r, ms); }) }) {
+export async function settleClaim({ gh, slug, number, cid, machine, now = Date.now, pause = sleep }) {
     if (!cid) return 'the claim comment could not be posted';
     let why;
     try {
@@ -32,4 +33,22 @@ export async function settleClaim({ gh, slug, number, cid, machine, now = Date.n
     } catch (e) { why = `the claim could not be checked: ${String(e.message).slice(0, 120)}`; }
     if (why) { try { gh(['api', '-X', 'DELETE', `repos/${slug}/issues/comments/${cid}`]); } catch { /* it expires in 90 minutes */ } }
     return why;
+}
+
+/**
+ * The machine that took the issue over while we ran (our claim expired: the machine slept, or GitHub was out of reach), or
+ * null. Two reads, because a bid that lost is on the issue for a few seconds. A failed read says null.
+ */
+export async function takenOver({ gh, slug, number, cid, machine, since, pause = sleep }) {
+    if (!cid) return null;
+    const later = () => JSON.parse(gh(['api', `repos/${slug}/issues/${number}/comments?per_page=100&since=${since}`]) || '[]')
+        .filter((c) => Number(c.id) > Number(cid)).map((c) => ({ id: c.id, ...parseClaim(c.body || '') }))
+        .find((p) => p.machine && !p.legacy && p.machine !== machine);
+    try {
+        const first = later();
+        if (!first) return null;
+        await pause(2 * CLAIM_SETTLE_MS);
+        const again = later();
+        return again?.id === first.id ? again.machine : null;
+    } catch { return null; }
 }
