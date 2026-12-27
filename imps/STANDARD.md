@@ -103,7 +103,7 @@ Source of truth: `defaults.mjs`. `node imps/check-defaults.mjs` fails if this ta
 
 | Limit | Value | Where |
 | --- | --- | --- |
-| Turn cap per model run | imp 60 (0 disables), fix round 25, reviewer 25 (it is told to answer by ~18) | `runClaude({ maxTurns })` |
+| Turn cap per model run | imp and fix round 60 (`maxTurns` in `~/.imps/config.json`; 0 disables), reviewer 25 (it is told to answer by ~18) | `runClaude({ maxTurns })` |
 | Wall clock per run | imp 15 min (`defaults.runMinutes`), fix 20, review 12 | `--minutes` |
 | Overflow cycle | after the main cycle has held the lock 4 min (`defaults.overflowAfterMs`), one pick-only cycle on repos it isn't touching. A repo is free again as soon as its own lane ends, and both cycles together run at most `concurrency` + `concurrencyBurst` imps (each always gets one lane). Locks are created exclusively and released only by their owner; each cycle publishes its busy repos (imps and fix rounds) and its unstarted picks, which count against the other cycle's daily cap. Run ids carry the repo (`imp_<time>_<issue>_<repo>`). Lock updates are atomic (temp file + rename); the protocol is `locks.mjs` | `config.json` `overflowAfterMs`, `IMPS_OVERFLOW=0` |
 | Imps per cycle | at least 5, up to 6 per repo, lanes sized to the machine (same-repo imps run in sequence) | `dispatch.mjs --max/--per-repo/--concurrency` |
