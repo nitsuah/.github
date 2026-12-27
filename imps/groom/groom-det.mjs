@@ -24,7 +24,7 @@ import { runnerBaseCheck } from './groom-base.mjs';
 export const GROOM_MARK = '<!-- imp-groom';
 const SKIP_LABEL = /^(?:parked|safety-critical|ux-review|security|needs-review|blocked|wontfix|duplicate|epic|tracking|vuln:.*|bot:.*|felguard:(?:lane-.*|needs-austin|lockfile))$/i;
 const BOOKKEEPING = /^\s*(?:imps heartbeat|felguard: needs austin|repo-health|triage:|decision:)|\bheartbeat\b|roll-?up/i;
-const AUSTIN_ONLY = /\b(?:YOKAI|GHASTLY)\b|\btoken has no access\b|\b(?:rotate|mint|set) (?:the |a |an )?(?:\w+ )?(?:token|secret|api key)\b|\bkey custody\b|\bprivate key\b|\bbilling\b|\bdashboard\b/i;
+const AUSTIN_ONLY = /\b(?:YOKAI|GHASTLY)\b|\btoken has no access\b|\b(?:rotate|mint|set) (?:the |a |an )?(?:\w+ )?(?:token|secret|api key)\b|\bkey custody\b|\bprivate key\b|(?<![\/.-])\bbilling\b(?![\/-])|(?<![\/.-])\bdashboard\b(?![\/-])/i;
 export const RESEARCH = /^\s*research\b|\bprimary sources?\b|\bverify\b[^.\n]{0,60}\bsources?\b/i;
 const PARENT = /\btracking issue\b|\bparent (?:tracker|issue)\b|\bchild(?:ren)? (?:lifecycle|issues?)\b|<!-- imp-epic -->|<!-- imp-triage -->/i;
 const FELL_OUT = /<!-- imp-commit-recovery-failed -->|<!-- felguard \{[^}]*"remedy":"split"[^}]*\} -->|<!-- imp-run \{[^}]*\} -->/;

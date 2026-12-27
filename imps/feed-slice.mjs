@@ -14,7 +14,8 @@ export function splitItem(issue = {}, owner) {
     if (!labels.includes(SPLIT_LABEL) || String(issue.author?.login).toLowerCase() !== String(owner).toLowerCase()) return null;
     // A slice is never sliced again: kryptos#401 failed, and #402 and #403 were the same idea, each "part of" the one before.
     if (/^Filed by the imps feeder\.\s*$/m.test(String(issue.body || ''))) return null;
-    if (labels.some((l) => /^security$|^ux-review$|^parked$|^taste:veto$|^imp:(?:ready|working|pr)$/.test(l))) return null;
+    // `imp:ready` does not hold a split back: the dispatcher never runs an `imp:split` issue, so the pair stalled for good (fire#889).
+    if (labels.some((l) => /^security$|^ux-review$|^parked$|^taste:veto$|^imp:(?:working|pr)$/.test(l))) return null;
     // A tastemaker plan with its own ordered `## Slices` is the splitter's (split-plan.mjs), not the feeder's.
     if (planItem(issue, owner)) return null;
     const item = { title: issue.title, text: `${issue.title}\n${String(issue.body || '').slice(0, 5000)}`, key: `issue-${issue.number}`, parent: issue.number };

@@ -20,6 +20,9 @@ test('skipReason: exclusion labels, Austin-only, bookkeeping and research stay o
     for (const l of ['parked', 'safety-critical', 'ux-review', 'security', 'vuln:needs-human', 'bot:repo-health', 'felguard:lane-verify', 'imp:failed'])
         assert.ok(skipReason(issue({ labels: [{ name: l }] })), l);
     assert.match(skipReason(issue({ title: 'Deploy fails: Cloudflare token has no access to the Worker' })), /Austin/);
+    assert.match(skipReason(issue({ title: 'Set the price in the Stripe dashboard.' })), /Austin/);
+    // vigil#769: a repo path is not a third-party console.
+    assert.equal(skipReason(issue({ body: 'Add `components/dashboard/BranchModal.tsx` and lib/billing/plan.ts' })), null);
     assert.match(skipReason(issue({ title: 'imps heartbeat: YOKAI' })), /bookkeeping/);
     assert.match(skipReason(issue({ title: 'research: verify Sanborn K4 statements against primary sources' })), /browser/);
     assert.match(skipReason(issue({ repo: 'security-program' })), /never groomed/);
