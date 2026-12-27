@@ -127,3 +127,47 @@ test('bootstrap: virtualization off or Docker not running says what to do; -Chec
   assert.match(check.out, /Not installed yet/);
   assert.doesNotMatch(check.calls, /winget install|start |clone/);
 });
+
+const TOKEN = 'ab'.repeat(32);
+const local = (extra) => ({ have: ALL, params: { LocalModel: true }, ...extra });
+const withNode = (t) => {
+  const m = machine(t);
+  m.put('code/motor-pool/.env.model-node', `MODEL_NODE_TOKEN=${TOKEN}\nMODEL_NODE_PORT=11435\nMODEL_NODE_CONTEXT=32768\n`);
+  return m;
+};
+
+test('-LocalModel uses the model node and never prints its token', { skip }, (t) => {
+  const m = withNode(t);
+  const r = m.run(local({ trial: 0 }));
+  assert.equal(r.code, 0, r.out);
+  assert.ok(!r.out.includes(TOKEN) && !r.calls.includes(TOKEN));
+  assert.doesNotMatch(r.calls, /read-host/);
+  const env = m.json('user-env.json');
+  assert.deepEqual([env.NINEROUTER_URL, env.NINEROUTER_KEY, env.IMPS_CLI_CONTEXT_TOKENS], ['http://127.0.0.1:11435/v1', TOKEN, '32768']);
+  const cfg = m.json('home/config.json');
+  assert.deepEqual([cfg.model, cfg.concurrency, cfg.roles], ['local-coder:30b', 1, ['dispatch']]);
+  assert.match(r.calls, /node .*model-trial\.mjs --write/);
+});
+
+test('a model the trial does not pass for code writes no code, until a later run passes it', { skip }, (t) => {
+  const m = withNode(t);
+  for (const [trial, why] of [[3, /reviews only/], [4, /neither/], [1, /trial failed/]]) {
+    const r = m.run(local({ trial }));
+    assert.equal(r.code, 0, r.out);
+    assert.deepEqual(m.json('home/config.json').roles, [], r.out);
+    assert.match(r.out, why);
+    assert.match(r.out, /-RouterIp/);
+  }
+  m.run(local({ trial: 0 }));
+  assert.deepEqual(m.json('home/config.json').roles, ['dispatch']);
+});
+
+test('-LocalModel stops before writing when the node is missing or its gate refuses an imp', { skip }, (t) => {
+  const none = machine(t).run(local());
+  assert.equal(none.code, 1);
+  assert.match(none.out, /model-node\.ps1/);
+  const r = withNode(t).run(local({ gateNoMessages: true }));
+  assert.equal(r.code, 1, r.out);
+  assert.match(r.out, /\/v1\/v1\/messages with x-api-key/);
+  assert.doesNotMatch(r.calls, /setenv/);
+});

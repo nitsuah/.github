@@ -12,7 +12,8 @@ foreach ($d in 'imps/install', 'appdata', 'local', 'profile', 'nopath') { New-It
 Copy-Item (Join-Path $PSScriptRoot 'join.ps1') (Join-Path $Root 'imps/install/join.ps1') -Force
 Copy-Item (Join-Path $PSScriptRoot '../bootstrap.ps1') (Join-Path $Root 'imps/bootstrap.ps1') -Force
 "Add-Content (Join-Path `$global:FakeRoot 'calls.txt') 'setup.ps1'; exit 0" | Set-Content (Join-Path $Root 'imps/install/setup.ps1')
-foreach ($v in 'NINEROUTER_URL', 'NINEROUTER_KEY', 'IMPS_HOME', 'IMPS_CODE', 'IMPS_CLAUDE_BIN') { Remove-Item "env:$v" -ErrorAction SilentlyContinue }
+if ($null -ne $S.trial) { '' | Set-Content (Join-Path $Root 'imps/model-trial.mjs') }
+foreach ($v in 'IMPS_CLI_CONTEXT_TOKENS', 'NINEROUTER_URL', 'NINEROUTER_KEY', 'IMPS_HOME', 'IMPS_CODE', 'IMPS_CLAUDE_BIN') { Remove-Item "env:$v" -ErrorAction SilentlyContinue }
 $env:APPDATA = Join-Path $Root 'appdata'; $env:LOCALAPPDATA = Join-Path $Root 'local'; $env:USERPROFILE = Join-Path $Root 'profile'
 $env:COMPUTERNAME = 'NEWPC'; $env:PATH = Join-Path $Root 'nopath'
 
@@ -56,7 +57,9 @@ function global:Invoke-WebRequest($Uri, $Headers, $TimeoutSec, [switch]$SkipHttp
     Log "web $Uri"
     if ($S.routerDown) { throw 'unreachable' }
     $key = if ($Headers) { $Headers['x-api-key'] }
-    [pscustomobject]@{ StatusCode = $(if ($key -eq 'good') { 200 } else { 401 }); Content = '{"data":[{"id":"local-coder:30b"}]}' }
+    $ok = $key -in 'good', ('ab' * 32)
+    if ($S.gateNoMessages -and "$Uri" -like '*/messages') { $ok = $false }
+    [pscustomobject]@{ StatusCode = $(if ($ok) { 200 } else { 401 }); Content = '{"data":[{"id":"local-coder:30b"}]}' }
 }
 
 $params = @{}

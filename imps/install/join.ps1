@@ -8,6 +8,7 @@
 #   pwsh -File imps/join.ps1 -Install                            # install missing tools with winget/npm, then rerun
 #   pwsh -File imps/join.ps1 -RouterUrl http://192.168.1.20:20128   # join, using the 9router on another machine
 #   pwsh -File imps/join.ps1                                     # join, with a 9router on this machine
+#   pwsh -File imps/join.ps1 -LocalModel                         # join on motor-pool's model node on this machine, no 9router
 #
 # Asks for the 9router key once (typed hidden, saved to your user environment). Safe to rerun. Undo: imps/uninstall.ps1.
 [CmdletBinding()]
@@ -18,7 +19,8 @@ param(
     [string]$HomePath = $(if ($env:IMPS_HOME) { $env:IMPS_HOME } else { Join-Path $env:USERPROFILE '.imps' }),
     [string]$CodePath = $(if ($env:IMPS_CODE) { $env:IMPS_CODE } else { Join-Path $env:USERPROFILE 'code' }),
     [switch]$Check,
-    [switch]$Install
+    [switch]$Install,
+    [switch]$LocalModel
 )
 $ErrorActionPreference = 'Stop'
 $bad = 0
@@ -81,6 +83,19 @@ if ($skew -gt 120) { Bad "clock is off by $([int]$skew) s" 'Settings > Time & la
 $saved = if ($env:NINEROUTER_URL) { $env:NINEROUTER_URL } else { Get-UserEnv 'NINEROUTER_URL' } # an old terminal does not see the saved one
 $url = if ($RouterUrl) { $RouterUrl } elseif ($saved) { $saved } else { 'http://localhost:20128' }
 $url = $url.TrimEnd('/') -replace '/v1$', ''
+$pool = Join-Path $CodePath 'motor-pool'
+$node = @{ MODEL_NODE_PORT = '11435' }
+if ($LocalModel) {
+    $envFile = Join-Path $pool '.env.model-node'
+    if (Test-Path -LiteralPath $envFile) {
+        foreach ($line in Get-Content -LiteralPath $envFile) { if ($line -match '^(MODEL_NODE_\w+)=(.+)$') { $node[$Matches[1]] = $Matches[2].Trim() } }
+    }
+    $url = "http://127.0.0.1:$($node.MODEL_NODE_PORT)"
+    if (-not $node.MODEL_NODE_TOKEN) {
+        if (-not $Check -and -not (Test-Path -LiteralPath $pool)) { & gh repo clone "$($Owners[0])/motor-pool" $pool -- -q }
+        Bad 'no local model set up yet' "In $pool run: powershell -ExecutionPolicy Bypass -File scripts/model-node.ps1   then rerun this."
+    }
+}
 $code = 0
 try { $code = [int](Invoke-WebRequest "$url/v1/models" -TimeoutSec 6 -SkipHttpErrorCheck).StatusCode } catch { $code = 0 }
 if ($code -gt 0 -and $code -lt 500) { Ok "9router answers at $url" } else {
@@ -93,12 +108,30 @@ if ($code -gt 0 -and $code -lt 500) { Ok "9router answers at $url" } else {
 "@
 }
 if ($code -eq 200 -and -not $env:NINEROUTER_KEY) { Note 'that router lists models without a key; turn on its API key requirement before sharing it' }
+$model = $null
+if ($LocalModel -and $node.MODEL_NODE_TOKEN) {
+    # Ask as an imp will: the CLI adds /v1/messages to a base that ends in /v1, and sends x-api-key. 9router accepts the
+    # doubled path; the model list alone does not show that the gate does.
+    $headers = @{ 'x-api-key' = $node.MODEL_NODE_TOKEN; Authorization = "Bearer $($node.MODEL_NODE_TOKEN)"; 'anthropic-version' = '2023-06-01' }
+    try {
+        $model = ((Invoke-WebRequest "$url/v1/models" -Headers $headers -TimeoutSec 30 -SkipHttpErrorCheck).Content | ConvertFrom-Json).data[0].id
+        $ask = @{ model = $model; max_tokens = 512; messages = @(@{ role = 'user'; content = 'say ok' }) } | ConvertTo-Json -Depth 4
+        $status = [int](Invoke-WebRequest "$url/v1/v1/messages" -Method POST -Headers $headers -Body $ask -ContentType 'application/json' -TimeoutSec 900 -SkipHttpErrorCheck).StatusCode
+    } catch { $status = 0 }
+    if ($model -and $status -eq 200) { Ok "local model $model answers" }
+    else { Bad "the model node does not answer an imp ($url/v1/v1/messages: $status)" 'Run scripts/model-node.ps1 again. 401 or 404: its gate (motor-pool config/model-node.Caddyfile) must pass /v1/messages and /v1/v1/messages with x-api-key.' }
+}
 
 if ($bad) { Write-Host "`n$bad to fix, then rerun." -ForegroundColor Red; exit 1 }
 if ($Check) { Write-Host "`nready to join: rerun without -Check." -ForegroundColor Green; exit 0 }
 
 Write-Host "`nsetting up:" -ForegroundColor Cyan
 Set-UserEnv 'NINEROUTER_URL' "$url/v1"; $env:NINEROUTER_URL = "$url/v1"
+if ($LocalModel) {
+    $env:NINEROUTER_KEY = $node.MODEL_NODE_TOKEN
+    # The CLI assumes a far larger window than a local model has, and the model would silently cut the prompt.
+    if ($node.MODEL_NODE_CONTEXT) { Set-UserEnv 'IMPS_CLI_CONTEXT_TOKENS' $node.MODEL_NODE_CONTEXT; $env:IMPS_CLI_CONTEXT_TOKENS = $node.MODEL_NODE_CONTEXT }
+}
 if (-not $env:NINEROUTER_KEY) { $env:NINEROUTER_KEY = Get-UserEnv 'NINEROUTER_KEY' }
 if (-not $env:NINEROUTER_KEY) {
     $env:NINEROUTER_KEY = [Net.NetworkCredential]::new('', (Read-Host '9router key (hidden)' -AsSecureString)).Password
@@ -125,6 +158,12 @@ else {
         owners = $Owners; excludeRepos = $Skip; codePath = $CodePath
     } | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding utf8NoBOM
     Ok "wrote $configPath (worker only)"
+}
+if ($model) {
+    $cfg = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+    $cfg | Add-Member -NotePropertyName model -NotePropertyValue $model -Force
+    $cfg | Add-Member -NotePropertyName concurrency -NotePropertyValue 1 -Force # one model answers one request at a time
+    $cfg | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding utf8NoBOM
 }
 # warlock.mjs fails a machine with no ledger at all; a new worker has simply not run yet.
 if (-not (Test-Path -LiteralPath $ledger)) { New-Item -ItemType File -Path $ledger | Out-Null }
@@ -161,6 +200,21 @@ foreach ($o in $Owners) {
 
 & (Join-Path $PSScriptRoot 'setup.ps1') -HomePath $HomePath -CodePath $CodePath
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+$trial = Join-Path $PSScriptRoot '../model-trial.mjs'
+if (Test-Path -LiteralPath $trial) {
+    Write-Host "`nmodel trial (can this model write code?):" -ForegroundColor Cyan
+    & node $trial --write
+    $verdict = $LASTEXITCODE
+    $cfg = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json
+    $cfg.roles = @('dispatch')
+    if ($verdict -ne 0) { $cfg.roles = @() }
+    $cfg | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding utf8NoBOM
+    if ($verdict -ne 0) {
+        $why = @{ 3 = 'it is good enough for reviews only'; 4 = 'it passed neither' }[$verdict]
+        Note "this PC will write no code ($(if ($why) { $why } else { "the trial failed, exit $verdict; rerun to try again" }))."
+        Write-Host "       Lend its model for reviews instead: in $pool, as Administrator, run scripts/model-node.ps1 -RouterIp <control PC IPv4>"
+    }
+}
 if ($missed) { Note "not cloned, so this PC will skip them (rerun to retry): $($missed -join '; ')" }
 Write-Host "`njoined. Restart this PC once (scheduled tasks then see the new settings), sign in, and run:" -ForegroundColor Cyan
 Write-Host "  pwsh -File `"$(Join-Path "$env:LOCALAPPDATA" 'imps-runner/imps/doctor.ps1')`""

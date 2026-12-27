@@ -42,6 +42,8 @@ powershell -ExecutionPolicy Bypass -File $HOME\imps-bootstrap.ps1 -RouterUrl htt
 
 [`bootstrap.ps1`](./bootstrap.ps1) installs WSL 2, Git, GitHub CLI, PowerShell 7, Node, Docker Desktop and Claude Code and signs `gh` in. It stops when something needs you (BIOS virtualization, a restart, the Docker terms) and says what: do that and run the second line again, until it says **joined**. If the name does not resolve from the new PC, use the control PC's IP address.
 
+**On its own model, without the control PC's 9router:** run motor-pool's `scripts/model-node.ps1` on the new PC, then add `-LocalModel` in place of `-RouterUrl`. When the kit has `model-trial.mjs`, join runs it for any model; a model that does not pass for code leaves the PC with `"roles": []`, and it lends the model for reviews instead (`model-node.ps1 -RouterIp <control PC>`).
+
 `join.ps1` checks the hardware, machine name and router, asks once for the 9router key (hidden), writes a worker-only `config.json` (`"roles": ["dispatch"]`), gives Docker 60% of the memory, clones the repos and runs `setup.ps1`. It keeps any file that already exists. Lanes size themselves to the machine (`capacity.mjs`: one per 3 GB of memory and 2 threads, 2 to 14, fewer when memory is short); `concurrency` in `config.json` overrides that. Turn off sleep on it (a claim that stops beating for 90 minutes is released). Leave with `uninstall.ps1`.
 
 A worker with only a local model (no 9router, so no `MAX`) names it in `~/.imps/config.json`, with `NINEROUTER_URL` and `NINEROUTER_KEY` set to its endpoint and token:

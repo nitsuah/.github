@@ -261,7 +261,7 @@ const base = router.baseUrl;
 try {
     const r = await fetch(`${base}/messages`, {
         method: 'POST',
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(machineModel() === 'MAX' ? 15_000 : 180_000), // a local model may have to load first
         headers: { 'content-type': 'application/json', 'x-api-key': router.key || '', 'anthropic-version': '2023-06-01' },
         body: JSON.stringify({ model: machineModel(), max_tokens: PROBE_MAX_TOKENS, stream: false, messages: [{ role: 'user', content: 'say ok' }] }),
     });
