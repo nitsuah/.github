@@ -1,0 +1,101 @@
+// node --test imps/install/join.test.mjs   (needs pwsh; skipped without it)
+// The whole join against fakes (join.harness.ps1): nothing on the machine that runs this changes.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const harness = join(dirname(fileURLToPath(import.meta.url)), 'join.harness.ps1');
+const skip = spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0']).status !== 0 && 'pwsh not found';
+const ALL = ['git', 'node', 'gh', 'docker', 'claude'];
+
+function machine(t) {
+  const root = mkdtempSync(join(tmpdir(), 'join-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const read = (p) => (existsSync(join(root, p)) ? readFileSync(join(root, p), 'utf8').replace(/^\uFEFF/, '') : '');
+  return {
+    root,
+    read,
+    json: (p) => JSON.parse(read(p)),
+    put(p, text) { mkdirSync(dirname(join(root, p)), { recursive: true }); writeFileSync(join(root, p), text); },
+    run(scenario) {
+      rmSync(join(root, 'calls.txt'), { force: true });
+      const r = spawnSync('pwsh', ['-NoProfile', '-File', harness, '-Root', root, '-Scenario', JSON.stringify(scenario)], { encoding: 'utf8' });
+      return { code: r.status, out: r.stdout + r.stderr, calls: read('calls.txt') };
+    },
+  };
+}
+
+test('a PC with nothing installed gets the tools, then joins as a worker', { skip }, (t) => {
+  const m = machine(t);
+  m.run({ have: [], params: { Install: true } });
+  const r = m.run({ have: ALL, params: {} });
+  assert.equal(r.code, 0, r.out);
+  assert.deepEqual(m.json('home/config.json').roles, ['dispatch']);
+  assert.equal(m.json('user-env.json').NINEROUTER_URL, 'http://localhost:20128/v1');
+  assert.ok(existsSync(join(m.root, 'home/runs.jsonl')), 'warlock needs a ledger');
+  assert.match(r.calls, /gh auth setup-git/);
+  assert.match(r.calls, /setup\.ps1/);
+  assert.match(r.out, /doctor\.ps1/);
+});
+
+test('claude on PATH is not enough: npm installs the binary the runner starts, with its install script allowed', { skip }, (t) => {
+  const m = machine(t);
+  const r = m.run({ have: ['git', 'node', 'gh', 'docker', 'npm'], params: { Install: true } });
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.calls, /npm install -g --allow-scripts=@anthropic-ai\/claude-code/);
+});
+
+test('a rerun keeps the config and the key, and reports repos it could not clone', { skip }, (t) => {
+  const m = machine(t);
+  const first = m.run({ have: ALL });
+  assert.match(first.out, /nitsuah\/gone/);
+  const again = m.run({ have: ALL, beats: ['imps heartbeat: NEWPC'] });
+  assert.equal(again.code, 0, again.out);
+  assert.match(again.out, /kept .*config\.json/);
+  assert.match(again.out, /broken \(no commit/);
+  assert.doesNotMatch(again.calls, /read-host|security-program/);
+});
+
+test('a half-finished setup with a config without roles is replaced; a machine with run history is refused', { skip }, (t) => {
+  const m = machine(t);
+  m.put('home/config.json', '{"rsi":true}');
+  assert.equal(m.run({ have: ALL }).code, 0);
+  assert.deepEqual(m.json('home/config.json').roles, ['dispatch']);
+  assert.equal(m.json('home/config.json.bak').rsi, true);
+  const control = machine(t);
+  control.put('home/config.json', '{"rsi":true}');
+  control.put('home/runs.jsonl', '{}\n');
+  const r = control.run({ have: ALL });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /control PC/);
+  assert.doesNotMatch(r.calls, /setenv|setup\.ps1|powercfg/);
+});
+
+test('-Check writes nothing', { skip }, (t) => {
+  const m = machine(t);
+  const r = m.run({ have: ALL, params: { Check: true } });
+  assert.equal(r.code, 0, r.out);
+  assert.doesNotMatch(r.calls, /setenv|setup\.ps1|powercfg|config --global|repo clone|setup-git/);
+  assert.equal(existsSync(join(m.root, 'home')), false);
+});
+
+test('an unreachable router says what to check and changes nothing', { skip }, (t) => {
+  const m = machine(t);
+  const r = m.run({ have: ALL, routerDown: true, params: { RouterUrl: 'http://CONTROLPC:20128' } });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /Test-NetConnection controlpc -Port 20128/i);
+  assert.match(r.out, /firewall/);
+  assert.doesNotMatch(r.calls, /setenv/);
+});
+
+test('a refused key is forgotten so the rerun asks again', { skip }, (t) => {
+  const m = machine(t);
+  const r = m.run({ have: ALL, badKey: true });
+  assert.equal(r.code, 1);
+  assert.match(r.out, /refused that key/);
+  assert.equal(m.json('user-env.json').NINEROUTER_KEY, undefined);
+});
