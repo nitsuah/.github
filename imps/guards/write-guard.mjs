@@ -10,6 +10,7 @@ import { readFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { codeLines } from '../moved-check.mjs';
+import { rewriteNoteHook } from './rewrite-note.mjs';
 import { syntaxGuardHook } from './syntax-guard.mjs';
 
 export const LARGE_FILE_LINES = 200;
@@ -74,8 +75,8 @@ export function writeGuardSettings(env = process.env, script = join(dirname(file
     if (env.IMPS_BASH_GUARD !== '0') {
         hooks.PreToolUse.push({ matcher: 'Bash', hooks: [{ type: 'command', command: bashCommand, timeout: 15 }] });
     }
-    const syntax = syntaxGuardHook(env);
-    if (syntax) hooks.PostToolUse = [syntax];
+    const after = [syntaxGuardHook(env), rewriteNoteHook(env)].filter(Boolean);
+    if (after.length) hooks.PostToolUse = after;
     return JSON.stringify({ hooks });
 }
 
