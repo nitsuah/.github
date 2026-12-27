@@ -1,7 +1,7 @@
 // The import half of syntax-guard.mjs: does each relative import name a file, and each named import an export of it?
 // Text only, nothing is imported or run. `export *`, CommonJS and any form not understood here are left alone.
 import { dirname, extname, relative, resolve } from 'node:path';
-import { declarators } from '../undef-check.mjs';
+import { declarators, undefinedCalls } from '../undef-check.mjs';
 
 /** The source with comments and the insides of strings, templates and regexes blanked: same length, same lines. */
 function mask(src) {
@@ -116,4 +116,39 @@ export function importProblems(file, src, { root, io, ignored }) {
         }
     }
     return out;
+}
+
+// Names a browser or a test runner provides that this Node does not, so a call to one says nothing.
+const HOST = new Set(('alert confirm prompt requestAnimationFrame cancelAnimationFrame requestIdleCallback getComputedStyle matchMedia '
+    + 'scrollTo scrollBy open close focus blur print postMessage addEventListener removeEventListener dispatchEvent getSelection '
+    + 'createImageBitmap importScripts define Image Audio Option DOMParser FileReader XMLHttpRequest XMLSerializer Worker SharedWorker '
+    + 'Notification AudioContext OffscreenCanvas Path2D DataTransfer ClipboardItem CSSStyleSheet SpeechSynthesisUtterance ImageData EventSource '
+    + 'describe it test suite expect before after beforeEach afterEach beforeAll afterAll vi jest '
+    // Syntax that can stand before a `(`.
+    + 'default extends with static').split(' '));
+const HOST_LIKE = /^(?:HTML\w*Element|\w+(?:Event|Observer))$/;
+
+// A name followed by `(` that is not a member call.
+const CALL = /(?<![\w$.])([A-Za-z_$][\w$]*)\s*(?:\?\.\s*)?\(/g;
+
+/**
+ * Calls of a name the file never declares or imports: a ReferenceError at run time, which an empty `catch` can hide
+ * completely (security-program#258: the test polled with `readFileAsync`, and the imp only ever saw "actual ''").
+ * ES modules only, because a plain script shares its globals with other files. JSX is left alone.
+ */
+export function uncalledProblems(file, src) {
+    // mask() keeps code and tags and blanks comments and string text, at the same length.
+    const { code } = mask(src);
+    const esm = file.endsWith('.mjs') || (file.endsWith('.js') && /^\s*(?:import|export)\b/m.test(code));
+    // Left alone: JSX text reads as code, and the scanner cannot see the parameters of a quoted or computed method.
+    if (!esm || /<\/(?:[A-Za-z][\w.:-]*)?>/.test(code) || /["'\]]\s*\([^()]*\)\s*\{/.test(code)) return [];
+    const declared = new Set([...src.matchAll(/\/\*\s*globals?\s+([^*]+)\*\//g)].flatMap((m) => m[1].split(/[\s,]+/).map((g) => g.split(':')[0])));
+    const calls = [...code.matchAll(CALL)];
+    return undefinedCalls(src)
+        .filter((n) => !HOST.has(n) && !HOST_LIKE.test(n) && !declared.has(n) && !(n === 'require' && !file.endsWith('.mjs')))
+        .map((n) => {
+            const at = calls.find((m) => m[1] === n)?.index;
+            const line = at === undefined ? 1 : code.slice(0, at).split('\n').length;
+            return { line, key: `call ${n}`, message: `'${n}()' is called but never imported or declared in this file` };
+        });
 }

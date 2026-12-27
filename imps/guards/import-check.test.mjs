@@ -58,3 +58,36 @@ test('exports are listed only when certain', () => {
     assert.deepEqual([...exportedNames('export default class A {}\nexport class B {}\nexport * as ns from "./x";\nexport function* g() {}')], ['default', 'B', 'ns', 'g']);
     for (const unclear of ['export * from "./a";', 'export const { a } = o;', 'module.exports = 1;\nexport const a = 1;', 'const a = 1;']) assert.equal(exportedNames(unclear), null, unclear);
 });
+
+test('a call of a name that was never imported is reported, once it is new', () => {
+    const old = "import { test } from 'node:test';\nlegacy();\n";
+    repo({ 'a.test.mjs': old }, ({ put, say }) => {
+        put({ 'a.test.mjs': `${old}test('t', async () => {\n  try { await readFileAsync('x'); } catch {}\n});\n` });
+        const why = say('a.test.mjs');
+        assert.match(why, /a\.test\.mjs:4: 'readFileAsync\(\)' is called but never imported or declared/);
+        assert.doesNotMatch(why, /legacy|'test\(\)'/);
+    });
+});
+
+test('host globals, plain scripts, JSX and declared names are not reported', () => {
+    repo({}, ({ put, say }) => {
+        const one = (f, text) => { put({ [f]: text }); return say(f, 'Write'); };
+        assert.equal(one('a.js', "export const f = (g) => { g(); alert(1); new MutationObserver(f); new CustomEvent('e'); };\nit('x', () => describe());\n"), '');
+        assert.equal(one('script.js', 'sharedHelper();\n'), '');
+        assert.equal(one('view.js', 'export const v = () => <p>see (below)</p>;\n'), '');
+        assert.equal(one('g.mjs', '/* global chrome, send */\nsend();\n'), '');
+        assert.match(one('r.mjs', "const x = require('node:fs');\n"), /'require\(\)' is called/);
+        assert.equal(one('d.mjs', 'export default (a) => a;\n'), '');
+    });
+});
+
+test('comments, custom-element JSX and quoted methods stay silent; the line is the call, not a string', () => {
+    repo({}, ({ put, say }) => {
+        const one = (f, text) => { put({ [f]: text }); return say(f, 'Write'); };
+        assert.equal(one('script.js', '/*\nexport const x = 1;\n*/\nsharedHelper();\n'), '');
+        assert.equal(one('view.js', 'export const v = () => <my-element>click (here)</my-element>;\n'), '');
+        assert.equal(one('q.mjs', 'export const o = { "run"(cb) { cb(); } };\n'), '');
+        assert.equal(one('c.mjs', 'export const o = { [Symbol.iterator](cb) { cb(); } };\n'), '');
+        assert.match(one('s.mjs', 'export const s = "missing()";\nmissing?.();\n'), /s\.mjs:2: 'missing\(\)'/);
+    });
+});
