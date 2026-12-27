@@ -52,6 +52,7 @@ test('a name a node: built-in does not export is reported, with where it lives',
         assert.equal(one("import { Dirent, Nope } from 'node:fs';\n", 'x.ts'), '');
         assert.match(one("import { test } from 'node:assert';\nexport const v = <p>Hello</p>;\n", 'w.jsx'), /named 'test'/);
         assert.equal(one("export const v = <p>\n  import {test} from 'node:assert'\n</p>;\n", 'v.jsx'), '');
+        assert.equal(one("export const v = <p>import {test} from 'node:assert' don't</p>;\n", 'u.jsx'), '');
     });
 });
 

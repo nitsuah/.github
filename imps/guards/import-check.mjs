@@ -109,16 +109,15 @@ function builtinProblems(spec, names, line) {
     });
 }
 
-const JSX = /<\/(?:[A-Za-z][\w.:-]*)?>/; // a closing tag, outside strings and comments
-
 export function importProblems(file, src, { root, io, ignored }) {
     const out = [];
     for (const { spec, names, index } of checkedImports(src)) {
         const line = src.slice(0, index).split('\n').length;
         if (spec.startsWith('node:')) {
-            // JSX text can read as an import statement, and all of it comes after the first tag: check what is above that.
-            const code = mask(src).code;
-            if (/\.([mc]?js|jsx)$/.test(file) && !(JSX.test(code) && index > code.search(/<[A-Za-z>]/))) out.push(...builtinProblems(spec, names, line));
+            // JSX text can read as an import statement, and all of it comes after the first tag: check what is above
+            // that. The closing tag is no test, because an apostrophe in the text hides it from mask().
+            const tag = mask(src).code.search(/<[A-Za-z>]/);
+            if (/\.([mc]?js|jsx)$/.test(file) && (tag < 0 || index < tag)) out.push(...builtinProblems(spec, names, line));
             continue;
         }
         const found = target(file, spec, io);
@@ -165,7 +164,7 @@ export function uncalledProblems(file, src) {
     const { code } = mask(src);
     const esm = file.endsWith('.mjs') || (file.endsWith('.js') && /^\s*(?:import|export)\b/m.test(code));
     // Left alone: JSX text reads as code, and the scanner cannot see the parameters of a quoted or computed method.
-    if (!esm || JSX.test(code) || /["'\]]\s*\([^()]*\)\s*\{/.test(code)) return [];
+    if (!esm || /<\/(?:[A-Za-z][\w.:-]*)?>/.test(code) || /["'\]]\s*\([^()]*\)\s*\{/.test(code)) return [];
     const declared = new Set([...src.matchAll(/\/\*\s*globals?\s+([^*]+)\*\//g)].flatMap((m) => m[1].split(/[\s,]+/).map((g) => g.split(':')[0])));
     const calls = [...code.matchAll(CALL)];
     return undefinedCalls(src)
