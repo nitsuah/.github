@@ -1,14 +1,17 @@
 # Dot-sourced by doctor.ps1 -Live: does this machine work end to end, without waiting for the hourly task? Uses that
 # script's Ok/Bad, $stateDir, $runner, $router and $claudeBin. Writes a short-lived probe task and the heartbeat issue.
 
-# 1. What a scheduled task sees. It does not get this terminal's PATH or variables; names only, never values.
+# 1. What a scheduled task sees. It does not get this terminal's PATH or variables. The kit resolves the router there as an
+# imp does (user variables, else Claude's settings file); of the key only that there is one.
 $probe = Join-Path $stateDir 'task-probe.cmd'; $seenFile = Join-Path $stateDir 'task-probe.txt'
+$probeJs = Join-Path $stateDir 'task-probe.mjs'
+'import { resolveRouter } from "KIT"; const r = resolveRouter(); console.log("router " + r.baseUrl); if (r.key) console.log("router-key");'.Replace('KIT', ([Uri](Join-Path $runner 'imps/router-config.mjs')).AbsoluteUri) |
+    Set-Content -LiteralPath $probeJs -Encoding ascii
 Remove-Item -LiteralPath $seenFile -ErrorAction SilentlyContinue
 @'
 @echo off
 >"%~dp0task-probe.tmp" (
-  if defined NINEROUTER_URL echo NINEROUTER_URL
-  if defined NINEROUTER_KEY echo NINEROUTER_KEY
+  node "%~dp0task-probe.mjs"
   for %%P in (node git gh docker) do where %%P >nul 2>nul && echo %%P
   gh auth status >nul 2>nul && echo gh-auth
 )
@@ -19,7 +22,7 @@ move /y "%~dp0task-probe.tmp" "%~dp0task-probe.txt" >nul
 for ($i = 0; $i -lt 60 -and -not (Test-Path -LiteralPath $seenFile); $i++) { Start-Sleep -Seconds 1 }
 & schtasks /Delete /TN imps-probe /F | Out-Null
 $seen = @(if (Test-Path -LiteralPath $seenFile) { (Get-Content -LiteralPath $seenFile).Trim() })
-$unseen = @('NINEROUTER_URL', 'NINEROUTER_KEY', 'node', 'git', 'gh', 'docker', 'gh-auth' | Where-Object { $seen -notcontains $_ })
+$unseen = @("router $($router.BaseUrl)", 'router-key', 'node', 'git', 'gh', 'docker', 'gh-auth' | Where-Object { $seen -notcontains $_ })
 if ($unseen) { Bad "a scheduled task cannot see: $($unseen -join ', '). Restart this PC, sign in and rerun" } else { Ok 'scheduled tasks see the router, the tools and gh' }
 foreach ($t in 'imps-dispatch', 'imps-label-watch') {
     & schtasks /Query /TN $t 2>$null | Out-Null
