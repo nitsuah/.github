@@ -113,7 +113,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
         const builtin = [...new Set(tools.map((t) => t.replace(/\(.*$/, '')))];
         args.push('--disable-slash-commands', '--no-session-persistence', '--tools', builtin.join(','));
     }
-    const t0 = Date.now(), cap = await capFor(env || cleanEnv());
+    const t0 = Date.now(), cap = await capFor(env || cleanEnv(), { cwd });
     // Spawn the binary itself: a shell (the npm .cmd shim) splits multi-word args.
     const bin = resolveClaudeBin();
     if (!bin) {

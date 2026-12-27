@@ -1,12 +1,10 @@
-#!/usr/bin/env node
-// PreToolUse hook for the worker's Edit tool. Since 2026-12-24, in 64 runs, 286 Edits failed with "String to replace not found" and
-// 105 with "old_string and new_string are exactly the same"; 139 times the very next move was another failed Edit, and most such
-// runs burned their 15 minutes. The tool's own error says nothing about the file, so this one shows the imp what is there now.
-// It only refuses what the Edit tool would refuse too. Matching here is looser than the tool's, so when in doubt the call goes
-// through, as does anything unexpected. Kill switch: IMPS_EDIT_GUARD=0 (checked where the hook is registered).
+// Tells a worker what the file says NOW when its Edit failed. From 2026-12-24 to 12-27, in 64 runs, 286 Edits failed with
+// "String to replace not found" and 105 with "old_string and new_string are exactly the same"; 139 times the next move was
+// another failed Edit, and most such runs burned their 15 minutes. The tool's own error says nothing about the file.
+// No Claude Code hook fires for these (the tool rejects its input first; checked on CLI 2.1.358), so think-cap.mjs, which
+// every model request passes through, adds the text to the failed result. Kill switch: IMPS_EDIT_HELP=0.
 import { readFileSync, statSync } from 'node:fs';
-import { resolve } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { isAbsolute, relative, resolve } from 'node:path';
 
 export const MAX_FILE_BYTES = 4_000_000;
 export const SHOWN_LINES = 40;
@@ -14,38 +12,61 @@ export const SHOWN_CHARS = 3000;
 const SHOWN_MATCHES = 5;
 const DONE_MIN_CHARS = 20; // a shorter new_string ("}", "return x;") can be in a file without the change being made
 
-/** The reason to refuse an Edit, or '' to allow it. */
-export function editVerdict(input = {}, { read = readText } = {}) {
-    const args = input?.tool_input;
-    if (input?.tool_name !== 'Edit' || !args?.file_path) return '';
+const FAILED = /String to replace not found|No changes to make|matches of the string to replace/;
+
+/**
+ * Adds help to the failed Edits of a Messages request, in place. `seen` (tool id -> help) keeps an answer the same in every
+ * later request, so the file is read once, right after the failure. Returns how many were added for the first time.
+ */
+export function helpFailedEdits(body, { seen, cwd = process.cwd(), read = readText } = {}) {
+    const messages = Array.isArray(body?.messages) ? body.messages : [];
+    const blocks = (m) => (Array.isArray(m?.content) ? m.content : []);
+    const edits = new Map(messages.flatMap(blocks).filter((c) => c.type === 'tool_use' && c.name === 'Edit').map((c) => [c.id, c.input]));
+    // New means the model has not answered it yet. The CLI can add a line of its own after the result (a budget note), so it need not be last.
+    const fresh = new Set(messages.slice(messages.findLastIndex((m) => m?.role === 'assistant') + 1));
+    let added = 0;
+    for (const m of messages) for (const c of blocks(m)) {
+        if (c.type !== 'tool_result' || !c.is_error || !edits.has(c.tool_use_id)) continue;
+        const error = typeof c.content === 'string' ? c.content : blocks(c).map((b) => b.text || '').join('\n');
+        if (!FAILED.test(error)) continue;
+        if (!seen.has(c.tool_use_id)) {
+            const help = fresh.has(m) ? editHelp(edits.get(c.tool_use_id), { cwd, read }) : ''; // an old failure: the file has moved on
+            seen.set(c.tool_use_id, help);
+            if (help) added++;
+        }
+        const help = seen.get(c.tool_use_id);
+        if (help) c.content = `${error}\n${help}`;
+    }
+    return added;
+}
+
+/** What to say about an Edit that failed, or '' when there is nothing sure to say. */
+export function editHelp(args = {}, { cwd = '.', read = readText } = {}) {
+    if (!args?.file_path) return '';
     const { old_string: oldText, new_string: newText } = args;
     if (typeof oldText !== 'string' || typeof newText !== 'string' || !oldText) return '';
-    const file = resolve(input.cwd || '.', args.file_path);
-    if (/\.ipynb$/i.test(file)) return '';
+    const file = resolve(cwd, args.file_path);
+    const inside = relative(resolve(cwd), file);
+    if (!inside || inside.startsWith('..') || isAbsolute(inside)) return ''; // only files of this worktree
     let text;
-    try { text = read(file); } catch { return ''; } // new or unreadable
-    if (unread(input.transcript_path, input.cwd, file, read)) return ''; // the tool says to Read it first
+    try { text = read(file); } catch { return ''; }
     const lf = toLf(text);
     const old = toLf(oldText);
     const name = args.file_path;
 
     if (oldText === newText) {
         const there = loose(lf).includes(loose(old));
-        return `old_string and new_string are identical, so this Edit would change nothing. That text is ${there ? 'already' : 'not'} in ${name}. `
+        return `old_string and new_string are identical, so this Edit changes nothing. That text is ${there ? 'already' : 'not'} in ${name}. `
             + (there ? 'If it is what you wanted, the change is made: run the test command. Otherwise send a new_string that differs.'
                 : 'Make a different change (Read the file first), or run the test command.');
     }
 
     const count = lf.split(old).length - 1;
-    if (count === 1 || (count > 1 && String(args.replace_all) === 'true')) return '';
+    if (count === 1) return '';
     if (count > 1) return ambiguous(lf, old, count, name);
-
-    // Not there as written. The tool also matches across quote styles and rewrites some escaped tags, so allow those.
-    if (loose(lf).includes(loose(old)) || /<\/?(fnr|[naores])>|< (META|EOT|SOS)|\n\n[HA]:/.test(oldText)) return '';
     const fresh = toLf(newText);
     const done = fresh.trim().length >= DONE_MIN_CHARS && loose(lf).includes(loose(fresh));
-    return `old_string is not in ${name}, so this Edit would fail. `
-        + (done ? 'Your new_string is already in the file: the change is already made. Do not send this Edit again; run the test command.\n' : '')
+    return (done ? 'Your new_string is already in the file: the change is already made. Do not send this Edit again; run the test command.\n' : '')
         + nearest(lf, old);
 }
 
@@ -57,25 +78,6 @@ const loose = (s) => s
     .replace(/[‘’]/g, "'").replace(/[“”]/g, '"')
     .split('\n').map((l) => l.trimEnd()).join('\n');
 
-/** True only when the transcript is there and shows no Read or Write of this file. */
-function unread(transcript, cwd, file, read) {
-    let log;
-    try { log = read(transcript); } catch { return false; }
-    const key = (p) => (process.platform === 'win32' ? resolve(cwd || '.', p).toLowerCase() : resolve(cwd || '.', p));
-    let calls = false;
-    for (const line of log.split('\n')) {
-        if (!line.includes('"tool_use"')) continue;
-        let content;
-        try { content = JSON.parse(line).message?.content; } catch { continue; }
-        for (const c of Array.isArray(content) ? content : []) {
-            if (c.type !== 'tool_use') continue;
-            calls = true;
-            if ((c.name === 'Read' || c.name === 'Write') && c.input?.file_path && key(c.input.file_path) === key(file)) return false;
-        }
-    }
-    return calls;
-}
-
 function ambiguous(text, old, count, name) {
     const lines = text.split('\n');
     const span = old.replace(/\n$/, '').split('\n').length;
@@ -85,7 +87,7 @@ function ambiguous(text, old, count, name) {
         const [where, line] = first > 1 ? ['before', lines[first - 2]] : ['after', lines[first - 1 + span] ?? ''];
         shown.push(`Match at line ${first}; the line ${where} it is:\n${line.slice(0, 200)}`);
     }
-    return `old_string matches ${count} places in ${name} and replace_all is not set, so this Edit would fail.\n${shown.join('\n')}\n`
+    return `old_string matches ${count} places in ${name} and replace_all is not set.\n${shown.join('\n')}\n`
         + 'Add the neighbouring line(s) of the one you mean to old_string (and keep them in new_string), or set replace_all to change every match.';
 }
 
@@ -132,10 +134,4 @@ function readText(file) {
     const bytes = readFileSync(file);
     const utf16 = bytes[0] === 0xff && bytes[1] === 0xfe;
     return bytes.toString(utf16 ? 'utf16le' : 'utf8').replace(/^\uFEFF/, '');
-}
-
-if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
-    let reason = '';
-    try { reason = editVerdict(JSON.parse(readFileSync(0, 'utf8'))); } catch { /* let it through */ }
-    if (reason) console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }));
 }
