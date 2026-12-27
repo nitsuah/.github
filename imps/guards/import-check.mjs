@@ -1,7 +1,7 @@
 // The import half of syntax-guard.mjs: does each relative import name a file, and each named import an export of it?
 // Text only, nothing is imported or run. `export *`, CommonJS and any form not understood here are left alone.
 import { dirname, extname, relative, resolve } from 'node:path';
-import { declarators } from '../undef-check.mjs';
+import { declarators, undefinedCalls } from '../undef-check.mjs';
 
 /** The source with comments and the insides of strings, templates and regexes blanked: same length, same lines. */
 function mask(src) {
@@ -116,4 +116,34 @@ export function importProblems(file, src, { root, io, ignored }) {
         }
     }
     return out;
+}
+
+// Names a browser or a test runner provides that this Node does not, so a call to one says nothing.
+const HOST = new Set(('alert confirm prompt requestAnimationFrame cancelAnimationFrame requestIdleCallback getComputedStyle matchMedia '
+    + 'scrollTo scrollBy open close focus blur print postMessage addEventListener removeEventListener dispatchEvent getSelection '
+    + 'createImageBitmap importScripts define Image Audio Option DOMParser FileReader XMLHttpRequest XMLSerializer Worker SharedWorker '
+    + 'Notification AudioContext OffscreenCanvas Path2D DataTransfer ClipboardItem CSSStyleSheet SpeechSynthesisUtterance ImageData EventSource '
+    + 'describe it test suite expect before after beforeEach afterEach beforeAll afterAll vi jest '
+    // Syntax that can stand before a `(`.
+    + 'default extends with static').split(' '));
+const HOST_LIKE = /^(?:HTML\w*Element|\w+(?:Event|Observer))$/;
+
+/**
+ * Calls of a name the file never declares or imports: a ReferenceError at run time, which an empty `catch` can hide
+ * completely (security-program#258: the test polled with `readFileAsync`, and the imp only ever saw "actual ''").
+ * ES modules only, because a plain script shares its globals with other files. JSX is left alone.
+ */
+export function uncalledProblems(file, src) {
+    const esm = file.endsWith('.mjs') || (file.endsWith('.js') && /^\s*(?:import|export)\b/m.test(src));
+    // JSX text reads as code. mask() keeps a closing tag and blanks one inside a string.
+    if (!esm || /<\/(?:[A-Za-z][\w.]*)?>/.test(mask(src).code)) return [];
+    const declared = new Set([...src.matchAll(/\/\*\s*globals?\s+([^*]+)\*\//g)].flatMap((m) => m[1].split(/[\s,]+/).map((g) => g.split(':')[0])));
+    const lines = src.split('\n');
+    return undefinedCalls(src)
+        .filter((n) => !HOST.has(n) && !HOST_LIKE.test(n) && !declared.has(n) && !(n === 'require' && !file.endsWith('.mjs')))
+        .map((n) => {
+            const call = new RegExp(`(?<![\\w$.])${n.replaceAll('$', '\\$')}\\s*\\(`);
+            const line = lines.findIndex((l) => !/^\s*(?:\/\/|\*|\/\*)/.test(l) && call.test(l)) + 1;
+            return { line: line || 1, key: `call ${n}`, message: `'${n}()' is called but never imported or declared in this file` };
+        });
 }
