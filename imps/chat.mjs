@@ -34,7 +34,7 @@ function toMessages(prompt, messages) {
 /** One completion. A review or brief model from config.json falls back to the machine's (job-model.mjs). */
 export const chat = withFallback(chatOnce);
 
-async function chatOnce({
+export async function chatOnce({
     prompt,
     messages,
     model = machineModel(),
