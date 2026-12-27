@@ -20,7 +20,7 @@ import { CODING_TASKS, REVIEW_TASKS } from './model-trial-tasks.mjs';
 import { dockerTest, gradeCoding, gradeReview, materialize, TEST_SH, verdictOf, VERDICTS } from './model-trial-grade.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-export const defaultModel = () => DEFAULT_MODEL; // one line to swap for job-model.mjs machineModel()
+export const defaultModel = () => DEFAULT_MODEL; // the machine's own model, else MAX
 export const TASK_MINUTES = 5;
 export const LANES = 2;
 /** Under the task limit, so a silent router ends as a stall (retried) and not as the model running out of time. */
