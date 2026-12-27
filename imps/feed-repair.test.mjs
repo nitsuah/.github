@@ -79,6 +79,11 @@ test('a missing end line is supplied before the test list or the next file, and 
     assert.deepEqual([cut.edits.length, cut.unread], [0, 1], 'an answer that just stops is not closed');
 });
 
+test('the === heading copied into a FILE line is dropped', () => {
+    const d = parseDraft([...head, 'FILE: === a/shadow.ts', '<<<<<<< FIND', '>>>>>>> REPLACE', body, ...tests].join('\n'));
+    assert.deepEqual(d.edits, [{ file: 'a/shadow.ts', find: '', replace: body }]);
+});
+
 test('a kept <type> placeholder in the title is read as the type', () => {
     assert.equal(tidyTitle('<fix>(rsi): remove the early exit'), 'fix(rsi): remove the early exit');
 });

@@ -35,7 +35,8 @@ function trimmed(lines) {
  * its closed, empty block.
  */
 export function repairBlocks(text = '', contents = {}) {
-    const lines = String(text).replace(/^(<{5,}) SEARCH\s*$/gm, '$1 FIND').split('\n');
+    // The prompt heads each file it shows `=== path`, and the drafter copies that into its FILE line.
+    const lines = String(text).replace(/^(\W*FILE\W*?:[ \t]*)=+[ \t]*/gm, '$1').replace(/^(<{5,}) SEARCH\s*$/gm, '$1 FIND').split('\n');
     const out = [];
     for (let i = 0; i < lines.length; i++) {
         if (!OPEN.test(lines[i])) { out.push(lines[i]); continue; }
