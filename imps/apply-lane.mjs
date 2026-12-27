@@ -9,7 +9,8 @@ import { briefShell } from './imp-worktree.mjs';
 import { moveRun } from './move-lane.mjs';
 import { git } from './runner.mjs';
 
-const STEP = /^\d+\. (?:In `([^`\n]+)`, find:\n~~~[^\n]*\n([\s\S]*?)\n~~~\n(?:and replace it with:\n~~~[^\n]*\n([\s\S]*?)\n~~~|and delete it\.)|Create `([^`\n]+)` with exactly this content:\n~~~[^\n]*\n([\s\S]*?)\n~~~)[ \t]*$/gm;
+// Blank lines around a block are fine: one after "exactly this content:" sent farm-3j#576 to a model for 61 turns (2026-12-27).
+const STEP = /^\d+\. (?:In `([^`\n]+)`, find:\n\s*?^~~~[^\n]*\n([\s\S]*?)\n~~~[ \t]*\n\s*?(?:^and replace it with:\n\s*?^~~~[^\n]*\n([\s\S]*?)\n~~~|^and delete it\.)|Create `([^`\n]+)` with exactly this content:\n\s*?^~~~[^\n]*\n([\s\S]*?)\n~~~)[ \t]*$/gm;
 const TEST = /\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)test_\w+\.py$|_test\.py$|(?:^|\/)tests?\//;
 
 /** { edits, creates, complete }: the exact steps, and whether they are everything the brief asks for. */
@@ -24,6 +25,12 @@ export function exactSteps(body = '') {
     return { edits, creates, complete: !/^\d+\. /m.test(rest) && (testWritten || !/^## Tests\b/m.test(rest)) };
 }
 
+/** Numbers of the steps in "## The fix" that show a code block no code can apply, so a model retypes it. */
+export function retypedSteps(body = '') {
+    const fix = (String(body).replace(/\r\n/g, '\n').match(/^## The fix\b[^\n]*\n([\s\S]*)/m) || [])[1] || '';
+    return fix.replace(STEP, '').split(/^(?=\d+\. )/m).filter((s) => /^\d+\. /.test(s) && /^~~~/m.test(s.split(/^## /m)[0])).map((s) => Number.parseInt(s, 10));
+}
+
 /** Applies the steps in the worktree. Returns { complete, files } or null when there are none or one does not fit (nothing is changed then). */
 export function applySteps({ wt, meta, body, log }) {
     const { edits, creates, complete } = exactSteps(body);
@@ -31,7 +38,8 @@ export function applySteps({ wt, meta, body, log }) {
     const allowed = new Set(String(meta.allow || '').split(',').map((s) => s.trim()).filter(Boolean));
     const read = (f) => (existsSync(join(wt, f)) ? readFileSync(join(wt, f), 'utf8') : null);
     const r = edits.length ? applyEdits(edits, read, { allowed }) : { ok: true, files: {} };
-    const bad = !r.ok ? r.reason : creates.find((c) => !allowed.has(c.file) || c.file.includes('..') || read(c.file) !== null)?.file;
+    const clash = creates.find((c) => !allowed.has(c.file) || c.file.includes('..') || read(c.file) !== null)?.file;
+    const bad = !r.ok ? r.reason : clash && `cannot create ${clash}: ${allowed.has(clash) ? 'it already exists' : 'not in allow:'}`;
     if (bad) { log(`apply lane: not used (${bad})`); return null; }
     const files = { ...r.files, ...Object.fromEntries(creates.map((c) => [c.file, c.content])) };
     for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(join(wt, f)), { recursive: true }); writeFileSync(join(wt, f), text); }

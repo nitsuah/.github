@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { codeLanes, exactSteps } from './apply-lane.mjs';
+import { codeLanes, exactSteps, retypedSteps } from './apply-lane.mjs';
 import { buildBrief } from './feed-lib.mjs';
 import { parseBrief } from './lib.mjs';
 
@@ -27,6 +27,15 @@ test('a brief that is only exact steps is finished without a model once its test
     const r = await lane(`${EDIT}\n${CREATE}${TESTS}`);
     assert.equal(r.metrics.end, 'script'); assert.equal(r.commits, '2');
     assert.equal(r.a, 'export const a = 2; // $& stays\n'); assert.ok(r.made);
+});
+
+test('blank lines around the blocks do not send a brief to a model; other wording is named', async () => {
+    const airy = `${EDIT}\n\n${CREATE}`.replace(/:\n~~~/g, ':\n\n~~~').replace('~~~\nand replace', '~~~\n\nand replace');
+    const r = await lane(airy);
+    assert.equal(r.metrics.end, 'script'); assert.equal(r.a, 'export const a = 2; // $& stays\n');
+    assert.deepEqual(exactSteps(airy), exactSteps(`${EDIT}\n${CREATE}`));
+    assert.deepEqual(retypedSteps(airy), []);
+    assert.deepEqual(retypedSteps(`${EDIT}\n3. At the end of \`a.mjs\` add:\n\n~~~js\nx();\n~~~\n4. Run it.\n\n## Tests\n~~~\nsample\n~~~`), [3]);
 });
 
 test('when the test fails or steps remain, the edits stay and the imp is told', async () => {
