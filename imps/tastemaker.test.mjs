@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parseTasks } from './feed-tasks.mjs';
 import { slicePrompt, splitItem } from './feed-slice.mjs';
-import { TASTE_MARK, parseTaste, tasteBody, tasteCandidates, tasteProblem, tasteRecord, tasteSkipReason } from './tastemaker.mjs';
+import { TASTE_MARK, parseTaste, stepsProblem, tasteBody, tasteCandidates, tasteProblem, tasteRecord, tasteSkipReason } from './tastemaker.mjs';
 
 const md = `- [ ] [2027-Q1] UI/UX interactivity improvements: micro-interactions and card layouts.
 - [ ] Add a dark and light mode toggle.
@@ -94,6 +94,19 @@ test('tasteProblem refuses a thin, hedging or oversized spec, and one on the own
     has({ slices: [...t.slices, 'Deploy it to production.'] }, /owner's ground \("Deploy"\)/);
     has({ decision: `${t.decision} Remember the theme in the session cookie.` }, /owner's ground \("session"\)/);
     has({ title: 'x'.repeat(91) }, /title/);
+});
+
+test('stepsProblem: every step names a file that is there, or a new one in a folder that is', () => {
+    const tree = ['app/page.tsx', 'lib/theme.ts', 'tests/theme.test.ts', 'package.json'];
+    const bad = (steps, re) => assert.match(stepsProblem(steps, tree), re);
+    assert.equal(stepsProblem(['Add `lib/mode.ts` with `next(mode)`.', 'Call it in app/page.tsx, tested in `tests/mode.test.ts`.', 'Extend `lib/mode.ts`.'], tree), null);
+    assert.equal(stepsProblem(['Import Card from "@/components/21st.dev" in `app/page.tsx`.'], tree), null, 'an import alias is not a path');
+    bad(['Create `src/context/ThemeContext.tsx`.'], /step 1 .* no folder src\/context\//);
+    bad(['Edit `lib/theme.ts`.', 'Create streaming options UI component for trailer view'], /step 2 names no file/);
+    bad(['Edit `lib/theme.ts`.', 'Run npm test'], /step 2 names no file/);
+    bad(['Add `.github/workflows/journeys.yml`.'], /may not touch/);
+    const t = parseTaste(answer, 3);
+    assert.match(tasteProblem(t, ['README.md']), /step 1/, 'checked when the file list is given');
 });
 
 test('the filed issue is sliced, with the calls already made, and a veto stops it', () => {

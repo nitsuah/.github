@@ -6,7 +6,7 @@ import { lintBrief } from './brieflint.mjs';
 import { promotionVerdict } from './groom/groom-promote.mjs';
 import { buildBrief, draftProblems, draftPrompt } from './feed-lib.mjs';
 import { parseDraft, recipeFrom } from './feed-tasks.mjs';
-import { doneSlices, folderList, parseSlice, tidySlice, sliceHold, slicePrompt, sliceProblem, splitItem } from './feed-slice.mjs';
+import { ownerNotes, doneSlices, folderList, parseSlice, tidySlice, sliceHold, slicePrompt, sliceProblem, splitItem } from './feed-slice.mjs';
 
 const run = (cmd) => `docker run --rm -v "{wt}:/app" -v imp-nm-fire:/app/node_modules -w /app node:22 sh -c "npm ci && ${cmd}"`;
 const recipe = recipeFrom(['---', 'repo: fire', 'issue: 7', 'maxLines: 80', 'allow: app/a.js,tests/unit/a.test.mjs', `test: ${run('npx vitest run tests/unit/a.test.mjs')}`, `lint: ${run('npx eslint app/a.js tests/unit/a.test.mjs')}`, '---', 'x'].join('\n'), 'fire');
@@ -21,6 +21,13 @@ test('splitItem takes only the owner\'s imp:split issues that no imp or person h
     assert.equal(splitItem({ ...issue(['imp:split']), body: 'Why.\r\n\r\nPart of #3.\r\n\r\nFiled by the imps feeder.' }, 'nitsuah'), null, 'a slice is never sliced again');
     for (const l of ['security', 'ux-review', 'parked', 'imp:working', 'imp:pr']) assert.equal(splitItem(issue(['imp:split', l]), 'nitsuah'), null, l);
     assert.ok(splitItem(issue(['imp:split', 'imp:ready']), 'nitsuah'), 'a leftover imp:ready must not stall the split');
+});
+
+test('ownerNotes keeps the owner\'s own words and nothing a bot or a stranger wrote', () => {
+    const c = (body, login = 'nitsuah') => ({ body, author: { login } });
+    const notes = ownerNotes([c('<!-- imp-claim --> x'), c('An imp opened a PR: y'), c('The imp didn\'t pass the gate'), c('Card hides the button: do not use it.'), c('Do it!', 'stranger')], 'Nitsuah');
+    assert.equal(notes, 'Card hides the button: do not use it.');
+    assert.equal(ownerNotes([], 'nitsuah'), '');
 });
 
 test('splitItem leaves a tastemaker plan with its own ## Slices to the splitter', () => {
