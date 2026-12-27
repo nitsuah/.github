@@ -14,6 +14,8 @@ import { impOutput, hiddenTestError } from './failure-excerpt.mjs';
 import { movedCheck } from './moved-check.mjs';
 import { memoEnabled, fingerprint, memoPath, readMemo, decide, replayText, writeMemo, replayable } from './runtest-memo.mjs';
 import { writeRuntestLog, LOG_DIR } from './runtest-log.mjs';
+import { FIXABLE, autofix } from './runtest-format.mjs';
+import { deriveFormat } from './lib.mjs';
 
 // Publish this invocation's pending state first, before the run lookup and fingerprinting, so a background
 // reader never mistakes the previous invocation's result for this one. The id ties the final result to it.
@@ -54,7 +56,7 @@ if (!run) {
 const { meta } = loadBrief(run.brief, run.worktree);
 // Nothing changed since the last run: hand back that result instead of running the tests again (runtest-memo.mjs).
 const memoOn = memoEnabled() && (meta.test || meta.lint);
-const fp = memoOn ? fingerprint(run.worktree, [meta.test || '', meta.lint || '']) : null;
+let fp = memoOn ? fingerprint(run.worktree, [meta.test || '', meta.lint || '']) : null;
 const mpath = fp ? memoPath(run.worktree) : null;
 const memo = mpath ? readMemo(mpath) : null;
 const seen = decide(memo, fp);
@@ -83,10 +85,11 @@ for (const [name, cmd] of [['test', meta.test], ['lint', meta.lint]]) {
     let tail = '';
     let status;
     let spawnError;
+    let formatted = false;
     try {
         // Bounded to 90 s here: the imp's Bash call has its own timeout, and the gate waits longer.
         waitForFreeVolumes(cmd, { maxMs: 90_000 });
-        for (let attempt = 1; attempt <= 2; attempt++) {
+        for (let attempt = 1; attempt <= 3; attempt++) {
             const fd = openSync(outPath, attempt === 1 ? 'wx' : 'w', 0o600);
             const r = spawnSync(cmd, { cwd: run.worktree, shell: gateShell(), stdio: ['ignore', fd, fd], windowsHide: true, env: { ...process.env, MSYS_NO_PATHCONV: '1' } });
             closeSync(fd);
@@ -100,6 +103,15 @@ for (const [name, cmd] of [['test', meta.test], ['lint', meta.lint]]) {
                 console.log(`── ${name}: npm ENOTEMPTY (exit ${status}); waiting 45s and running it once more`);
                 Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 45_000);
                 continue;
+            }
+            if (name === 'lint' && status !== 0 && !formatted && process.env.IMPS_RUNTEST_FORMAT !== '0' && FIXABLE.test(tail)) {
+                formatted = true;
+                const fixed = autofix({ wt: run.worktree, baseSha: run.baseSha, cmd: meta.format || deriveFormat(meta.lint), shell: gateShell(), git });
+                if (fixed.length) {
+                    say(`── runtest ran the repo formatter on ${fixed.join(', ')}. Read a file again before you Edit it, and commit these changes.`);
+                    if (memoOn) fp = fingerprint(run.worktree, [meta.test || '', meta.lint || '']);
+                    continue;
+                }
             }
             break;
         }
