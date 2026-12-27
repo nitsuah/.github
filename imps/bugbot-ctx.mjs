@@ -7,7 +7,6 @@ import { parseArgs } from 'node:util';
 import { BUGBOT_DEFAULTS, alwaysEnabled } from './bugbot-lib.mjs';
 import { DEFAULTS } from './defaults.mjs';
 import { resolveQueueOwners } from './checkout.mjs';
-import { jobModel } from './job-model.mjs';
 import { HOME, sh } from './runner.mjs';
 
 const LOG = join(HOME, 'bugbot.jsonl');
@@ -18,7 +17,7 @@ export const { values: o, positionals } = parseArgs({
         force: { type: 'boolean', default: false },
         max: { type: 'string' },
         'skip-imp': { type: 'boolean', default: false },
-        model: { type: 'string', default: jobModel('review') },
+        model: { type: 'string' }, // unset: MAX, and reviewModelFor() for the diff review
     },
 });
 

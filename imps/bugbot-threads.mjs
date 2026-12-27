@@ -7,6 +7,7 @@ import {
 } from './bugbot-lib.mjs';
 import { chat } from './runner.mjs';
 import { o, log, gh } from './bugbot-ctx.mjs';
+import { DEFAULT_MODEL } from './job-model.mjs';
 import { ghOnHead, trustedAuthors } from './bugbot-head.mjs';
 
 const JUDGE = `You are bugbot. Earlier you raised the review finding below on a pull request. Someone has since replied: a fix ("Fixed in <sha>"), a pushback with evidence, or a "not in this PR". Decide whether the thread can be resolved.
@@ -65,7 +66,7 @@ async function judge(ask) {
     let metrics;
     let j;
     for (const [maxTokens, extra] of [[3000, ''], [8000, '\n\n**Output only the json block, nothing before it.**']]) {
-        metrics = await chat({ model: o.model, maxTokens, minutes: 6, stream: true, prompt: ask + extra });
+        metrics = await chat({ model: o.model || DEFAULT_MODEL, maxTokens, minutes: 6, stream: true, prompt: ask + extra });
         j = parseThreadJudgement(metrics.finalText);
         if (!j.error) break;
     }
