@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { isGroomable } from './groom/groom-select.mjs';
 import { feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, infraCooling, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, withKind, CAP_MARK, VISUAL_MARK, isVisualWork, NO_BRIEF_MARK, validateBriefMeta, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, repoSlug, refDirName } from './lib.mjs';
 import { DEFAULTS } from './defaults.mjs';
-import { dayCapped } from './attempts.mjs';
+import { claimRows, dayCapped } from './attempts.mjs';
 import { maxOnlyRefusal } from './job-model.mjs';
 import { repoSigCooling } from './run-signature.mjs';
 import { HOME, HOME_CONFIG, o, briefAuthors, perRepo, dry, MACHINE, PROVENANCE, log, gh, ghJson } from './dispatch-ctx.mjs';
@@ -142,13 +142,14 @@ This issue is labelled \`ux-review\` (visual work: promo spots, screenshots), wh
     // brief comment (a human re-brief) resets the count.
     const briefAt = briefCommentAt(comments, { allowedAuthors: briefAuthors });
     i.briefAt = briefAt;
+    i.elsewhere = claimRows(comments, i.repo, i.number, MACHINE); // other machines' failed runs count too
     // Rate-limit cooldown: the issue stays imp:ready but is not picked until the old runs age out.
     if (infraCooling(readLedger(), i.repo, i.number)) {
         log({ event: 'infra-cooldown', repo: i.repo, number: i.number });
         continue;
     }
     // 24-hour cap: stop picking this issue if it failed MAX_ISSUE_FAILURES_PER_24H times in the last rolling 24 hours, regardless of briefs.
-    if (dayCapped(readLedger(), i.repo, i.number, {})) {
+    if (dayCapped([...readLedger(), ...i.elsewhere], i.repo, i.number, {})) {
         log({ event: 'issue-day-cap', repo: i.repo, number: i.number });
         continue;
     }
@@ -161,7 +162,7 @@ This issue is labelled \`ux-review\` (visual work: promo spots, screenshots), wh
             continue;
         }
     }
-    const fails = issueFailures(readLedger(), i.repo, i.number, briefAt);
+    const fails = issueFailures([...readLedger(), ...i.elsewhere], i.repo, i.number, briefAt);
     if (fails >= DEFAULTS.maxIssueFailures) {
         log({ event: 'issue-cap', repo: i.repo, number: i.number, failures: fails });
         if (!dry) {

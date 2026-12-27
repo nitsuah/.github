@@ -30,6 +30,12 @@ test('a secondary limit is waited out and the search repeated', () => {
     assert.deepEqual(h.pauses, [SEARCH_WAIT_MS]);
 });
 
+test('the account-wide search limit, spent by another machine, is waited out too', () => {
+    const h = harness([{ status: 1, stderr: 'HTTP 403: API rate limit exceeded for user ID 1.' }, OK]);
+    assert.equal(h.gh(['search', 'issues']).status, 0);
+    assert.deepEqual(h.pauses, [SEARCH_WAIT_MS]);
+});
+
 test('retries are bounded, and once they run out later searches do not wait again', () => {
     const h = harness(Array(10).fill(LIMITED));
     assert.equal(h.gh(['search', 'prs']).status, 1);

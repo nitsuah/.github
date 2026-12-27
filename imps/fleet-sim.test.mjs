@@ -1,0 +1,245 @@
+// Three machines, one queue: the real dispatcher and its modules run as three processes with their own IMPS_HOME and
+// machine name, against one fake GitHub (a `gh` on PATH over a shared JSON file). Only the runner (imp.mjs) and the fix
+// round (fix.mjs) are fakes. Nothing real is read, written or called.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { spawn } from 'node:child_process';
+import { createServer } from 'node:http';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, chmodSync, cpSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const posix = { skip: process.platform === 'win32' ? 'the fake gh is a shebang script' : false };
+
+const GH = `#!/usr/bin/env node
+const fs = require('fs');
+const a = process.argv.slice(2);
+const dir = process.env.SIM_DIR;
+for (;;) { try { fs.mkdirSync(dir + '/lock'); break; } catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); } }
+const s = JSON.parse(fs.readFileSync(dir + '/gh.json'));
+const all = (f) => a.flatMap((x, i) => (x === f ? [a[i + 1]] : []));
+const opt = (f) => all(f)[0];
+const out = (v) => process.stdout.write(typeof v === 'string' ? v : JSON.stringify(v));
+const now = () => new Date().toISOString();
+const item = (n) => s.items.find((i) => i.number === Number(n));
+const view = (i) => ({ ...i, url: 'https://github.com/nitsuah/' + i.repo + '/' + (i.pr ? 'pull' : 'issues') + '/' + i.number, repository: { name: i.repo }, labels: i.labels.map((name) => ({ name })), author: { login: 'nitsuah' } });
+const add = (i, body) => { const id = ++s.seq; i.comments.push({ id, body, createdAt: now(), created_at: now(), author: { login: 'nitsuah' }, authorAssociation: 'OWNER' }); return id; };
+const body = () => (opt('-b') ?? opt('--body') ?? (opt('-f') || '').replace(/^body=/, ''));
+let code = 0;
+if (a[0] === 'search') {
+    out(s.items.filter((i) => Boolean(i.pr) === (a[1] === 'prs') && (a.includes('--merged') ? i.state === 'MERGED' : i.state === (opt('--state') || 'open').toUpperCase())
+        && opt('--owner') === 'nitsuah' && all('--label').every((l) => i.labels.includes(l))).map(view));
+} else if (a[0] === 'issue' && a[1] === 'view') out(view(item(a[2])));
+else if (a[0] === 'issue' && a[1] === 'edit') {
+    const i = item(a[2]);
+    i.labels = [...new Set([...i.labels.filter((l) => !all('--remove-label').includes(l)), ...all('--add-label')])];
+} else if (a[0] === 'issue' && a[1] === 'comment') out('https://github.com/x#issuecomment-' + add(item(a[2]), body()));
+else if (a[0] === 'pr' && a[1] === 'list') out(s.items.filter((i) => i.pr && i.repo === opt('-R').split('/')[1] && (opt('--state') === 'all' || i.state === opt('--state').toUpperCase())
+    && (!(opt('--search') || '').startsWith('head:') || i.head.startsWith(opt('--search').slice(5)))).map((i) => ({ ...view(i), headRefName: i.head })));
+else if (a[0] === 'pr' && a[1] === 'view') out({ state: 'OPEN', mergedAt: null });
+else if (a[0] === 'pr' && a[1] === 'close') item(a[2]).state = 'CLOSED';
+else if (a[0] === 'sim-pr') {
+    const [, repo, issue] = a;
+    if (s.items.some((i) => i.pr && i.state === 'OPEN' && i.repo === repo && i.issue === Number(issue))) code = 1;
+    else { const n = ++s.seq; s.items.push({ pr: true, repo, issue: Number(issue), number: n, state: 'OPEN', labels: ['imp'], body: 'Fixes #' + issue, head: 'imp/' + issue + '-x', comments: [], updatedAt: now() }); out('https://github.com/nitsuah/' + repo + '/pull/' + n); }
+} else if (a[0] === 'api') {
+    const path = a.find((x) => x.startsWith('repos/'));
+    const byId = path.match(/issues\\/comments\\/(\\d+)/);
+    const list = path.match(/issues\\/(\\d+)\\/comments/);
+    if (byId) {
+        const i = s.items.find((x) => x.comments.some((c) => c.id === Number(byId[1])));
+        if (a.includes('DELETE')) i.comments = i.comments.filter((c) => c.id !== Number(byId[1]));
+        else i.comments.find((c) => c.id === Number(byId[1])).body = body();
+    } else if (list && a.includes('-f')) out(String(add(item(list[1]), body())));
+    else if (list) out(item(list[1]).comments);
+    else out(path.includes('/commits/') ? '2026-01-01T00:00:00Z' : 'main');
+}
+fs.writeFileSync(dir + '/gh.json', JSON.stringify(s));
+fs.appendFileSync(dir + '/calls.jsonl', JSON.stringify({ m: process.env.IMPS_MACHINE, a: a.slice(0, 4) }) + '\\n');
+fs.rmdirSync(dir + '/lock');
+process.exitCode = code;
+`;
+
+// The runner: takes a moment (or waits for a release file), records who did the work, then gates and opens the PR.
+const IMP = `import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
+const [cmd, ...args] = process.argv.slice(2);
+const { IMPS_HOME: home, IMPS_MACHINE: machine, SIM_DIR: dir } = process.env;
+const file = home + '/runs.jsonl';
+const rows = () => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\\n').filter(Boolean).map(JSON.parse) : []);
+const set = (id, patch) => fs.writeFileSync(file, rows().map((r) => JSON.stringify(r.id === id ? { ...r, ...patch } : r)).join('\\n') + '\\n');
+if (cmd === 'run') {
+    const brief = fs.readFileSync(args[args.indexOf('--brief') + 1], 'utf8');
+    const repo = brief.match(/^repo: (.+)$/m)[1], issue = Number(brief.match(/^issue: (\\d+)$/m)[1]);
+    const id = 'imp_' + Date.now() + '_' + issue + '_' + repo;
+    fs.appendFileSync(file, JSON.stringify({ id, repo, issue, machine, pid: process.ppid, startedAt: new Date().toISOString() }) + '\\n');
+    fs.appendFileSync(dir + '/work.jsonl', JSON.stringify({ machine, repo, issue }) + '\\n');
+    console.log(id);
+    const hold = dir + '/release-' + machine;
+    do { await new Promise((r) => setTimeout(r, 200)); } while (fs.existsSync(hold + '.hold') && !fs.existsSync(hold));
+    set(id, { endedAt: new Date().toISOString(), metrics: { end: 'success', turns: 9, toolTurns: 9, served: ['m'] } });
+} else if (cmd === 'gate') {
+    const pass = !fs.existsSync(dir + '/fail-gate');
+    const noop = !pass && fs.readFileSync(dir + '/fail-gate', 'utf8') === 'noop';
+    set(args[0], { gate: { pass, reasons: pass ? [] : [noop ? 'no commits' : 'tests exit 1'], testTail: noop ? '' : 'boom' }, ...(noop ? { metrics: { end: 'success', turns: 1, toolTurns: 1, served: ['m'] } } : {}) });
+} else if (cmd === 'pr') {
+    const r = rows().find((x) => x.id === args[0]);
+    const made = spawnSync('gh', ['sim-pr', r.repo, String(r.issue)], { encoding: 'utf8' });
+    if (made.status) process.exit(1);
+    set(r.id, { pr: made.stdout, outcome: 'open' });
+    console.log(made.stdout);
+}
+`;
+
+const OFF = ['BUGBOT', 'DEMONGUARD', 'FELGUARD', 'LOCKFILE_LANE', 'SPLIT', 'GROOM', 'MERGE_SWEEP', 'METRICS', 'RSI', 'GUARD_PINS', 'SEARCH_PACE', 'CIRCUIT', 'PREDISPATCH_PROBE', 'OVERFLOW'];
+
+async function fleet(t, issues) {
+    const dir = mkdtempSync(join(tmpdir(), 'fleet-'));
+    const kit = join(dir, 'kit');
+    cpSync(fileURLToPath(new URL('.', import.meta.url)), kit, { recursive: true, filter: (p) => !p.endsWith('.test.mjs') });
+    writeFileSync(join(kit, 'imp.mjs'), IMP);
+    writeFileSync(join(kit, 'fix.mjs'), 'import fs from "node:fs"; fs.appendFileSync(process.env.SIM_DIR + "/fix.jsonl", JSON.stringify({ machine: process.env.IMPS_MACHINE, id: process.argv[2] }) + "\\n");');
+    mkdirSync(join(dir, 'bin'));
+    writeFileSync(join(dir, 'bin', 'gh'), GH);
+    chmodSync(join(dir, 'bin', 'gh'), 0o755);
+    const items = issues.map(([repo, number]) => ({ repo, number, state: 'OPEN', title: `i${number}`, body: 'b', labels: ['imp:ready'], createdAt: '2026-01-01T00:00:00Z', comments: [
+        { id: number, author: { login: 'nitsuah' }, authorAssociation: 'OWNER', createdAt: '2026-01-01T00:00:00Z', body: `<!-- imp-brief -->\n\`\`\`markdown\n---\nrepo: ${repo}\nissue: ${number}\ntest: true\nallow: src/a.js\n---\nChange src/a.js.\n\`\`\`` }] }));
+    writeFileSync(join(dir, 'gh.json'), JSON.stringify({ seq: 1000, items }));
+    const server = createServer((req, res) => res.end('{"model":"m"}'));
+    await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
+    const machines = {};
+    for (const [name, roles] of [['control', undefined], ['desk1', ['dispatch']], ['desk2', ['dispatch']]]) {
+        const home = join(dir, name);
+        mkdirSync(join(home, 'imps'), { recursive: true });
+        for (const [repo] of issues) mkdirSync(join(home, 'code', repo, '.git'), { recursive: true });
+        writeFileSync(join(home, 'imps', 'config.json'), JSON.stringify({ roles, owners: ['nitsuah'], concurrency: 2, concurrencyBurst: 0, cooldownMs: 0 }));
+        machines[name] = { PATH: `${join(dir, 'bin')}:${process.env.PATH}`, HOME: home, IMPS_HOME: join(home, 'imps'), IMPS_CODE: join(home, 'code'), IMPS_MACHINE: name, SIM_DIR: dir,
+            NINEROUTER_URL: `http://127.0.0.1:${server.address().port}`, NINEROUTER_KEY: 'test', IMPS_SIG_COOLING: '0', ...Object.fromEntries(OFF.map((k) => [`IMPS_${k}`, '0'])) };
+    }
+    const running = new Set();
+    t.after(() => { for (const p of running) try { process.kill(-p.pid, 'SIGKILL'); } catch { /* gone */ } server.close(); rmSync(dir, { recursive: true, force: true }); });
+    const read = (f) => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
+    const gh = () => JSON.parse(readFileSync(join(dir, 'gh.json'), 'utf8'));
+    const cycle = (name) => {
+        const p = spawn(process.execPath, [join(kit, 'dispatch.mjs')], { env: machines[name], detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+        running.add(p);
+        let out = '';
+        p.stdout.on('data', (d) => (out += d));
+        p.stderr.on('data', (d) => (out += d));
+        const done = new Promise((r) => p.on('close', (code) => { running.delete(p); assert.ok(code === 0 || p.killed || code === null, out); r(out); }));
+        return { p, done };
+    };
+    return {
+        dir, gh, cycle, work: () => read('work.jsonl'), fixes: () => read('fix.jsonl'), calls: () => read('calls.jsonl'),
+        run: (name) => cycle(name).done,
+        issue: (n) => gh().items.find((i) => i.number === n),
+        prs: () => gh().items.filter((i) => i.pr),
+        hold: (name) => writeFileSync(join(dir, `release-${name}.hold`), ''),
+        release: (name) => writeFileSync(join(dir, `release-${name}`), ''),
+        /** As if the machine had not beaten for two hours. */
+        age: (n) => {
+            const s = gh();
+            const old = new Date(Date.now() - 2 * 3600_000).toISOString();
+            for (const c of s.items.find((i) => i.number === n).comments) c.body = c.body.replace(/("heartbeatAt":")[^"]+/, `$1${old}`).replace(/last heartbeat [^,;.]+\.\d+Z/, `last heartbeat ${old}`);
+            writeFileSync(join(dir, 'gh.json'), JSON.stringify(s));
+        },
+        until: async (ok) => { for (let i = 0; i < 300; i++) { if (ok()) return; await new Promise((r) => { setTimeout(r, 100); }); } assert.fail('timed out'); },
+    };
+}
+
+test('three machines picking the same queue at once do every issue exactly once', posix, async (t) => {
+    const f = await fleet(t, [['one', 1], ['one', 2], ['two', 3], ['two', 4]]);
+    await Promise.all(['control', 'desk1', 'desk2'].map((m) => f.run(m)));
+    assert.deepEqual(f.work().map((w) => w.issue).sort(), [1, 2, 3, 4]);
+    assert.deepEqual(f.prs().map((p) => p.issue).sort(), [1, 2, 3, 4]);
+    for (const n of [1, 2, 3, 4]) assert.deepEqual(f.issue(n).labels, ['imp:pr']);
+});
+
+test('a slow run and an open PR are left alone by the other machines: no reclaim, no second run, no fix round', posix, async (t) => {
+    const f = await fleet(t, [['one', 1]]);
+    await f.run('control'); // control now owns a PR
+    const s = f.gh();
+    s.items.push({ repo: 'two', number: 2, state: 'OPEN', title: 'i2', body: 'b', labels: ['imp:ready'], createdAt: '2026-01-01T00:00:00Z', comments: [{ ...s.items[0].comments[0], id: 2, body: s.items[0].comments[0].body.replace('repo: one', 'repo: two').replace('issue: 1', 'issue: 2') }] });
+    writeFileSync(join(f.dir, 'gh.json'), JSON.stringify(s));
+    for (const m of ['control', 'desk1', 'desk2']) mkdirSync(join(f.dir, m, 'code', 'two', '.git'), { recursive: true });
+    f.hold('control');
+    const slow = f.cycle('control');
+    await f.until(() => f.work().length === 2);
+    const before = JSON.stringify(f.gh().items);
+    const fixed = f.fixes().length;
+    await Promise.all([f.run('desk1'), f.run('desk2')]);
+    assert.equal(JSON.stringify(f.gh().items), before);
+    assert.equal(f.work().length, 2);
+    assert.deepEqual(f.fixes().slice(fixed), [], 'only the machine whose ledger has the run fixes its PR');
+    f.release('control');
+    await slow.done;
+});
+
+test('a machine that dies mid-run is reclaimed after 90 minutes, and takes nothing back when it returns', posix, async (t) => {
+    const f = await fleet(t, [['one', 1]]);
+    f.hold('control');
+    const dead = f.cycle('control');
+    await f.until(() => f.work().length === 1);
+    process.kill(-dead.p.pid, 'SIGKILL');
+    await f.run('desk1');
+    assert.deepEqual(f.issue(1).labels, ['imp:working'], 'a young claim holds');
+    f.age(1);
+    await f.run('desk1');
+    await f.run('control');
+    assert.deepEqual(f.work().map((w) => w.machine), ['control', 'desk1']);
+    assert.deepEqual(f.issue(1).labels, ['imp:pr']);
+    assert.equal(f.prs().length, 1);
+});
+
+test('a machine that slept past its claim drops the run instead of opening a second PR or relabelling', posix, async (t) => {
+    const f = await fleet(t, [['one', 1]]);
+    f.hold('control');
+    f.hold('desk1');
+    const slept = f.cycle('control');
+    await f.until(() => f.work().length === 1);
+    f.age(1);
+    const taker = f.cycle('desk1');
+    await f.until(() => f.work().length === 2);
+    f.release('control');
+    await slept.done;
+    assert.equal(f.prs().length, 0);
+    assert.deepEqual(f.issue(1).labels, ['imp:working']);
+    f.release('desk1');
+    await taker.done;
+    assert.equal(f.prs().length, 1);
+    assert.deepEqual(f.issue(1).labels, ['imp:pr']);
+});
+
+test('an issue that keeps failing gets two runs across the fleet, not two per machine', posix, async (t) => {
+    const f = await fleet(t, [['one', 1]]);
+    writeFileSync(join(f.dir, 'fail-gate'), '');
+    for (const m of ['control', 'desk1', 'desk2', 'control', 'desk1']) await f.run(m);
+    assert.equal(f.work().length, 2);
+    assert.deepEqual(f.issue(1).labels, ['imp:failed']);
+});
+
+test('do-nothing runs on other machines use up the same free retries', posix, async (t) => {
+    const f = await fleet(t, [['one', 1]]);
+    writeFileSync(join(f.dir, 'fail-gate'), 'noop');
+    for (const m of ['control', 'desk1', 'desk2', 'control', 'desk1', 'desk2', 'control']) await f.run(m);
+    assert.equal(f.work().length, 3); // two free, then a third that counts and fails the issue, as on one machine
+    assert.deepEqual(f.issue(1).labels, ['imp:failed']);
+});
+
+// The counts behind the API budget in the fleet notes: gh calls per cycle, printed by `node --test`.
+test('gh calls of an idle cycle and a busy one', posix, async (t) => {
+    const f = await fleet(t, [['one', 1], ['two', 2]]);
+    const tally = async (name) => {
+        const from = f.calls().length;
+        await f.run(name);
+        const n = { search: 0, graphql: 0, rest: 0 };
+        for (const { a } of f.calls().slice(from)) n[a[0] === 'search' ? 'search' : a[0] === 'issue' || a[0] === 'pr' ? 'graphql' : 'rest'] += 1;
+        return n;
+    };
+    for (const m of ['control', 'desk1']) {
+        const busy = m === 'control' ? await tally(m) : null;
+        if (busy) t.diagnostic(`busy (2 issues) ${JSON.stringify(busy)}`);
+        t.diagnostic(`idle ${m} ${JSON.stringify(await tally(m))}`);
+    }
+});

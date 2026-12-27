@@ -9,7 +9,7 @@ import { HOME_CONFIG, loadHomeConfig, dry, MACHINE, lastIssueEvent, log, gh, ghJ
 import { relabel, comment, note, giveUpInfra } from './dispatch-github.mjs';
 import { node, readLedger, ledgerRow } from './dispatch-proc.mjs';
 import { CLAIM_BEAT_MS } from './dispatch-claims.mjs';
-import { settleClaim } from './claim-race.mjs';
+import { settleClaim, takenOver } from './claim-race.mjs';
 import { briefBrokenNote } from './brief-broken-note.mjs';
 import { machineConfig, machineModel } from './job-model.mjs';
 
@@ -83,12 +83,20 @@ export async function work(issue) {
         closeClaim('claim-relabel-failed');
         throw e;
     }
+    // True when another machine holds the issue now: this run is dropped, with no PR, label or comment from here on.
+    const dropped = async (id) => {
+        const by = await takenOver({ gh, slug, number, cid, machine: MACHINE, since: claim.startedAt });
+        if (!by) return false;
+        if (id) updateRun(id, { infra: 'superseded' }); // not an attempt on the issue
+        log({ event: 'claim-superseded', repo, number, id, by });
+        return true;
+    };
     try {
-        return await workClaimed(issue, { repo, number, slug, beat });
+        return await workClaimed(issue, { repo, number, slug, beat, dropped });
     } catch (e) {
         const error = String(e?.message || e).replace(/\s+/g, ' ').slice(0, 200);
         log({ event: 'run-crash', repo, number, error });
-        if (!dry) {
+        if (!dry && !(await dropped())) {
             try { relabel(repo, number, 'imp:ready', ['imp:working']); } catch (e2) { log({ event: 'run-crash-relabel-error', repo, number, error: String(e2.message).slice(0, 200) }); }
             note(repo, number, `<!-- imp-run-crashed -->\nThe dispatcher hit an error while running this issue (\`${error}\`). It is back on \`imp:ready\`; a failed gate this run already recorded may count as an attempt.`);
         }
@@ -97,12 +105,13 @@ export async function work(issue) {
         closeClaim();
     }
 }
-async function workClaimed(issue, { repo, number, slug, beat }) {
+async function workClaimed(issue, { repo, number, slug, beat, dropped }) {
     {
         const cfg = machineConfig(loadHomeConfig());
         const modelStrategy = normalizeModelStrategy(cfg);
         const run = await node(['run', '--brief', issue.briefPath, '--model', machineModel(cfg), '--modelStrategy', modelStrategy]);
         let id = (run.out.match(/^(imp_\S+)/m) || [])[1];
+        if (await dropped(id)) return;
         if (!id && /claude binary not found/.test(run.out)) {
             relabel(repo, number, 'imp:ready', ['imp:working']);
             return log({ event: 'infra-fail', repo, number, reason: 'claude binary not found (set IMPS_CLAUDE_BIN or install Claude Code)' });
@@ -194,6 +203,7 @@ async function workClaimed(issue, { repo, number, slug, beat }) {
         }
         const gateRun = await node(['gate', id]);
         let row = ledgerRow(id);
+        if (await dropped(id)) return;
         if (row?.outcome === COMMIT_RECOVERY_FAILED || gateRun.code === 75) {
             const reason = row?.commitRecovery?.reason || 'new commit and clean status were not verified';
             if (!dry) {
@@ -319,7 +329,7 @@ async function workClaimed(issue, { repo, number, slug, beat }) {
         }
         // A run that ended without committing anything (a no-op run on any model, or a free-model stall; see isFreeRun) is the router's fault:
         // put the issue straight back on imp:ready, at most NOOP_FREE times (see noopRetryOk), without spending an attempt.
-        if (isFreeRun(row) && noopRetryOk(readLedger(), repo, number, issue.briefAt || 0)) {
+        if (isFreeRun(row) && noopRetryOk([...readLedger(), ...(issue.elsewhere || [])], repo, number, issue.briefAt || 0)) {
             relabel(repo, number, 'imp:ready', ['imp:working']);
             note(repo, number, `The model ended the run without committing anything (run ${id}: ${stats}). That is not counted against this issue; retrying automatically.` + failurePointBlock(row));
             return log({ event: 'retry-noop', repo, number, id });
@@ -333,7 +343,7 @@ async function workClaimed(issue, { repo, number, slug, beat }) {
         // One automatic second attempt, with the failing output in the brief, when a second try can plausibly fix it.
         // The same safe summary is included on retry and terminal failure comments.
         // Kill switch: IMPS_RETRY_FEEDBACK=0.
-        if (process.env.IMPS_RETRY_FEEDBACK !== '0' && feedbackEligible(row.gate) && issueFailures(readLedger(), repo, number) <= 1) {
+        if (process.env.IMPS_RETRY_FEEDBACK !== '0' && feedbackEligible(row.gate) && issueFailures([...readLedger(), ...(issue.elsewhere || [])], repo, number) <= 1) {
             relabel(repo, number, 'imp:ready', ['imp:working']);
             note(repo, number, "The imp didn't pass the gate (run " + id + ": " + stats + "): " + row.gate.reasons.join('; ') + "." + diagSummary + failurePointBlock(row) + "\n\nRetrying once with the failing output.");
             return log({ event: 'retry-feedback', repo, number, id, reasons: row.gate.reasons });
