@@ -4,7 +4,7 @@
 // file exactly once. Pure (no network, no disk). Tested in feed-tasks.test.mjs; the loop is feed.mjs (.github#535).
 import { createHash } from 'node:crypto';
 import { parseBrief } from './lib.mjs';
-import { sensitiveTerm, unsafeCommand } from './groom/groom-promote.mjs';
+import { inScope, sensitiveTerm, unsafeCommand } from './groom/groom-promote.mjs';
 export const TEST_FILE = /(?:\.(?:test|spec)\.[cm]?[jt]sx?|(?:^|\/)test_[\w-]+\.py|_test\.(?:py|go))$/;
 export const SOURCE_FILE = /\.(?:[cm]?[jt]sx?|py|go|rs)$/;
 // Never edited by a fed brief: CI, dependencies, lockfiles, config dotfiles.
@@ -53,7 +53,7 @@ export function taskSkipReason(item) {
     if (m) return `needs a person or a screen ("${m[0].slice(0, 40)}")`;
     const c = item.text.match(CHOICE);
     if (c) return `offers a choice ("${c[0]}")`;
-    const s = sensitiveTerm(item.text);
+    const s = sensitiveTerm(inScope(item.text));
     if (s) return `sensitive ("${s}")`;
     return null;
 }

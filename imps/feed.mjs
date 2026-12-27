@@ -22,7 +22,7 @@ import { HOME, chat, git, rows, runClaude } from './runner.mjs';
 import { targetCheckout } from './checkout.mjs';
 import { PLANNER_RULES, PLANNER_RUN, closeCheckout, evidence, openCheckout, plainAnswer, plannerAnswer, plannerOn, withEvidence } from './planner.mjs';
 import { groomEligible, fetchRepoTree, treeContext, treeExists } from './groom/groom-select.mjs';
-import { promotionVerdict, sensitiveTerm } from './groom/groom-promote.mjs';
+import { inScope, promotionVerdict, sensitiveTerm } from './groom/groom-promote.mjs';
 import { FEED_DEFAULTS, RETRY_TRIES, buildBrief, handOff, inPool, epicDone, refusal, refusedBefore, retryDue, freshRefusal, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
 import { TASTE_DEFAULTS, TASTE_LABEL, parseTaste, tasteBody, tasteCandidates, tasteCriticPrompt, tasteProblem, tastePrompt, tasteRecord } from './tastemaker.mjs';
 import { epicFiles, epicFinished, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
@@ -362,7 +362,9 @@ async function feedRepo(repo) {
     const why = [];
     // Split issues first: an imp already failed on them. Then whole small tasks, one slice of a big one, and tests for a module.
     const sliceable = (list) => list.filter((i) => fresh(`slice:${i.key}`) && !sliceHold(state.fed, repo, i.key));
-    const [split] = sliceable(open.map((i) => splitItem(i, owner)).filter((i) => i && !sensitiveTerm(i.text)));
+    const splits = open.map((i) => splitItem(i, owner)).filter(Boolean);
+    for (const i of splits) if (sensitiveTerm(inScope(i.text))) why.push(`#${i.parent} is held: it mentions "${sensitiveTerm(inScope(i.text))}"`);
+    const [split] = sliceable(splits.filter((i) => !sensitiveTerm(inScope(i.text))));
     let work = split ? await fromSlice({ repo, recipe, tree, item: split, why }) : null;
     if (!work) work = await fromEpic({ repo, recipe, tree, open, fresh, why });
     if (!work && items.length) work = await fromTask({ repo, recipe, tree, items, why });
@@ -377,7 +379,7 @@ async function feedRepo(repo) {
     const brief = (issue) => (work.move ? work.move(issue) : buildBrief({ repo, issue, draft, pick, recipe, testExists }));
     // ownerKeywordHold: a model wrote this, so the owner's exemption from the sensitive-word hold does not apply.
     const verdict = promotionVerdict({
-        issue: { repo, number: 1, title: draft.title, body: work.move ? draft.why : item.text, labels: [], author: owner },
+        issue: { repo, number: 1, title: draft.title, body: work.move ? draft.why : inScope(item.text), labels: [], author: owner },
         briefText: brief(1), owner, poster, briefAuthors: parseBriefAuthors(process.env.IMPS_BRIEF_AUTHORS), ownerKeywordHold: true,
         // sliceProblem already checked that the file to create sits beside others like it.
         exists: (p) => p === pick.create || treeExists(tree)(p),

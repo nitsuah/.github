@@ -51,6 +51,17 @@ export function sensitiveTerm(text) {
     return m ? m[0] : null;
 }
 
+// Product words that only look sensitive: a design spec's colour and size "tokens", and a game's play "session".
+export const DESIGN_TOKENS = /\b(?:design|colou?r|css|theme|style|size|spacing|existing)\s+tokens?\b|--[\w-]+(?:\s+and\s+--[\w-]+)?\s+tokens?\b|\b(?:game|play|lobby|match|multiplayer|practice|training)\s+sessions?\b/gi;
+const OUT_LINE = /^[ \t]*(?:[-*] )?\*\*Out(?: of scope)?:\*\*.*$/gim;
+
+/**
+ * The part of an owner's issue that asks for something: no `**Out:**` line ("Out: authentication" rules it out), design tokens or
+ * name of the security-program repo. 11 of 22 `imp:split` issues sat unsliced for such words (2026-12-27).
+ * Only for text the owner filed; what a model drafted from it is checked in full.
+ */
+export const inScope = (text) => String(text || '').replace(OUT_LINE, '').replace(DESIGN_TOKENS, '').replace(/\bsecurity-program\b/g, '');
+
 /**
  * Decide whether a groomed brief may be promoted to imp:ready.
  * Returns { promote, reasons } where reasons lists every failed check (empty when promoted).
