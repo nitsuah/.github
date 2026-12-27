@@ -13,11 +13,10 @@ const SHOWN_MATCHES = 5;
 const DONE_MIN_CHARS = 20; // a shorter new_string ("}", "return x;") can be in a file without the change being made
 
 const FAILED = /String to replace not found|No changes to make|matches of the string to replace/;
-// These two mean the model's strings are wrong, so they are taken out of its history: a small model copies them from there.
-// Replayed 2026-12-27 on 5 stuck points, 6 tries each: Edits that failed again went from 8 in 30 replies to 1 in 30.
-// Keeping new_string lost the gain (7 in 30). "matches N places" is left alone: that old_string is real text.
+// These two mean the model's strings are wrong, so the whole call and its result leave its history and a plain note takes
+// their place: a small model copies whatever call it sees there. Putting a placeholder in both strings (#1091) taught it to
+// send that placeholder: 9 of the 13 no-op Edits of one run (2026-12-27). "matches N places" stays: that old_string is real text.
 const WRONG = /String to replace not found|No changes to make/;
-export const REMOVED = '(removed: this Edit failed; copy old_string from the file as it is now)';
 
 /**
  * Adds help to the failed Edits of a Messages request, in place. `seen` (tool id -> help) keeps an answer the same in every
@@ -29,6 +28,7 @@ export function helpFailedEdits(body, { seen, cwd = process.cwd(), read = readTe
     const edits = new Map(messages.flatMap(blocks).filter((c) => c.type === 'tool_use' && c.name === 'Edit').map((c) => [c.id, c]));
     // New means the model has not answered it yet. The CLI can add a line of its own after the result (a budget note), so it need not be last.
     const fresh = new Set(messages.slice(messages.findLastIndex((m) => m?.role === 'assistant') + 1));
+    const gone = new Map(); // tool id -> the note that replaces the call and its result
     let added = 0;
     for (const m of messages) for (const c of blocks(m)) {
         if (c.type !== 'tool_result' || !c.is_error || !edits.has(c.tool_use_id)) continue;
@@ -42,12 +42,35 @@ export function helpFailedEdits(body, { seen, cwd = process.cwd(), read = readTe
         const help = seen.get(c.tool_use_id);
         if (!help) continue;
         if (!WRONG.test(error)) { c.content = `${error}\n${help}`; continue; }
-        const use = edits.get(c.tool_use_id);
-        use.input = { ...use.input, old_string: REMOVED, new_string: REMOVED };
-        // The tool's own error repeats old_string after "String:".
-        c.content = `${error.replace(/\s*\nString: [\s\S]*?(?=<\/tool_use_error>|$)/, '')}\n${help}`;
+        gone.set(c.tool_use_id, `Your Edit of ${edits.get(c.tool_use_id).input.file_path} failed and changed nothing.\n${help}`);
     }
+    if (gone.size) body.messages = without(messages, gone);
     return added;
+}
+
+/** The messages without those calls: each result becomes its note, an emptied turn is dropped, and same-role turns are joined. */
+function without(messages, gone) {
+    const out = [];
+    for (const m of messages) {
+        let content = m.content;
+        if (Array.isArray(content)) {
+            content = content.flatMap((c) => {
+                if (c.type === 'tool_use' && gone.has(c.id)) return [];
+                if (c.type === 'tool_result' && gone.has(c.tool_use_id)) return [{ type: 'text', text: gone.get(c.tool_use_id) }];
+                return [c];
+            });
+            // A turn that was only that call (and the thinking before it) has nothing left to say.
+            if (m.role === 'assistant' && content.every((c) => /thinking/.test(c.type))) continue;
+        }
+        const last = out.at(-1);
+        const joined = last?.role === m.role;
+        if (joined) content = [last.content, content].flatMap((x) => (typeof x === 'string' ? [{ type: 'text', text: x }] : x));
+        // The API wants a turn's tool results before its text.
+        if (m.role === 'user' && Array.isArray(content)) content = content.toSorted((a, b) => (a.type !== 'tool_result') - (b.type !== 'tool_result'));
+        if (joined) last.content = content;
+        else out.push({ ...m, content });
+    }
+    return out;
 }
 
 /** What to say about an Edit that failed, or '' when there is nothing sure to say. */
