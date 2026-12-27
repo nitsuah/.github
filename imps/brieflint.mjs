@@ -8,6 +8,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BRIEF_MARK, briefFromComments, parseBrief, parseDepends, isDeniedPath, dockerGitProblem, briefProblem } from './lib.mjs';
+import { exactSteps, retypedSteps } from './apply-lane.mjs';
 import { fitCommand } from './groom/groom-profile.mjs';
 
 // The root and config/ files that decide how a repo installs and where its vitest config is (groom-profile.mjs reads them).
@@ -135,6 +136,8 @@ export function lintBrief(text, { exists, read } = {}) {
     const fixText = (body.match(/## The fix([\s\S]*?)(?=\n## |$)/) || [])[1] || '';
     const hedge = fixText.match(HEDGED_TARGET);
     if (hedge) problems.push(`## The fix hedges its target ("${hedge[0]}"): name the exact file and function; the imp searches for the real one until the no-edit watchdog stops it`);
+    const retyped = retypedSteps(body);
+    if (retyped.length) warnings.push(`step ${retyped.join(', ')} shows code in a form the runner cannot apply, so a model retypes it. Write "N. In \`file\`, find:" ~~~ block "and replace it with:" ~~~ block, or "N. Create \`file\` with exactly this content:" ~~~ block, then check with prove-brief.mjs`);
     const max = Number(meta.maxLines);
     if (meta.maxLines && !(max >= 20)) problems.push(`maxLines ${meta.maxLines} is not a number >= 20`);
     if (/^```/m.test(body)) problems.push('nested ``` fence in the body (use ~~~)');
@@ -160,6 +163,7 @@ export function lintBrief(text, { exists, read } = {}) {
     // skyview#349, ats-fill#393: semgrep is a Python tool, so `npx semgrep` fails before it runs.
     for (const k of ['test', 'lint']) if (/\bnpx (?:--yes |-y )?semgrep\b/.test(meta[k] || '')) problems.push(`${k}: semgrep is not an npm program; run it from the semgrep/semgrep image`);
     if (exists) {
+        const created = new Set(exactSteps(body).creates.map((c) => c.file)); // the brief itself writes these, tests included
         // farm-3j#551-#565 (`npm ci` in a pnpm repo) and darkmoon#642 (vitest without config/) failed on the base every time.
         const tree = SHAPE_FILES.filter(exists);
         for (const k of ['test', 'lint']) {
@@ -179,7 +183,7 @@ export function lintBrief(text, { exists, read } = {}) {
             const f = toks[i].replace(/^\.\//, ""); // strip leading ./
             const isJsTsTest = /^[\w./-]+\.(?:test|spec)\.[cm]?[jt]sx?$/.test(f);
             const isPyTest = /^[\w./-]*test_[\w/-]+\.py$/.test(f) || /^[\w./-]+_test\.py$/.test(f);
-            if (!(isJsTsTest || isPyTest) || exists(f)) continue;
+            if (!(isJsTsTest || isPyTest) || exists(f) || created.has(f)) continue;
             if (f.includes('/')) problems.push('test file not on origin/main: ' + f);
             else warnings.push('test file not on origin/main (bare name is a substring filter; check it matches a path): ' + f);
         }
