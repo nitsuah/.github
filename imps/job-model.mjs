@@ -11,14 +11,31 @@ const readConfig = () => {
     try { return JSON.parse(readFileSync(join(process.env.IMPS_HOME || join(homedir(), '.imps'), 'config.json'), 'utf8')); } catch { return {}; }
 };
 
-/** The model for `job` ('review' or 'brief'); MAX when none is set or the setting is not a model name. */
-export function jobModel(job, config = readConfig()) {
+const isModelName = (name) => typeof name === 'string' && /^[\w./:@-]+$/.test(name);
+
+/**
+ * The model this machine runs: IMPS_MODEL, else config.json `"model"`, else MAX. A worker with only a local model has no
+ * 9router and no combo called MAX, so nothing it runs may ask for one.
+ */
+export function machineModel(config = readConfig(), env = process.env) {
+    return [env.IMPS_MODEL, config?.model].find(isModelName) || DEFAULT_MODEL;
+}
+
+/** The model for `job` ('review' or 'brief'); the machine's model when none is set or the setting is not a model name. */
+export function jobModel(job, config = readConfig(), env = process.env) {
     const name = config?.[`${job}Model`];
-    return typeof name === 'string' && /^[\w./:@-]+$/.test(name) ? name : DEFAULT_MODEL;
+    return isModelName(name) ? name : machineModel(config, env);
 }
 
 /** Private repos: their code goes only where MAX sends it, not to whatever model config.json names. */
 const MAX_ONLY_REPOS = ['security-program'];
+
+/** Why this machine may not work on `repo` (name or owner/name), or null. Only a machine whose model is MAX takes those repos. */
+export function maxOnlyRefusal(repo, config = readConfig(), env = process.env) {
+    const name = String(repo).split('/').pop().toLowerCase();
+    const model = machineModel(config, env);
+    return MAX_ONLY_REPOS.includes(name) && model !== DEFAULT_MODEL ? `refused: ${name} is MAX-only and this machine's model is ${model}` : null;
+}
 
 /**
  * The model for reading one PR's diff. Only that job takes `reviewModel`: bugbot's short calls (thread answers, risk notes) and

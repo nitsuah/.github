@@ -1,7 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { jobModel, reviewModelFor, withFallback } from './job-model.mjs';
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { jobModel, machineModel, maxOnlyRefusal, reviewModelFor, withFallback } from './job-model.mjs';
 
 const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
 const answers = (byModel) => {
@@ -60,4 +63,36 @@ test('reviews and briefs use their setting; anything that writes code stays on M
     for (const f of ['./feed.mjs', './groom/groom-lib.mjs']) assert.match(src(f), /jobModel\('brief'/, f);
     assert.match(src('./bugbot-fixrun.mjs'), /chat\(\{ model: DEFAULT_MODEL,/);
     for (const f of ['./imp.mjs', './imp-gate.mjs', './fix.mjs']) assert.doesNotMatch(src(f), /jobModel/, f);
+});
+
+test('the machine model is IMPS_MODEL, else config.json "model", else MAX', () => {
+    assert.equal(machineModel({}, {}), 'MAX');
+    assert.equal(machineModel({ model: 'qwen3-coder:30b' }, {}), 'qwen3-coder:30b');
+    assert.equal(machineModel({ model: 'a' }, { IMPS_MODEL: 'b' }), 'b');
+    for (const bad of ['', 'x; y', 7, null]) assert.equal(machineModel({ model: bad }, { IMPS_MODEL: bad }), 'MAX');
+    assert.equal(jobModel('review', { model: 'local' }, {}), 'local');
+    assert.equal(jobModel('review', { model: 'local', reviewModel: 'desk' }, {}), 'desk');
+});
+
+test('a machine whose model is not MAX refuses security-program', () => {
+    const local = { model: 'qwen3:32b' };
+    for (const repo of ['security-program', 'nitsuah/security-program', 'nitsuah/Security-Program']) {
+        assert.match(maxOnlyRefusal(repo, local, {}), /MAX-only.*qwen3:32b/);
+        assert.equal(maxOnlyRefusal(repo, {}, {}), null);
+        assert.equal(maxOnlyRefusal(repo, { model: 'MAX' }, {}), null);
+    }
+    assert.equal(maxOnlyRefusal('nitsuah/fire', local, {}), null);
+});
+
+test('pick, run, fix, review, bugbot, risk-ack, follow-up, feed and groom ask before touching a repo', () => {
+    for (const f of ['dispatch-pick', 'imp-support', 'fix', 'review', 'bugbot', 'risk-ack', 'followup', 'feed', 'groom/groom'])
+        assert.match(src(`./${f}.mjs`), /maxOnlyRefusal\([\w.]+\)/, f);
+});
+
+test('a run for security-program stops on a local-model machine', () => {
+    const run = (env) => spawnSync(process.execPath, ['--input-type=module', '-e',
+        `import { validateBrief } from ${JSON.stringify(new URL('./imp-support.mjs', import.meta.url).href)}; validateBrief({ repo: 'security-program', issue: 1 });`],
+    { encoding: 'utf8', env: { ...process.env, IMPS_HOME: mkdtempSync(join(tmpdir(), 'imps-')), ...env } });
+    assert.match(run({ IMPS_MODEL: 'local' }).stderr, /MAX-only/);
+    assert.equal(run({ IMPS_MODEL: '' }).status, 0);
 });

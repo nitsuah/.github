@@ -37,7 +37,7 @@ import {
     matchesSettled,
 } from './bugbot-lib.mjs';
 import { standoffPlan, standoffRecord, plainText, STANDOFF_MARK, FOLLOWUP_MARK } from './standoff-lib.mjs';
-import { DEFAULT_MODEL } from './job-model.mjs';
+import { DEFAULT_MODEL, maxOnlyRefusal } from './job-model.mjs';
 import { o, positionals, C, always, owner, sweepOwners, log, events, gh, ghJson } from './bugbot-ctx.mjs';
 import { loadPr, riskFacts, ackAddedAfter } from './bugbot-pr.mjs';
 import { riskScan } from './risk-scan.mjs';
@@ -260,6 +260,11 @@ function signOff(pr, a) {
 
 /** One PR: review the head when shouldReviewHead says so, then lift a stalled CodeRabbit block if the gate passed. */
 async function handle(slug, number, { force = false, budget = { left: Infinity }, pr: preloaded } = {}) {
+    const maxOnly = maxOnlyRefusal(slug);
+    if (maxOnly) {
+        log({ event: 'bugbot-max-only-refused', pr: `${slug}#${number}`, reason: maxOnly });
+        return { pr: `${slug}#${number}`, action: 'none' };
+    }
     let pr = preloaded || loadPr(slug, number);
     if (pr.state !== 'OPEN' || pr.isDraft) return { pr: pr.url, action: 'none', reason: pr.isDraft ? 'draft' : pr.state.toLowerCase() };
     if (pr.crossRepository) return { pr: pr.url, action: 'none', reason: 'fork' };

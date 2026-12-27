@@ -29,6 +29,7 @@ import { prRisk, dropStaleAck } from './checks.mjs';
 import { lockPush, pushUnlocked } from './push-lock.mjs';
 import { ciLogExcerpt } from './failure-excerpt.mjs';
 import { expectedFamilies } from './served-model.mjs';
+import { maxOnlyRefusal } from './job-model.mjs';
 import { scopeProblem } from './scope.mjs';
 import { answeredOnly, feedbackLeft, freshGate, salvageDecisions, salvageOn, withoutEmptyFixes } from './fix-salvage.mjs';
 
@@ -50,6 +51,12 @@ const [owner, repo] = slug.split('/');
 const number = Number(r.pr.match(/\/pull\/(\d+)/)[1]);
 const ghJson = (args) => JSON.parse(sh('gh', args).out || 'null');
 const say = (event, extra = {}) => console.log(JSON.stringify({ id, pr: r.pr, event, ...extra }));
+
+const refused = maxOnlyRefusal(slug);
+if (refused) {
+    say('max-only-refused', { why: refused });
+    process.exit(0);
+}
 
 // ── 1. collect ────────────────────────────────────────────────────────────
 const pr = ghJson(['pr', 'view', String(number), '-R', slug, '--json', 'state,isDraft,mergeable,reviewDecision,headRefName,reviews']);
