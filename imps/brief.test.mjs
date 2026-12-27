@@ -78,6 +78,7 @@ test('deriveFormat turns a plain eslint lint command into its --fix twin and lea
     assert.equal(deriveFormat(undefined), null);
     assert.equal(deriveFormat('sh -c "pnpm exec eslint a.ts && pnpm exec prettier --check --config c/.p a.ts"'), 'sh -c "pnpm exec eslint --fix a.ts && pnpm exec prettier --write --config c/.p a.ts"');
     assert.equal(deriveFormat('sh -c "pip install -q ruff && ruff check --no-cache a.py && ruff format --check a.py"'), 'sh -c "pip install -q ruff && ruff check --fix --no-cache a.py && ruff format a.py"');
+    assert.equal(deriveFormat('ruff check --no-fix src'), 'ruff check --fix src');
     assert.equal(deriveFormat('npx tsc --noEmit -c x'), null, '-c belongs to another tool');
 });
 

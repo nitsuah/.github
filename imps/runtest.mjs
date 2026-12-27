@@ -74,7 +74,10 @@ const printed = [];
 const say = (line) => { console.log(line); printed.push(line); };
 let code = 0;
 let infra = false;
-for (const [name, cmd] of [['test', meta.test], ['lint', meta.lint]]) {
+const steps = [['test', meta.test], ['lint', meta.lint]];
+let formatted = false;
+for (let step = 0; step < steps.length; step++) {
+    const [name, cmd] = steps[step];
     if (!cmd) continue;
     say(`── ${name}: ${cmd}`);
     // Only the tail is printed: a full vitest/eslint log per re-run is what filled the imps' context and turn budget.
@@ -85,11 +88,11 @@ for (const [name, cmd] of [['test', meta.test], ['lint', meta.lint]]) {
     let tail = '';
     let status;
     let spawnError;
-    let formatted = false;
+    let rerun = false;
     try {
         // Bounded to 90 s here: the imp's Bash call has its own timeout, and the gate waits longer.
         waitForFreeVolumes(cmd, { maxMs: 90_000 });
-        for (let attempt = 1; attempt <= 3; attempt++) {
+        for (let attempt = 1; attempt <= 2; attempt++) {
             const fd = openSync(outPath, attempt === 1 ? 'wx' : 'w', 0o600);
             const r = spawnSync(cmd, { cwd: run.worktree, shell: gateShell(), stdio: ['ignore', fd, fd], windowsHide: true, env: { ...process.env, MSYS_NO_PATHCONV: '1' } });
             closeSync(fd);
@@ -106,17 +109,24 @@ for (const [name, cmd] of [['test', meta.test], ['lint', meta.lint]]) {
             }
             if (name === 'lint' && status !== 0 && !formatted && process.env.IMPS_RUNTEST_FORMAT !== '0' && FIXABLE.test(tail)) {
                 formatted = true;
-                const fixed = autofix({ wt: run.worktree, baseSha: run.baseSha, cmd: meta.format || deriveFormat(meta.lint), shell: gateShell(), git });
+                const { files: fixed, problem } = autofix({ wt: run.worktree, baseSha: run.baseSha, cmd: meta.format || deriveFormat(meta.lint), shell: gateShell(), git });
+                if (problem) say(`── runtest: the formatter ${problem}.`);
                 if (fixed.length) {
                     say(`── runtest ran the repo formatter on ${fixed.join(', ')}. Read a file again before you Edit it, and commit these changes.`);
                     if (memoOn) fp = fingerprint(run.worktree, [meta.test || '', meta.lint || '']);
-                    continue;
+                    rerun = true;
                 }
             }
             break;
         }
     } finally {
         rmSync(dir, { recursive: true, force: true });
+    }
+    // The tests ran on the unformatted files: run everything again on what will be committed.
+    if (rerun) {
+        step = -1;
+        code = 0;
+        continue;
     }
     say(impOutput(tail, status));
     say(`── ${name} exit ${status}`);

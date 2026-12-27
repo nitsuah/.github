@@ -313,7 +313,7 @@ export function deriveFormat(lint) {
     if (!lint) return null;
     let next = lint;
     if (!/--fix\b/.test(lint)) {
-        next = next.replace(/(^|\s)eslint(?=\s)/g, '$1eslint --fix').replace(/\bruff check\b/g, 'ruff check --fix');
+        next = next.replace(/(^|\s)eslint(?=\s)/g, '$1eslint --fix').replace(/\bruff check\b( --no-fix\b)?/g, 'ruff check --fix');
     }
     next = next.replace(/\b(prettier\b[^&;|"']*?\s)(?:--check|-c)(?=\s)/g, '$1--write').replace(/\bruff format --check\b/g, 'ruff format');
     return next === lint ? null : next;
