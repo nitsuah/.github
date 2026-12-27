@@ -1,7 +1,7 @@
 // The answer shapes here are copied from real drafter answers that the feeder refused (2026-12-27).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { snapFinds, tidyTitle } from './feed-repair.mjs';
+import { missingImports, snapFinds, tidyTitle } from './feed-repair.mjs';
 import { draftProblems } from './feed-lib.mjs';
 import { parseDraft } from './feed-tasks.mjs';
 
@@ -81,4 +81,14 @@ test('a missing end line is supplied before the test list or the next file, and 
 
 test('a kept <type> placeholder in the title is read as the type', () => {
     assert.equal(tidyTitle('<fix>(rsi): remove the early exit'), 'fix(rsi): remove the early exit');
+});
+
+test('missingImports refuses a new relative import with no file behind it, and only that', () => {
+    const tree = ['imps/ci-guard.mjs', 'imps/guards/ci-guard.mjs', 'app/[id]/page.tsx', 'app/lib/index.ts', 'app/a.ts'];
+    const add = (file, replace, find = '') => missingImports([{ file, find, replace }], tree, 'app/new.ts');
+    assert.match(add('imps/ci-guard.mjs', "import { config } from './config.mjs';")[0], /imports \.\/config\.mjs/);
+    assert.equal(add('imps/ci-guard.mjs', "const x = require('../gone');").length, 1);
+    assert.deepEqual(add('imps/ci-guard.mjs', "import { main } from './guards/ci-guard.mjs';\nimport fs from 'node:fs';"), []);
+    assert.deepEqual(add('app/[id]/page.tsx', "import '../lib';\nimport a from '../a.js';\nimport n from '../new';"), []);
+    assert.deepEqual(add('app/a.ts', "import x from './was';", "import x from './was';"), [], 'it was there before the edit');
 });

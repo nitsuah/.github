@@ -115,3 +115,25 @@ export function snapFinds(edits = [], contents = {}) {
         return fixed;
     });
 }
+
+const SPECIFIER = /(?:\bfrom|\bimport|\brequire\s*\()\s*\(?\s*['"](\.{1,2}\/[^'"]+)['"]/g;
+const ENDINGS = ['', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.json'];
+const specifiers = (code) => [...String(code).matchAll(SPECIFIER)].map((m) => m[1]);
+
+/**
+ * Not a repair: relative imports an edit adds that lead to no file. A drafted `./config.mjs` that was never there passed
+ * both the promotion check and the critic (.github#1061, 2026-12-27).
+ */
+export function missingImports(edits = [], tree = [], create = null) {
+    const files = new Set(create ? [...tree, create] : tree);
+    const there = (p) => ENDINGS.some((x) => files.has(p + x) || files.has(`${p}/index${x}`)) || files.has(p.replace(/\.([cm]?)js(x?)$/, '.$1ts$2'));
+    const out = [];
+    for (const e of edits) {
+        const had = new Set(specifiers(e.find));
+        for (const s of specifiers(e.replace).filter((x) => !had.has(x))) {
+            const path = new URL(s, `file:///${e.file}`).pathname.slice(1);
+            if (!there(decodeURIComponent(path).replace(/\/$/, ''))) out.push(`${e.file} imports ${s}, which is not a file in the repo`);
+        }
+    }
+    return out;
+}
