@@ -349,7 +349,7 @@ async function handle(slug, number, { force = false, budget = { left: Infinity }
             if (acted) return { pr: pr.url, action: acted, gate: a.gate };
         }
     } else if (a.bugbot?.verdict === 'request_changes') {
-        const acted = await fixOrHandBack(pr, findingsFromThreads(pr.threads));
+        const acted = await fixOrHandBack(pr, [...findingsFromThreads(pr.threads), ...outsideFindings(pr.reviews.find((r) => r.url === a.bugbot.url)?.body)]);
         if (acted) return { pr: pr.url, action: acted, gate: a.gate };
     }
     const so = await standoffStep(pr, a);

@@ -30,6 +30,8 @@ test('extractEdits reads FILE + SEARCH/REPLACE, fenced or not', () => {
     const slip = (end) => extractEdits(`\`\`\`\nFILE: a.md\n<<<<<<< SEARCH\nx\n<<<<<<< REPLACE\ny\n${end}`);
     for (const end of ['>>>>>>> REPLACE\n```', '```', '```\n\n']) assert.deepEqual(slip(end), [{ file: 'a.md', search: 'x', replace: 'y' }]);
     assert.deepEqual(slip('```\nmore'), []);
+    assert.deepEqual(slip('```\n```\nFILE: b.md\n<<<<<<< SEARCH\nu\n<<<<<<< REPLACE\nv\n```'), [], 'two blocks are never merged into one');
+    assert.equal(slip('>>>>>>> REPLACE\nFILE: b.md\n<<<<<<< SEARCH\nu\n<<<<<<< REPLACE\nv\n>>>>>>> REPLACE').length, 2);
     assert.deepEqual(slip(''), []);
     assert.deepEqual(extractEdits('FILE: a.md\n<<<<<<< SEARCH\nx\n=======\ny\n```'), []);
     const bare = '<<<<<<< SEARCH\nx\n=======\ny\n>>>>>>> REPLACE';
