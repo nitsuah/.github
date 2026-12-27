@@ -7,6 +7,8 @@ export const SEARCH_RETRIES = 2;
 export const LABEL_CLEANUP_MS = 55 * 60_000;
 
 export const isSecondaryLimit = (text = '') => /secondary rate limit/i.test(String(text));
+// The plain limit, 30 searches a minute, is one budget for the account: machines sharing it spend it for each other.
+const isSearchLimit = (text) => isSecondaryLimit(text) || /API rate limit exceeded/i.test(String(text));
 
 /**
  * Wraps a gh runner. Only `gh search` is paced and retried; anything else passes straight through.
@@ -25,11 +27,11 @@ export function pacedGh(run, { pause, now = Date.now, env = process.env } = {}) 
     return (args) => {
         if (args[0] !== 'search' || env.IMPS_SEARCH_PACE === '0') return run(args);
         let r = once(args);
-        for (let i = 0; i < SEARCH_RETRIES && !gaveUp && r.status && isSecondaryLimit(r.stderr); i++) {
+        for (let i = 0; i < SEARCH_RETRIES && !gaveUp && r.status && isSearchLimit(r.stderr); i++) {
             pause(SEARCH_WAIT_MS);
             r = once(args);
         }
-        if (r.status && isSecondaryLimit(r.stderr)) gaveUp = true;
+        if (r.status && isSearchLimit(r.stderr)) gaveUp = true;
         return r;
     };
 }
