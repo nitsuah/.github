@@ -19,7 +19,8 @@ test('splitItem takes only the owner\'s imp:split issues that no imp or person h
     assert.equal(splitItem(issue(['bug']), 'nitsuah'), null);
     assert.equal(splitItem(issue(['imp:split'], 'stranger'), 'nitsuah'), null, 'the text goes into a prompt');
     assert.equal(splitItem({ ...issue(['imp:split']), body: 'Why.\r\n\r\nPart of #3.\r\n\r\nFiled by the imps feeder.' }, 'nitsuah'), null, 'a slice is never sliced again');
-    for (const l of ['security', 'ux-review', 'parked', 'imp:ready', 'imp:working', 'imp:pr']) assert.equal(splitItem(issue(['imp:split', l]), 'nitsuah'), null, l);
+    for (const l of ['security', 'ux-review', 'parked', 'imp:working', 'imp:pr']) assert.equal(splitItem(issue(['imp:split', l]), 'nitsuah'), null, l);
+    assert.ok(splitItem(issue(['imp:split', 'imp:ready']), 'nitsuah'), 'a leftover imp:ready must not stall the split');
 });
 
 test('splitItem leaves a tastemaker plan with its own ## Slices to the splitter', () => {

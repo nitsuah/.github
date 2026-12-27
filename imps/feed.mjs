@@ -271,7 +271,7 @@ async function fromSlice({ repo, recipe, tree, item, why }) {
     }
     if (s.done && item.parent && !dry) {
         gh(['issue', 'comment', String(item.parent), '-R', `${owner}/${repo}`, '--body', `<!-- imp-split -->\nNothing is left here that an imp can do: ${s.done}\n\nCheck it and close it, or add \`${SPLIT_LABEL}\` again with what is missing.`]);
-        gh(['issue', 'edit', String(item.parent), '-R', `${owner}/${repo}`, '--remove-label', SPLIT_LABEL]);
+        gh(['issue', 'edit', String(item.parent), '-R', `${owner}/${repo}`, '--remove-label', `${SPLIT_LABEL},imp:ready`]);
     }
     if (!s.slice || bad) return no(bad || (s.done ? `done: ${s.done}` : s.none));
     const contents = {};

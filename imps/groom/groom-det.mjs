@@ -73,7 +73,9 @@ export function skipReason(issue = {}) {
     if (!groomable.ok) return groomable.reason;
     if (SKIP_REPOS.has(String(issue.repo || '').toLowerCase())) return `repo ${issue.repo} is never groomed`;
     if (BOOKKEEPING.test(issue.title || '')) return 'bookkeeping issue';
-    if (AUSTIN_ONLY.test(`${issue.title}\n${issue.body || ''}`)) return "needs Austin's machine, account or money";
+    // Repo file paths are cut first (vigil#769: components/dashboard/…). namedPaths leaves URLs, so a console link still counts.
+    const said = `${issue.title}\n${issue.body || ''}`;
+    if (AUSTIN_ONLY.test(namedPaths(said, Infinity).reduce((t, f) => t.replaceAll(f, ' '), said))) return "needs Austin's machine, account or money";
     if (RESEARCH.test(issue.title || '')) return 'source research needs a browser session, not an imp';
     return null;
 }
