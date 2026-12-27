@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { editHelp, helpFailedEdits, SHOWN_CHARS } from './edit-help.mjs';
+import { editHelp, helpFailedEdits, REMOVED, SHOWN_CHARS } from './edit-help.mjs';
 import { startThinkCap } from './think-cap.mjs';
 
 const src = ["import x from 'x';", '', 'export function total(items) {', '    const sum = items.reduce((a, i) => a + i.price, 0);', '    return sum;', '}', '',
@@ -73,6 +73,22 @@ test('help is added once to a new failure and stays the same later; other result
     const old = { messages: [edit('9', input), failed('9', MISS), edit('10', input), failed('10', 'other')] };
     assert.equal(helpFailedEdits(old, { ...opts, seen: new Map() }), 0, 'an old failure is not judged by the file of today');
     assert.equal(helpFailedEdits(null, opts), 0);
+});
+
+test('a wrong old_string is taken out of the history, in this and every later request; an ambiguous one stays', () => {
+    const seen = new Map(), opts = { seen, cwd: '/w', ...fs({ [at('a.js')]: src }) };
+    const input = { file_path: 'a.js', old_string: 'return totals;', new_string: 'return 2;' };
+    const echo = '<tool_use_error>String to replace not found in file.\nString: return totals;</tool_use_error>';
+    for (const added of [1, 0]) {
+        const body = { messages: [edit('1', { ...input }), failed('1', echo)] };
+        assert.equal(helpFailedEdits(body, opts), added);
+        assert.deepEqual(body.messages[0].content[0].input, { file_path: 'a.js', old_string: REMOVED, new_string: REMOVED });
+        assert.doesNotMatch(body.messages[1].content[0].content, /return totals|return 2/);
+        assert.match(body.messages[1].content[0].content, /not found in file\.<\/tool_use_error>\n/);
+    }
+    const two = { messages: [edit('2', { file_path: 'a.js', old_string: '(items) {', new_string: 'y' }), failed('2', 'Found 2 matches of the string to replace')] };
+    helpFailedEdits(two, opts);
+    assert.equal(two.messages[0].content[0].input.old_string, '(items) {');
 });
 
 test('through the proxy: the model gets the help, and requests without a failed Edit are forwarded byte for byte', async () => {

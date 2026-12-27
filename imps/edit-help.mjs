@@ -2,7 +2,7 @@
 // "String to replace not found" and 105 with "old_string and new_string are exactly the same"; 139 times the next move was
 // another failed Edit, and most such runs burned their 15 minutes. The tool's own error says nothing about the file.
 // No Claude Code hook fires for these (the tool rejects its input first; checked on CLI 2.1.358), so think-cap.mjs, which
-// every model request passes through, adds the text to the failed result. Kill switch: IMPS_EDIT_HELP=0.
+// every model request passes through, adds the text to the failed result (and see WRONG below). Kill switch: IMPS_EDIT_HELP=0.
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
 
@@ -13,6 +13,11 @@ const SHOWN_MATCHES = 5;
 const DONE_MIN_CHARS = 20; // a shorter new_string ("}", "return x;") can be in a file without the change being made
 
 const FAILED = /String to replace not found|No changes to make|matches of the string to replace/;
+// These two mean the model's strings are wrong, so they are taken out of its history: a small model copies them from there.
+// Replayed 2026-12-27 on 5 stuck points, 6 tries each: Edits that failed again went from 8 in 30 replies to 1 in 30.
+// Keeping new_string lost the gain (7 in 30). "matches N places" is left alone: that old_string is real text.
+const WRONG = /String to replace not found|No changes to make/;
+export const REMOVED = '(removed: this Edit failed; copy old_string from the file as it is now)';
 
 /**
  * Adds help to the failed Edits of a Messages request, in place. `seen` (tool id -> help) keeps an answer the same in every
@@ -21,7 +26,7 @@ const FAILED = /String to replace not found|No changes to make|matches of the st
 export function helpFailedEdits(body, { seen, cwd = process.cwd(), read = readText } = {}) {
     const messages = Array.isArray(body?.messages) ? body.messages : [];
     const blocks = (m) => (Array.isArray(m?.content) ? m.content : []);
-    const edits = new Map(messages.flatMap(blocks).filter((c) => c.type === 'tool_use' && c.name === 'Edit').map((c) => [c.id, c.input]));
+    const edits = new Map(messages.flatMap(blocks).filter((c) => c.type === 'tool_use' && c.name === 'Edit').map((c) => [c.id, c]));
     // New means the model has not answered it yet. The CLI can add a line of its own after the result (a budget note), so it need not be last.
     const fresh = new Set(messages.slice(messages.findLastIndex((m) => m?.role === 'assistant') + 1));
     let added = 0;
@@ -30,12 +35,17 @@ export function helpFailedEdits(body, { seen, cwd = process.cwd(), read = readTe
         const error = typeof c.content === 'string' ? c.content : blocks(c).map((b) => b.text || '').join('\n');
         if (!FAILED.test(error)) continue;
         if (!seen.has(c.tool_use_id)) {
-            const help = fresh.has(m) ? editHelp(edits.get(c.tool_use_id), { cwd, read }) : ''; // an old failure: the file has moved on
+            const help = fresh.has(m) ? editHelp(edits.get(c.tool_use_id).input, { cwd, read }) : ''; // an old failure: the file has moved on
             seen.set(c.tool_use_id, help);
             if (help) added++;
         }
         const help = seen.get(c.tool_use_id);
-        if (help) c.content = `${error}\n${help}`;
+        if (!help) continue;
+        if (!WRONG.test(error)) { c.content = `${error}\n${help}`; continue; }
+        const use = edits.get(c.tool_use_id);
+        use.input = { ...use.input, old_string: REMOVED, new_string: REMOVED };
+        // The tool's own error repeats old_string after "String:".
+        c.content = `${error.replace(/\s*\nString: [\s\S]*?(?=<\/tool_use_error>|$)/, '')}\n${help}`;
     }
     return added;
 }
