@@ -21,6 +21,8 @@ test('skipReason: exclusion labels, Austin-only, bookkeeping and research stay o
         assert.ok(skipReason(issue({ labels: [{ name: l }] })), l);
     assert.match(skipReason(issue({ title: 'Deploy fails: Cloudflare token has no access to the Worker' })), /Austin/);
     assert.match(skipReason(issue({ title: 'Set the price in the Stripe dashboard.' })), /Austin/);
+    assert.match(skipReason(issue({ title: 'Set price at https://dashboard.stripe.com/products' })), /Austin/);
+    assert.match(skipReason(issue({ title: 'Fix the billing-portal settings' })), /Austin/);
     // vigil#769: a repo path is not a third-party console.
     assert.equal(skipReason(issue({ body: 'Add `components/dashboard/BranchModal.tsx` and lib/billing/plan.ts' })), null);
     assert.match(skipReason(issue({ title: 'imps heartbeat: YOKAI' })), /bookkeeping/);
