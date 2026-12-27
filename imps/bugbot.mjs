@@ -29,7 +29,7 @@ import { roleGate } from './roles.mjs';
 import {
     STATUS_CONTEXT, codeRabbitStatus, bugbotVerdictFor, shouldDismissCodeRabbit,
     reviewGate, sweepCandidates, prioritizeCandidates, shouldReviewHead, shouldApproveInPlace, isDependabot, isLockfileOnly,
-    canAutoFix, autofixAttempts, buildHandoffComment, alreadyHandedBack, findingsFromThreads, actionableFindings, isImpPr,
+    canAutoFix, autofixAttempts, buildHandoffComment, alreadyHandedBack, handBackDue, findingsFromThreads, actionableFindings, isImpPr,
     reviewsInLastDay, THREAD_MARK,
     settledFindings, canClearVerdict, acceptedOutside, outsideFindings, APPROVE_ASK_MARK, shouldAskCodeRabbitApproval,
     canRerollVerdict, shouldSupersedePartial,
@@ -177,7 +177,7 @@ async function fixOrHandBack(pr, findings) {
         if (applied.ok) return 'autofixed';
         gate.reason = applied.reason;
     } else log({ event: 'bugbot-autofix-skip', pr: pr.url, sha: pr.headSha, reason: gate.reason });
-    return alreadyHandedBack(pr.comments, pr.headSha) ? null : postHandoff(pr, open, gate.reason);
+    return handBackDue({ findings: open, comments: pr.comments, sha: pr.headSha }) ? postHandoff(pr, open, gate.reason) : null;
 }
 
 /** The review-standoff lane (standoff-lib.mjs): follow-ups, the once-per-head record, then resolve + dismiss. */
@@ -349,7 +349,7 @@ async function handle(slug, number, { force = false, budget = { left: Infinity }
             if (acted) return { pr: pr.url, action: acted, gate: a.gate };
         }
     } else if (a.bugbot?.verdict === 'request_changes') {
-        const acted = await fixOrHandBack(pr, findingsFromThreads(pr.threads));
+        const acted = await fixOrHandBack(pr, [...findingsFromThreads(pr.threads), ...outsideFindings(pr.reviews.find((r) => r.url === a.bugbot.url)?.body)]);
         if (acted) return { pr: pr.url, action: acted, gate: a.gate };
     }
     const so = await standoffStep(pr, a);

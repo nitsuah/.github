@@ -24,24 +24,33 @@ function prPath(file, allowed) {
     return allowed.has(bare) ? bare : file;
 }
 
+// The small models' usual slip (3 of 4 replies in a replay on 2026-12-27): `<<<<<<< REPLACE` where `=======` belongs, and the closing
+// fence as the only end mark. The edit itself is right, so both are read; the fence only as the reply's very last line.
+const isMiddle = (l) => /^(={5,}|<{5,}\s*REPLACE)$/.test(l.trim());
+const isStart = (l) => /^<{5,}\s*SEARCH$/.test(l.trim());
+const isEnd = (l) => /^>{5,}\s*REPLACE$/.test(l.trim());
+
 /** Parse every edit block in a model reply. Fences are optional; a block without a FILE line reuses the last one.
- *  Any unterminated block, or a first block with no FILE line, rejects the whole reply (a partial batch could commit half a rename). */
-export function extractEdits(text = '') {
+ *  `onlyFile` stands in for a missing FILE line: the caller passes it when every finding is in that one file.
+ *  Any unterminated block, or a first block with no file at all, rejects the whole reply (a partial batch could commit half a rename). */
+export function extractEdits(text = '', { onlyFile = '' } = {}) {
     const lines = String(text).replace(/\r\n/g, '\n').split('\n');
+    const last = lines.findLastIndex((l) => l.trim());
     const edits = [];
-    let file = '';
+    let file = onlyFile;
     for (let i = 0; i < lines.length; i++) {
         const m = lines[i].match(/^\s*(?:FILE|File|file|Path|path)\s*:\s*(\S.*)$/);
         if (m) { file = clean(m[1]); continue; }
-        if (!/^<{5,}\s*SEARCH\s*$/.test(lines[i].trim())) continue;
+        if (!isStart(lines[i])) continue;
         const search = []; const replace = [];
         let j = i + 1;
-        while (j < lines.length && !/^={5,}\s*$/.test(lines[j].trim())) search.push(lines[j++]);
+        while (j < lines.length && !isMiddle(lines[j])) search.push(lines[j++]);
         if (j >= lines.length) return []; // unterminated block: reject the reply, never guess
-        j++;
-        while (j < lines.length && !/^>{5,}\s*REPLACE\s*$/.test(lines[j].trim())) replace.push(lines[j++]);
+        const slipped = lines[j++].trim().startsWith('<');
+        while (j < lines.length && !isEnd(lines[j]) && !(slipped && j === last && lines[j].trim() === '```')) replace.push(lines[j++]);
         if (j >= lines.length) return [];
-        if (!file) return []; // a block with no FILE before it: reject the reply rather than apply the rest
+        if (slipped && replace.some(isStart)) return []; // no end mark before the next block: the two would be merged
+        if (!file) return []; // a block with no file: reject the reply rather than apply the rest
         edits.push({ file, search: search.join('\n'), replace: replace.join('\n') });
         i = j;
     }

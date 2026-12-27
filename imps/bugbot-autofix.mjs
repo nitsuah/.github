@@ -72,6 +72,9 @@ export function alreadyHandedBack(comments = [], sha) {
     const needle = `${HANDOFF_MARK} sha=${sha}`;
     return (comments || []).some((c) => String(c.body || '').includes(needle));
 }
+/** Hand back once per head, and only with a blocker or major: a hand-back lists no others, so it would hold the PR for nothing. */
+export const handBackDue = ({ findings = [], comments = [], sha }) =>
+    findings.some((f) => f.severity === 'blocker' || f.severity === 'major') && !alreadyHandedBack(comments, sha);
 export function buildHandoffComment({ sha, findings = [], autoFixReason = '', isImp = false } = {}) {
     const rows = (findings || []).filter((f) => f.severity === 'blocker' || f.severity === 'major').map((f) => ({
         severity: f.severity, file: f.file || '', line: f.line || null, title: f.title || '',
