@@ -76,8 +76,10 @@ export function unusedAdditions(before = {}, after = {}) {
  * it only added to `__all__`, and one that added a constant and called it the same way in all six cases.
  */
 const BUILT_IN = /^(?:Math|JSON|Object|Array|Number|String|Date|Promise|Reflect|console)\./;
+// Testing Library helpers, which a component test calls and no file in the repo defines.
+const TEST_LIB = /^(?:(?:screen|fireEvent|userEvent|user)\.\w+|render|renderHook|act|waitFor|within|fireEvent|(?:get|query|find)(?:All)?By\w+)\(/;
 export function testProblems(tests = [], texts = []) {
-    const calls = tests.map((t) => t.split(/\s+gives\s+/)[0].match(/(?<![\w$.])(?:[\w$]+\.)*([A-Za-z_$][\w$]*)\((.*)\)/)).filter((c) => c && !BUILT_IN.test(c[0]));
+    const calls = tests.map((t) => t.split(/\s+gives\s+/)[0].match(/(?<![\w$.])(?:[\w$]+\.)*([A-Za-z_$][\w$]*)\((.*)\)/)).filter((c) => c && !BUILT_IN.test(c[0]) && !TEST_LIB.test(c[0]));
     const out = [...new Set(calls.map((c) => c[1]))].filter((n) => !texts.some((t) => defines(t, n))).map((n) => `the tests call ${n}, which no file here defines`);
     // The same call under different mocked data is a real set of cases.
     const setUp = tests.some((t) => /\b(?:mock\w*|when|after|given|returning|returns|throws|fixed)\b/i.test(t.split(/\s+gives\s+/)[0]));
