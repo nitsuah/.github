@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { test } from 'node:test';
-import { editHelp, helpFailedEdits, REMOVED, SHOWN_CHARS } from './edit-help.mjs';
+import { editHelp, helpFailedEdits, SHOWN_CHARS } from './edit-help.mjs';
 import { startThinkCap } from './think-cap.mjs';
 
 const src = ["import x from 'x';", '', 'export function total(items) {', '    const sum = items.reduce((a, i) => a + i.price, 0);', '    return sum;', '}', '',
@@ -63,32 +63,44 @@ test('help is added once to a new failure and stays the same later; other result
     const input = { file_path: 'a.js', old_string: '    return total;', new_string: '    return 1;' };
     const first = { messages: [edit('1', input), failed('1', MISS), { role: 'system', content: 'USD budget: $0.03/$1' }] };
     assert.equal(helpFailedEdits(first, opts), 1, 'also with the budget note the CLI adds after a result');
-    const said = first.messages[1].content[0].content;
-    assert.ok(said.startsWith(MISS) && said.includes('    return sum;'));
+    const said = first.messages[0].content[0].text;
+    assert.ok(said.includes('    return sum;'));
     files[at('a.js')] = 'changed';
     const later = { messages: [edit('1', input), failed('1', [{ type: 'text', text: MISS }]), edit('2', input), failed('2', 'File has not been read yet')] };
     assert.equal(helpFailedEdits(later, opts), 0);
-    assert.equal(later.messages[1].content[0].content, said);
-    assert.equal(later.messages[3].content[0].content, 'File has not been read yet');
+    assert.equal(later.messages[0].content[0].text, said);
+    assert.equal(later.messages[2].content[0].content, 'File has not been read yet');
     const old = { messages: [edit('9', input), failed('9', MISS), edit('10', input), failed('10', 'other')] };
     assert.equal(helpFailedEdits(old, { ...opts, seen: new Map() }), 0, 'an old failure is not judged by the file of today');
     assert.equal(helpFailedEdits(null, opts), 0);
 });
 
-test('a wrong old_string is taken out of the history, in this and every later request; an ambiguous one stays', () => {
+test('a wrong Edit leaves the history, call and result, in this and every later request; an ambiguous one stays', () => {
     const seen = new Map(), opts = { seen, cwd: '/w', ...fs({ [at('a.js')]: src }) };
     const input = { file_path: 'a.js', old_string: 'return totals;', new_string: 'return 2;' };
     const echo = '<tool_use_error>String to replace not found in file.\nString: return totals;</tool_use_error>';
+    const read = { role: 'assistant', content: [{ type: 'tool_use', id: 'r', name: 'Read', input: { file_path: 'a.js' } }] };
+    const got = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'r', content: 'text' }] };
     for (const added of [1, 0]) {
-        const body = { messages: [edit('1', { ...input }), failed('1', echo)] };
+        const call = edit('1', { ...input });
+        call.content.unshift({ type: 'thinking', thinking: 'hm' });
+        const body = { messages: [{ role: 'user', content: 'brief' }, read, got, call, failed('1', echo)] };
         assert.equal(helpFailedEdits(body, opts), added);
-        assert.deepEqual(body.messages[0].content[0].input, { file_path: 'a.js', old_string: REMOVED, new_string: REMOVED });
-        assert.doesNotMatch(body.messages[1].content[0].content, /return totals|return 2/);
-        assert.match(body.messages[1].content[0].content, /not found in file\.<\/tool_use_error>\n/);
+        assert.deepEqual(body.messages.map((m) => m.role), ['user', 'assistant', 'user']);
+        assert.deepEqual(body.messages[2].content.map((c) => c.type), ['tool_result', 'text']);
+        assert.match(body.messages[2].content[1].text, /^Your Edit of a\.js failed/);
+        assert.doesNotMatch(JSON.stringify(body), /return totals|return 2|"Edit"/);
     }
-    const two = { messages: [edit('2', { file_path: 'a.js', old_string: '(items) {', new_string: 'y' }), failed('2', 'Found 2 matches of the string to replace')] };
+    // The next call's result still follows its own call, and a second call made beside the failed one stays.
+    const both = edit('2', { ...input });
+    both.content.push(read.content[0]);
+    const two = { messages: [both, { role: 'user', content: [...failed('2', echo).content, ...got.content] }] };
     helpFailedEdits(two, opts);
-    assert.equal(two.messages[0].content[0].input.old_string, '(items) {');
+    assert.deepEqual(two.messages[0].content.map((c) => c.name), ['Read']);
+    assert.deepEqual(two.messages[1].content.map((c) => c.type), ['tool_result', 'text']);
+    const many = { messages: [edit('3', { file_path: 'a.js', old_string: '(items) {', new_string: 'y' }), failed('3', 'Found 2 matches of the string to replace')] };
+    helpFailedEdits(many, opts);
+    assert.equal(many.messages[0].content[0].input.old_string, '(items) {');
 });
 
 test('through the proxy: the model gets the help, and requests without a failed Edit are forwarded byte for byte', async () => {
@@ -104,7 +116,7 @@ test('through the proxy: the model gets the help, and requests without a failed 
         const miss = JSON.stringify({ messages: [edit('1', { file_path: join(dir, 'a.js'), old_string: 'return total;', new_string: 'x' }), failed('1', MISS)] });
         await send(cap.url, plain); await send(cap.url, miss); await send(off.url, miss);
         assert.equal(got[0], plain);
-        assert.match(JSON.parse(got[1]).messages[1].content[0].content, /current file\n[\s\S]*return sum;/);
+        assert.match(JSON.parse(got[1]).messages[0].content[0].text, /current file\n[\s\S]*return sum;/);
         assert.equal(got[2], miss, 'the switch turns it off');
         assert.deepEqual([cap.stats.editHelp, off.stats.editHelp], [1, undefined]);
     } finally { await cap.close(); await off.close(); await new Promise((ok) => { up.close(ok); }); rmSync(dir, { recursive: true, force: true }); }
