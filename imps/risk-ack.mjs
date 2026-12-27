@@ -10,7 +10,7 @@ import { prRisk, RISK_ACK_LABEL } from './checks.mjs';
 import { UNJAM_MARK, UNJAM_HOLD_LABELS, unjamHeads } from './bugbot-unjam.mjs';
 import { plainAnswer } from './planner.mjs';
 import { chat } from './chat.mjs';
-import { jobModel } from './job-model.mjs';
+import { DEFAULT_MODEL } from './job-model.mjs';
 import { roleGate } from './roles.mjs';
 
 export const RISK_ACK_MARK = '<!-- imp-risk-ack -->';
@@ -109,7 +109,7 @@ export const judgePrompt = (f) => [
     JSON.stringify(f),
 ].join('\n');
 
-const askModel = (prompt) => plainAnswer((o) => chat({ ...o, model: jobModel('review') }), { prompt, maxTokens: 2000, looked: true });
+const askModel = (prompt) => plainAnswer((o) => chat({ ...o, model: DEFAULT_MODEL }), { prompt, maxTokens: 2000, looked: true });
 const gh = (args) => { const r = spawnSync('gh', args, { encoding: 'utf8', windowsHide: true, maxBuffer: 64 * 1024 * 1024 }); return { code: r.status ?? 1, out: r.stdout || '', err: r.stderr || '' }; };
 const must = (run, args) => { const r = run(args); if (r.code) throw new Error(`gh ${args.slice(0, 2).join(' ')} failed: ${String(r.err).slice(0, 160)}`); return r.out; };
 const FILE_JQ = '.[] | [.filename, .previous_filename // "", .status, .additions, .deletions] | @tsv';

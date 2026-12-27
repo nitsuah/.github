@@ -247,7 +247,7 @@ A spare GPU machine can serve a model for the imps (motor-pool `scripts/model-no
 { "reviewModel": "desktop/flint", "briefModel": "desktop/flint" }
 ```
 
-- `reviewModel`: imp reviews and bugbot. `briefModel`: the feeder and the groomer. Remove the key to go back to `MAX`.
+- `reviewModel`: reading a PR's diff, for imp reviews and bugbot. Bugbot's short calls, `risk-ack` and private repos (`security-program`) stay on `MAX`. `briefModel`: the feeder and the groomer. Remove the key to go back to `MAX`.
 - Imps, fix rounds and bugbot's auto-fix write code and always ask for `MAX` (`job-model.mjs`).
 - A desktop that is off, slow or gives no answer is asked once, then `MAX` answers.
 

@@ -9,6 +9,7 @@ import { chat } from './runner.mjs';
 import { buildBugbotReview, THREAD_MARK, settledFindings, withoutSettled, requireEvidence, latestPassedVerdict, ownChanges, sameOwnChanges, diffPaths, REFUSED_ANCHORS_HEADING, splitDiff, mergeReviews, withoutDisproven } from './bugbot-lib.mjs';
 import { fileAt } from './bugbot-threads.mjs';
 import { o, log, gh } from './bugbot-ctx.mjs';
+import { reviewModelFor } from './job-model.mjs';
 import { ghOnHead, trustedAuthors, statusDescription, writeStatus } from './bugbot-head.mjs';
 
 export const HERE = dirname(fileURLToPath(import.meta.url));
@@ -36,6 +37,7 @@ export async function runReview(pr, reason, { reroll = false } = {}) {
         `## The diff (head ${pr.headSha})\n\n\`\`\`diff\n${diff}\n\`\`\``,
         settled.length ? `## Already settled on this PR\n\nYou raised these on an earlier head and accepted the pushback. Do not raise them again.\n\n${settled.map((x) => `- \`${x.path}\`: ${x.title}. Answer: ${x.reply.replace(/\s+/g, ' ')}`).join('\n')}` : '',
     ].filter(Boolean).join('\n\n');
+    const model = o.model || reviewModelFor(pr.slug);
     let metrics;
     let rv;
     const reviews = [];
@@ -44,7 +46,7 @@ export async function runReview(pr, reason, { reroll = false } = {}) {
     for (const [index, diff] of parts.entries()) {
         const prompt = promptFor(diff, index);
         for (const { maxTokens, extra, effort } of REVIEW_ATTEMPTS) {
-            metrics = await chat({ model: o.model, maxTokens, effort, minutes: 12, stream: true, prompt: prompt + extra });
+            metrics = await chat({ model, maxTokens, effort, minutes: 12, stream: true, prompt: prompt + extra });
             rv = parseReview(metrics.finalText);
             if (!rv.error) break;
         }
@@ -70,7 +72,7 @@ export async function runReview(pr, reason, { reroll = false } = {}) {
     const real = withoutDisproven(rv, { diff: fullDiff, read: (path) => fileAt(pr.slug, path, pr.headSha) });
     if (real.dropped.length) log({ event: 'bugbot-disproven', pr: pr.url, sha: pr.headSha, dropped: real.dropped.map((f) => `${f.file}: ${f.title} (${f.why})`) });
     rv = real.rv;
-    const payload = buildBugbotReview(rv, { diff: fullDiff, headSha: pr.headSha, reason, model: o.model, served: [...served], partial, reroll, parts: parts.length });
+    const payload = buildBugbotReview(rv, { diff: fullDiff, headSha: pr.headSha, reason, model, served: [...served], partial, reroll, parts: parts.length });
     let url = null;
     if (!o['dry-run']) {
         const post = (comments) => ghOnHead(pr, pr.headSha, ['api', `repos/${pr.slug}/pulls/${pr.number}/reviews`, '-X', 'POST', '--input', '-', '--jq', '.html_url'], {

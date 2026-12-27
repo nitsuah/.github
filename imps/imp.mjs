@@ -251,7 +251,7 @@ function openPr(id, { salvage = false } = {}) {
     // Auto-review, then merge only on approve + all checks green + earned trust.
     // Merge immediately (no `gh pr merge --auto`): GitHub auto-merge only waits
     // for *required* checks, which let stash#305 merge while Products CI was red.
-    const rev = spawnSync(process.execPath, [join(HERE, 'review.mjs'), id, '--model', o.model], { encoding: 'utf8', windowsHide: true });
+    const rev = spawnSync(process.execPath, [join(HERE, 'review.mjs'), id, ...(o.model === 'MAX' ? [] : ['--model', o.model])], { encoding: 'utf8', windowsHide: true });
     if (rev.code) return console.error('auto-review failed:', rev.stderr.trim());
     console.log(rev.stdout.trim().split('\n').pop());
     const verdict = (rev.stdout.match(/posted (\w+)/) || [])[1];

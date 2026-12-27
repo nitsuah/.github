@@ -37,6 +37,7 @@ import {
     matchesSettled,
 } from './bugbot-lib.mjs';
 import { standoffPlan, standoffRecord, plainText, STANDOFF_MARK, FOLLOWUP_MARK } from './standoff-lib.mjs';
+import { DEFAULT_MODEL } from './job-model.mjs';
 import { o, positionals, C, always, owner, sweepOwners, log, events, gh, ghJson } from './bugbot-ctx.mjs';
 import { loadPr, riskFacts, ackAddedAfter } from './bugbot-pr.mjs';
 import { riskScan } from './risk-scan.mjs';
@@ -87,7 +88,7 @@ async function riskReviewFor(pr) {
         if (!scan.files.length) throw new Error('no hold-class file in the diff');
         if (!scan.findings.length) {
             hunks = riskHunks(d.out, scan.files);
-            review = parseRiskReview(modelText(await chat({ model: o.model, maxTokens: 4000, minutes: 8, stream: true, prompt: riskPrompt({ slug: pr.slug, number: pr.number, title: pr.title, headSha: pr.headSha, hunks, scan }) })));
+            review = parseRiskReview(modelText(await chat({ model: o.model || DEFAULT_MODEL, maxTokens: 4000, minutes: 8, stream: true, prompt: riskPrompt({ slug: pr.slug, number: pr.number, title: pr.title, headSha: pr.headSha, hunks, scan }) })));
         }
         out = { ...riskDecision({ scan, review, truncated: hunks.truncated, headSha: pr.headSha }), verdict: review.verdict, itemCount: review.items.length, scan };
     } catch (e) { out.error = String(e.message || e).slice(0, 200); }

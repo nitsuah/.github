@@ -17,6 +17,15 @@ export function jobModel(job, config = readConfig()) {
     return typeof name === 'string' && /^[\w./:@-]+$/.test(name) ? name : DEFAULT_MODEL;
 }
 
+/** Private repos: their code goes only where MAX sends it, not to whatever model config.json names. */
+const MAX_ONLY_REPOS = ['security-program'];
+
+/**
+ * The model for reading one PR's diff. Only that job takes `reviewModel`: bugbot's short calls (thread answers, risk notes) and
+ * risk-ack allow 2,000 to 8,000 tokens, which a model picked for long reviews can spend on thinking alone.
+ */
+export const reviewModelFor = (slug, config) => (MAX_ONLY_REPOS.includes(String(slug).split('/').pop()) ? DEFAULT_MODEL : jobModel('review', config));
+
 /**
  * Wrap `chat` so a call to a model named in config.json is asked once, with half the time, and MAX answers when that gives nothing:
  * a desktop that is off, asleep or busy must not hold up a review. An answer cut off by the token limit is the caller's to retry.

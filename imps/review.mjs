@@ -15,14 +15,14 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseReview, renderReview, agentNotes } from './lib.mjs';
-import { jobModel } from './job-model.mjs';
+import { DEFAULT_MODEL, reviewModelFor } from './job-model.mjs';
 import { HOME, rows, update, sh, git, runClaude, chat } from './runner.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const { values: o, positionals: [id] } = parseArgs({
     allowPositionals: true,
     options: {
-        model: { type: 'string', default: jobModel('review') },
+        model: { type: 'string' }, // unset: reviewModelFor()
         minutes: { type: 'string', default: '12' },
         'dry-run': { type: 'boolean', default: false },
         mode: { type: 'string', default: 'chat' }, // chat = one completion (cheap); agent = read-only claude -p session
@@ -36,6 +36,8 @@ if (!r.worktree) throw new Error(`run ${id} has no worktree`);
 // Context: the issue, the brief, and the diff (capped so the prompt stays sane;
 // the reviewer can Read anything the cap cut off).
 const slug = r.pr.replace(/^https:\/\/github\.com\//, '').replace(/\/pull\/\d+$/, '');
+const sessionModel = o.model || DEFAULT_MODEL; // a tool-using session has no fallback, so it keeps MAX
+o.model ||= reviewModelFor(slug);
 const prNumber = r.pr.match(/\/pull\/(\d+)/)[1];
 const issue = JSON.parse(sh('gh', ['issue', 'view', String(r.issue), '-R', slug, '--json', 'title,body']).out || '{}');
 const brief = r.brief ? readFileSync(r.brief, 'utf8') : '(no brief recorded)';
@@ -94,7 +96,7 @@ ${CHAT_ONLY}${extra}` });
 if (mode === 'agent') {
     const previous = metrics;
     metrics = await runClaude({
-        cwd: r.worktree, model: o.model, tools: ['Read', 'Glob', 'Grep'], deny: ['Edit', 'Write'],
+        cwd: r.worktree, model: sessionModel, tools: ['Read', 'Glob', 'Grep'], deny: ['Edit', 'Write'],
         prompt, minutes: o.minutes, budget: 10, maxTurns: 25, permissionMode: 'default', transcript,
     });
     metrics = combineMetrics(previous, metrics);

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { jobModel, withFallback } from './job-model.mjs';
+import { jobModel, reviewModelFor, withFallback } from './job-model.mjs';
 
 const src = (f) => readFileSync(new URL(f, import.meta.url), 'utf8');
 const answers = (byModel) => {
@@ -15,6 +15,13 @@ test('a job asks for MAX unless config.json names a model', () => {
     assert.equal(jobModel('review', { briefModel: 'desktop/flint' }), 'MAX');
     assert.equal(jobModel('brief', { briefModel: 'desktop/flint-1.1:latest' }), 'desktop/flint-1.1:latest');
     for (const bad of ['', 'x; y', 7, null, ['a']]) assert.equal(jobModel('review', { reviewModel: bad }), 'MAX');
+});
+
+test('a private repo is reviewed on MAX whatever config.json names', () => {
+    const config = { reviewModel: 'free/model' };
+    assert.equal(reviewModelFor('nitsuah/security-program', config), 'MAX');
+    assert.equal(reviewModelFor('nitsuah/fire', config), 'free/model');
+    assert.equal(reviewModelFor('nitsuah/fire', {}), 'MAX');
 });
 
 test('MAX, and a model given by hand, are asked as before', async () => {
@@ -47,7 +54,9 @@ test('an answer cut off by the token limit goes back to the caller', async () =>
 });
 
 test('reviews and briefs use their setting; anything that writes code stays on MAX', () => {
-    for (const f of ['./review.mjs', './bugbot-ctx.mjs']) assert.match(src(f), /model: \{ type: 'string', default: jobModel\('review'\) \}/, f);
+    for (const f of ['./review.mjs', './bugbot-review.mjs']) assert.match(src(f), /reviewModelFor\((pr\.)?slug\)/, f);
+    assert.doesNotMatch(src('./imp.mjs'), /'review\.mjs'\), id, '--model'/); // MAX passed by hand would hide the setting
+    for (const f of ['./bugbot.mjs', './bugbot-threads.mjs', './risk-ack.mjs']) { assert.match(src(f), /DEFAULT_MODEL/, f); assert.doesNotMatch(src(f), /jobModel|reviewModelFor/, f); }
     for (const f of ['./feed.mjs', './groom/groom-lib.mjs']) assert.match(src(f), /jobModel\('brief'/, f);
     assert.match(src('./bugbot-fixrun.mjs'), /chat\(\{ model: DEFAULT_MODEL,/);
     for (const f of ['./imp.mjs', './imp-gate.mjs', './fix.mjs']) assert.doesNotMatch(src(f), /jobModel/, f);
