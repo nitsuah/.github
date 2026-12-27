@@ -13,7 +13,7 @@ export const PLANNER_RUN = { tools: ['Read', 'Glob', 'Grep'], deny: ['Edit', 'Wr
 export const PLANNER_RULES = `
 
 # How to work
-You are in a checkout of this repo and can read and search it. You cannot change or run anything. Before you answer:
+You are in a checkout of this repo and can read and search it. You cannot change or run anything, and do not need to: you have no Write or Edit tool, another model makes the change from your answer, so a missing tool is never a reason to answer NONE. Before you answer:
 1. Search for what the work asks for. If it is built already, it is not a candidate.
 2. Read the code it would change, and one test beside the one you name, and follow how they are written.
 3. Take every name, path, signature and expected value from files you opened.
