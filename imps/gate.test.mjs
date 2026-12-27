@@ -34,7 +34,7 @@ test('gate fails on size, scope, deny paths, trailer and tests', () => {
     assert.ok(g.reasons.includes('outside scope app/app.js'));
     assert.ok(g.reasons.includes('commit missing imp trailer'));
     assert.ok(g.reasons.includes('tests exit 1'));
-    assert.deepEqual(gate({ numstat: '', commits: [], testExit: null }).reasons, ['no commits', 'tests not run']);
+    assert.deepEqual(gate({ numstat: '', commits: [], testExit: null }).reasons, ['no commits']);
     assert.ok(gate({ numstat: '1\t0\tyarn.lock\n1\t0\tsub/pnpm-lock.yaml', commits: [ok], testExit: 0 }).reasons.includes('denied path yarn.lock'));
     assert.ok(gate({ numstat: '1\t0\tsub/pnpm-lock.yaml', commits: [ok], testExit: 0 }).reasons.includes('denied path sub/pnpm-lock.yaml'));
     for (const path of ['Cargo.lock', 'uv.lock', 'poetry.lock', 'Pipfile.lock', 'composer.lock', 'Gemfile.lock', 'go.sum', 'mix.lock', 'pubspec.lock', 'Podfile.lock', 'gradle.lockfile', 'packages.lock.json', 'Package.resolved', 'flake.lock', 'deno.lock']) {
@@ -64,7 +64,7 @@ test('gate rejects a dirty worktree even when commits exist', () => {
     assert.deepEqual(noCommitDirty.reasons, ['edits left uncommitted']);
 
     const cleanNoCommit = gate({ numstat: '', commits: [], testExit: null, dirty: false });
-    assert.deepEqual(cleanNoCommit.reasons, ['no commits', 'tests not run']);
+    assert.deepEqual(cleanNoCommit.reasons, ['no commits']);
 });
 
 test('gate rejects unresolved conflict markers in added diff lines', () => {
