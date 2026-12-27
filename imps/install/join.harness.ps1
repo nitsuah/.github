@@ -41,7 +41,7 @@ $global:Fakes = @{
         elseif ($line -like 'repo clone*') { New-Item -ItemType Directory -Force $args[3] | Out-Null }
     }
 }
-foreach ($t in @($S.have)) { if ($Fakes[$t]) { Set-Item "function:global:$t" $Fakes[$t] } elseif ($t -eq 'claude') { Add-Claude } }
+foreach ($t in @($S.have | Where-Object { $_ })) { if ($Fakes[$t]) { Set-Item "function:global:$t" $Fakes[$t] } elseif ($t -eq 'claude') { Add-Claude } }
 function global:winget {
     Log "winget $args"; $global:LASTEXITCODE = 0
     $name = @{ 'Git.Git' = 'git'; 'OpenJS.NodeJS.LTS' = 'node'; 'GitHub.cli' = 'gh'; 'Docker.DockerDesktop' = 'docker'; 'Microsoft.PowerShell' = 'pwsh' }[$args[3]]
@@ -60,6 +60,21 @@ function global:Invoke-WebRequest($Uri, $Headers, $TimeoutSec, [switch]$SkipHttp
     $ok = $key -in 'good', ('ab' * 32)
     if ($S.gateNoMessages -and "$Uri" -like '*/messages') { $ok = $false }
     [pscustomobject]@{ StatusCode = $(if ($ok) { 200 } else { 401 }); Content = '{"data":[{"id":"local-coder:30b"}]}' }
+}
+
+if ($S.script -eq 'live') {
+    $stateDir = Join-Path $Root 'home'; New-Item -ItemType Directory -Force $stateDir | Out-Null
+    $runner = $Root; $router = @{ BaseUrl = 'http://router/v1' }; $claudeBin = 'fake-claude'; $failed = $false
+    function Ok($m) { "ok $m" }
+    function Bad($m) { "!! $m"; $script:failed = $true }
+    function Info($m) { ".. $m" }
+    function fake-claude { Log "claude $env:ANTHROPIC_BASE_URL $args"; $global:LASTEXITCODE = 0; if (-not $S.silent) { 'ready' } }
+    function schtasks { Log "schtasks $args"; $global:LASTEXITCODE = 0; if ($args[0] -eq '/Run') { @($S.taskSees) | Set-Content (Join-Path $stateDir 'task-probe.txt') } }
+    function docker { $global:LASTEXITCODE = 0 }
+    function node { "heartbeat -> fake ($env:COMPUTERNAME)" }
+    function Start-Sleep { }
+    . (Join-Path $PSScriptRoot 'doctor-live.ps1')
+    exit [int]$failed
 }
 
 $params = @{}

@@ -171,3 +171,15 @@ test('-LocalModel stops before writing when the node is missing or its gate refu
   assert.match(r.out, /\/v1\/v1\/messages with x-api-key/);
   assert.doesNotMatch(r.calls, /setenv/);
 });
+
+test('doctor -Live passes only when a task sees everything and the model replies', { skip }, (t) => {
+  const all = ['NINEROUTER_URL', 'NINEROUTER_KEY', 'node', 'git', 'gh', 'docker', 'gh-auth'];
+  const good = machine(t).run({ script: 'live', taskSees: all });
+  assert.equal(good.code, 0, good.out);
+  assert.match(good.calls, /claude http:\/\/router\/v1 .*--model MAX/);
+  assert.match(good.calls, /schtasks \/Delete \/TN imps-probe/);
+  const bad = machine(t).run({ script: 'live', taskSees: all.slice(2), silent: true });
+  assert.equal(bad.code, 1, bad.out);
+  assert.match(bad.out, /cannot see: NINEROUTER_URL, NINEROUTER_KEY/);
+  assert.match(bad.out, /no reply on MAX/);
+});

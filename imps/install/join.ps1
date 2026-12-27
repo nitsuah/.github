@@ -217,5 +217,5 @@ if (Test-Path -LiteralPath $trial) {
 }
 if ($missed) { Note "not cloned, so this PC will skip them (rerun to retry): $($missed -join '; ')" }
 Write-Host "`njoined. Restart this PC once (scheduled tasks then see the new settings), sign in, and run:" -ForegroundColor Cyan
-Write-Host "  pwsh -File `"$(Join-Path "$env:LOCALAPPDATA" 'imps-runner/imps/doctor.ps1')`""
+Write-Host "  pwsh -File `"$(Join-Path "$env:LOCALAPPDATA" 'imps-runner/imps/doctor.ps1')`" -Live"
 exit 0

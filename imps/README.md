@@ -40,7 +40,7 @@ irm https://raw.githubusercontent.com/nitsuah/.github/main/imps/bootstrap.ps1 -O
 powershell -ExecutionPolicy Bypass -File $HOME\imps-bootstrap.ps1 -RouterUrl http://<control PC name>:20128
 ```
 
-[`bootstrap.ps1`](./bootstrap.ps1) installs WSL 2, Git, GitHub CLI, PowerShell 7, Node, Docker Desktop and Claude Code and signs `gh` in. It stops when something needs you (BIOS virtualization, a restart, the Docker terms) and says what: do that and run the second line again, until it says **joined**. If the name does not resolve from the new PC, use the control PC's IP address.
+[`bootstrap.ps1`](./bootstrap.ps1) installs WSL 2, Git, GitHub CLI, PowerShell 7, Node, Docker Desktop and Claude Code and signs `gh` in. It stops when something needs you (BIOS virtualization, a restart, the Docker terms) and says what: do that and run the second line again, until it says **joined**. Then restart once, sign in and prove it end to end: `pwsh -File $env:LOCALAPPDATA\imps-runner\imps\doctor.ps1 -Live` (a scheduled task sees the router and tools, a container runs, the model replies, the heartbeat issue is written). Scheduled tasks run only while you are signed in. If the name does not resolve from the new PC, use the control PC's IP address.
 
 **On its own model, without the control PC's 9router:** run motor-pool's `scripts/model-node.ps1` on the new PC, then add `-LocalModel` in place of `-RouterUrl`. When the kit has `model-trial.mjs`, join runs it for any model; a model that does not pass for code leaves the PC with `"roles": []`, and it lends the model for reviews instead (`model-node.ps1 -RouterIp <control PC>`).
 

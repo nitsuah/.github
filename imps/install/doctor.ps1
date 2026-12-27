@@ -2,13 +2,15 @@
 # Check prerequisites without installing. Exit 0 if all ok, 1 otherwise.
 #
 #   pwsh -File imps/doctor.ps1
+#   pwsh -File imps/doctor.ps1 -Live   # also: a scheduled task, a container, a model reply and the heartbeat issue
 [CmdletBinding()]
 param(
     # Same owner dispatch.mjs searches (its --owner flag); default read from defaults.mjs.
     [string]$Owner = $(
         $m = Select-String -LiteralPath (Join-Path (Split-Path -Parent $PSScriptRoot) 'defaults.mjs') -Pattern "^\s*owner:\s*'([^']+)'" -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($m) { $m.Matches[0].Groups[1].Value } else { 'nitsuah' }
-    )
+    ),
+    [switch]$Live
 )
 $ErrorActionPreference = 'Continue'
 $failed = $false
@@ -135,5 +137,10 @@ if (Test-Path -LiteralPath $preflight) {
     & node $preflight
     if ($LASTEXITCODE -ne 0) { $script:failed = $true }
 } else { Bad 'preflight.mjs missing — kit is incomplete (re-run setup.ps1)' }
+
+if ($Live) {
+    Write-Host '  end to end:' -ForegroundColor DarkGray
+    . (Join-Path $PSScriptRoot 'doctor-live.ps1')
+}
 
 if ($failed) { Write-Host 'doctor: FAIL' -ForegroundColor Red; exit 1 }
