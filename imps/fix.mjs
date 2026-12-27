@@ -29,7 +29,7 @@ import { prRisk, dropStaleAck } from './checks.mjs';
 import { lockPush, pushUnlocked } from './push-lock.mjs';
 import { ciLogExcerpt } from './failure-excerpt.mjs';
 import { expectedFamilies } from './served-model.mjs';
-import { maxOnlyRefusal } from './job-model.mjs';
+import { maxOnlyRefusal, runModel } from './job-model.mjs';
 import { scopeProblem } from './scope.mjs';
 import { answeredOnly, feedbackLeft, freshGate, salvageDecisions, salvageOn, withoutEmptyFixes } from './fix-salvage.mjs';
 
@@ -127,7 +127,7 @@ const prompt = `${base}\n\n---\n\n${readFileSync(join(HERE, 'FIX.md'), 'utf8').r
 const tools = IMP_TOOLS;
 lockPush(r.worktree); // an older kit's worktree may have no lock of its own
 const metrics = await runClaude({
-    cwd: r.worktree, prompt, model: r.model || 'MAX', tools, minutes: o.minutes, budget: 10, maxTurns: 25,
+    cwd: r.worktree, prompt, model: runModel(r.model), tools, minutes: o.minutes, budget: 10, maxTurns: 25,
     transcript: join(HOME, 'runs', `${id}.fix${round}.jsonl`),
 });
 let decisions = parseFixDecisions(metrics.finalText, items);

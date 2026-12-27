@@ -24,6 +24,7 @@ export * from './bugbot-unjam.mjs';
 // bugbot-marks.mjs also exports helpers the siblings share; those stay out of this surface.
 export { THREAD_MARK, ACCEPTED_MARK, REFUSED_ANCHORS_HEADING, REROLL_MARK, bugbotPassed } from './bugbot-marks.mjs';
 import { rightSideLines } from './bugbot-diff.mjs';
+import { machineModel } from './job-model.mjs';
 import { outsideFindings } from './bugbot-outside.mjs';
 import { THREAD_MARK, ACCEPTED_MARK, OUTSIDE_HEADING, REFUSED_ANCHORS_HEADING, REROLL_MARK, bugbotPassed, ts } from './bugbot-marks.mjs';
 
@@ -142,7 +143,7 @@ const VERDICT_LABEL = { approve: '✅ No blocking issues', comment: '💬 Minor 
  * threads (no `<!-- imp-` marker, so the imp fix round treats them as
  * feedback); the rest go in the summary.
  */
-export function buildBugbotReview(rv, { diff = '', headSha, reason = '', model = 'MAX', served = [], partial = false, reroll = false, parts = 1 } = {}) {
+export function buildBugbotReview(rv, { diff = '', headSha, reason = '', model = machineModel(), served = [], partial = false, reroll = false, parts = 1 } = {}) {
     const lines = rightSideLines(diff);
     const comments = [];
     const unplaced = [];

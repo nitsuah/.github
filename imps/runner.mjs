@@ -14,6 +14,7 @@ import { memorySection } from './memory.mjs';
 import { scopeMap, scopeMapEnabled } from './scope-map.mjs';
 import { effectiveMaxLines, effectiveMaxTestLines, parseBrief, briefRepoName, closesIssue, REPEAT_GUARD_KINDS, nmVolumes, inScopeChanged, isDeniedPath, foldChatStream } from './lib.mjs';
 import { DEFAULTS } from './defaults.mjs';
+import { machineModel } from './job-model.mjs';
 import { HOME, rows, sleepSync } from './runner-ledger.mjs';
 export { cleanEnv, readHomeConfig, claudeBinCandidates, resolveClaudeBin, gateShell, watchPollMs, PROMPT_ARG_MAX, promptNeedsStdin, runClaude } from './runner-claude.mjs';
 export { HOME, LEDGER, rows, LOCK_STALE_MS, withLedgerLock, save, update, COMMIT_RECOVERY_CLAIM_TTL_MS, claimCommitRecovery, appendRow } from './runner-ledger.mjs';
@@ -249,7 +250,7 @@ export const RUNTEST = `node ${join(HERE, 'runtest.mjs').split('\\').join('/')}`
 // (b) dirty-tree'd the checkout so update.ps1/setup.ps1 refused to run at all
 // (#59). One counter per machine also matches what it measures — this
 // machine's spend — and a per-machine home is what a second machine gets.
-export const MODEL_POOL = { prefer: [], fallback: ['MAX'] };
+export const MODEL_POOL = { prefer: [], fallback: [machineModel()] };
 const QUOTA = join(HOME, 'model_quota.json');
 
 // Counters refill on a rolling window. Without one, a counter that can finally

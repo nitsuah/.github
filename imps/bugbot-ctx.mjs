@@ -17,7 +17,7 @@ export const { values: o, positionals } = parseArgs({
         force: { type: 'boolean', default: false },
         max: { type: 'string' },
         'skip-imp': { type: 'boolean', default: false },
-        model: { type: 'string' }, // unset: MAX, and reviewModelFor() for the diff review
+        model: { type: 'string' }, // unset: the machine's model, and reviewModelFor() for the diff review
     },
 });
 
