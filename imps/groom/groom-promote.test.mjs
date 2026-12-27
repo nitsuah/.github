@@ -1,7 +1,7 @@
 // node --test imps/groom-promote.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { unsafeCommand, sensitiveTerm, promotionVerdict, groomedComment, PROMOTE_INTRO } from './groom-promote.mjs';
+import { inScope, unsafeCommand, sensitiveTerm, promotionVerdict, groomedComment, PROMOTE_INTRO } from './groom-promote.mjs';
 import { BRIEF_MARK, briefFromComments, parseBrief } from '../lib.mjs';
 
 const NODE = 'docker run --rm -v {wt}:/app -v imp-nm-vhs:/app/node_modules -w /app node:22 sh -c "npm ci --no-audit --no-fund && npx vitest run tests/stats.test.js"';
@@ -195,4 +195,14 @@ test('promotionVerdict with read: rejects vitest include glob mismatch', () => {
     const v2 = promotionVerdict({ issue: issue(), briefText: brief({ test: badTest }), owner: 'nitsuah', maxLines: 180, poster: 'nitsuah', read: () => null });
     const hasLint = v2.reasons.some(r => r.startsWith('brieflint:'));
     assert.equal(hasLint, false, 'brieflint reason should not appear when read returns null');
+});
+
+test('inScope: ruled-out work and design tokens are not sensitive; what the issue asks for still is', () => {
+    const term = (t) => sensitiveTerm(inScope(t));
+    assert.equal(term('Aim camera\n**In:** a shoulder camera\n**Out:** wallet/auth, server-hosted socket\n- part 1: move the camera'), null);
+    assert.equal(term('Dark mode\n**In:** a switch using existing colour tokens'), null);
+    assert.equal(term('By repo: fire 7, security-program 1.'), null);
+    assert.equal(term('Login page\n**In:** auth with OAuth\n**Out:** billing').toLowerCase(), 'login');
+    assert.equal(term('**Out:** nothing\nRotate the API tokens'), 'tokens');
+    assert.equal(term('Rule it out: auth headers'), 'auth', 'only the bold Out: line of a plan is skipped');
 });
