@@ -128,6 +128,9 @@ const HOST = new Set(('alert confirm prompt requestAnimationFrame cancelAnimatio
     + 'default extends with static').split(' '));
 const HOST_LIKE = /^(?:HTML\w*Element|\w+(?:Event|Observer))$/;
 
+// A name followed by `(` that is not a member call.
+const CALL = /(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(/g;
+
 /**
  * Calls of a name the file never declares or imports: a ReferenceError at run time, which an empty `catch` can hide
  * completely (security-program#258: the test polled with `readFileAsync`, and the imp only ever saw "actual ''").
@@ -142,8 +145,7 @@ export function uncalledProblems(file, src) {
     return undefinedCalls(src)
         .filter((n) => !HOST.has(n) && !HOST_LIKE.test(n) && !declared.has(n) && !(n === 'require' && !file.endsWith('.mjs')))
         .map((n) => {
-            const call = new RegExp(`(?<![\\w$.])${n.replaceAll('$', '\\$')}\\s*\\(`);
-            const line = lines.findIndex((l) => !/^\s*(?:\/\/|\*|\/\*)/.test(l) && call.test(l)) + 1;
+            const line = lines.findIndex((l) => !/^\s*(?:\/\/|\*|\/\*)/.test(l) && [...l.matchAll(CALL)].some((m) => m[1] === n)) + 1;
             return { line: line || 1, key: `call ${n}`, message: `'${n}()' is called but never imported or declared in this file` };
         });
 }
