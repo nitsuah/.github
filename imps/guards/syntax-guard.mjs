@@ -1,17 +1,20 @@
 #!/usr/bin/env node
 // PostToolUse hook for the worker's Edit and Write tools. Of the 27 imp runs that ended red on 2026-12-26, at least 12 had
 // broken syntax or a bad import, and the imp only learned it from a slow test run. This says so right after the edit.
-// It parses and never runs: `node --check` / `ast.parse` on a temp copy, nothing else. A problem that HEAD's
+// It parses and never runs: `node --check` / `ast.parse` on a temp copy, and imports are only read. A problem that HEAD's
 // version of the file already had is not reported, and anything unexpected or unclear is silent. Kill switch: IMPS_SYNTAX_GUARD=0.
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { importProblems } from './import-check.mjs';
 
 // A child's cwd is never the worktree: Windows looks there for `git` and `python` first.
 const run = (cmd, args, options) => spawnSync(cmd, args, { cwd: tmpdir(), encoding: 'utf8', windowsHide: true, timeout: 5000, ...options });
 const git = (dir, ...args) => run('git', ['-C', dir, ...args]);
+// Outside the repo or ignored (build output, local config), a missing file may well appear later.
+const ignored = (dir, spec) => git(dir, 'check-ignore', '-q', '--', spec).status !== 1;
 const kind = (path) => { try { return statSync(path).isDirectory() ? 'dir' : 'file'; } catch { return ''; } };
 
 /** The working tree, and the same questions asked of HEAD. */
@@ -81,7 +84,7 @@ export function checkFile(file, root, io = TREE) {
     if (src === null || src.length > 1_000_000 || /[\\/]node_modules[\\/]/.test(file)) return [];
     const bad = syntaxError(file, src);
     if (bad) return [{ ...bad, key: 'syntax', message: `syntax error: ${bad.message}` }];
-    return [];
+    return /\.([mc]?[jt]s|[jt]sx)$/.test(file) ? importProblems(file, src, { root, io, ignored }) : [];
 }
 
 /** What to tell the model after an Edit or Write, or '' for nothing. */
