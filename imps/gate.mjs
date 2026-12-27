@@ -226,6 +226,14 @@ export function gate({ numstat, commits, testExit, dirty = false, diff, maxLines
     // on: it is the same uncommitted-edit cause wearing another name (#53).
     if (testExit !== 0 && !(testExit == null && dirty && !commits.length))
         reasons.push(testExit == null ? 'tests not run' : `tests exit ${testExit}`);
+    // A run with no commits reports both `no commits` and `tests not run`. These are one cause.
+    // When there are no commits and testExit is null, report only `no commits`.
+    if (testExit == null && !dirty && !commits.length) {
+        // Remove the duplicate "tests not run" reason if it exists
+        const filtered = reasons.filter(r => r !== 'tests not run');
+        reasons.length === filtered.length ? null : reasons.splice(reasons.indexOf('tests not run'), 1);
+        reasons.push('no commits');
+    }
     // Reject unresolved conflict markers in added diff lines.
     if (diff) {
         const markerPaths = findConflictMarkers(diff);
