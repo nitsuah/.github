@@ -54,7 +54,7 @@ Write-Host "`nhardware:" -ForegroundColor Cyan
 $cs = Get-CimInstance Win32_ComputerSystem
 $ram = [math]::Round($cs.TotalPhysicalMemory / 1GB)
 $threads = $cs.NumberOfLogicalProcessors
-Ok "$ram GB memory, $threads threads: up to $([math]::Max(2, [math]::Min(14, [math]::Floor([math]::Min($ram / 3, $threads / 2))))) imps at once"
+Ok "$ram GB memory, $threads threads: starts with 2 imps at once, room for about $([math]::Max(2, [math]::Min(14, [math]::Floor([math]::Min($ram / 3, $threads / 2)))))"
 if (Get-Command nvidia-smi -ErrorAction SilentlyContinue) { & nvidia-smi --query-gpu=name,memory.total --format=csv,noheader | ForEach-Object { Ok "gpu $_ (not used by imps yet)" } }
 $free = [math]::Round([IO.DriveInfo]::new($CodePath).AvailableFreeSpace / 1GB)
 if ($free -lt 60) { Note "$free GB disk free; images and worktrees want about 60" } else { Ok "$free GB disk free" }
