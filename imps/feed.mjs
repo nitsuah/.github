@@ -29,7 +29,7 @@ import { TASTE_DEFAULTS, TASTE_LABEL, parseTaste, tasteBody, tasteCandidates, ta
 import { epicFiles, epicFinished, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
 import { SIZE_DEFAULTS, countLines } from './guards/size-ratchet.mjs';
 import { runnableCount } from './dispatch-quiet.mjs';
-import { SPLIT_LABEL, doneSlices, parseSlice, sliceHold, slicePrompt, sliceProblem, splitItem, tidySlice, folderList } from './feed-slice.mjs';
+import { SPLIT_LABEL, doneSlices, ownerNotes, parseSlice, sliceHold, slicePrompt, sliceProblem, splitItem, tidySlice, folderList } from './feed-slice.mjs';
 import { TEST_FILE, bestRecipe, moduleProblem, parseDraft, parsePick, parseTasks, pickProblem, taskKey, taskSkipReason, untestedModules } from './feed-tasks.mjs';
 
 const { values: o } = parseArgs({ options: { 'dry-run': { type: 'boolean', default: false }, repo: { type: 'string' }, force: { type: 'boolean', default: false } } });
@@ -187,7 +187,7 @@ async function taste({ repo, all, tree, why }) {
     let bad = '';
     for (let n = 0; n < 2 && (n === 0 || !t.none); n++) {
         t = parseTaste(await ask(bad ? `${prompt}\n\nYour last answer was refused: ${bad}. Answer again in full.` : prompt, 12_000, { repo, look: n === 0 }), items.length);
-        bad = tasteProblem(t);
+        bad = tasteProblem(t, tree);
         if (!bad) break;
     }
     const item = items[t.item];
@@ -366,6 +366,10 @@ async function feedRepo(repo) {
     const splits = open.map((i) => splitItem(i, owner)).filter(Boolean);
     for (const i of splits) if (sensitiveTerm(inScope(i.text))) why.push(`#${i.parent} is held: it mentions "${sensitiveTerm(inScope(i.text))}"`);
     const [split] = sliceable(splits.filter((i) => !sensitiveTerm(inScope(i.text))));
+    if (split) {
+        const notes = ownerNotes(JSON.parse(gh(['issue', 'view', String(split.parent), '-R', `${owner}/${repo}`, '--json', 'comments'])).comments, owner);
+        if (notes) split.text += `\n\n# Later notes from the owner (they win over the text above; if they say the work is wrong as written, plan what they ask for)\n${notes}`;
+    }
     let work = split ? await fromSlice({ repo, recipe, tree, item: split, why }) : null;
     if (!work) work = await fromEpic({ repo, recipe, tree, open, fresh, why });
     if (!work && items.length) work = await fromTask({ repo, recipe, tree, items, why });

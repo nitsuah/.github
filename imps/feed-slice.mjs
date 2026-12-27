@@ -23,6 +23,11 @@ export function splitItem(issue = {}, owner) {
     return labels.includes('taste') ? { ...item, decided: true } : item;
 }
 
+/** What the owner wrote on the issue, newest last: why an earlier try was wrong, say. Bot notes and other people's comments are left out. */
+export const ownerNotes = (comments = [], owner = '') => comments
+    .filter((c) => String(c.author?.login).toLowerCase() === String(owner).toLowerCase() && !/^\s*(?:<!--|An imp opened a PR|The imp didn't pass|Split off #)/.test(c.body || ''))
+    .slice(-3).map((c) => c.body.trim().slice(0, 800)).join('\n\n');
+
 /** Why no slice of this item may be filed now, or null. `fed` is the feeder's record of filed issues. */
 export function sliceHold(fed = [], repo, key, limits = SLICE_DEFAULTS) {
     const mine = fed.filter((f) => f.repo === repo && f.key === key && !f.rolledBack);
