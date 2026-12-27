@@ -328,7 +328,7 @@ async function workClaimed(issue, { repo, number, slug, beat, dropped }) {
         }
         // A run that ended without committing anything (a no-op run on any model, or a free-model stall; see isFreeRun) is the router's fault:
         // put the issue straight back on imp:ready, at most NOOP_FREE times (see noopRetryOk), without spending an attempt.
-        if (isFreeRun(row) && noopRetryOk(readLedger(), repo, number, issue.briefAt || 0)) {
+        if (isFreeRun(row) && noopRetryOk([...readLedger(), ...(issue.elsewhere || [])], repo, number, issue.briefAt || 0)) {
             relabel(repo, number, 'imp:ready', ['imp:working']);
             note(repo, number, `The model ended the run without committing anything (run ${id}: ${stats}). That is not counted against this issue; retrying automatically.` + failurePointBlock(row));
             return log({ event: 'retry-noop', repo, number, id });
@@ -342,7 +342,7 @@ async function workClaimed(issue, { repo, number, slug, beat, dropped }) {
         // One automatic second attempt, with the failing output in the brief, when a second try can plausibly fix it.
         // The same safe summary is included on retry and terminal failure comments.
         // Kill switch: IMPS_RETRY_FEEDBACK=0.
-        if (process.env.IMPS_RETRY_FEEDBACK !== '0' && feedbackEligible(row.gate) && issueFailures(readLedger(), repo, number) <= 1) {
+        if (process.env.IMPS_RETRY_FEEDBACK !== '0' && feedbackEligible(row.gate) && issueFailures([...readLedger(), ...(issue.elsewhere || [])], repo, number) <= 1) {
             relabel(repo, number, 'imp:ready', ['imp:working']);
             note(repo, number, "The imp didn't pass the gate (run " + id + ": " + stats + "): " + row.gate.reasons.join('; ') + "." + diagSummary + failurePointBlock(row) + "\n\nRetrying once with the failing output.");
             return log({ event: 'retry-feedback', repo, number, id, reasons: row.gate.reasons });

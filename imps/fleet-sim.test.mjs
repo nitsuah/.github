@@ -81,7 +81,8 @@ if (cmd === 'run') {
     set(id, { endedAt: new Date().toISOString(), metrics: { end: 'success', turns: 9, toolTurns: 9, served: ['m'] } });
 } else if (cmd === 'gate') {
     const pass = !fs.existsSync(dir + '/fail-gate');
-    set(args[0], { gate: { pass, reasons: pass ? [] : ['tests exit 1'], testTail: 'boom' } });
+    const noop = !pass && fs.readFileSync(dir + '/fail-gate', 'utf8') === 'noop';
+    set(args[0], { gate: { pass, reasons: pass ? [] : [noop ? 'no commits' : 'tests exit 1'], testTail: noop ? '' : 'boom' }, ...(noop ? { metrics: { end: 'success', turns: 1, toolTurns: 1, served: ['m'] } } : {}) });
 } else if (cmd === 'pr') {
     const r = rows().find((x) => x.id === args[0]);
     const made = spawnSync('gh', ['sim-pr', r.repo, String(r.issue)], { encoding: 'utf8' });
@@ -208,6 +209,22 @@ test('a machine that slept past its claim drops the run instead of opening a sec
     await taker.done;
     assert.equal(f.prs().length, 1);
     assert.deepEqual(f.issue(1).labels, ['imp:pr']);
+});
+
+test('an issue that keeps failing gets two runs across the fleet, not two per machine', posix, async (t) => {
+    const f = await fleet(t, [['one', 1]]);
+    writeFileSync(join(f.dir, 'fail-gate'), '');
+    for (const m of ['control', 'desk1', 'desk2', 'control', 'desk1']) await f.run(m);
+    assert.equal(f.work().length, 2);
+    assert.deepEqual(f.issue(1).labels, ['imp:failed']);
+});
+
+test('do-nothing runs on other machines use up the same free retries', posix, async (t) => {
+    const f = await fleet(t, [['one', 1]]);
+    writeFileSync(join(f.dir, 'fail-gate'), 'noop');
+    for (const m of ['control', 'desk1', 'desk2', 'control', 'desk1', 'desk2', 'control']) await f.run(m);
+    assert.equal(f.work().length, 3); // two free, then a third that counts and fails the issue, as on one machine
+    assert.deepEqual(f.issue(1).labels, ['imp:failed']);
 });
 
 // The counts behind the API budget in the fleet notes: gh calls per cycle, printed by `node --test`.

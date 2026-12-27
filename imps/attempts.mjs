@@ -1,7 +1,7 @@
 // What a past run says about an issue: counted failures, free do-nothing runs, size-only failures and retry with feedback.
 // Pure.
 // Moved out of lib.mjs unchanged (pure move); lib.mjs re-exports the public names.
-import { COMMIT_RECOVERY_FAILED } from './claims.mjs';
+import { COMMIT_RECOVERY_FAILED, parseClaim } from './claims.mjs';
 
 // Failed or killed attempts on one issue: ended runs that never got a PR.
 // Counted only since the latest brief comment (`sinceMs`), so a human re-brief
@@ -97,4 +97,16 @@ export function dayCapped(rows = [], repo, issue, { now = Date.now(), cap = MAX_
 export function noopRetryOk(rows = [], repo, issue, sinceMs = 0) {
     // Same cutoff as issueFailures: a newer brief comment starts a fresh allowance.
     return rows.filter((r) => r.repo === repo && Number(r.issue) === Number(issue) && !r.infra && !r.retriedBy && !(Date.parse(r.startedAt) < sinceMs) && isFreeRun(r)).length <= NOOP_FREE;
+}
+
+const FAILED_OUTCOMES = ['gate-fail', 'retry-feedback', 'pr-error', 'script-failed'];
+/** Other machines' runs on an issue, as ledger rows for the counts above: their ledgers are local, their claim comments are not. */
+export function claimRows(comments = [], repo, issue, machine) {
+    return comments.flatMap((c) => {
+        const p = parseClaim(c.body || '');
+        const noop = p?.outcome === 'retry-noop';
+        if (!p?.endedAt || p.machine === machine || !(noop || FAILED_OUTCOMES.includes(p.outcome))) return [];
+        const run = noop ? { metrics: { end: 'success', toolTurns: 0 }, gate: { pass: false, reasons: ['no commits'] } } : {};
+        return [{ id: 'imp_0_claim', repo, issue, startedAt: p.startedAt, endedAt: p.endedAt, ...run }];
+    });
 }
