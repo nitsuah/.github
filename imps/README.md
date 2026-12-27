@@ -262,6 +262,15 @@ A spare GPU machine can serve a model for the imps (motor-pool `scripts/model-no
 - Imps, fix rounds and bugbot's auto-fix write code and always ask for `MAX` (`job-model.mjs`).
 - A desktop that is off, slow or gives no answer is asked once, then `MAX` answers.
 
+## What may this machine's model do?
+
+A new desktop brings whatever free model it has. `node imps/model-trial.mjs [--model <id>] [--json] [--write]` asks it to do five small fixed tasks the way an imp would (same preamble, tools, guards and test command) and two reviews, graded by code alone. It needs Docker and about 15 minutes at most.
+
+- `code` (exit 0): 4 of the 5 coding tasks passed. The machine may run imps.
+- `review` (exit 3): only both review tasks passed. Use it for reviews and briefs.
+- `none` (exit 4): neither. Exit 1 means no verdict: the endpoint, a rate limit or Docker failed.
+- `--write` saves the result to `~/.imps/model-trial.json` (`IMPS_HOME`); `--keep` leaves the fixture repos and transcripts for reading.
+
 ## Felguard (resolve stuck work)
 
 Each main cycle, after bugbot, `felguard.mjs` scans open `imp:failed` / `imp:needs-human` issues and PRs across the queue owners, classifies the blocker from the evidence (the `imp-run` record, kit marks, labels, checks) and applies the next rung of that class's remedy ladder (`felguard-lib.mjs`): requeue (router stalls, green-but-dirty gates), a sharper brief (`focusBrief`, brieflint-checked; a new brief resets the attempt count), rerun failed CI, update a conflicted branch, hand a PR back to the fix sweep, route visual/verification work to an agent lane, link kit work, or queue a lockfile bump. **A human is the last resort**: only a credential or dashboard login, a paid/billing or destructive account action, outreach in Austin's name, or hands on YOKAI/GHASTLY. Those go to one issue, **Felguard: needs Austin**, rebuilt each cycle with the exact ask. Trackers and checklists (title starting "Owner checklist", "Tracker" or "Epic", `epic`/`tracking` labels, the epic mark) are never listed.

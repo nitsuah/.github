@@ -29,6 +29,7 @@ Folders follow the prefixes that already exist. A module moves with its `*.test.
 | `guards/` | `ci-guard`, `ci-guard-check`, `bash-guard`, `write-guard`, `syntax-guard`, `import-check`, `rewrite-note`, `pr-guard`, `size-ratchet` (and `size-guard.test`, `size-baseline.json`), `guard-pins`, `demonguard` |
 | `runner/` | `runner`, `imp-support`, `imp-worktree`, `runtest-log`, `runtest-memo`, `run-summary`, `stall`, `circuit`, `checkout`, `precheck`, `router-config`, `router-switch-park`, `switch-recover`, `served-model`, `model-pin`, `attempts`, `review-attempts`, `review-parse`, `fix-salvage`, `fix-symbols` (final list settled in that PR) |
 | `rsi/` | `rsi`, `rsi-lib` (and `tune`, `telemetry` if they only serve RSI) |
+| `trial/` | `model-trial`, `model-trial-grade`, `model-trial-tasks` |
 | `prompts/` | the runtime-loaded `.md` files: `PREAMBLE.md`, `FIX.md`, `REVIEW.md`, `BUGBOT.md`, `BUGBOT-FIX.md`, `BUGBOT-FIX-DIFF.md`, and `BUGBOT-RISK.md` once #736 lands |
 | `install/` | `setup.ps1`, `setup.sh`, `update.ps1`, `update.sh`, `uninstall.ps1`, `uninstall.sh`, `doctor.ps1`, `router-env.ps1` |
 | `docs/` | reference notes (phase 1) |
@@ -49,6 +50,7 @@ Things outside the module graph call these files by path, and none of those call
 | `pmo.mjs` | the `pmo-loop` skill |
 | `ci-guard.mjs`, `ci-guard-check.mjs` | `.github/workflows/risk-guard.yml` and `risk-guard-app.yml` (`node .risk-guard-kit/imps/...`), which consumer repos pin by SHA |
 | `warlock.mjs`, `check-defaults.mjs`, `size-ratchet.mjs`, `stats.mjs`, `rsi.mjs`, `watch.mjs`, `throughput.mjs`, `felguard.mjs`, `feed.mjs`, `demonguard.mjs`, `groom-det.mjs`, `lockfile-lane.mjs`, `heartbeat.mjs` | user commands in `README.md` and `STANDARD.md`, CI (`check-defaults.mjs`), and `dispatch.mjs`, which spawns them by name |
+| `model-trial.mjs` | user command in `README.md` (a new machine) |
 | `setup.ps1`, `setup.sh`, `update.ps1`, `update.sh`, `uninstall.ps1`, `uninstall.sh`, `doctor.ps1` | install commands people already typed and documented (`pwsh -File imps/setup.ps1`) |
 
 Shim shape, one line each:
