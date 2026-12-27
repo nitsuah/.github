@@ -102,7 +102,7 @@ test('the prompts say what is new and what is done', () => {
     assert.match(p, /Already merged, so do not repeat them:\n- feat: one\n/);
     assert.doesNotMatch(slicePrompt({ repo: 'fire', item: { text: 'Big' }, tree: '', recipe }), /Already merged/);
     const d = draftPrompt({ repo: 'fire', item: { text: 'Big' }, pick: { sources: [], create: 'app/trend.js', test: 't.test.mjs' }, contents: { 'app/trend.js': null }, testText: '' });
-    assert.match(d, /edit only app\/trend\.js\. Create app\/trend\.js with one FILE block that has an empty FIND/);
+    assert.match(d, /edit only app\/trend\.js\. Create app\/trend\.js with one FILE block: the FIND marker line, the ======= line/);
     assert.match(d, /=== app\/trend\.js\n\(does not exist yet\)/);
 });
 

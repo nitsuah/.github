@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { feedLanes, reclaimDockerCache } from './capacity.mjs';
 import { DEFAULTS } from './defaults.mjs';
+import { snapFinds } from './feed-repair.mjs';
 import { feedOrder, feedPaused, pausedLine } from './feed-tiers.mjs';
 import { BRIEF_MARK, configNumber, isPidAlive, normalizeRepoExclusions, parseBriefAuthors } from './lib.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
@@ -219,7 +220,7 @@ async function draftFor(repo, prompt, pick, contents, testOnly) {
         if (/^\W*NONE\W*:/m.test(text)) return { why: `drafter: ${text.trim().slice(0, 160)}` };
         const draft = parseDraft(text);
         // Test code in an edit block is only an illustration: the TESTS list is what the imp works from.
-        draft.edits = draft.edits.filter((e) => e.file !== pick.test);
+        draft.edits = snapFinds(draft.edits.filter((e) => e.file !== pick.test), contents);
         problems = draftProblems(draft, contents, limits, testOnly);
         if (!problems.length) return { draft };
     }

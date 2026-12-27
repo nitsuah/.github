@@ -203,7 +203,7 @@ Task:
 ${item.text}
 
 Answer in exactly this form and nothing else:
-TITLE: <fix|feat|refactor|perf>(<area>): <what changes, under 90 characters>
+TITLE: <fix|feat|refactor|perf>(<area, one word without slashes or spaces>): <what changes, under 90 characters>
 WHY: <one or two sentences on one line: what is wrong or missing today, naming the function>
 FILE: <path>
 <<<<<<< FIND
@@ -216,7 +216,7 @@ TESTS:
 - <exact call with literal arguments> gives <exact expected result>
 (2 to 8 cases with different arguments, including one that fails on today's code)
 
-Rules: edit only ${[...pick.sources, pick.create].filter(Boolean).join(' and ')}.${pick.create ? ` Create ${pick.create} with one FILE block that has an empty FIND and the whole file, at most 120 lines, as REPLACE; a test that calls it fails on today's code.` : ''} Tests go in ${pick.test}. No new dependencies. Keep existing exports and behaviour unless the task changes them. Write every function you name in full. A function you add to an existing file must be called by code in this change. Never make up a value, a shape or a rule that the task and the files do not give. Never write "or similar" or "TODO". If the task is already done or cannot be done here, answer only "NONE: <reason>".
+Rules: edit only ${[...pick.sources, pick.create].filter(Boolean).join(' and ')}.${pick.create ? ` Create ${pick.create} with one FILE block: the FIND marker line, the ======= line straight after it, then the whole file (at most 120 lines) and the REPLACE marker line; a test that calls it fails on today's code.` : ''} Tests go in ${pick.test}. No new dependencies. Keep existing exports and behaviour unless the task changes them. Write every function you name in full. A function you add to an existing file must be called by code in this change. Never make up a value, a shape or a rule that the task and the files do not give. Never write "or similar" or "TODO". If the task is already done or cannot be done here, answer only "NONE: <reason>".
 
 ${shown(contents)}
 

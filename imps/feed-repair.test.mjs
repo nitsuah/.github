@@ -1,0 +1,59 @@
+// The answer shapes here are copied from real drafter answers that the feeder refused (2026-12-27).
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { snapFinds, tidyTitle } from './feed-repair.mjs';
+import { draftProblems } from './feed-lib.mjs';
+import { parseDraft } from './feed-tasks.mjs';
+
+const head = ['TITLE: feat(rts/game): add shadow function', 'WHY: Missing shadow() that returns ellipse shadow parameters for a worker.'];
+const tests = ['TESTS:', '- shadow(5, 20) gives { cx: 5, cy: 30 }', '- shadow(0, 0) gives { cx: 0, cy: 10 }'];
+const body = 'export function shadow(x, y) {\n  return { cx: x, cy: y + 10 };\n}';
+
+test('a new file written after a closed empty block is read as that file', () => {
+    const text = [...head, 'FILE: a/shadow.ts', '<<<<<<< FIND', '>>>>>>> REPLACE', body, '', 'FILE: a/__tests__/shadow.test.ts', '<<<<<<< FIND', '>>>>>>> REPLACE', 'test();', '', ...tests].join('\n');
+    const d = parseDraft(text);
+    assert.equal(d.unread, undefined);
+    assert.deepEqual(d.edits.map((e) => e.file), ['a/shadow.ts', 'a/__tests__/shadow.test.ts']);
+    assert.deepEqual(d.edits[0], { file: 'a/shadow.ts', find: '', replace: body });
+    d.edits.pop(); // the loop drops the test file block
+    assert.deepEqual(draftProblems(d, { 'a/shadow.ts': null }), []);
+});
+
+test('a second REPLACE marker or a repeated closer around a new file is read the same way', () => {
+    const d = parseDraft([...head, 'FILE: a/shadow.ts', '<<<<<<< FIND', '>>>>>>> REPLACE', '```ts', body, '```', '>>>>>>> REPLACE', ...tests].join('\n'));
+    assert.deepEqual(d.edits, [{ file: 'a/shadow.ts', find: '', replace: body }]);
+    assert.equal(d.unread, undefined);
+});
+
+test('<<<<<<< REPLACE as the middle line is read as =======', () => {
+    const d = parseDraft([...head, 'FILE: a.js', '<<<<<<< FIND', 'const a = 1;', '<<<<<<< REPLACE', 'const a = 2;', '>>>>>>> REPLACE', ...tests].join('\n'));
+    assert.deepEqual(d.edits, [{ file: 'a.js', find: 'const a = 1;', replace: 'const a = 2;' }]);
+});
+
+test('an empty block with nothing after it, and a block with no middle line, stay unread', () => {
+    for (const lines of [['<<<<<<< FIND', '>>>>>>> REPLACE'], ['<<<<<<< FIND', 'const a = 1;', '>>>>>>> REPLACE']]) {
+        const d = parseDraft([...head, 'FILE: a.js', ...lines, ...tests].join('\n'));
+        assert.deepEqual([d.edits.length, d.unread], [0, 1], lines.join());
+    }
+});
+
+test('tidyTitle fits a path or spaced scope and a long subject, and leaves other faults alone', () => {
+    assert.equal(tidyTitle('feat(rts/hooks): add touch-first unit selection hook'), 'feat(hooks): add touch-first unit selection hook');
+    assert.equal(tidyTitle('refactor(scripts/render.mjs): use Playwright Chromium'), 'refactor(render): use Playwright Chromium');
+    assert.equal(tidyTitle('feat(rts map units): add a torso component'), 'feat(rts-map-units): add a torso component');
+    const long = tidyTitle(`feat(map): ${'draw the worker body '.repeat(8)}`);
+    assert.ok(long.length <= 'feat(map): '.length + 90 && long.endsWith(' draw'), long);
+    assert.equal(tidyTitle('Add a thing to the game'), 'Add a thing to the game', 'no type is invented');
+    assert.equal(tidyTitle('fix: short'), 'fix: short');
+});
+
+test('snapFinds rewrites a FIND that differs only in indentation, and only when one place fits', () => {
+    const py = 'class A:\n    def f(self):\n        return 1\n';
+    const [e] = snapFinds([{ file: 'a.py', find: 'def f(self):\n    return 1', replace: 'def f(self):\n    return 2' }], { 'a.py': py });
+    assert.deepEqual(e, { file: 'a.py', find: '    def f(self):\n        return 1', replace: '    def f(self):\n        return 2' });
+    const same = (find, text, replace = 'x') => assert.deepEqual(snapFinds([{ file: 'a', find, replace }], { a: text }), [{ file: 'a', find, replace }]);
+    same('return 1', '  return 1;\n'); // other text, not only spacing
+    same('go();', '  go();\n    go();\n'); // two places
+    same('if x:\nreturn 1', '  if x:\n      return 1\n'); // the indent is not one shift
+    same('  a();', 'a();\n', 'b();'); // the new code is indented less than the block it came from
+});

@@ -3,6 +3,7 @@
 // commands come from briefs that already merged, every path must exist, and every FIND block must match the
 // file exactly once. Pure (no network, no disk). Tested in feed-tasks.test.mjs; the loop is feed.mjs (.github#535).
 import { createHash } from 'node:crypto';
+import { repairBlocks, tidyTitle } from './feed-repair.mjs';
 import { parseBrief } from './lib.mjs';
 import { inScope, sensitiveTerm, unsafeCommand } from './groom/groom-promote.mjs';
 export const TEST_FILE = /(?:\.(?:test|spec)\.[cm]?[jt]sx?|(?:^|\/)test_[\w-]+\.py|_test\.(?:py|go))$/;
@@ -150,7 +151,7 @@ export function moduleProblem(text = '') {
 /** The drafter's answer: { title, why, edits: [{ file, find, replace }], tests }. */
 export function parseDraft(text = '') {
     // A new file has an empty FIND, with or without a blank line in it.
-    const src = String(text).replace(/\r\n/g, '\n').replace(/^(<{5,} FIND)\n(={5,})$/gm, '$1\n\n$2');
+    const src = repairBlocks(String(text).replace(/\r\n/g, '\n')).replace(/^(<{5,} FIND)\n(={5,})$/gm, '$1\n\n$2');
     const edits = [];
     // One block per match: neither part may run across another block's FIND/REPLACE marker or FILE header,
     // so a malformed block is dropped without swallowing the valid one after it.
@@ -161,5 +162,5 @@ export function parseDraft(text = '') {
     const tests = tail.split('\n').map((l) => l.trim()).filter((l) => /^[-*] \S/.test(l)).map((l) => `- ${l.slice(2)}`);
     // A block whose markers are off is dropped above. Filing the rest would be half a change.
     const unread = Math.max((src.match(/^\W*FILE\W*:/gm) || []).length, (src.match(/^<{5,} FIND/gm) || []).length) - edits.length;
-    return { title: field(src, 'TITLE'), why: field(src, 'WHY'), edits, tests, ...(unread > 0 ? { unread } : {}) };
+    return { title: tidyTitle(field(src, 'TITLE')), why: field(src, 'WHY'), edits, tests, ...(unread > 0 ? { unread } : {}) };
 }
