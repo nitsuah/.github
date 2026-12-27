@@ -26,7 +26,7 @@ Folders follow the prefixes that already exist. A module moves with its `*.test.
 | `feed/` | `feed`, `feed-epic`, `feed-lib`, `feed-slice`, `feed-tasks`, `feed-trigger` |
 | `groom/` | `groom`, `groom-det`, `groom-lib`, `groom-normalize`, `groom-profile`, `groom-promote`, `groom-select` |
 | `felguard/` | `felguard`, `felguard-lib`, `felguard-rsi` |
-| `guards/` | `ci-guard`, `ci-guard-check`, `bash-guard`, `write-guard`, `syntax-guard`, `pr-guard`, `size-ratchet` (and `size-guard.test`, `size-baseline.json`), `guard-pins`, `demonguard` |
+| `guards/` | `ci-guard`, `ci-guard-check`, `bash-guard`, `write-guard`, `syntax-guard`, `import-check`, `pr-guard`, `size-ratchet` (and `size-guard.test`, `size-baseline.json`), `guard-pins`, `demonguard` |
 | `runner/` | `runner`, `imp-support`, `imp-worktree`, `runtest-log`, `runtest-memo`, `run-summary`, `stall`, `circuit`, `checkout`, `precheck`, `router-config`, `router-switch-park`, `switch-recover`, `served-model`, `model-pin`, `attempts`, `review-attempts`, `review-parse`, `fix-salvage`, `fix-symbols` (final list settled in that PR) |
 | `rsi/` | `rsi`, `rsi-lib` (and `tune`, `telemetry` if they only serve RSI) |
 | `prompts/` | the runtime-loaded `.md` files: `PREAMBLE.md`, `FIX.md`, `REVIEW.md`, `BUGBOT.md`, `BUGBOT-FIX.md`, `BUGBOT-FIX-DIFF.md`, and `BUGBOT-RISK.md` once #736 lands |
