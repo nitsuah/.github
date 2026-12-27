@@ -109,14 +109,15 @@ function builtinProblems(spec, names, line) {
     });
 }
 
+const JSX = /<\/(?:[A-Za-z][\w.:-]*)?>/; // a closing tag, outside strings and comments
+
 export function importProblems(file, src, { root, io, ignored }) {
     const out = [];
     for (const { spec, names, index } of checkedImports(src)) {
         const line = src.slice(0, index).split('\n').length;
         if (spec.startsWith('node:')) {
-            // Only a statement, which starts its line or follows `;`: not JSX text such as <p>import {x} from '...'</p>.
-            const statement = /(?:^|;)[ \t]*$/.test(src.slice(src.lastIndexOf('\n', index - 1) + 1, index));
-            if (statement && /\.([mc]?js|jsx)$/.test(file)) out.push(...builtinProblems(spec, names, line));
+            // A file with JSX is left alone: its text can read as an import statement.
+            if (/\.([mc]?js|jsx)$/.test(file) && !JSX.test(mask(src).code)) out.push(...builtinProblems(spec, names, line));
             continue;
         }
         const found = target(file, spec, io);
@@ -163,7 +164,7 @@ export function uncalledProblems(file, src) {
     const { code } = mask(src);
     const esm = file.endsWith('.mjs') || (file.endsWith('.js') && /^\s*(?:import|export)\b/m.test(code));
     // Left alone: JSX text reads as code, and the scanner cannot see the parameters of a quoted or computed method.
-    if (!esm || /<\/(?:[A-Za-z][\w.:-]*)?>/.test(code) || /["'\]]\s*\([^()]*\)\s*\{/.test(code)) return [];
+    if (!esm || JSX.test(code) || /["'\]]\s*\([^()]*\)\s*\{/.test(code)) return [];
     const declared = new Set([...src.matchAll(/\/\*\s*globals?\s+([^*]+)\*\//g)].flatMap((m) => m[1].split(/[\s,]+/).map((g) => g.split(':')[0])));
     const calls = [...code.matchAll(CALL)];
     return undefinedCalls(src)
