@@ -1,6 +1,8 @@
-// One worker run: transcript summary, tool-error kinds, in-run nudges and stream plumbing.
-// No I/O beyond reading a transcript file.
-// Moved out of lib.mjs unchanged (pure move); lib.mjs re-exports the public names.
+/**
+ * One worker run: transcript summary, tool-error kinds, in-run nudges and stream plumbing.
+ * No I/O beyond reading a transcript file.
+ * Moved out of lib.mjs unchanged (pure move); lib.mjs re-exports the public names.
+ */
 import { readFileSync } from 'node:fs';
 
 const LAST_TOOLS = 6;
@@ -101,18 +103,13 @@ export function errorKind(text = '') {
 // Allowed error kinds the repeat-failure guard tracks.
 export const REPEAT_GUARD_KINDS = ['edit-miss', 'edit-unread', 'bad-tool-call', 'missing-path', 'command-failed', 'timeout'];
 
-/**
- * Pure per-run guard for repeated tool failures.
- * Counts occurrences of allowlisted error kinds; on the 3rd occurrence of the same kind,
- * returns a nudge message containing only the normalized kind. State is local to one run.
- * - Saturates each counter at 5.
- * - Tracks at most REPEAT_GUARD_KINDS.length signatures.
- * - Emits at most one nudge per kind.
- * - Unknown/other kinds are ignored.
- * @param {string} kind - The errorKind value (must be in REPEAT_GUARD_KINDS).
- * @param {Object} state - Mutable state object { counts: Map<kind, number>, nudged: Set<kind> }.
- * @returns {string|null} Nudge message or null.
- */
+// Pure per-run guard for repeated tool failures.
+// Counts occurrences of allowlisted error kinds; on the 3rd occurrence of the same kind,
+// returns a nudge message containing only the normalized kind. State is local to one run.
+// - Saturates each counter at 5.
+// - Tracks at most REPEAT_GUARD_KINDS.length signatures.
+// - Emits at most one nudge per kind.
+// - Unknown/other kinds are ignored.
 export function repeatFailureGuard(kind, state = { counts: new Map(), nudged: new Set() }) {
     if (!REPEAT_GUARD_KINDS.includes(kind)) return null;
     const counts = state.counts;
@@ -126,14 +123,12 @@ export function repeatFailureGuard(kind, state = { counts: new Map(), nudged: ne
     return null;
 }
 
-/**
- * Progress nudges for a streaming worker (opt-in with the repeat-failure guard). Pure: returns the
- * message to send after this tool turn, or null. At most one of each per run (tracked in `sent`).
- * - edit: at half the no-edit budget with no Edit/Write yet. Passing runs edit by turn 4 (p50) / 9 (p90);
- *   41% of failed runs (2026-11-17..12-01) never edited and were stopped at turn 21.
- * - budget: at 75% of maxTurns, a remaining-turns reminder ("More with Less", arXiv 2510.16786).
- * Text names no path, input or output. Kill switch: IMPS_PROGRESS_NUDGE=0.
- */
+// Progress nudges for a streaming worker (opt-in with the repeat-failure guard). Pure: returns the
+// message to send after this tool turn, or null. At most one of each per run (tracked in `sent`).
+// - edit: at half the no-edit budget with no Edit/Write yet. Passing runs edit by turn 4 (p50) / 9 (p90);
+//   41% of failed runs (2026-11-17..12-01) never edited and were stopped at turn 21.
+// - budget: at 75% of maxTurns, a remaining-turns reminder ("More with Less", arXiv 2510.16786).
+// Text names no path, input or output. Kill switch: IMPS_PROGRESS_NUDGE=0.
 export function progressNudge({ toolTurns, edited, noEditByTurn = 0, maxTurns = 0, elapsedMs = 0, budgetMs = 0, sent = new Set() } = {}) {
     if (noEditByTurn > 0 && !edited && !sent.has('edit')) {
         const at = Math.max(4, Math.ceil(noEditByTurn / 2));
@@ -154,15 +149,9 @@ export function progressNudge({ toolTurns, edited, noEditByTurn = 0, maxTurns = 
     return null;
 }
 
-/**
- * Write one JSONL message to a streaming worker's stdin.
- * A false write result means Node accepted the chunk but needs backpressure relief;
- * disable subsequent guard messages and let the worker continue.
- * @param {import('node:stream').Writable} stream
- * @param {Object} message
- * @param {{disabled:boolean, closed:boolean}} state
- * @returns {boolean} true only when the stream accepted the write without backpressure
- */
+// Write one JSONL message to a streaming worker's stdin.
+// A false write result means Node accepted the chunk but needs backpressure relief;
+// disable subsequent guard messages and let the worker continue.
 export function writeStreamJsonMessage(stream, message, state) {
     if (!state || state.disabled || state.closed) return false;
     if (!stream?.writable) {
@@ -179,12 +168,10 @@ export function writeStreamJsonMessage(stream, message, state) {
     }
 }
 
-/**
- * The agent's own words for the salvage step, untruncated: the full `result`
- * event when there is one (summarizeRun keeps only its first 2,000 characters,
- * and the JSON block is usually at the end), else its streamed assistant text.
- * The last 6,000 characters are kept.
- */
+// The agent's own words for the salvage step, untruncated: the full `result`
+// event when there is one (summarizeRun keeps only its first 2,000 characters,
+// and the JSON block is usually at the end), else its streamed assistant text.
+// The last 6,000 characters are kept.
 export function agentNotes(file, fallback = '') {
     let result = '';
     const texts = [];
@@ -201,11 +188,9 @@ export function agentNotes(file, fallback = '') {
     return text.slice(-6000);
 }
 
-/**
- * Fold OpenAI-style server-sent events into a chat result. `buffer` is the text
- * received so far; returns the updated state and the unfinished tail to keep.
- * Pure, so `chat({ stream: true })` can be tested without a network.
- */
+// Fold OpenAI-style server-sent events into a chat result. `buffer` is the text
+// received so far; returns the updated state and the unfinished tail to keep.
+// Pure, so `chat({ stream: true })` can be tested without a network.
 export function foldChatStream(state, buffer) {
     const next = { content: '', finish: null, model: null, usage: null, ...state };
     const lines = String(buffer).split('\n');
