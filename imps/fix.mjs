@@ -24,11 +24,12 @@ import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { salvageGateItem, outcomeFromPr, feedbackItems, shouldAskCodeRabbitApprove, parseFixDecisions, latestDecisiveReviews, shouldResolveFixDecision, parseBriefAuthors, fixRoundProgress, feedbackCutoff } from './lib.mjs';
-import { HOME, rows, update, sh, git, runClaude, loadBrief, IMP_TOOLS, applyRiskLabel, autoCommitScoped, readHomeConfig } from './runner.mjs';
+import { HOME, rows, update, sh, git, runClaude, loadBrief, IMP_TOOLS, applyRiskLabel, autoCommitScoped, readHomeConfig, resolveMaxTurns } from './runner.mjs';
 import { prRisk, dropStaleAck } from './checks.mjs';
 import { lockPush, pushUnlocked } from './push-lock.mjs';
 import { ciLogExcerpt } from './failure-excerpt.mjs';
 import { expectedFamilies } from './served-model.mjs';
+import { maxOnlyRefusal, runModel } from './job-model.mjs';
 import { scopeProblem } from './scope.mjs';
 import { answeredOnly, feedbackLeft, freshGate, salvageDecisions, salvageOn, withoutEmptyFixes } from './fix-salvage.mjs';
 
@@ -50,6 +51,12 @@ const [owner, repo] = slug.split('/');
 const number = Number(r.pr.match(/\/pull\/(\d+)/)[1]);
 const ghJson = (args) => JSON.parse(sh('gh', args).out || 'null');
 const say = (event, extra = {}) => console.log(JSON.stringify({ id, pr: r.pr, event, ...extra }));
+
+const refused = maxOnlyRefusal(slug);
+if (refused) {
+    say('max-only-refused', { why: refused });
+    process.exit(0);
+}
 
 // ── 1. collect ────────────────────────────────────────────────────────────
 const pr = ghJson(['pr', 'view', String(number), '-R', slug, '--json', 'state,isDraft,mergeable,reviewDecision,headRefName,reviews']);
@@ -119,8 +126,9 @@ const list = items.map((i) => `### ${i.id} · ${i.kind} · ${i.author}${i.path ?
 const prompt = `${base}\n\n---\n\n${readFileSync(join(HERE, 'FIX.md'), 'utf8').replaceAll('<#PR>', `#${number}`)}\n\n## Feedback items (round ${round}, PR ${r.pr})\n\n${list}`;
 const tools = IMP_TOOLS;
 lockPush(r.worktree); // an older kit's worktree may have no lock of its own
+// The same turn cap as a first run: at a fixed 25, over half of all rounds were cut before they could answer.
 const metrics = await runClaude({
-    cwd: r.worktree, prompt, model: r.model || 'MAX', tools, minutes: o.minutes, budget: 10, maxTurns: 25,
+    cwd: r.worktree, prompt, model: runModel(r.model), tools, minutes: o.minutes, budget: 10, maxTurns: resolveMaxTurns(readHomeConfig()),
     transcript: join(HOME, 'runs', `${id}.fix${round}.jsonl`),
 });
 let decisions = parseFixDecisions(metrics.finalText, items);

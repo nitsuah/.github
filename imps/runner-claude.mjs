@@ -9,6 +9,7 @@ import { readFileSync, existsSync, createWriteStream } from 'node:fs';
 import { join } from 'node:path';
 import { summarizeRun, resolveRouter, errorKind, repeatFailureGuard, progressNudge, writeStreamJsonMessage, cliTransportEnv } from './lib.mjs';
 import { capFor } from './think-cap.mjs';
+import { machineContext } from './job-model.mjs';
 import { HOME, rows } from './runner-ledger.mjs';
 
 export function cleanEnv(src = process.env, settings) {
@@ -23,7 +24,7 @@ export function cleanEnv(src = process.env, settings) {
     const { baseUrl, key } = resolveRouter({ env: src, settings });
     env.ANTHROPIC_BASE_URL = baseUrl;
     if (key) env.ANTHROPIC_API_KEY = key;
-    return Object.assign(env, cliTransportEnv(src)); // retry hung 9router requests (router-config.mjs)
+    return Object.assign(env, cliTransportEnv(src, machineContext())); // retry hung 9router requests (router-config.mjs)
 }
 
 // One headless `claude -p` run. Streams the transcript to `transcript`,

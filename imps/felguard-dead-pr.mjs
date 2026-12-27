@@ -28,6 +28,10 @@ export function fixRoundsRecorded(comments = []) {
     return n;
 }
 
+/** A first failed round with a second still to come (fix.mjs allows two): the PR is not dead until that one ran or `quietMs` passed. */
+const secondRoundDue = (comments = [], recent) => fixRoundsRecorded(comments) === 1
+    && comments.some((c) => String(c.body || '').includes('<!-- imp-fix -->') && /Fix round 1\b/.test(c.body) && recent(c.createdAt));
+
 /**
  * Is this PR a dead imp PR? pr = { labels[], headRefName, comments[{author,createdAt,body}], commits[{committedDate,messageBody,authors}] }.
  * Returns { dead, why }. Leased repos are excluded by the caller's scan; `leased` is a second check.
@@ -41,6 +45,7 @@ export function deadPrTrigger(pr = {}, { now = Date.now(), leased = false, quiet
     const failed = labels.has('imp:failed') || (labels.has('imp:needs-human') && rounds >= 2);
     if (!failed) return { dead: false, why: labels.has('imp:needs-human') ? `only ${rounds} fix round(s) recorded` : 'not failed' };
     const recent = (t) => { const ms = Date.parse(t); return !Number.isFinite(ms) || now - ms < quietMs; }; // an unreadable date counts as recent: never close on a guess
+    if (labels.has('imp:failed') && secondRoundDue(pr.comments, recent)) return { dead: false, why: 'second fix round still due' };
     if ((pr.comments || []).some((c) => isHumanComment(c) && recent(c.createdAt))) return { dead: false, why: 'recent human comment' };
     if ((pr.commits || []).some((c) => isHumanCommit(c) && recent(c.committedDate))) return { dead: false, why: 'recent human commit' };
     return { dead: true, why: labels.has('imp:failed') ? 'imp:failed' : `imp:needs-human after ${rounds} fix rounds` };

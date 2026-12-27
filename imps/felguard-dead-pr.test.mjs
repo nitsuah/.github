@@ -35,6 +35,13 @@ test('trigger: a human comment or commit in the last 2 h keeps it alive; bot and
     assert.equal(deadPrTrigger(pr({ commits: [{ committedDate: fresh, messageBody: 'Co-Authored-By: 9router imp <x>', authors: [{ login: 'nitsuah' }] }] }), { now }).dead, true);
 });
 
+test('trigger: one failed fix round waits for the second, but not for ever', () => {
+    const first = (at) => c('<!-- imp-fix -->\nFix round 1 failed: Fix round addressed zero review threads', at);
+    assert.deepEqual(deadPrTrigger(pr({ comments: [first(fresh)] }), { now }), { dead: false, why: 'second fix round still due' });
+    assert.equal(deadPrTrigger(pr({ comments: [first(old)] }), { now }).dead, true, 'no second round within 2 h');
+    assert.equal(deadPrTrigger(pr({ comments: [first(fresh), c('<!-- imp-fix -->\nFix round 2 failed: x', fresh)] }), { now }).dead, true, 'both rounds spent');
+});
+
 test('findings: review blockers, open threads, gate reasons and the last 3 human comments (truncated)', () => {
     const review = c('<!-- imp-review -->\n| | Finding | Where |\n| --- | --- | --- |\n| **major** | Wrong cap | `a.mjs:3` |\n| **nit** | style | `a.mjs:9` |');
     const long = 'x'.repeat(900);

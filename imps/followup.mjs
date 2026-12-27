@@ -10,6 +10,7 @@ import { fetchPrPaths } from './checks.mjs';
 import { applyAutoFix } from './bugbot-fixrun.mjs';
 import { o, positionals, C, sweepOwners, log as ledger, events, gh as ghCli } from './bugbot-ctx.mjs';
 import { roleGate } from './roles.mjs';
+import { maxOnlyRefusal } from './job-model.mjs';
 
 export const PREFIX = 'bugbot/followup-';
 const LABEL = 'bugbot:followup';
@@ -145,6 +146,8 @@ export async function followupSweep({ repo = null, dryRun = false, force = false
         } catch (e) { error(owner, e); }
     }
     repos = repos.filter((r) => !cfg.skipRepos.includes(r.split('/')[1]));
+    for (const r of repos.filter((x) => maxOnlyRefusal(x))) say({ event: 'bugbot-followup-max-only-refused', where: r, reason: maxOnlyRefusal(r) });
+    repos = repos.filter((r) => !maxOnlyRefusal(r));
     const trusted = trustedLogins(gh, cfg.trustedAuthors || []);
     for (const slug of repos) {
         try {
