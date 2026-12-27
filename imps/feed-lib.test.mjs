@@ -111,6 +111,7 @@ test('defines finds JS, TS and Python definitions, never a use, an import or an 
 test('testProblems: tests must call something that exists, and not the same call every time', () => {
     const src = ['def align(text):\n    return None\n'];
     assert.deepEqual(testProblems(['- align("A") gives 1', '- align("B") gives 2'], src), []);
+    assert.deepEqual(testProblems(['- render(<Card />) gives a button', '- fireEvent.click(button) gives /solo', '- screen.getByText("Play") gives the link'], src), [], 'Testing Library');
     assert.deepEqual(testProblems(['- align("A") gives 1', '- mask("B") gives 2', '- mask("C") gives 2'], src), ['the tests call mask, which no file here defines']);
     assert.deepEqual(testProblems(['- align("A") gives "x"', '- align("A") starts with "x" gives true'], src), ['every test makes the same call']);
     assert.deepEqual(testProblems(['- api.mask(1) gives 1', '- api.mask(1) gives 1'], src), ['the tests call mask, which no file here defines', 'every test makes the same call']);

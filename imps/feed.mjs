@@ -28,7 +28,7 @@ import { TASTE_DEFAULTS, TASTE_LABEL, parseTaste, tasteBody, tasteCandidates, ta
 import { epicFiles, epicFinished, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
 import { SIZE_DEFAULTS, countLines } from './guards/size-ratchet.mjs';
 import { runnableCount } from './dispatch-quiet.mjs';
-import { SPLIT_LABEL, doneSlices, parseSlice, sliceHold, slicePrompt, sliceProblem, splitItem } from './feed-slice.mjs';
+import { SPLIT_LABEL, doneSlices, parseSlice, sliceHold, slicePrompt, sliceProblem, splitItem, tidySlice, folderList } from './feed-slice.mjs';
 import { TEST_FILE, bestRecipe, moduleProblem, parseDraft, parsePick, parseTasks, pickProblem, taskKey, taskSkipReason, untestedModules } from './feed-tasks.mjs';
 
 const { values: o } = parseArgs({ options: { 'dry-run': { type: 'boolean', default: false }, repo: { type: 'string' }, force: { type: 'boolean', default: false } } });
@@ -262,11 +262,11 @@ async function fromSlice({ repo, recipe, tree, item, why }) {
         }
         return null;
     };
-    const prompt = slicePrompt({ repo, item, recipe, tree: treeContext(tree, { max: 600 }), done: doneSlices(state.fed, repo, item.key) }) + refusedBefore(state.rejected[`${repo}:slice:${item.key}`]);
+    const prompt = slicePrompt({ repo, item, recipe, tree: treeContext(tree, { max: 600 }), done: doneSlices(state.fed, repo, item.key), folders: folderList(tree, recipe) }) + refusedBefore(state.rejected[`${repo}:slice:${item.key}`]);
     let s;
     let bad = '';
     for (let n = 0; n < 2; n++) {
-        s = parseSlice(await ask(bad ? `${prompt}\n\nYour last answer was refused: ${bad}. Choose again.` : prompt, 12_000, { repo, look: n === 0 }));
+        s = tidySlice(parseSlice(await ask(bad ? `${prompt}\n\nYour last answer was refused: ${bad}. Choose again.` : prompt, 12_000, { repo, look: n === 0 })), tree);
         bad = s.slice ? sliceProblem(s, tree, recipe) : null;
         if (!bad) break;
     }

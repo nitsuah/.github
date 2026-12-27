@@ -6,7 +6,7 @@ import { lintBrief } from './brieflint.mjs';
 import { promotionVerdict } from './groom/groom-promote.mjs';
 import { buildBrief, draftProblems, draftPrompt } from './feed-lib.mjs';
 import { parseDraft, recipeFrom } from './feed-tasks.mjs';
-import { doneSlices, parseSlice, sliceHold, slicePrompt, sliceProblem, splitItem } from './feed-slice.mjs';
+import { doneSlices, folderList, parseSlice, tidySlice, sliceHold, slicePrompt, sliceProblem, splitItem } from './feed-slice.mjs';
 
 const run = (cmd) => `docker run --rm -v "{wt}:/app" -v imp-nm-fire:/app/node_modules -w /app node:22 sh -c "npm ci && ${cmd}"`;
 const recipe = recipeFrom(['---', 'repo: fire', 'issue: 7', 'maxLines: 80', 'allow: app/a.js,tests/unit/a.test.mjs', `test: ${run('npx vitest run tests/unit/a.test.mjs')}`, `lint: ${run('npx eslint app/a.js tests/unit/a.test.mjs')}`, '---', 'x'].join('\n'), 'fire');
@@ -102,7 +102,7 @@ test('the prompts say what is new and what is done', () => {
     assert.match(p, /Already merged, so do not repeat them:\n- feat: one\n/);
     assert.doesNotMatch(slicePrompt({ repo: 'fire', item: { text: 'Big' }, tree: '', recipe }), /Already merged/);
     const d = draftPrompt({ repo: 'fire', item: { text: 'Big' }, pick: { sources: [], create: 'app/trend.js', test: 't.test.mjs' }, contents: { 'app/trend.js': null }, testText: '' });
-    assert.match(d, /edit only app\/trend\.js\. Create app\/trend\.js with one FILE block that has an empty FIND/);
+    assert.match(d, /edit only app\/trend\.js\. Create app\/trend\.js with one FILE block: the FIND marker line, the ======= line/);
     assert.match(d, /=== app\/trend\.js\n\(does not exist yet\)/);
 });
 
@@ -111,4 +111,21 @@ test('feed.mjs: split issues come first, and a slice that fails is set aside und
     const at = (s) => { const i = src.indexOf(s); assert.ok(i > 0, s); return i; };
     assert.ok(at('item: split, why') < at('work = await fromTask(') && at('work = await fromTask(') < at('item: big, why') && at('item: big, why') < at('work = await fromModule('));
     assert.ok(src.includes('slice ? `slice:${item.key}` : item.key'));
+});
+
+test('tidySlice drops what is said twice or cannot be read, and keeps what sliceProblem must judge', () => {
+    const s = { ...parseSlice(answer), sources: ['app/a.js', 'tests/unit/trend.test.mjs'], read: ['app/a.js', 'app/gone.js', 'package.json'] };
+    assert.deepEqual(tidySlice(s, tree), { ...s, sources: ['app/a.js'], read: ['app/a.js'] });
+    assert.equal(tidySlice({ ...s, create: s.test }, tree).create, null);
+    assert.equal(sliceProblem(tidySlice(s, tree), tree, recipe), null);
+    assert.match(sliceProblem(tidySlice({ ...s, sources: ['app/a.js', 'app/b.js'] }, tree), tree, recipe), /only one existing file/);
+    assert.deepEqual(tidySlice({ done: 'x' }, tree), { done: 'x' });
+});
+
+test('the slice prompt names the folders sliceProblem accepts, even past the cut file list', () => {
+    const list = folderList(tree, recipe);
+    assert.match(list, /TEST goes in one of these\): tests\/unit\/\n/);
+    assert.match(list, /NEW file may go in: app\/$/);
+    const p = slicePrompt({ repo: 'fire', item: { text: 'Big' }, tree: 'app/a.js', recipe, folders: list });
+    assert.ok(p.includes(list) && /SOURCE names at most one file/.test(p));
 });
