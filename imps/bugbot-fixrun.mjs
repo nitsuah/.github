@@ -15,26 +15,33 @@ function cheapTests(dir, files) {
     return [...new Set((files || []).flatMap((f) => { const s = f.replace(/\.[^.]+$/, ''); return [`${s}.test.mjs`, `${s}.test.js`]; }))].filter((rel) => existsSync(join(dir, rel)));
 }
 
+/** The file every finding names, or '' when they name none or several. A model often drops the FILE line of an otherwise right edit. */
+export const singleFile = (findings = []) => {
+    const files = new Set(findings.map((x) => x.file || ''));
+    return files.size === 1 ? [...files][0] : '';
+};
+
 /** Did the model or the router fail to answer, as opposed to answering with something that could not be used? */
 export const routerFailed = ({ end, finalText } = {}) => !end || /^(timeout|chat-error|http-(408|429|5\d\d))$/.test(end) || (end === 'success' && !String(finalText || '').trim());
 
 export async function applyAutoFix(pr, findings, prPaths, defaultBranch) {
     log({ event: 'bugbot-autofix-attempt', pr: pr.url, sha: pr.headSha });
     const diff = gh(['pr', 'diff', String(pr.number), '-R', pr.slug]).out || '';
-    const list = promptFindings(findings || [], prPaths)
+    const asked = promptFindings(findings || [], prPaths);
+    const list = asked
         .map((f) => `- **${f.severity}** \`${f.file}:${f.line || '?'}\` ${f.title}\n  ${String(f.detail || '').slice(0, 800)}`).join('\n');
     const useEdits = editBlocksEnabled(); // picks both the prompt and the parser
     const prompt = `${readFileSync(join(HERE, useEdits ? 'BUGBOT-FIX.md' : 'BUGBOT-FIX-DIFF.md'), 'utf8')}\n\n## Findings\n\n${list}\n\n## The diff (head ${pr.headSha})\n\n\`\`\`diff\n${diff.slice(0, 60_000)}\n\`\`\``;
     const metrics = await chat({ model: DEFAULT_MODEL, maxTokens: 8000, minutes: 8, stream: true, prompt });
     // Edit blocks first (exact SEARCH/REPLACE, applied in code); a unified diff stays accepted as the fallback.
-    const edits = useEdits && metrics.end === 'success' ? extractEdits(metrics.finalText || '') : []; // a truncated reply may stop between blocks
+    const edits = useEdits && metrics.end === 'success' ? extractEdits(metrics.finalText || '', { onlyFile: singleFile(asked) }) : []; // a truncated reply may stop between blocks
     const format = edits.length ? 'edits' : 'diff';
     let patch = edits.length || metrics.end !== 'success' ? null : extractPatch(metrics.finalText || '');
     // A cut-off or unparseable reply has neither edits nor a patch: pass '' so it is refused as empty (null means "edits, no patch yet").
     const check = canAutoFix({ fork: false, isDefaultBranch: false, findings, prPaths, patch: edits.length ? null : patch || '', attemptsThisHead: 0, attemptsToday: 0 });
     if (!check.ok) {
         const outage = routerFailed(metrics);
-        log({ event: 'bugbot-autofix-failed', pr: pr.url, sha: pr.headSha, reason: check.reason, format, served: metrics.served, tokens: metrics.tokens, outage: outage || undefined });
+        log({ event: 'bugbot-autofix-failed', pr: pr.url, sha: pr.headSha, reason: check.reason, format, served: metrics.served, tokens: metrics.tokens, outage: outage || undefined, end: metrics.end, said: String(metrics.finalText || '').trim().slice(0, 200) || undefined });
         return { ok: false, reason: outage ? `no reply from the model (${metrics.end || 'cut off'})` : check.reason, outage };
     }
     if (!pr.headRef || pr.headRef === defaultBranch) return { ok: false, reason: 'default branch' };

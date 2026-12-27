@@ -26,6 +26,15 @@ test('extractEdits reads FILE + SEARCH/REPLACE, fenced or not', () => {
     assert.deepEqual(extractEdits('FILE: src/a.js\n<<<<<<< SEARCH\nx\n=======\ny\n'), []); // unterminated: no guess
     assert.deepEqual(extractEdits(reply + '\n<<<<<<< SEARCH\nx\n=======\ny\n'), []); // a partial batch is rejected whole
     assert.deepEqual(extractEdits(reply + '\n<<<<<<< SEARCH\nx\n'), []);
+    // `<<<<<<< REPLACE` as the divider, ended by the marker or by the reply's last fence; never by a fence inside the text.
+    const slip = (end) => extractEdits(`\`\`\`\nFILE: a.md\n<<<<<<< SEARCH\nx\n<<<<<<< REPLACE\ny\n${end}`);
+    for (const end of ['>>>>>>> REPLACE\n```', '```', '```\n\n']) assert.deepEqual(slip(end), [{ file: 'a.md', search: 'x', replace: 'y' }]);
+    assert.deepEqual(slip('```\nmore'), []);
+    assert.deepEqual(slip(''), []);
+    assert.deepEqual(extractEdits('FILE: a.md\n<<<<<<< SEARCH\nx\n=======\ny\n```'), []);
+    const bare = '<<<<<<< SEARCH\nx\n=======\ny\n>>>>>>> REPLACE';
+    assert.equal(extractEdits(bare, { onlyFile: 'src/a.js' })[0].file, 'src/a.js'); // the one file the findings name
+    assert.equal(extractEdits(`FILE: src/b.js\n${bare}`, { onlyFile: 'src/a.js' })[0].file, 'src/b.js');
     assert.equal(extractEdits('FILE: ./src/a.js\n<<<<<<< SEARCH\nx\n=======\ny\n>>>>>>> REPLACE')[0].file, 'src/a.js');
 });
 
