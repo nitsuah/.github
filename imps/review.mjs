@@ -15,7 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parseReview, renderReview, agentNotes } from './lib.mjs';
-import { DEFAULT_MODEL, reviewModelFor } from './job-model.mjs';
+import { DEFAULT_MODEL, maxOnlyRefusal, reviewModelFor } from './job-model.mjs';
 import { HOME, rows, update, sh, git, runClaude, chat } from './runner.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -36,6 +36,8 @@ if (!r.worktree) throw new Error(`run ${id} has no worktree`);
 // Context: the issue, the brief, and the diff (capped so the prompt stays sane;
 // the reviewer can Read anything the cap cut off).
 const slug = r.pr.replace(/^https:\/\/github\.com\//, '').replace(/\/pull\/\d+$/, '');
+const refused = maxOnlyRefusal(slug);
+if (refused) throw new Error(refused);
 const sessionModel = o.model || DEFAULT_MODEL; // a tool-using session has no fallback, so it keeps MAX
 o.model ||= reviewModelFor(slug);
 const prNumber = r.pr.match(/\/pull\/(\d+)/)[1];

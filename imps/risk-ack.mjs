@@ -10,7 +10,7 @@ import { prRisk, RISK_ACK_LABEL } from './checks.mjs';
 import { UNJAM_MARK, UNJAM_HOLD_LABELS, unjamHeads } from './bugbot-unjam.mjs';
 import { plainAnswer } from './planner.mjs';
 import { chat } from './chat.mjs';
-import { DEFAULT_MODEL } from './job-model.mjs';
+import { DEFAULT_MODEL, maxOnlyRefusal } from './job-model.mjs';
 import { roleGate } from './roles.mjs';
 
 export const RISK_ACK_MARK = '<!-- imp-risk-ack -->';
@@ -117,6 +117,8 @@ const FILE_JQ = '.[] | [.filename, .previous_filename // "", .status, .additions
 /** Judge one PR and act on it: { result: 'acked'|'held'|'skipped'|'failed', reason, comment }. `dry` only reads. */
 export async function riskAck({ repo, pr, dry = false, run = gh, ask = askModel }) {
     const n = String(pr);
+    const refused = maxOnlyRefusal(repo);
+    if (refused) return { result: 'skipped', reason: refused };
     const view = () => JSON.parse(must(run, ['pr', 'view', n, '-R', repo, '--json', 'headRefOid,state,isDraft,isCrossRepository,author,labels']));
     let facts = null, head = '', verdict;
     const moved = () => view().headRefOid !== head;

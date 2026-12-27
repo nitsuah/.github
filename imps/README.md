@@ -45,6 +45,16 @@ pwsh -File $env:TEMP\github-kit\imps\join.ps1 -RouterUrl http://<control PC ip>:
 
 `join.ps1` checks the hardware, machine name and router, asks once for the 9router key (hidden), writes a worker-only `config.json` (`"roles": ["dispatch"]`), gives Docker 60% of the memory, clones the repos and runs `setup.ps1`. It keeps any file that already exists. Lanes size themselves to the machine (`capacity.mjs`: one per 3 GB of memory and 2 threads, 2 to 14, fewer when memory is short); `concurrency` in `config.json` overrides that. Turn off sleep on it (a claim that stops beating for 90 minutes is released). Leave with `uninstall.ps1`.
 
+A worker with only a local model (no 9router, so no `MAX`) names it in `~/.imps/config.json`, with `NINEROUTER_URL` and `NINEROUTER_KEY` set to its endpoint and token:
+
+```
+{ "model": "qwen3-coder:30b", "modelContext": 65536 }
+```
+
+- `model` (`IMPS_MODEL` wins) replaces `MAX` in every request: health probes, imps, fix rounds, reviews, briefs and the CLI's background model names. No pinned router ids are asked for.
+- `modelContext` is the model's context window in tokens. It goes to the CLI as `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (default 120,000; `IMPS_CLI_CONTEXT_TOKENS` wins).
+- Such a machine refuses `security-program` work, which stays on `MAX` machines.
+
 ## Fresh machine (macOS / Linux)
 
 ```bash
@@ -247,7 +257,7 @@ A spare GPU machine can serve a model for the imps (motor-pool `scripts/model-no
 { "reviewModel": "desktop/flint", "briefModel": "desktop/flint" }
 ```
 
-- `reviewModel`: reading a PR's diff, for imp reviews and bugbot. Bugbot's short calls, `risk-ack` and private repos (`security-program`) stay on `MAX`. `briefModel`: the feeder and the groomer. Remove the key to go back to `MAX`.
+- `reviewModel`: reading a PR's diff, for imp reviews and bugbot. Bugbot's short calls, `risk-ack` and private repos (`security-program`) stay on `MAX` (a machine with its own `model` setting refuses them). `briefModel`: the feeder and the groomer. Remove the key to go back to `MAX`.
 - Imps, fix rounds and bugbot's auto-fix write code and always ask for `MAX` (`job-model.mjs`).
 - A desktop that is off, slow or gives no answer is asked once, then `MAX` answers.
 

@@ -4,6 +4,7 @@
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { PROBE_MAX_TOKENS } from './router-config.mjs';
+import { machineModel } from './job-model.mjs';
 
 export const CIRCUIT_THRESHOLD = 3;
 export const CIRCUIT_BASE_MS = 15 * 60_000;
@@ -36,7 +37,7 @@ export function probeReason({ status = null, error = null } = {}) {
  * Probe the router. Returns { ok, reason, status, latencyMs, health } where health is the GET /api/health result
  * ('ok' | 'down' | 'absent' | 'skipped'). Never includes the key or a response body.
  */
-export async function routerHealth({ baseUrl, key, model = 'MAX', timeoutMs = 60_000, fetchImpl = fetch, now = Date.now } = {}) {
+export async function routerHealth({ baseUrl, key, model = machineModel(), timeoutMs = 60_000, fetchImpl = fetch, now = Date.now } = {}) {
     if (!key) return { ok: false, reason: 'no-key', status: null, latencyMs: 0, health: 'skipped' };
     const base = String(baseUrl || '').replace(/\/$/, '');
     let health = 'absent';

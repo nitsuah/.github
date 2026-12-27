@@ -16,7 +16,7 @@ import { DEFAULTS } from './defaults.mjs';
 import { feedOrder, feedPaused, pausedLine } from './feed-tiers.mjs';
 import { BRIEF_MARK, configNumber, isPidAlive, normalizeRepoExclusions, parseBriefAuthors } from './lib.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
-import { jobModel } from './job-model.mjs';
+import { jobModel, maxOnlyRefusal } from './job-model.mjs';
 import { acquireLock, releaseLock } from './locks.mjs';
 import { HOME, chat, git, rows, runClaude } from './runner.mjs';
 import { targetCheckout } from './checkout.mjs';
@@ -137,7 +137,8 @@ const lastFed = (repo) => state.fed.findLast((f) => f.repo === repo)?.at || '';
 const wanted = o.repo ? [o.repo] : (Array.isArray(config.feedRepos) ? config.feedRepos : [...recipes.keys()]);
 // Tier 1-2 only; Tier 3 joins at the end and is fed only when nothing above it filed (repo-tiers.json "feed").
 // Each repo once: two lanes on one repo would share its checkout and could file the same task.
-const fair = [...new Set(wanted)].filter((r) => recipes.has(r)).sort((a, b) => lastFed(a).localeCompare(lastFed(b)));
+for (const r of wanted.filter((x) => maxOnlyRefusal(x))) log({ event: 'skip-max-only', repo: r, reason: maxOnlyRefusal(r) });
+const fair = [...new Set(wanted)].filter((r) => recipes.has(r) && !maxOnlyRefusal(r)).sort((a, b) => lastFed(a).localeCompare(lastFed(b)));
 const tiered = o.repo ? { order: fair, fallback: new Set() } : feedOrder(fair); // an explicit --repo is the owner's call
 const repos = tiered.order;
 let poster = null;

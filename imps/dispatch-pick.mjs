@@ -7,6 +7,7 @@ import { isGroomable } from './groom/groom-select.mjs';
 import { feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepends, infraCooling, pickIssues, briefFromComments, missingBriefRequiresUnready, loopBudget, configNumber, issueFailures, briefCommentAt, hasMark, isEpicIssueBody, withKind, CAP_MARK, VISUAL_MARK, isVisualWork, NO_BRIEF_MARK, validateBriefMeta, pendingPicks, briefSourceHash, coveringMergeAt, foreignLiveClaim, liveCommitRecoveryClaim, repoSlug, refDirName } from './lib.mjs';
 import { DEFAULTS } from './defaults.mjs';
 import { dayCapped } from './attempts.mjs';
+import { maxOnlyRefusal } from './job-model.mjs';
 import { repoSigCooling } from './run-signature.mjs';
 import { HOME, HOME_CONFIG, o, briefAuthors, perRepo, dry, MACHINE, PROVENANCE, log, gh, ghJson } from './dispatch-ctx.mjs';
 import { relabel, comment } from './dispatch-github.mjs';
@@ -64,6 +65,11 @@ function* pickable() {
     }
 }
 for (const i of pickable()) {
+    const refused = maxOnlyRefusal(i.repo);
+    if (refused) {
+        log({ event: 'skip-max-only', repo: i.repo, number: i.number, reason: refused });
+        continue;
+    }
     const issueData = ghJson(['issue', 'view', String(i.number), '-R', repoSlug(i.repo), '--json', 'body,comments,labels']);
     const comments = issueData.comments || [];
     const liveLabels = (issueData.labels || []).map((label) => label.name);

@@ -11,6 +11,7 @@ import { node, readLedger, ledgerRow } from './dispatch-proc.mjs';
 import { CLAIM_BEAT_MS } from './dispatch-claims.mjs';
 import { settleClaim } from './claim-race.mjs';
 import { briefBrokenNote } from './brief-broken-note.mjs';
+import { machineConfig, machineModel } from './job-model.mjs';
 
 // ── an imp, end to end ────────────────────────────────────────────────────
 export async function work(issue) {
@@ -98,9 +99,9 @@ export async function work(issue) {
 }
 async function workClaimed(issue, { repo, number, slug, beat }) {
     {
-        const cfg = loadHomeConfig();
+        const cfg = machineConfig(loadHomeConfig());
         const modelStrategy = normalizeModelStrategy(cfg);
-        const run = await node(['run', '--brief', issue.briefPath, '--model', 'MAX', '--modelStrategy', modelStrategy]);
+        const run = await node(['run', '--brief', issue.briefPath, '--model', machineModel(cfg), '--modelStrategy', modelStrategy]);
         let id = (run.out.match(/^(imp_\S+)/m) || [])[1];
         if (!id && /claude binary not found/.test(run.out)) {
             relabel(repo, number, 'imp:ready', ['imp:working']);

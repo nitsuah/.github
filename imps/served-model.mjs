@@ -7,6 +7,7 @@
 // Never logs or returns prompts, keys or response content: only the two model ids.
 
 import { PROBE_MAX_TOKENS } from './router-config.mjs';
+import { machineModel } from './job-model.mjs';
 export const SERVED_MODEL_HEADERS = ['x-served-model', 'x-model'];
 export const MODEL_MISMATCH_MARK = 'served model mismatch';
 // The Claude CLI puts this in `model` on messages it writes itself (an "API Error: 503 …" turn).
@@ -66,7 +67,7 @@ export function checkServedModel({ served, expected = [] } = {}) {
  * Returns { ok, verdict, served, source, ... }; a network or HTTP failure is verdict 'unreachable',
  * which is not a mismatch (the normal run reports router trouble itself).
  */
-export async function probeServedModel({ baseUrl, key, model = 'MAX', expected = [], fetchImpl = fetch, timeoutMs = 20_000 } = {}) {
+export async function probeServedModel({ baseUrl, key, model = machineModel(), expected = [], fetchImpl = fetch, timeoutMs = 20_000 } = {}) {
     let res;
     let body = {};
     try {

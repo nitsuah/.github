@@ -1,5 +1,5 @@
 import { foldChatStream } from './lib.mjs';
-import { withFallback } from './job-model.mjs';
+import { machineModel, withFallback } from './job-model.mjs';
 import { RAW_ROUTE_HEADERS, resolveRouter } from './router-config.mjs';
 
 const TRANSIENT_CODES = new Set([429, 502, 503, 504]);
@@ -31,13 +31,13 @@ function toMessages(prompt, messages) {
     return [];
 }
 
-/** One completion. A model from config.json falls back to MAX (job-model.mjs). */
+/** One completion. A review or brief model from config.json falls back to the machine's (job-model.mjs). */
 export const chat = withFallback(chatOnce);
 
 async function chatOnce({
     prompt,
     messages,
-    model = 'MAX',
+    model = machineModel(),
     baseUrl,
     apiKey,
     minutes,

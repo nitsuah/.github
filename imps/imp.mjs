@@ -40,7 +40,7 @@ import { lockPush, pushUnlocked } from './push-lock.mjs';
 import { loadHomeConfig, assertCodeRepoBase, validateBrief, finishRun, waitForChecks, outcome } from './imp-support.mjs';
 import { NL, briefShell, scriptRun, acceptScope } from './imp-worktree.mjs';
 import { missingFixSymbols } from './fix-symbols.mjs'; import { codeLanes } from './apply-lane.mjs'; import { runSection } from './run-section.mjs';
-import { runGate } from './imp-gate.mjs';
+import { runGate } from './imp-gate.mjs'; import { machineConfig, machineModel } from './job-model.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 
@@ -73,7 +73,7 @@ async function run() {
     // replaced by a pinned concrete id from those families, then probed. A family mismatch stops the
     // run before any quota, worktree or ledger row, so no attempt is consumed; dispatch sees the
     // marker line and puts the issue back on imp:ready.
-    const cfg = loadHomeConfig();
+    const cfg = machineConfig(loadHomeConfig());
     const expected = expectedFamilies(cfg, process.env);
     if (!scripted && expected.length) {
         const router = resolveRouter();
@@ -251,7 +251,7 @@ function openPr(id, { salvage = false } = {}) {
     // Auto-review, then merge only on approve + all checks green + earned trust.
     // Merge immediately (no `gh pr merge --auto`): GitHub auto-merge only waits
     // for *required* checks, which let stash#305 merge while Products CI was red.
-    const rev = spawnSync(process.execPath, [join(HERE, 'review.mjs'), id, ...(o.model === 'MAX' ? [] : ['--model', o.model])], { encoding: 'utf8', windowsHide: true });
+    const rev = spawnSync(process.execPath, [join(HERE, 'review.mjs'), id, ...(o.model === machineModel() ? [] : ['--model', o.model])], { encoding: 'utf8', windowsHide: true });
     if (rev.code) return console.error('auto-review failed:', rev.stderr.trim());
     console.log(rev.stdout.trim().split('\n').pop());
     const verdict = (rev.stdout.match(/posted (\w+)/) || [])[1];

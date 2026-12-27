@@ -3,6 +3,7 @@
 // So when expected families are configured, a run asks for one concrete model id, chosen from a
 // list filtered by the SAME families the audit checks: an off-list model is never requested.
 import { modelFamily, probeServedModel } from './served-model.mjs';
+import { machineModel } from './job-model.mjs';
 import { recordModelGateResult, selectModel, resetModelState } from './rsi/rsi-lib.mjs';
 
 /** Only failures this recent bench a model: the "one batch" of .github#371. */
@@ -119,9 +120,12 @@ export async function probeCandidates(candidates, opts = {}, probe = probeServed
     return unreachable || mismatch;
 }
 
-/** Claude Code also makes background calls under its own default model names: pin those too. */
-export function pinnedModelEnv(env, model) {
-    if (isComboModel(model)) return env;
+/**
+ * Claude Code also makes background calls under its own default model names: pin those too. A combo is left alone on a
+ * MAX machine (the router answers those names); any other machine has only its own model.
+ */
+export function pinnedModelEnv(env, model, local = machineModel() !== 'MAX') {
+    if (isComboModel(model) && !local) return env;
     const names = ['ANTHROPIC_MODEL', 'ANTHROPIC_SMALL_FAST_MODEL', 'ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL', 'ANTHROPIC_DEFAULT_OPUS_MODEL'];
     return { ...env, ...Object.fromEntries(names.map((n) => [n, model])) };
 }

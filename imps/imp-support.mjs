@@ -10,6 +10,7 @@ import { DEFAULTS } from './defaults.mjs';
 import { evaluateChecks, checksFingerprint } from './checks.mjs';
 import { HOME, rows, update, sh, machineName } from './runner.mjs';
 import { writeTelemetry, runOutcome } from './telemetry.mjs';
+import { maxOnlyRefusal } from './job-model.mjs';
 
 export function loadHomeConfig() {
     try {
@@ -41,6 +42,8 @@ export function validateBrief(meta) {
     if (!meta.repo) throw new Error('Brief must specify repo');
     if (!meta.issue) throw new Error('Brief must specify issue');
     validateBriefMaxLines(meta.maxLines);
+    const refused = maxOnlyRefusal(meta.repo);
+    if (refused) throw new Error(refused);
     // add more checks as needed
 }
 

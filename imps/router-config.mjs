@@ -65,11 +65,11 @@ export const RAW_ROUTE_HEADERS = { 'x-9router-token-saver': 'off' };
 export const CLI_CONTEXT_TOKENS = 120_000;
 
 /** Transport and context limits for a claude run; the IMPS_ variables override. */
-export const cliTransportEnv = (src = {}) => ({
+export const cliTransportEnv = (src = {}, context = null) => ({
     API_TIMEOUT_MS: String(src.IMPS_API_TIMEOUT_MS || CLI_API_TIMEOUT_MS),
     CLAUDE_CODE_MAX_RETRIES: String(src.IMPS_CLI_MAX_RETRIES || CLI_MAX_RETRIES),
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1', // 204 of 1,849 imp runs spent turns writing memory files instead of the fix
-    CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(src.IMPS_CLI_CONTEXT_TOKENS || CLI_CONTEXT_TOKENS),
+    CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(src.IMPS_CLI_CONTEXT_TOKENS || context || CLI_CONTEXT_TOKENS),
     ...(src.IMPS_TOKEN_SAVER === '1' ? {} : { ANTHROPIC_CUSTOM_HEADERS: Object.entries(RAW_ROUTE_HEADERS).map(([k, v]) => `${k}: ${v}`).join('\n') }),
 });
 
