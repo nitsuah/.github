@@ -73,7 +73,7 @@ test('the runner passes the hook to the worker, and the kill switch removes it',
     assert.equal(s.hooks.PreToolUse[0].matcher, 'Write');
     assert.equal(s.hooks.PreToolUse[0].hooks[0].command, 'node "C:/kit/imps/write-guard.mjs"');
     assert.match(s.hooks.PostToolUse[0].hooks[0].command, /guards\/syntax-guard\.mjs"$/);
-    assert.equal(JSON.parse(writeGuardSettings({ IMPS_SYNTAX_GUARD: '0' })).hooks.PostToolUse, undefined);
+    assert.equal(JSON.parse(writeGuardSettings({ IMPS_SYNTAX_GUARD: '0', IMPS_REWRITE_NOTE: '0' })).hooks.PostToolUse, undefined);
     assert.equal(writeGuardSettings({ IMPS_WRITE_GUARD: '0' }), null);
     assert.match(readFileSync(new URL('../runner-claude.mjs', import.meta.url), 'utf8'), /args\.push\('--settings', guardSettings\)/);
 });
