@@ -155,6 +155,7 @@ else {
     [ordered]@{
         roles = @('dispatch'); feed = $false; rsi = $false; tastemaker = $false; split = $false; groom = $false; felguard = $false; guardPins = $false
         heartbeat = $true; labelWatch = $true; cooldownMs = 0; dailyCap = 400
+        concurrency = 2; concurrencyBurst = 0 # all machines share one router and one GitHub limit: start low, raise it here
         owners = $Owners; excludeRepos = $Skip; codePath = $CodePath
     } | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding utf8NoBOM
     Ok "wrote $configPath (worker only)"
