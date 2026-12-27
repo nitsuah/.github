@@ -116,8 +116,9 @@ export function importProblems(file, src, { root, io, ignored }) {
     for (const { spec, names, index } of checkedImports(src)) {
         const line = src.slice(0, index).split('\n').length;
         if (spec.startsWith('node:')) {
-            // A file with JSX is left alone: its text can read as an import statement.
-            if (/\.([mc]?js|jsx)$/.test(file) && !JSX.test(mask(src).code)) out.push(...builtinProblems(spec, names, line));
+            // JSX text can read as an import statement, and all of it comes after the first tag: check what is above that.
+            const code = mask(src).code;
+            if (/\.([mc]?js|jsx)$/.test(file) && !(JSX.test(code) && index > code.search(/<[A-Za-z>]/))) out.push(...builtinProblems(spec, names, line));
             continue;
         }
         const found = target(file, spec, io);
