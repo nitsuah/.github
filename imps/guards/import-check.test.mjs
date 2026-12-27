@@ -38,6 +38,21 @@ test('a missing file or export is reported; what resolves, or cannot be told, is
     });
 });
 
+test('a name a node: built-in does not export is reported, with where it lives', () => {
+    repo({ 'x.mjs': '' }, ({ put, say }) => {
+        const one = (text, file = 'x.mjs') => { put({ [file]: text }); return say(file); };
+        assert.match(one("import { test, strict } from 'node:assert';\n"), /x\.mjs:1: 'node:assert' does not provide an export named 'test'; import it from 'node:test'/);
+        assert.match(one("import { tmpdir, mkdtempSync } from 'node:fs';\n"), /named 'tmpdir'; import it from 'node:os'/);
+        assert.match(one("import { require } from 'node:module';\n"), /named 'require'/);
+        assert.equal(one([
+            "import fs, { readFileSync as r } from 'node:fs';", "import { join } from 'node:path';", "import { strict as assert, equal } from 'node:assert';",
+            "import { test, describe } from 'node:test';", "import { EventEmitter, once } from 'node:events';", "import { x } from 'node:no-such';",
+            "import { y } from 'some-package';", "const s = \"import { nope } from 'node:fs'\";",
+        ].join('\n')), '');
+        assert.equal(one("import { Dirent, Nope } from 'node:fs';\n", 'x.ts'), '');
+    });
+});
+
 test('only problems the edit introduced are reported', () => {
     repo({ 'lib.mjs': lib, 'bad.mjs': 'f(;\n', 'x.mjs': "import { gone } from './lib.mjs';\n" }, ({ put, say, git }) => {
         put({ 'bad.mjs': 'g(;;\n', 'x.mjs': "import { gone } from './lib.mjs';\nimport './new.js';\n" });

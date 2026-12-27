@@ -1,5 +1,5 @@
-// The import half of syntax-guard.mjs: does each relative import name a file, and each named import an export of it?
-// Text only, nothing is imported or run. `export *`, CommonJS and any form not understood here are left alone.
+// The import half of syntax-guard.mjs: does each relative import name a file, and each named import an export of it
+// or of a `node:` built-in? Text only, no project code is imported or run. `export *`, CommonJS and any form not understood here are left alone.
 import { dirname, extname, relative, resolve } from 'node:path';
 import { declarators, undefinedCalls } from '../undef-check.mjs';
 
@@ -63,8 +63,8 @@ export function exportedNames(src) {
     return seen ? names : null; // no export at all: CommonJS or a script
 }
 
-/** Static imports, re-exports, require() and import() of a relative path: { spec, names, index }. */
-function relativeImports(src) {
+/** Static imports, re-exports, require() and import() of a relative path or a `node:` built-in: { spec, names, index }. */
+function checkedImports(src) {
     const { code, strings } = mask(src);
     const forms = [
         /(?<![\w$.])import(?![\w$])\s*(type\s+)?([\w$\s{},*]*?)\s*(?<![\w$])from\s*(?=["'])/g,
@@ -79,7 +79,7 @@ function relativeImports(src) {
         const names = braced.split(',').map((p) => p.trim().split(/\s+/)[0]).filter(Boolean);
         if (/^[\w$]+\s*(?:,|$)/.test(clause)) names.push('default');
         return { spec, names, index: m.index };
-    })).filter((i) => /^\.\.?(\/|$)/.test(i.spec));
+    })).filter((i) => /^(?:node:|\.\.?(\/|$))/.test(i.spec));
 }
 
 const EXTENSIONS = ['', '.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx', '.mts', '.cts', '.d.ts', '.json', '.node', '.web.js', '.native.js', '.ios.js', '.android.js', '.web.tsx', '.native.tsx', '.ios.tsx', '.android.tsx', '.native.ts'];
@@ -93,10 +93,30 @@ function target(from, spec, io) {
     return tries.find((p) => io.kind(p) === 'file') || (io.kind(path) === 'dir' ? path : '');
 }
 
+// Where a model most often meant to import from, so the message can say so.
+const COMMON = ['node:fs', 'node:fs/promises', 'node:path', 'node:os', 'node:child_process', 'node:util', 'node:url', 'node:test', 'node:assert', 'node:crypto', 'node:events', 'node:module', 'node:process'];
+const builtin = (spec) => process.getBuiltinModule?.(spec); // undefined for a name this Node does not have
+
+/** A named import a `node:` built-in does not have: the file throws SyntaxError before a single test runs. */
+function builtinProblems(spec, names, line) {
+    const mod = builtin(spec);
+    if (!mod) return [];
+    const has = new Set(['default', ...Object.keys(mod)]);
+    return names.filter((n) => !has.has(n)).map((name) => {
+        const from = COMMON.filter((c) => Object.keys(builtin(c) || {}).includes(name)).slice(0, 2);
+        const hint = from.length ? `; import it from '${from.join("' or '")}'` : '';
+        return { line, key: `${spec} ${name}`, message: `'${spec}' does not provide an export named '${name}'${hint}` };
+    });
+}
+
 export function importProblems(file, src, { root, io, ignored }) {
     const out = [];
-    for (const { spec, names, index } of relativeImports(src)) {
+    for (const { spec, names, index } of checkedImports(src)) {
         const line = src.slice(0, index).split('\n').length;
+        if (spec.startsWith('node:')) {
+            if (/\.([mc]?js|jsx)$/.test(file)) out.push(...builtinProblems(spec, names, line));
+            continue;
+        }
         const found = target(file, spec, io);
         if (!found) {
             const path = resolve(dirname(file), spec);
