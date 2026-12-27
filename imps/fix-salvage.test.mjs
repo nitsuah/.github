@@ -51,6 +51,11 @@ test('a prompt too long for a command line goes through stdin', () => {
     assert.match(src, /if \(!viaStdin\) args\.splice\(1, 0, prompt\);/);
 });
 
+test('a fix round gets the configured turn cap of a first run, not a smaller fixed one', () => {
+    const src = readFileSync(new URL('./fix.mjs', import.meta.url), 'utf8');
+    assert.match(src, /maxTurns: resolveMaxTurns\(readHomeConfig\(\)\),/);
+});
+
 test('fix.mjs gates an incomplete round before it drops the work, and never replies for an unanswered item', () => {
     const src = readFileSync(new URL('./fix.mjs', import.meta.url), 'utf8').replace(/\r/g, '');
     assert.ok(src.indexOf('autoCommitScoped(r.worktree') < src.indexOf('if (incomplete && !salvaged)'));
