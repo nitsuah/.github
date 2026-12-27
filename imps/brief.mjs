@@ -307,11 +307,15 @@ export function withKind(brief, labels = []) {
     return `---\nkind: bug\n---\n${brief}`;
 }
 
-// A brief that has a `lint:` but no `format:` still gets the runner's free auto-format step: the same eslint
-// command with --fix. Anything that is not a plain `eslint` invocation, or already fixes, gets none.
+// A brief that has a `lint:` but no `format:` still gets the free auto-format step: the same command with eslint,
+// prettier and ruff in write mode. Nothing to rewrite, or already writing, gets none.
 export function deriveFormat(lint) {
-    if (!lint || /--fix\b/.test(lint)) return null;
-    const next = lint.replace(/(\bnpx\s+|\s)eslint(\s)/, '$1eslint --fix$2');
+    if (!lint) return null;
+    let next = lint;
+    if (!/--fix\b/.test(lint)) {
+        next = next.replace(/(^|\s)eslint(?=\s)/g, '$1eslint --fix').replace(/\bruff check\b( --no-fix\b)?/g, 'ruff check --fix');
+    }
+    next = next.replace(/\b(prettier\b[^&;|"']*?\s)(?:--check|-c)(?=\s)/g, '$1--write').replace(/\bruff format --check\b/g, 'ruff format');
     return next === lint ? null : next;
 }
 

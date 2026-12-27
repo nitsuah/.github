@@ -14,6 +14,8 @@ import { impOutput, hiddenTestError } from './failure-excerpt.mjs';
 import { movedCheck } from './moved-check.mjs';
 import { memoEnabled, fingerprint, memoPath, readMemo, decide, replayText, writeMemo, replayable } from './runtest-memo.mjs';
 import { writeRuntestLog, LOG_DIR } from './runtest-log.mjs';
+import { FIXABLE, autofix } from './runtest-format.mjs';
+import { deriveFormat } from './lib.mjs';
 
 // Publish this invocation's pending state first, before the run lookup and fingerprinting, so a background
 // reader never mistakes the previous invocation's result for this one. The id ties the final result to it.
@@ -54,7 +56,7 @@ if (!run) {
 const { meta } = loadBrief(run.brief, run.worktree);
 // Nothing changed since the last run: hand back that result instead of running the tests again (runtest-memo.mjs).
 const memoOn = memoEnabled() && (meta.test || meta.lint);
-const fp = memoOn ? fingerprint(run.worktree, [meta.test || '', meta.lint || '']) : null;
+let fp = memoOn ? fingerprint(run.worktree, [meta.test || '', meta.lint || '']) : null;
 const mpath = fp ? memoPath(run.worktree) : null;
 const memo = mpath ? readMemo(mpath) : null;
 const seen = decide(memo, fp);
@@ -72,7 +74,10 @@ const printed = [];
 const say = (line) => { console.log(line); printed.push(line); };
 let code = 0;
 let infra = false;
-for (const [name, cmd] of [['test', meta.test], ['lint', meta.lint]]) {
+const steps = [['test', meta.test], ['lint', meta.lint]];
+let formatted = false;
+for (let step = 0; step < steps.length; step++) {
+    const [name, cmd] = steps[step];
     if (!cmd) continue;
     say(`── ${name}: ${cmd}`);
     // Only the tail is printed: a full vitest/eslint log per re-run is what filled the imps' context and turn budget.
@@ -83,6 +88,7 @@ for (const [name, cmd] of [['test', meta.test], ['lint', meta.lint]]) {
     let tail = '';
     let status;
     let spawnError;
+    let rerun = false;
     try {
         // Bounded to 90 s here: the imp's Bash call has its own timeout, and the gate waits longer.
         waitForFreeVolumes(cmd, { maxMs: 90_000 });
@@ -101,10 +107,26 @@ for (const [name, cmd] of [['test', meta.test], ['lint', meta.lint]]) {
                 Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 45_000);
                 continue;
             }
+            if (name === 'lint' && status !== 0 && !formatted && process.env.IMPS_RUNTEST_FORMAT !== '0' && FIXABLE.test(tail)) {
+                formatted = true;
+                const { files: fixed, problem } = autofix({ wt: run.worktree, baseSha: run.baseSha, cmd: meta.format || deriveFormat(meta.lint), shell: gateShell(), git });
+                if (problem) say(`── runtest: the formatter ${problem}.`);
+                if (fixed.length) {
+                    say(`── runtest ran the repo formatter on ${fixed.join(', ')}. Read a file again before you Edit it, and commit these changes.`);
+                    if (memoOn) fp = fingerprint(run.worktree, [meta.test || '', meta.lint || '']);
+                    rerun = true;
+                }
+            }
             break;
         }
     } finally {
         rmSync(dir, { recursive: true, force: true });
+    }
+    // The tests ran on the unformatted files: run everything again on what will be committed.
+    if (rerun) {
+        step = -1;
+        code = 0;
+        continue;
     }
     say(impOutput(tail, status));
     say(`── ${name} exit ${status}`);
