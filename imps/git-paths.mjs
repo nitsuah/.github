@@ -163,6 +163,18 @@ function normalizeDiffPath(raw) {
     return normalized;
 }
 
+const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]+\.py$|_test\.py$/i;
+const TEST_CALL = /\b(?:\w*test\w*|it|describe|suite|spec|assert|expect|process\.exit)\s*(?:\.\w+\s*)*[(<`]/i;
+
+/** New test files in the diff that hold no test: node and pytest pass them, so the test exit code cannot tell (security-program#258, 2026-12-27). */
+export function emptyTestFiles(diff) {
+    return String(diff ?? '').split(/^(?=diff --git )/m).flatMap((part) => {
+        const [head, ...hunks] = part.split(/^(?=@@ )/m);
+        const path = /^new file mode/m.test(head) && !/^Binary files /m.test(head) && (head.match(/^diff --git .* "?b\/(.+?)"?$/m) || [])[1];
+        return path && TEST_FILE.test(path) && !/helper|fixture|setup|util/i.test(path.split('/').pop()) && !hunks.some((h) => h.split('\n').some((l) => l.startsWith('+') && TEST_CALL.test(l))) ? [path] : [];
+    });
+}
+
 export function findConflictMarkers(diff) {
     const paths = new Set();
     let currentPath = null;

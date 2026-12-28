@@ -22,7 +22,7 @@ export function exactSteps(body = '') {
         return '';
     });
     const testWritten = [...edits, ...creates].some((e) => TEST.test(e.file));
-    return { edits, creates, complete: !/^\d+\. /m.test(rest) && (testWritten || !/^## Tests\b/m.test(rest)) };
+    return { edits, creates, testWritten, complete: !/^\d+\. /m.test(rest) && (testWritten || !/^## Tests\b/m.test(rest)) };
 }
 
 /** Numbers of the steps in "## The fix" that show a code block no code can apply, so a model retypes it. */
@@ -33,7 +33,7 @@ export function retypedSteps(body = '') {
 
 /** Applies the steps in the worktree. Returns { complete, files } or null when there are none or one does not fit (nothing is changed then). */
 export function applySteps({ wt, meta, body, log }) {
-    const { edits, creates, complete } = exactSteps(body);
+    const { edits, creates, testWritten, complete } = exactSteps(body);
     if (!edits.length && !creates.length) return null;
     const allowed = new Set(String(meta.allow || '').split(',').map((s) => s.trim()).filter(Boolean));
     const read = (f) => (existsSync(join(wt, f)) ? readFileSync(join(wt, f), 'utf8') : null);
@@ -44,7 +44,7 @@ export function applySteps({ wt, meta, body, log }) {
     const files = { ...r.files, ...Object.fromEntries(creates.map((c) => [c.file, c.content])) };
     for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(join(wt, f)), { recursive: true }); writeFileSync(join(wt, f), text); }
     log(`apply lane: ${edits.length} edit(s) and ${creates.length} new file(s) applied${complete ? '' : '; the imp does the rest'}`);
-    return { complete, files: Object.keys(files) };
+    return { complete, testWritten, files: Object.keys(files) };
 }
 
 /** Everything code can do before the model: { metrics } when the run is finished, else { note } to add to the imp's prompt. */
@@ -63,5 +63,5 @@ export async function codeLanes({ wt, meta, body, env = process.env, log = conso
             failed = ' The commit was refused, probably by a hook; run `git commit` to see why.';
         } else failed = ' The test still fails with them: run it, and fix what it reports.';
     }
-    return { note: `\n\nNote: the runner has already applied the exact edits this brief lists, to ${done.files.map((f) => `\`${f}\``).join(', ')}. Do not make them again; \`git diff\` shows them.${failed || ' Do the remaining steps (the tests), run the test and commit everything.'}` };
+    return { note: `\n\nNote: the runner has already applied the exact edits this brief lists, to ${done.files.map((f) => `\`${f}\``).join(', ')}. Do not make them again; \`git diff\` shows them.${failed || (done.testWritten ? ' The test file is finished: do not change it. Do the remaining steps, run the test until it passes and commit everything.' : ' Do the remaining steps (the tests), run the test and commit everything.')}` };
 }

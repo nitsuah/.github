@@ -43,6 +43,8 @@ test('when the test fails or steps remain, the edits stay and the imp is told', 
     assert.equal(red.metrics, undefined); assert.match(red.note, /already applied.*`a\.mjs`.*still fails/); assert.equal(red.commits, '1'); assert.match(red.a, /= 2/);
     const rest = await lane(EDIT + TESTS);
     assert.equal(rest.ran, 0); assert.match(rest.note, /remaining steps \(the tests\)/); assert.match(rest.a, /= 2/);
+    const more = await lane(`${CREATE}\n3. Write the code.${TESTS}`);
+    assert.equal(more.ran, 0); assert.match(more.note, /test file is finished: do not change it/);
     assert.equal(exactSteps(`${EDIT}\n${CREATE}\n3. Update the docs.`).complete, false);
 });
 
@@ -57,5 +59,5 @@ test('it reads the briefs the feeder writes', () => {
     const draft = { why: 'Because.', edits: [{ file: 'a.mjs', find: 'x\ny', replace: 'z' }, { file: 'a.mjs', find: 'q', replace: '' }, { file: 'n.mjs', find: '', replace: 'new' }], tests: ['- one', '- two'] };
     const brief = buildBrief({ repo: 'r', issue: 1, draft, pick: { test: 'a.test.mjs', create: 'n.mjs', sources: ['a.mjs'] }, recipe: { test: 't {tests}' } });
     const s = exactSteps(parseBrief(brief).body);
-    assert.deepEqual(s, { edits: [{ file: 'a.mjs', search: 'x\ny', replace: 'z' }, { file: 'a.mjs', search: 'q', replace: '' }], creates: [{ file: 'n.mjs', content: 'new\n' }], complete: false });
+    assert.deepEqual(s, { edits: [{ file: 'a.mjs', search: 'x\ny', replace: 'z' }, { file: 'a.mjs', search: 'q', replace: '' }], creates: [{ file: 'n.mjs', content: 'new\n' }], testWritten: false, complete: false });
 });

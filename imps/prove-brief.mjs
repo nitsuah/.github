@@ -46,7 +46,7 @@ export function proveFile(file, { codeDir, shell, minutes } = {}) {
     if (!/^[\w.-]+$/.test(repo) || !existsSync(join(repoDir, '.git'))) return { verdict: 'BROKEN', why: `no checkout of "${repo}" in ${codeDir}` };
     if (git(repoDir, 'fetch', '-q', 'origin').code) return { verdict: 'BROKEN', why: 'git fetch failed' };
     const root = mkdtempSync(join(tmpdir(), 'prove-')), wt = join(root, 'wt');
-    const add = git(repoDir, '-c', 'core.autocrlf=false', 'worktree', 'add', '-q', '--detach', wt, 'origin/HEAD');
+    const add = git(repoDir, '-c', 'core.autocrlf=false', 'worktree', 'add', '-q', '--detach', wt, ['origin/HEAD', 'origin/main', 'origin/master'].find((b) => !git(repoDir, 'rev-parse', '-q', '--verify', b).code) || 'origin/HEAD'); // a clone may not record origin/HEAD
     try { return add.code ? { verdict: 'BROKEN', why: `could not make a worktree: ${add.err}` } : proveIn(wt, text, { shell, minutes }); }
     finally {
         git(repoDir, 'worktree', 'remove', '--force', wt);
