@@ -11,7 +11,11 @@ export const TOOLCHAIN = /^(?:docker|npm|npx|pnpm|yarn|corepack|python3?|py|pip3
 
 const VALUE = `(?:"[^"]*"|'[^']*'|[^\\s"';&|]*)`;
 const ASSIGN = new RegExp(`^(?:(?:export|set)\\s+)?[A-Za-z_]\\w*=${VALUE}(?:\\s+|$)`);
-const samePath = (p) => p.replace(/^["']|["']$/g, '').replaceAll('\\', '/').replace(/^\/([a-z])\//i, '$1:/').toLowerCase();
+// One spelling per path. Only a drive-letter path ignores case; any other may name a different folder.
+const samePath = (p) => {
+    const s = p.replace(/^["']|["']$/g, '').replaceAll('\\', '/').replace(/^\/([a-z])\//i, '$1:/');
+    return /^[a-z]:/i.test(s) ? s.toLowerCase() : s;
+};
 
 const folder = (p) => samePath(p).replace(/\/+$/, '');
 
@@ -57,7 +61,9 @@ export function bashVerdict(input = {}, runtest = '') {
     if (input.tool_name !== 'Bash') return '';
     const cmd = String(input.tool_input?.command || '').trim();
     if (!cmd || (runtest && cmd === runtest)) return '';
-    const parts = cmd.split(/&&|\|\||;|\|/).map((p) => p.trim().replace(/^cd\s+\S+$/, '')).filter(Boolean);
+    // A variable in front does not change what runs: `X=1 npm test` is refused like `npm test`.
+    const bare = (p) => { for (let set; (set = p.match(ASSIGN)); p = p.slice(set[0].length)); return p; };
+    const parts = cmd.split(/&&|\|\||;|\|/).map((p) => bare(p.trim().replace(/^cd\s+\S+$/, ''))).filter(Boolean);
     if (parts.some((p) => /^sleep\b/.test(p))) return `Don't sleep or wait. Run \`${runtest}\` in the foreground with a Bash timeout of 600000 and read its output.`;
     if (parts.some((p) => TOOLCHAIN.test(p) || (/^node\b/.test(p) && p !== runtest))) return `Denied, and it will be denied every time: tests, lint and type checks run only through \`${runtest}\` (no arguments). It runs this brief's test and lint commands. Run it, read the output, then edit. Nobody will approve other commands.`;
     return '';
