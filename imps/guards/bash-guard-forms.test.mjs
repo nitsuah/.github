@@ -50,12 +50,25 @@ test('anything that does more than run runtest is not', () => {
     ]) assert.equal(isRuntestForm(c, R, 'C:/Users/x/wt'), false, c);
 });
 
+test('case matters in a folder name unless it has a drive letter', () => {
+    assert.equal(isRuntestForm(`cd /worktree/src && ${R}`, R, '/worktree/src'), true);
+    assert.equal(isRuntestForm(`cd /WORKTREE/SRC && ${R}`, R, '/worktree/src'), false);
+    assert.equal(isRuntestForm(`cd c:/USERS/x && ${R}`, R, 'C:/Users/x'), true);
+});
+
 test('a variant is run as the exact command; other calls answer as before', () => {
     const a = bashAnswer(bash(`X=1 ${R}`), R);
     assert.equal(a.permissionDecision, 'allow');
     assert.equal(a.updatedInput.command, R);
     assert.equal(a.updatedInput.timeout, 600000);
     assert.match(a.additionalContext, /exactly that/);
+    assert.equal(a.updatedInput.run_in_background, false);
+    const kept = bashAnswer({ tool_name: 'Bash', tool_input: { command: `X=1 ${R}`, run_in_background: true, description: 'run the tests' } }, R);
+    assert.equal(kept.updatedInput.run_in_background, false);
+    assert.equal(kept.updatedInput.description, 'run the tests');
+    assert.equal(bashAnswer(bash('X=1 npm test'), R).permissionDecision, 'deny');
+    assert.equal(bashAnswer(bash('export X=1 && npx vitest'), R).permissionDecision, 'deny');
+    assert.equal(bashAnswer(bash('X=1 git status'), R), null);
     assert.equal(bashAnswer(bash(R), R), null);
     assert.equal(bashAnswer(bash('npm test'), R).permissionDecision, 'deny');
     assert.equal(bashAnswer(bash('git status'), R), null);
