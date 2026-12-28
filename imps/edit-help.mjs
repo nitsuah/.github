@@ -5,6 +5,7 @@
 // every model request passes through, adds the text to the failed result (and see WRONG below). Kill switch: IMPS_EDIT_HELP=0.
 import { readFileSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve } from 'node:path';
+import { repairEdit } from './edit-repair.mjs';
 
 export const MAX_FILE_BYTES = 4_000_000;
 export const SHOWN_LINES = 40;
@@ -22,7 +23,7 @@ const WRONG = /String to replace not found|No changes to make/;
  * Adds help to the failed Edits of a Messages request, in place. `seen` (tool id -> help) keeps an answer the same in every
  * later request, so the file is read once, right after the failure. Returns how many were added for the first time.
  */
-export function helpFailedEdits(body, { seen, cwd = process.cwd(), read = readText } = {}) {
+export function helpFailedEdits(body, { seen, cwd = process.cwd(), read = readText, repair = repairEdit } = {}) {
     const messages = Array.isArray(body?.messages) ? body.messages : [];
     const blocks = (m) => (Array.isArray(m?.content) ? m.content : []);
     const edits = new Map(messages.flatMap(blocks).filter((c) => c.type === 'tool_use' && c.name === 'Edit').map((c) => [c.id, c]));
@@ -35,12 +36,19 @@ export function helpFailedEdits(body, { seen, cwd = process.cwd(), read = readTe
         const error = typeof c.content === 'string' ? c.content : blocks(c).map((b) => b.text || '').join('\n');
         if (!FAILED.test(error)) continue;
         if (!seen.has(c.tool_use_id)) {
-            const help = fresh.has(m) ? editHelp(edits.get(c.tool_use_id).input, { cwd, read }) : ''; // an old failure: the file has moved on
+            const { input } = edits.get(c.tool_use_id); // below, an old failure is left alone: the file has moved on
+            const help = !fresh.has(m) ? '' : (WRONG.test(error) && repair(input, { cwd })) || editHelp(input, { cwd, read });
             seen.set(c.tool_use_id, help);
             if (help) added++;
         }
         const help = seen.get(c.tool_use_id);
         if (!help) continue;
+        if (typeof help === 'object') { // the edit was made for it: show the call as one that worked
+            Object.assign(edits.get(c.tool_use_id).input, { old_string: help.old, new_string: help.fresh });
+            delete c.is_error;
+            c.content = help.note;
+            continue;
+        }
         if (!WRONG.test(error)) { c.content = `${error}\n${help}`; continue; }
         gone.set(c.tool_use_id, `Your Edit of ${edits.get(c.tool_use_id).input.file_path} failed and changed nothing.\n${help}`);
     }
