@@ -44,6 +44,16 @@ powershell -ExecutionPolicy Bypass -File $HOME\imps-bootstrap.ps1 -RouterUrl htt
 
 **On its own model, without the control PC's 9router:** run motor-pool's `scripts/model-node.ps1` on the new PC, then add `-LocalModel` in place of `-RouterUrl`. When the kit has `model-trial.mjs`, join runs it on that model; one that does not pass for code leaves the PC with `"roles": []`, and it lends the model for reviews instead (`model-node.ps1 -RouterIp <control PC>`).
 
+### Move the main machine to a new PC
+
+On the old one, when no imp is running: `pwsh -File $env:LOCALAPPDATA\imps-runner\imps\install\handoff.ps1` packs history, settings and task definitions into `~/imps-handoff` (no secrets). In its 9router dashboard, export the database. Take that folder, the export and `code\9router\.env` across yourself, then on the new PC:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File $HOME\imps-bootstrap.ps1 -Main -From <folder>\imps-handoff
+```
+
+`-Main` starts 9router there, copies the state in with the new paths and runs every loop. It stops and says what to do when the `.env`, the imported database or the key is missing: do that and run it again. Then run `uninstall.ps1` on the old PC, so that only one machine files and merges.
+
 `join.ps1` checks the hardware, machine name and router, asks once for the 9router key (hidden), writes a worker-only `config.json` (`"roles": ["dispatch"]`), gives Docker 60% of the memory, clones the repos and runs `setup.ps1`. It keeps any file that already exists. Lanes size themselves to the machine (`capacity.mjs`: one per 3 GB of memory and 2 threads, 2 to 14, fewer when memory is short); `concurrency` in `config.json` overrides that. Turn off sleep on it (a claim that stops beating for 90 minutes is released). Leave with `uninstall.ps1`.
 
 A worker with only a local model (no 9router, so no `MAX`) names it in `~/.imps/config.json`, with `NINEROUTER_URL` and `NINEROUTER_KEY` set to its endpoint and token:

@@ -9,20 +9,27 @@
 #   pwsh -File imps/join.ps1 -RouterUrl http://192.168.1.20:20128   # join, using the 9router on another machine
 #   pwsh -File imps/join.ps1                                     # join, with a 9router on this machine
 #   pwsh -File imps/join.ps1 -LocalModel                         # join on motor-pool's model node on this machine, no 9router
+#   pwsh -File imps/join.ps1 -Main [-From <handoff folder>]       # be the main machine: its own 9router and every loop
 #
 # Asks for the 9router key once (typed hidden, saved to your user environment). Safe to rerun. Undo: imps/uninstall.ps1.
 [CmdletBinding()]
 param(
     [string]$RouterUrl = '',
     [string[]]$Owners = @('nitsuah', 'Nitsuah-Labs'),
-    [string[]]$Skip = @('security-program', '9router'),
+    [string[]]$Skip = @(),
     [string]$HomePath = $(if ($env:IMPS_HOME) { $env:IMPS_HOME } else { Join-Path $env:USERPROFILE '.imps' }),
     [string]$CodePath = $(if ($env:IMPS_CODE) { $env:IMPS_CODE } else { Join-Path $env:USERPROFILE 'code' }),
     [switch]$Check,
     [switch]$Install,
-    [switch]$LocalModel
+    [switch]$LocalModel,
+    [switch]$Main,
+    [string]$From = ''
 )
 $ErrorActionPreference = 'Stop'
+if ($Main -and ($LocalModel -or $RouterUrl)) { Write-Host '-Main runs its own 9router: use it without -RouterUrl and -LocalModel.' -ForegroundColor Red; exit 1 }
+if ($From -and -not ($Main -and (Test-Path -LiteralPath (Join-Path $From 'imps-home/config.json')))) { Write-Host "-From needs -Main and a folder made by install/handoff.ps1 (no imps-home/config.json in $From)." -ForegroundColor Red; exit 1 }
+if (-not $Skip) { $Skip = @('9router') + @(if (-not $Main) { 'security-program' }) }
+. (Join-Path $PSScriptRoot 'router-here.ps1')
 $bad = 0
 function Ok($m) { Write-Host "  ok   $m" -ForegroundColor Green }
 function Bad($m, $fix) { Write-Host "  MISS $m" -ForegroundColor Red; Write-Host "       $fix"; $script:bad++ }
@@ -68,9 +75,10 @@ $config = $null
 if (Test-Path -LiteralPath $configPath) { try { $config = Get-Content -LiteralPath $configPath -Raw | ConvertFrom-Json } catch { $config = $null } }
 $workerConfig = $config -and $config.PSObject.Properties['roles']
 # A join that stopped halfway has a config and may have a heartbeat of its own: that is not a second machine.
-$fresh = -not $worked -and -not $workerConfig
+$fresh = -not $worked -and -not $workerConfig -and -not ($Main -and $config)
 # No `roles` means every role. With run history that is the control machine, which must not be demoted.
-if ($worked -and -not $workerConfig) { Bad "this PC already runs imps with every role ($configPath)" 'It looks like the control PC: do not join it. To make it a worker, move config.json away and rerun.' }
+if ($Main -and $workerConfig) { Bad "this PC is set up as a worker ($configPath)" 'To make it the main PC, move config.json away and rerun.' }
+if ($worked -and -not $workerConfig -and -not $Main) { Bad "this PC already runs imps with every role ($configPath)" 'It looks like the control PC: do not join it. To make it a worker, move config.json away and rerun.' }
 $beats = @(& gh issue list -R "$($Owners[0])/.github" --state open --search 'imps heartbeat in:title' --json title --jq '.[].title')
 if ($fresh -and ($beats | Where-Object { $_.Trim() -eq "imps heartbeat: $env:COMPUTERNAME" })) { Bad "another machine is already called $env:COMPUTERNAME" 'Rename this PC (Settings > System > About), restart, rerun.' }
 else { Ok "machine name $env:COMPUTERNAME; already in the fleet: $(($beats -replace 'imps heartbeat: ', '') -join ', ')" }
@@ -81,7 +89,7 @@ $skew = [math]::Abs(((Get-Date).ToUniversalTime() - [DateTimeOffset]::Parse($dat
 if ($skew -gt 120) { Bad "clock is off by $([int]$skew) s" 'Settings > Time & language > Date & time > Sync now' } else { Ok 'clock matches GitHub' }
 
 $saved = if ($env:NINEROUTER_URL) { $env:NINEROUTER_URL } else { Get-UserEnv 'NINEROUTER_URL' } # an old terminal does not see the saved one
-$url = if ($RouterUrl) { $RouterUrl } elseif ($saved) { $saved } else { 'http://localhost:20128' }
+$url = if ($Main) { 'http://localhost:20128' } elseif ($RouterUrl) { $RouterUrl } elseif ($saved) { $saved } else { 'http://localhost:20128' }
 $url = $url.TrimEnd('/') -replace '/v1$', ''
 $pool = Join-Path $CodePath 'motor-pool'
 $node = @{ MODEL_NODE_PORT = '11435' }
@@ -96,9 +104,10 @@ if ($LocalModel) {
         Bad 'no local model set up yet' "In $pool run: powershell -ExecutionPolicy Bypass -File scripts/model-node.ps1   then rerun this."
     }
 }
+if ($Main -and -not $bad) { Start-RouterHere (Join-Path $CodePath '9router') $url $Check }
 $code = 0
 try { $code = [int](Invoke-WebRequest "$url/v1/models" -TimeoutSec 6 -SkipHttpErrorCheck).StatusCode } catch { $code = 0 }
-if ($code -gt 0 -and $code -lt 500) { Ok "9router answers at $url" } else {
+if ($code -gt 0 -and $code -lt 500) { Ok "9router answers at $url" } elseif ($Main) { if (-not $Check -and -not $bad) { Bad "9router does not answer at $url yet" 'docker logs 9router shows why; then rerun.' } } else {
     Bad "no 9router at $url" 'Give -RouterUrl http://<control PC name or IP>:20128, or start one here. Check, in order:'
     Write-Host @"
        1. both PCs are on the same network; a name can fail where the IP works (ipconfig on the control PC)
@@ -138,16 +147,28 @@ if (-not $env:NINEROUTER_KEY) {
 }
 $code = 0
 $auth = @{ 'x-api-key' = $env:NINEROUTER_KEY; Authorization = "Bearer $env:NINEROUTER_KEY" }
-try { $code = [int](Invoke-WebRequest "$url/v1/models" -Headers $auth -TimeoutSec 15 -SkipHttpErrorCheck).StatusCode } catch { $code = 0 }
+try { $models = Invoke-WebRequest "$url/v1/models" -Headers $auth -TimeoutSec 15 -SkipHttpErrorCheck; $code = [int]$models.StatusCode } catch { $code = 0 }
+$import = "In $url, sign in and import the database backup you exported on the old main PC (same page: Export); then rerun."
 if ($code -in 401, 403) {
     Set-UserEnv 'NINEROUTER_KEY' $null; $env:NINEROUTER_KEY = $null
-    Write-Host '  MISS the router refused that key. Rerun and type it again.' -ForegroundColor Red; exit 1
+    Write-Host '  MISS the router refused that key. Rerun and type it again.' -ForegroundColor Red
+    if ($Main) { Write-Host "       A new 9router knows no keys yet. $import" }
+    exit 1
 }
+if ($Main -and ($code -ne 200 -or $models.Content -notmatch '"id"\s*:\s*"MAX"')) { Write-Host "  MISS this 9router has no MAX model.`n       $import" -ForegroundColor Red; exit 1 }
 Set-UserEnv 'NINEROUTER_KEY' $env:NINEROUTER_KEY
 Ok 'router address and key saved for this user'
 
 New-Item -ItemType Directory -Force -Path $HomePath, $CodePath | Out-Null
-if ($workerConfig) { Ok "kept $configPath" }
+if ($From -and $worked) { Note "this PC already has imps history; $From was not copied over it" }
+elseif ($From) { Copy-OldState $From $HomePath $CodePath }
+if ($workerConfig -or ($Main -and (Test-Path -LiteralPath $configPath))) { Ok "kept $configPath" }
+elseif ($Main) {
+    # No `roles`: every loop runs here.
+    [ordered]@{ rsi = $true; feed = $true; tastemaker = $true; split = $true; heartbeat = $true; labelWatch = $true; cooldownMs = 0; dailyCap = 400; concurrency = 2; concurrencyBurst = 0; owners = $Owners; codePath = $CodePath } |
+        ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding utf8NoBOM
+    Ok "wrote $configPath (every role)"
+}
 else {
     # A config without roles (setup.ps1 run by hand) or a cut-off one would run control loops here too.
     if (Test-Path -LiteralPath $configPath) { Move-Item -LiteralPath $configPath -Destination "$configPath.bak" -Force; Note "replaced a config without roles (old one: $configPath.bak)" }
@@ -176,7 +197,7 @@ else {
     Note "gave Docker $([math]::Floor($ram * 0.6)) GB; run 'wsl --shutdown' and restart Docker Desktop once for it to apply"
 }
 
-Set-UserEnv 'IMPS_LOCKFILE_LANE' '0' # control machine only
+Set-UserEnv 'IMPS_LOCKFILE_LANE' $(if (-not $Main) { '0' }) # main machine only
 & powercfg /change standby-timeout-ac 0 # a sleeping worker loses its claims after 90 minutes
 if ($LASTEXITCODE -eq 0) { Ok 'sleep is off while plugged in' } else { Note 'turn off sleep by hand (Settings > System > Power)' }
 & git config --global core.longpaths true
@@ -199,7 +220,7 @@ foreach ($o in $Owners) {
     }
 }
 
-& (Join-Path $PSScriptRoot 'setup.ps1') -HomePath $HomePath -CodePath $CodePath
+& (Join-Path $PSScriptRoot 'setup.ps1') -HomePath $HomePath -CodePath $CodePath -WithGroomer:$Main
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $trial = Join-Path $PSScriptRoot '../model-trial.mjs'
 # Only for a model of its own: the control PC's router already runs imps, and one slow reply must not idle this PC.
@@ -218,6 +239,7 @@ if ($LocalModel -and (Test-Path -LiteralPath $trial)) {
     }
 }
 if ($missed) { Note "not cloned, so this PC will skip them (rerun to retry): $($missed -join '; ')" }
+if ($Main) { Note 'this is the main PC now: run imps/uninstall.ps1 on the old one (it keeps its state), or both will file and merge' }
 Write-Host "`njoined. Restart this PC once (scheduled tasks then see the new settings), sign in, and run:" -ForegroundColor Cyan
 Write-Host "  pwsh -File `"$(Join-Path "$env:LOCALAPPDATA" 'imps-runner/imps/doctor.ps1')`" -Live"
 exit 0

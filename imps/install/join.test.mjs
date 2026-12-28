@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -100,6 +100,80 @@ test('a refused key is forgotten so the rerun asks again', { skip }, (t) => {
   assert.equal(m.json('user-env.json').NINEROUTER_KEY, undefined);
 });
 
+const MAIN = { have: ALL, max: true, params: { Main: true } };
+
+test('-Main: asks for the 9router .env, then starts it, and this PC runs every loop', { skip }, (t) => {
+  const m = machine(t);
+  const first = m.run(MAIN);
+  assert.equal(first.code, 1, first.out);
+  assert.match(first.out, /no \.env for 9router/);
+  assert.doesNotMatch(first.calls, /compose|setenv|setup\.ps1/);
+  m.put('code/9router/.env', 'JWT_SECRET=do-not-print');
+  const r = m.run(MAIN);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.calls, /docker compose --project-directory .*9router up -d/);
+  assert.match(m.read('code/9router/docker-compose.override.yml'), /EMPTY_PEEK_DEADLINE_MS: "4000"/);
+  assert.equal(m.json('home/config.json').roles, undefined, 'no roles means all of them');
+  assert.equal(m.json('user-env.json').IMPS_LOCKFILE_LANE, undefined);
+  assert.match(r.calls, /setup\.ps1 .*WithGroomer/);
+  assert.match(r.calls, /repo clone nitsuah\/security-program/);
+  assert.doesNotMatch(first.out + r.out, /do-not-print/);
+  assert.match(m.run({ ...MAIN, beats: ['imps heartbeat: NEWPC'] }).out, /kept .*config\.json/);
+});
+
+test('-Main: a 9router without MAX or without the key says to import the backup', { skip }, (t) => {
+  for (const s of [{ max: false }, { badKey: true }]) {
+    const m = machine(t);
+    m.put('code/9router/.env', 'x');
+    const r = m.run({ ...MAIN, ...s });
+    assert.equal(r.code, 1, r.out);
+    assert.match(r.out, /import the database backup/);
+    assert.doesNotMatch(r.calls, /setup\.ps1/);
+  }
+});
+
+test('-Main -From: takes over the packed state with this PC\'s paths, once', { skip }, (t) => {
+  const m = machine(t);
+  m.put('code/9router/.env', 'x');
+  m.put('pack/imps-home/config.json', JSON.stringify({ feedDailyCap: 24, owners: ['nitsuah'], runnerPath: 'C:/old/runner', kitCodePath: 'C:/old/kit', codePath: 'C:/old' }));
+  m.put('pack/imps-home/runs.jsonl', '{"id":"old"}\n');
+  const go = { ...MAIN, params: { Main: true, From: join(m.root, 'pack') } };
+  const r = m.run(go);
+  assert.equal(r.code, 0, r.out);
+  const cfg = m.json('home/config.json');
+  assert.deepEqual([cfg.feedDailyCap, cfg.owners, cfg.runnerPath, cfg.kitCodePath], [24, ['nitsuah'], undefined, undefined]);
+  assert.equal(cfg.codePath, join(m.root, 'code'));
+  m.put('home/runs.jsonl', '{"id":"old"}\n{"id":"new"}\n');
+  assert.match(m.run(go).out, /already has imps history/);
+  assert.match(m.read('home/runs.jsonl'), /"new"/);
+});
+
+test('-Main refuses a worker PC, a remote router and a folder that is no handoff', { skip }, (t) => {
+  const m = machine(t);
+  assert.equal(m.run({ ...MAIN, params: { Main: true, RouterUrl: 'http://OLD:20128' } }).code, 1);
+  assert.match(m.run({ ...MAIN, params: { Main: true, From: m.root } }).out, /handoff\.ps1/);
+  m.put('home/config.json', '{"roles":["dispatch"]}');
+  const r = m.run(MAIN);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /set up as a worker/);
+  assert.doesNotMatch(r.calls, /compose|setenv|setup\.ps1/);
+});
+
+test('handoff packs history and settings, never a token, log or transcript', { skip }, (t) => {
+  const m = machine(t);
+  for (const f of ['config.json', 'runs.jsonl', 'briefs/a.md', 'pmo/goal.log']) m.put('old/' + f, '{}');
+  for (const f of ['gh_token', 'auth.json', 'x-secret.json', 'pmo/gh_token', 'pmo/.env', 'hourly.log', 'runs/a.jsonl', 'runs.jsonl.1.tmp']) m.put('old/' + f, 'no');
+  m.put('old/briefs/leak.md', 'token ' + 'ghp_' + 'a'.repeat(36));
+  const pack = () => spawnSync('pwsh', ['-NoProfile', '-File', join(dirname(harness), 'handoff.ps1'), '-To', join(m.root, 'pack'), '-HomePath', join(m.root, 'old'), '-Tasks', 'no-such-task', '-Force'], { encoding: 'utf8' });
+  const r = pack();
+  if (process.platform !== 'win32') return; // Get-ScheduledTask is Windows only
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /left out leak\.md/);
+  const files = readdirSync(join(m.root, 'pack'), { recursive: true }).map((f) => String(f).replaceAll('\\', '/')).filter((f) => /\./.test(f) || /token/.test(f)).sort();
+  assert.deepEqual(files, ['imps-home/briefs/a.md', 'imps-home/config.json', 'imps-home/pmo/goal.log', 'imps-home/runs.jsonl']);
+  assert.equal(pack().status, 2, 'an existing pack is not overwritten');
+});
+
 const boot = (extra) => ({ script: 'bootstrap', params: { RouterUrl: 'http://CONTROLPC:20128' }, ...extra });
 
 test('bootstrap: from a bare PC it stops for the WSL restart, then installs everything and hands over to join', { skip }, (t) => {
@@ -182,4 +256,11 @@ test('doctor -Live passes only when a task sees everything and the model replies
   assert.equal(bad.code, 1, bad.out);
   assert.match(bad.out, /cannot see: router http:\/\/router\/v1, router-key/);
   assert.match(bad.out, /no reply on MAX/);
+});
+
+test('bootstrap passes -Main and -From on to join', { skip }, (t) => {
+  const m = machine(t);
+  const r = m.run({ script: 'bootstrap', have: [...ALL, 'pwsh', 'wsl'], params: { Main: true, From: 'D:/pack' } });
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.calls, /join\.ps1 -Main -From D:\/pack/);
 });

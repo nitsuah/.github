@@ -1,8 +1,9 @@
 # First script on a new Windows PC, in the Windows PowerShell 5.1 it already has. It installs what is missing, says
 # when to restart or open a new terminal, and hands over to install/join.ps1. Run it again until it says joined.
 #   powershell -ExecutionPolicy Bypass -File imps-bootstrap.ps1 -RouterUrl http://<control PC name>:20128
+# As the new main PC, with its own 9router and the old main PC's state (install/handoff.ps1): -Main -From <folder>
 [CmdletBinding()]
-param([string]$RouterUrl = '', [switch]$Check, [switch]$LocalModel)
+param([string]$RouterUrl = '', [switch]$Check, [switch]$LocalModel, [switch]$Main, [string]$From = '')
 # Not 'Stop': 5.1 turns any line a native command writes to stderr into a terminating error. Exit codes are checked.
 $ErrorActionPreference = 'Continue'
 if (-not (Test-Path function:Update-Path)) {
@@ -71,5 +72,7 @@ $join = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $kit '
 if ($RouterUrl) { $join += '-RouterUrl', $RouterUrl }
 if ($Check) { $join += '-Check' }
 if ($LocalModel) { $join += '-LocalModel' }
+if ($Main) { $join += '-Main' }
+if ($From) { $join += '-From', $From }
 & pwsh @join
 exit $LASTEXITCODE
