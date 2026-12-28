@@ -12,6 +12,7 @@ import { rows, git, loadBrief, gateShell, waitForFreeVolumes } from './runner.mj
 import { exitHint, isNpmEnotempty } from './lib.mjs';
 import { impOutput, hiddenTestError } from './failure-excerpt.mjs';
 import { movedCheck } from './moved-check.mjs';
+import { failureSite, failureSignature, sameFailureNote } from './failure-site.mjs';
 import { memoEnabled, fingerprint, memoPath, readMemo, decide, replayText, writeMemo, replayable } from './runtest-memo.mjs';
 import { writeRuntestLog, LOG_DIR } from './runtest-log.mjs';
 import { FIXABLE, autofix } from './runtest-format.mjs';
@@ -143,6 +144,20 @@ if (copied) {
 }
 if (code === 0 && (meta.test || meta.lint)) say('── all checks pass. Commit if you have not, then give your final answer. Do not run this again.');
 if (!meta.test && !meta.lint) console.log('runtest: this brief has no test or lint command');
+// The last thing the imp reads about a failure: the code it points at. Never let this break the test result.
+let sig = '';
+let same = 0;
+if (code !== 0 && !infra) {
+    try {
+        const failed = printed.join('\n');
+        const site = failureSite(run.worktree, failed);
+        if (site) say(site);
+        sig = failureSignature(failed);
+        same = sig ? (memo?.sig === sig ? (memo.same || 1) + 1 : 1) : 0;
+        const again = sameFailureNote(same);
+        if (again) say(again);
+    } catch (e) { console.error('[runtest] could not point at the failure:', e?.message || e); }
+}
 // Publish result for background readers regardless of memo eligibility / infra / fingerprint.
 const fullText = printed.join('\n').slice(-12_000);
 try {
@@ -151,6 +166,6 @@ try {
 } catch (e) { console.error('[runtest] could not write result log:', e?.message || e); }
 // Store this result only if the tree is still what was tested (a test that rewrites files is never replayed).
 if (mpath && !infra && fingerprint(run.worktree, [meta.test || '', meta.lint || '']) === fp) {
-    writeMemo(mpath, { fp, code, output: fullText, runs: (memo?.runs || 0) + 1, repeats: memo?.fp === fp ? memo.repeats || 0 : 0 });
+    writeMemo(mpath, { fp, code, output: fullText, runs: (memo?.runs || 0) + 1, repeats: memo?.fp === fp ? memo.repeats || 0 : 0, sig, same });
 }
 process.exit(code);
