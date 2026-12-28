@@ -32,6 +32,9 @@ test('anything that does more than run runtest is not', () => {
         `${R} > out.txt`,
         `${R} || npm test`,
         `${R} $(whoami)`,
+        `A=$(whoami) ${R}`,
+        `A="$(whoami)" ${R}`,
+        'A="`id`" ' + R,
         `X=1 npm test`,
         'node C:/k/imps-runners/runtest.mjs',
         'node C:/k/imps/runtest.mjs.bak',
@@ -56,6 +59,6 @@ test('a variant is run as the exact command; other calls answer as before', () =
 test('the hook prints the rewrite', () => {
     const script = join(dirname(fileURLToPath(import.meta.url)), 'bash-guard.mjs');
     const real = join(dirname(script), '..', 'runtest.mjs').replaceAll('\\', '/');
-    const r = spawnSync(process.execPath, [script], { input: JSON.stringify(bash(`X=1 node ${real}`)), encoding: 'utf8', env: { ...process.env, IMPS_BASH_GUARD: '1' } });
+    const r = spawnSync(process.execPath, [script], { input: JSON.stringify(bash(`X=1 node "${real}"`)), encoding: 'utf8', env: { ...process.env, IMPS_BASH_GUARD: '1' } });
     assert.equal(JSON.parse(r.stdout).hookSpecificOutput.updatedInput.command, `node ${real}`);
 });

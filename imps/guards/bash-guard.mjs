@@ -21,7 +21,7 @@ export function isRuntestForm(command = '', runtest = '') {
     let runs = 0;
     for (let part of cmd.split(/&&|;|\n/).map((p) => p.trim()).filter(Boolean)) {
         if (/^cd\s+(?:\/d\s+)?("[^"]*"|'[^']*'|[^\s|&]+)$/i.test(part)) continue;
-        while (ASSIGN.test(part)) part = part.replace(ASSIGN, '');
+        for (let set; (set = part.match(ASSIGN)); part = part.slice(set[0].length)) if (/\$\(|`/.test(set[0])) return false;
         if (!part) continue;
         // Output trimming and extra arguments go: runtest takes none and prints only what matters.
         const m = part.replace(/\s*2>&1/g, '').replace(/(\s*\|\s*(?:tail|head)\b[^|<>`$]*)+$/, '').match(/^node\s+("[^"]+"|'[^']+'|[^\s"'|<>`$&]+)(?:\s+[\w./\\:=-]+)*$/);
