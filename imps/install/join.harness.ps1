@@ -10,8 +10,9 @@ $envFile = Join-Path $Root 'user-env.json'
 if (Test-Path $envFile) { (Get-Content $envFile -Raw | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $UserEnv[$_.Name] = $_.Value } }
 foreach ($d in 'imps/install', 'appdata', 'local', 'profile', 'nopath') { New-Item -ItemType Directory -Force (Join-Path $Root $d) | Out-Null }
 Copy-Item (Join-Path $PSScriptRoot 'join.ps1') (Join-Path $Root 'imps/install/join.ps1') -Force
+Copy-Item (Join-Path $PSScriptRoot 'router-here.ps1') (Join-Path $Root 'imps/install/router-here.ps1') -Force
 Copy-Item (Join-Path $PSScriptRoot '../bootstrap.ps1') (Join-Path $Root 'imps/bootstrap.ps1') -Force
-"Add-Content (Join-Path `$global:FakeRoot 'calls.txt') 'setup.ps1'; exit 0" | Set-Content (Join-Path $Root 'imps/install/setup.ps1')
+'Add-Content (Join-Path $global:FakeRoot "calls.txt") "setup.ps1 $args"; exit 0' | Set-Content (Join-Path $Root 'imps/install/setup.ps1')
 if ($null -ne $S.trial) { '' | Set-Content (Join-Path $Root 'imps/model-trial.mjs') }
 foreach ($v in 'IMPS_CLI_CONTEXT_TOKENS', 'NINEROUTER_URL', 'NINEROUTER_KEY', 'IMPS_HOME', 'IMPS_CODE', 'IMPS_CLAUDE_BIN') { Remove-Item "env:$v" -ErrorAction SilentlyContinue }
 $env:APPDATA = Join-Path $Root 'appdata'; $env:LOCALAPPDATA = Join-Path $Root 'local'; $env:USERPROFILE = Join-Path $Root 'profile'
@@ -22,7 +23,7 @@ function global:Get-UserEnv($n) { $UserEnv[$n] }
 function global:Set-UserEnv($n, $v) { Log "setenv $n"; if ($null -eq $v) { $UserEnv.Remove($n) } else { $UserEnv[$n] = $v } }
 function global:Add-Claude { $d = Join-Path $env:APPDATA 'npm/node_modules/@anthropic-ai/claude-code/bin'; New-Item -ItemType Directory -Force $d | Out-Null; 'x' | Set-Content (Join-Path $d 'claude.exe') }
 $global:Fakes = @{
-    git    = { Log "git $args"; $global:LASTEXITCODE = 0; if ($args -contains 'rev-parse' -and $args[1] -like '*broken*') { $global:LASTEXITCODE = 1 } }
+    git    = { Log "git $args"; $global:LASTEXITCODE = 0; if ($args -contains 'rev-parse' -and $args[1] -like '*broken*') { $global:LASTEXITCODE = 1 }; if ("$args" -like 'clone*9router*') { New-Item -ItemType Directory -Force $args[3] | Out-Null; 'x' | Set-Content (Join-Path $args[3] 'docker-compose.yml') } }
     node   = { Log "node $args"; $global:LASTEXITCODE = [int]$S.trial }
     npm    = { Log "npm $args"; Add-Claude }
     pwsh   = { Log "pwsh $args"; $global:LASTEXITCODE = 0 }
@@ -59,7 +60,7 @@ function global:Invoke-WebRequest($Uri, $Headers, $TimeoutSec, [switch]$SkipHttp
     $key = if ($Headers) { $Headers['x-api-key'] }
     $ok = $key -in 'good', ('ab' * 32)
     if ($S.gateNoMessages -and "$Uri" -like '*/messages') { $ok = $false }
-    [pscustomobject]@{ StatusCode = $(if ($ok) { 200 } else { 401 }); Content = '{"data":[{"id":"local-coder:30b"}]}' }
+    [pscustomobject]@{ StatusCode = $(if ($ok) { 200 } else { 401 }); Content = "{`"data`":[{`"id`":`"$(if ($S.max) { 'MAX' } else { 'local-coder:30b' })`"}]}" }
 }
 
 if ($S.script -eq 'live') {
