@@ -13,18 +13,25 @@ const VALUE = `(?:"[^"]*"|'[^']*'|[^\\s"';&|]*)`;
 const ASSIGN = new RegExp(`^(?:(?:export|set)\\s+)?[A-Za-z_]\\w*=${VALUE}(?:\\s+|$)`);
 const samePath = (p) => p.replace(/^["']|["']$/g, '').replaceAll('\\', '/').replace(/^\/([a-z])\//i, '$1:/').toLowerCase();
 
+const folder = (p) => samePath(p).replace(/\/+$/, '');
+
 /** Is this Bash command the runtest command written another way? Imps sent `X=1 node …/runtest.mjs` and `node /c/…` and were refused. */
-export function isRuntestForm(command = '', runtest = '') {
+export function isRuntestForm(command = '', runtest = '', cwd = '') {
     const want = samePath(runtest.replace(/^node\s+/, ''));
     if (!want) return false;
     const cmd = String(command).trim().replace(/^(?:bash|sh)\s+-l?c\s+(["'])(.*)\1$/s, '$2');
     let runs = 0;
     for (let part of cmd.split(/&&|;|\n/).map((p) => p.trim()).filter(Boolean)) {
-        if (/^cd\s+(?:\/d\s+)?("[^"]*"|'[^']*'|[^\s|&]+)$/i.test(part)) continue;
+        // runtest picks its run by the folder it starts in, so only a `cd` that stays there may be dropped.
+        const cd = part.match(/^cd\s+(?:\/d\s+)?("[^"]*"|'[^']*'|[^\s|&]+)$/i);
+        if (cd) {
+            if (!cwd || folder(cd[1]) !== folder(cwd)) return false;
+            continue;
+        }
         for (let set; (set = part.match(ASSIGN)); part = part.slice(set[0].length)) if (/\$\(|`/.test(set[0])) return false;
         if (!part) continue;
         // Output trimming and extra arguments go: runtest takes none and prints only what matters.
-        const m = part.replace(/\s*2>&1/g, '').replace(/(\s*\|\s*(?:tail|head)\b[^|<>`$]*)+$/, '').match(/^node\s+("[^"]+"|'[^']+'|[^\s"'|<>`$&]+)(?:\s+[\w./\\:=-]+)*$/);
+        const m = part.replace(/\s*2>&1/g, '').replace(/(\s*\|\s*(?:tail|head)(?:\s+(?:[-+]?\d+|-[a-z]+))*)+$/, '').match(/^node\s+("[^"]+"|'[^']+'|[^\s"'|<>`$&]+)(?:\s+[\w./\\:=-]+)*$/);
         if (!m || samePath(m[1]) !== want) return false;
         runs++;
     }
@@ -34,7 +41,7 @@ export function isRuntestForm(command = '', runtest = '') {
 /** The hook's answer for one call, or null to leave it to the permission rules. */
 export function bashAnswer(input = {}, runtest = '') {
     const call = input.tool_input || {};
-    if (input.tool_name === 'Bash' && call.command !== runtest && isRuntestForm(call.command, runtest)) {
+    if (input.tool_name === 'Bash' && call.command !== runtest && isRuntestForm(call.command, runtest, input.cwd)) {
         return {
             permissionDecision: 'allow',
             updatedInput: { ...call, command: runtest, timeout: 600000, run_in_background: false },

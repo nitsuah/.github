@@ -19,7 +19,8 @@ test('the spellings imps sent are the runtest command', () => {
         `${R} imps/brief-broken.test.mjs`,
         `bash -c "${R}"`,
         `cd C:\\Users\\x\\wt && ${R} 2>&1 | tail -n 40`,
-    ]) assert.equal(isRuntestForm(c, R), true, c);
+        `cd /c/Users/x/wt/; ${R} | head -50`,
+    ]) assert.equal(isRuntestForm(c, R, 'C:/Users/x/wt'), true, c);
 });
 
 test('anything that does more than run runtest is not', () => {
@@ -42,7 +43,11 @@ test('anything that does more than run runtest is not', () => {
         `cd wt | git push`,
         `${R} && ${R}`,
         'cd C:/wt',
-    ]) assert.equal(isRuntestForm(c, R), false, c);
+        `cd C:/other && ${R}`,
+        `cd .. && ${R}`,
+        `${R} 2>&1 | tail -n 40 & npm test`,
+        `${R} | tail -n 40 (npm test)`,
+    ]) assert.equal(isRuntestForm(c, R, 'C:/Users/x/wt'), false, c);
 });
 
 test('a variant is run as the exact command; other calls answer as before', () => {
