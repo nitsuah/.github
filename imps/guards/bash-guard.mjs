@@ -1,12 +1,49 @@
 #!/usr/bin/env node
 // PreToolUse hook for worker's Bash tool. Answers denied test/build commands with a clear reason
 // pointing to the runtest command so the imp stops retrying them.
+// A test command that only spells runtest another way (env prefix, /c/ path, `cd x &&`, `| tail`) is run as runtest.
 // Kill switch: IMPS_BASH_GUARD=0.
 
 import { fileURLToPath } from 'node:url';
 import { dirname, join, resolve } from 'node:path';
 
 export const TOOLCHAIN = /^(?:docker|npm|npx|pnpm|yarn|corepack|python3?|py|pip3?|pytest|mypy|ruff|tsc|vitest|jest|eslint|prettier|playwright|go|cargo)\b/;
+
+const VALUE = `(?:"[^"]*"|'[^']*'|[^\\s"';&|]*)`;
+const ASSIGN = new RegExp(`^(?:(?:export|set)\\s+)?[A-Za-z_]\\w*=${VALUE}(?:\\s+|$)`);
+const samePath = (p) => p.replace(/^["']|["']$/g, '').replaceAll('\\', '/').replace(/^\/([a-z])\//i, '$1:/').toLowerCase();
+
+/** Is this Bash command the runtest command written another way? Imps sent `X=1 node …/runtest.mjs` and `node /c/…` and were refused. */
+export function isRuntestForm(command = '', runtest = '') {
+    const want = samePath(runtest.replace(/^node\s+/, ''));
+    if (!want) return false;
+    const cmd = String(command).trim().replace(/^(?:bash|sh)\s+-l?c\s+(["'])(.*)\1$/s, '$2');
+    let runs = 0;
+    for (let part of cmd.split(/&&|;|\n/).map((p) => p.trim()).filter(Boolean)) {
+        if (/^cd\s+(?:\/d\s+)?("[^"]*"|'[^']*'|[^\s|&]+)$/i.test(part)) continue;
+        while (ASSIGN.test(part)) part = part.replace(ASSIGN, '');
+        if (!part) continue;
+        // Output trimming and extra arguments go: runtest takes none and prints only what matters.
+        const m = part.replace(/\s*2>&1/g, '').replace(/(\s*\|\s*(?:tail|head)\b[^|<>`$]*)+$/, '').match(/^node\s+("[^"]+"|'[^']+'|[^\s"'|<>`$&]+)(?:\s+[\w./\\:=-]+)*$/);
+        if (!m || samePath(m[1]) !== want) return false;
+        runs++;
+    }
+    return runs === 1;
+}
+
+/** The hook's answer for one call, or null to leave it to the permission rules. */
+export function bashAnswer(input = {}, runtest = '') {
+    const call = input.tool_input || {};
+    if (input.tool_name === 'Bash' && call.command !== runtest && isRuntestForm(call.command, runtest)) {
+        return {
+            permissionDecision: 'allow',
+            updatedInput: { ...call, command: runtest, timeout: 600000, run_in_background: false },
+            additionalContext: `This ran as \`${runtest}\`. It takes no arguments or variables: send exactly that next time.`,
+        };
+    }
+    const reason = bashVerdict(input, runtest);
+    return reason ? { permissionDecision: 'deny', permissionDecisionReason: reason } : null;
+}
 
 /** The reason to refuse a Bash call, or '' to let the normal permission rules decide. */
 export function bashVerdict(input = {}, runtest = '') {
@@ -24,7 +61,7 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
     if (process.env.IMPS_BASH_GUARD === '0') {
         process.exit(0);
     }
-    let reason = '';
+    let answer = null;
     try {
         const runtestPath = join(dirname(fileURLToPath(import.meta.url)), '..', 'runtest.mjs').split('\\').join('/');
         const runtest = `node ${runtestPath}`;
@@ -33,18 +70,10 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1
             process.stdin.on('data', (c) => chunks.push(c));
             process.stdin.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
         }));
-        reason = bashVerdict(input, runtest);
+        answer = bashAnswer(input, runtest);
     } catch (e) {
         // log error to stderr before allowing
         console.error('[bash-guard] stdin parse error:', e);
     }
-    if (reason) {
-        console.log(JSON.stringify({
-            hookSpecificOutput: {
-                hookEventName: 'PreToolUse',
-                permissionDecision: 'deny',
-                permissionDecisionReason: reason
-            }
-        }));
-    }
+    if (answer) console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', ...answer } }));
 }
