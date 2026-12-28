@@ -38,7 +38,7 @@ import { HOME, LEDGER, CODE, rows, save, update, appendRow, sh, git, runClaude, 
 import { writeTelemetry } from './telemetry.mjs';
 import { lockPush, pushUnlocked } from './push-lock.mjs';
 import { loadHomeConfig, assertCodeRepoBase, validateBrief, finishRun, waitForChecks, outcome } from './imp-support.mjs';
-import { NL, briefShell, scriptRun, acceptScope } from './imp-worktree.mjs';
+import { NL, briefBase, briefShell, scriptRun, acceptScope } from './imp-worktree.mjs';
 import { missingFixSymbols } from './fix-symbols.mjs'; import { codeLanes } from './apply-lane.mjs'; import { runSection } from './run-section.mjs';
 import { runGate } from './imp-gate.mjs'; import { machineConfig, machineModel } from './job-model.mjs';
 
@@ -119,7 +119,7 @@ async function run() {
     // Always a separate worktree — never the main CODE/<repo> checkout, never the runner.
     const fetch = sh('git', ['-C', repoDir, 'fetch', '-q', 'origin']);
     if (fetch.code) throw new Error(`git fetch failed: ${fetch.err}`);
-    const base = meta.base || git(repoDir, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD').out.replace(/^origin\//, '') || 'main';
+    const base = briefBase(repoDir, meta);
     const wt = resolve(CODE, `${refDirName(meta.repo)}-${id}`);
     const runSuffix = id.slice(4, 14);
     const branchExists = (candidate) => {

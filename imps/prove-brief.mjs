@@ -13,7 +13,7 @@ import { pathToFileURL } from 'node:url';
 import { applySteps, exactSteps } from './apply-lane.mjs';
 import { extractBriefInput } from './brieflint.mjs';
 import { impOutput } from './failure-excerpt.mjs';
-import { briefShell } from './imp-worktree.mjs';
+import { briefBase, briefShell } from './imp-worktree.mjs';
 import { parseBrief } from './lib.mjs';
 import { git } from './runner.mjs';
 
@@ -41,12 +41,12 @@ export function proveIn(wt, text, { shell = briefShell, minutes = 10 } = {}) {
 /** Proves one brief file against `repoDir` in a throwaway worktree, which is removed again. */
 export function proveFile(file, { codeDir, shell, minutes } = {}) {
     const text = readFileSync(file, 'utf8');
-    const repo = parseBrief(extractBriefInput(text).brief || text).meta.repo || '';
+    const { meta } = parseBrief(extractBriefInput(text).brief || text), repo = meta.repo || '';
     const repoDir = join(codeDir, repo);
     if (!/^[\w.-]+$/.test(repo) || !existsSync(join(repoDir, '.git'))) return { verdict: 'BROKEN', why: `no checkout of "${repo}" in ${codeDir}` };
     if (git(repoDir, 'fetch', '-q', 'origin').code) return { verdict: 'BROKEN', why: 'git fetch failed' };
     const root = mkdtempSync(join(tmpdir(), 'prove-')), wt = join(root, 'wt');
-    const add = git(repoDir, '-c', 'core.autocrlf=false', 'worktree', 'add', '-q', '--detach', wt, ['origin/HEAD', 'origin/main', 'origin/master'].find((b) => !git(repoDir, 'rev-parse', '-q', '--verify', b).code) || 'origin/HEAD'); // a clone may not record origin/HEAD
+    const add = git(repoDir, '-c', 'core.autocrlf=false', 'worktree', 'add', '-q', '--detach', wt, `origin/${briefBase(repoDir, meta)}`);
     try { return add.code ? { verdict: 'BROKEN', why: `could not make a worktree: ${add.err}` } : proveIn(wt, text, { shell, minutes }); }
     finally {
         git(repoDir, 'worktree', 'remove', '--force', wt);

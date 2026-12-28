@@ -163,15 +163,25 @@ function normalizeDiffPath(raw) {
     return normalized;
 }
 
-const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]+\.py$|_test\.py$/i;
-const TEST_CALL = /\b(?:\w*test\w*|it|describe|suite|spec|assert|expect|process\.exit)\s*(?:\.\w+\s*)*[(<`]/i;
+const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$|(?:^|\/)test_[^/]+\.py$|_test\.(?:py|go)$/i;
+const NOT_TEST = /(?:^|\/)fixtures?\/|(?:helper|fixture|setup|util)[^/]*$/i;
+// A call, or a Python assert statement.
+const TEST_CALL = /\b(?:\w*test\w*|it|describe|suite|spec|assert|expect|process\.exit)\s*(?:\.\w+\s*)*[(<`]|^[ \t]*assert\b/im;
+// Only comments that start a line or follow a space, so a URL or a glob in a string is not cut.
+const COMMENT = /^[ \t]*\/\*[\s\S]*?\*\/|(?:^|[ \t])(?:\/\/|#).*$/gm;
+
+/** A file that a test runner collects, not a helper or fixture beside it. */
+export const isTestFile = (path) => TEST_FILE.test(path) && !NOT_TEST.test(path);
 
 /** New test files in the diff that hold no test: node and pytest pass them, so the test exit code cannot tell (security-program#258, 2026-12-27). */
 export function emptyTestFiles(diff) {
     return String(diff ?? '').split(/^(?=diff --git )/m).flatMap((part) => {
         const [head, ...hunks] = part.split(/^(?=@@ )/m);
-        const path = /^new file mode/m.test(head) && !/^Binary files /m.test(head) && (head.match(/^diff --git .* "?b\/(.+?)"?$/m) || [])[1];
-        return path && TEST_FILE.test(path) && !/helper|fixture|setup|util/i.test(path.split('/').pop()) && !hunks.some((h) => h.split('\n').some((l) => l.startsWith('+') && TEST_CALL.test(l))) ? [path] : [];
+        if (!/^new file mode/m.test(head) || /^Binary files /m.test(head)) return [];
+        const names = head.split('\n')[0].slice('diff --git '.length).trimEnd(); // a new file has the same name on both sides
+        const path = normalizeDiffPath(decodeGitQuotedPath(names.slice((names.length + 1) / 2)));
+        const added = hunks.join('').split('\n').filter((l) => l.startsWith('+')).map((l) => l.slice(1)).join('\n').replace(COMMENT, '');
+        return path && isTestFile(path) && !TEST_CALL.test(added) ? [path] : [];
     });
 }
 
