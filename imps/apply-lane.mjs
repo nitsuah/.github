@@ -5,6 +5,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { applyEdits } from './edit-blocks.mjs';
+import { isTestFile } from './git-paths.mjs';
 import { briefShell } from './imp-worktree.mjs';
 import { moveRun } from './move-lane.mjs';
 import { git } from './runner.mjs';
@@ -44,7 +45,7 @@ export function applySteps({ wt, meta, body, log }) {
     const files = { ...r.files, ...Object.fromEntries(creates.map((c) => [c.file, c.content])) };
     for (const [f, text] of Object.entries(files)) { mkdirSync(dirname(join(wt, f)), { recursive: true }); writeFileSync(join(wt, f), text); }
     log(`apply lane: ${edits.length} edit(s) and ${creates.length} new file(s) applied${complete ? '' : '; the imp does the rest'}`);
-    return { complete, files: Object.keys(files) };
+    return { complete, testWritten: creates.some((c) => isTestFile(c.file)), files: Object.keys(files) };
 }
 
 /** Everything code can do before the model: { metrics } when the run is finished, else { note } to add to the imp's prompt. */
@@ -63,5 +64,6 @@ export async function codeLanes({ wt, meta, body, env = process.env, log = conso
             failed = ' The commit was refused, probably by a hook; run `git commit` to see why.';
         } else failed = ' The test still fails with them: run it, and fix what it reports.';
     }
-    return { note: `\n\nNote: the runner has already applied the exact edits this brief lists, to ${done.files.map((f) => `\`${f}\``).join(', ')}. Do not make them again; \`git diff\` shows them.${failed || ' Do the remaining steps (the tests), run the test and commit everything.'}` };
+    const keep = done.testWritten ? ' The new test file is finished: do not change it.' : '';
+    return { note: `\n\nNote: the runner has already applied the exact edits this brief lists, to ${done.files.map((f) => `\`${f}\``).join(', ')}. Do not make them again; \`git diff\` shows them.${keep}${failed || ` Do the remaining steps${keep ? '' : ' (the tests)'}, run the test until it passes and commit everything.`}` };
 }

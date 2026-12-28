@@ -12,6 +12,9 @@ import { git, gateShell, update, HOME } from './runner.mjs';
 import { writeTelemetry, gateFailureSignatures } from './telemetry.mjs';
 import { scopePaths, scopeProblem } from './scope.mjs';
 
+/** The branch a brief is run and proven against: its own `base:`, else the clone's recorded default, else main. */
+export const briefBase = (repoDir, meta) => meta.base || git(repoDir, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD').out.replace(/^origin\//, '') || 'main';
+
 export { acceptScope } from './scope.mjs';
 
 export const NL = String.fromCharCode(10);

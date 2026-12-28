@@ -43,6 +43,10 @@ test('when the test fails or steps remain, the edits stay and the imp is told', 
     assert.equal(red.metrics, undefined); assert.match(red.note, /already applied.*`a\.mjs`.*still fails/); assert.equal(red.commits, '1'); assert.match(red.a, /= 2/);
     const rest = await lane(EDIT + TESTS);
     assert.equal(rest.ran, 0); assert.match(rest.note, /remaining steps \(the tests\)/); assert.match(rest.a, /= 2/);
+    const more = await lane(`${CREATE}\n3. Write the code.${TESTS}`);
+    assert.equal(more.ran, 0); assert.match(more.note, /test file is finished: do not change it\. Do the remaining steps, run/);
+    assert.match(red.note, /test file is finished: do not change it\. The test still fails/);
+    assert.doesNotMatch(rest.note, /is finished/, 'an edited or missing test file is not a finished one');
     assert.equal(exactSteps(`${EDIT}\n${CREATE}\n3. Update the docs.`).complete, false);
 });
 

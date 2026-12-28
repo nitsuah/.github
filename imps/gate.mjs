@@ -2,7 +2,7 @@
 // Also the one-shot commit-recovery check that runs before it. Pure.
 // Moved out of lib.mjs unchanged (pure move); lib.mjs re-exports the public names.
 import { DEFAULTS } from './defaults.mjs';
-import { decodeGitQuotedPath, findConflictMarkers } from './git-paths.mjs';
+import { decodeGitQuotedPath, emptyTestFiles, findConflictMarkers } from './git-paths.mjs';
 import { movedLines } from './moved-lines.mjs';
 
 // The kit's own defaults and each repo's guardrail config are off limits: an
@@ -231,6 +231,7 @@ export function gate({ numstat, commits, testExit, dirty = false, diff, maxLines
         const markerPaths = findConflictMarkers(diff);
         for (const path of markerPaths) reasons.push(`unresolved conflict marker in ${path}`);
     }
+    for (const path of emptyTestFiles(diff)) reasons.push(`no test in new test file ${path}`);
     const paths = files.map((f) => f.path);
     return { pass: reasons.length === 0, reasons, lines, ...(split ? { codeLines, testLines } : {}), files: paths, risk: riskClass(paths, { risk: briefRisk }), ...(move ? { moved } : {}) };
 }

@@ -567,3 +567,22 @@ test('gate fails a high-risk path that allow: did not name, and reports the clas
     assert.equal(gateFor(['src/a.ts'], ['src/'], { briefRisk: 'high' }).risk, 'high');
     assert.deepEqual(unnamed(gateFor(['src/auth.ts'], ['src/'], { humanOnlyPaths: ['src/auth.ts'] })), [], 'a human push is not the imp\u2019s doing');
 });
+
+test('gate fails a new test file that holds no test', () => {
+    const add = (path, lines, mode = 'new file mode 100644\n') => `diff --git a/${path} b/${path}\n${mode}--- /dev/null\n+++ b/${path}\n@@ -0,0 +1,${lines.length} @@\n${lines.map((l) => '+' + l).join('\n')}\n`;
+    const run = (diff) => gate({ numstat: '9\t0\ta.test.mjs', commits: [ok], testExit: 0, diff }).reasons;
+    const setup = ["import test from 'node:test';", "const dir = mkdtempSync(join(tmpdir(), 'lib-test-'));"];
+    assert.deepEqual(run(add('a.test.mjs', setup)), ['no test in new test file a.test.mjs']);
+    assert.deepEqual(run(add('a.test.mjs', setup) + add('b.mjs', ["test('x', () => {});"])), ['no test in new test file a.test.mjs']);
+    assert.deepEqual(run(add('tests/test_a.py', ['import a'])), ['no test in new test file tests/test_a.py']);
+    for (const line of ["test('x', () => {});", "it.each(rows)('x', f);", "test.describe('x', () => {", 'def test_a():', 'class TestA(TestCase):', "Deno.test('x', f);", "describe.each`", 'assert.equal(a, 1);', 'if (bad) process.exit(1);'])
+        assert.deepEqual(run(add('a.test.mjs', [...setup, line])), [], line);
+    assert.deepEqual(run(add('test_a.py', ['x = 1', 'assert x == 1'])), [], 'a Python assert statement');
+    assert.deepEqual(run(add('a.test.mjs', ['test', "('x', () => {});"])), [], 'a call over two lines');
+    for (const line of ["// TODO: test('x', () => {});", "/* test('x', f); */", '# assert(x)']) assert.equal(run(add('a.test.mjs', [line])).length, 1, line);
+    assert.deepEqual(run(add('space b/a.test.mjs', ['x();'])), ['no test in new test file space b/a.test.mjs']);
+    assert.deepEqual(run(add('a.test.mjs', ['x();']).replace('a/a.test.mjs b/a.test.mjs', '"a/na\\303\\257ve.test.mjs" "b/na\\303\\257ve.test.mjs"')), ['no test in new test file na\u00efve.test.mjs']);
+    assert.deepEqual(run(add('a.test.mjs', ['const a = 1;'], '')), [], 'an existing test file');
+    assert.deepEqual(run(add('tests/test_queue_helpers.py', ['import a'])), [], 'a helper named like a test');
+    assert.deepEqual(run(add('tests/helpers.mjs', ['export const a = 1;'])), [], 'a helper');
+});
