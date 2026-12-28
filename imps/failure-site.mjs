@@ -39,10 +39,19 @@ export function failureSites(wt, output) {
 
 const UNDEFINED = /(?:ReferenceError: |error: '|NameError: name ')([A-Za-z_$][\w$]*)'? is not defined/;
 
+// Plain word matching: a pattern built from the name is what Semgrep refuses.
+const hasWord = (text, name) => text.split(/[^\w$]+/).includes(name);
+const DECLARES = /(?:^|\s)(?:const|let|var|function|class|def|import)\s/;
+
+/** Whether a line declares the name: left of the `=` after a keyword, or a bare assignment (Python). */
+function declares(line, name) {
+    const [left, ...rest] = line.split('=');
+    if (DECLARES.test(left)) return hasWord(left, name);
+    return left.trim() === name && rest.length > 0 && rest[0] !== '';
+}
+
 function nameNote(name, file, lines) {
-    const n = name.replaceAll('$', '\\$');
-    const declares = new RegExp(`(?:\\b(?:const|let|var|function|class|def)\\s+${n}(?![\\w$])|\\b(?:const|let|var)\\s*[{[][^=]*(?<![\\w$])${n}(?![\\w$])|^\\s*import\\b.*(?<![\\w$])${n}(?![\\w$])|^\\s*${n}\\s*=[^=])`);
-    const i = lines.findIndex((l) => declares.test(l));
+    const i = lines.findIndex((l) => declares(l, name));
     return i < 0
         ? `\`${name}\` is used in ${file} but nothing there declares or imports it. Declare it before the line marked >, or use the name you meant.`
         : `\`${name}\` is declared at ${file}:${i + 1}, in a block the line marked > cannot see. Move the declaration out, or pass the value in.`;
@@ -60,7 +69,7 @@ export function failureSite(wt, output) {
         const from = Math.max(1, line - AROUND);
         const code = lines.slice(from - 1, line + AROUND).map((l, i) => `${from + i === line ? '>' : ' '} ${from + i}: ${l.slice(0, 200)}`);
         parts.push(`${file} line ${line}:\n${code.join('\n')}`);
-        if (name && !note && new RegExp(`(?<![\\w$])${name.replaceAll('$', '\\$')}(?![\\w$])`).test(lines[line - 1])) note = nameNote(name, file, lines);
+        if (name && !note && hasWord(lines[line - 1], name)) note = nameNote(name, file, lines);
     }
     return parts.length ? [`── fix this first. The failure is here:`, ...parts, note].filter(Boolean).join('\n') : '';
 }
