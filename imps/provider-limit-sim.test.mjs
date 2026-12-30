@@ -14,6 +14,7 @@ const GH = `#!/usr/bin/env node
 const fs = require('fs');
 const a = process.argv.slice(2), file = process.env.SIM_DIR + '/issue.json';
 const i = JSON.parse(fs.readFileSync(file));
+if (a[1] === 'rate_limit') { try { process.stdout.write(fs.readFileSync(process.env.SIM_DIR + '/limited', 'utf8')); } catch { process.stdout.write('{}'); } process.exit(0); }
 const all = (f) => a.flatMap((x, n) => (x === f ? [a[n + 1]] : []));
 const view = () => ({ ...i, url: 'https://github.com/nitsuah/one/issues/1', repository: { name: 'one' }, labels: i.labels.map((name) => ({ name })), author: { login: 'nitsuah' } });
 let out = [];
@@ -45,7 +46,8 @@ if (cmd === 'run') {
 }
 `;
 
-for (const [name, flag] of [['a provider 429 part-way through a run', ''], ['a used-up model quota', 'no-quota']]) {
+const spent = JSON.stringify({ resources: { core: { remaining: 0, reset: Math.floor(Date.now() / 1000) + 600 } } });
+for (const [name, flag, expected] of [['a provider 429 part-way through a run', '', /infra-fail/], ['a used-up model quota', 'no-quota', /infra-fail/], ['a spent GitHub budget', 'limited', /core budget 0/]]) {
     test(`${name} leaves the issue queued, not failed`, posix, async (t) => {
         const dir = mkdtempSync(join(tmpdir(), 'provider-limit-'));
         t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -60,7 +62,7 @@ for (const [name, flag] of [['a provider 429 part-way through a run', ''], ['a u
         writeFileSync(join(home, 'imps', 'config.json'), JSON.stringify({ roles: ['dispatch'], owners: ['nitsuah'], cooldownMs: 0 }));
         writeFileSync(join(dir, 'issue.json'), JSON.stringify({ number: 1, state: 'OPEN', title: 't', body: 'b', labels: ['imp:ready'], createdAt: '2026-01-01T00:00:00Z', comments: [
             { id: 1, author: { login: 'nitsuah' }, authorAssociation: 'OWNER', createdAt: '2026-01-01T00:00:00Z', body: '<!-- imp-brief -->\n```markdown\n---\nrepo: one\nissue: 1\ntest: true\nallow: src/a.js\n---\nChange src/a.js.\n```' }] }));
-        if (flag) writeFileSync(join(dir, flag), '1');
+        if (flag) writeFileSync(join(dir, flag), flag === 'limited' ? spent : '1');
         const server = createServer((req, res) => res.end('{"model":"m"}'));
         await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
         t.after(() => server.close());
@@ -72,7 +74,7 @@ for (const [name, flag] of [['a provider 429 part-way through a run', ''], ['a u
         p.stdout.on('data', (d) => (out += d));
         p.stderr.on('data', (d) => (out += d));
         await new Promise((r) => { p.on('close', r); });
-        assert.match(out, /infra-fail/);
+        assert.match(out, expected);
         assert.deepEqual(JSON.parse(readFileSync(join(dir, 'issue.json'), 'utf8')).labels, ['imp:ready']);
     });
 }

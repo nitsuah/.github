@@ -127,6 +127,16 @@ export function confirmSwitch(state = {}, probe = null, { now = Date.now(), base
         reason: `router-switch streak: probe served ${served || (probe?.reason ?? 'nothing')}, not ${state.switch.pinned}` };
 }
 
+/**
+ * Machines sharing a router trip together. A newly set window is made up to a quarter longer, at random, so they do
+ * not all probe it again in the same second. A window already set is left as it is.
+ */
+export function spreadOpen(next, prev = {}, { now = Date.now(), rand = Math.random } = {}) {
+    const until = Date.parse(next.openUntil);
+    if (!next.open || next.openUntil === prev.openUntil || !(until > now)) return next;
+    return { ...next, openUntil: new Date(until + Math.floor((until - now) * 0.25 * rand())).toISOString() };
+}
+
 export function readCircuit(home) {
     try { return JSON.parse(readFileSync(join(home, 'circuit.json'), 'utf8')); } catch { return {}; }
 }
