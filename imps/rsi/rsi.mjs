@@ -22,6 +22,7 @@ import { reviewFixes, rearmed, summary } from './effect.mjs';
 import { nudgeProposals, refresh } from '../nudges.mjs';
 import { rows, resolveVaultPrompt } from '../runner.mjs';
 import { strugglingRepos, curatedMemory } from '../memory.mjs';
+import { stopGate } from '../fleet-stop.mjs';
 
 const HOME = process.env.IMPS_HOME || join(homedir(), '.imps');
 mkdirSync(HOME, { recursive: true });
@@ -41,6 +42,7 @@ if (!rsiEnabled(config, process.env)) {
     console.log(o.json ? JSON.stringify(msg) : 'rsi disabled (kill switch)');
     process.exit(0);
 }
+if (!stopGate('rsi')) process.exit(0);
 
 const gh = (args) => {
     const r = spawnSync('gh', args, { encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 });

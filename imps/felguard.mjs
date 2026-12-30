@@ -27,6 +27,7 @@ import { deadPrTrigger, deadPrEnabled, rebriefDeadPr } from './felguard-dead-pr.
 import { decideItem, decideEnabled, findVetoes } from './felguard-act.mjs';
 import { suspendedKinds, pendingDecisions } from './felguard-veto.mjs';
 import { classify, chooseRemedy, remedyStats, signature, judgeOutcome, focusBrief, widenAllow, digestBody, FELGUARD_MARK, LADDERS } from './felguard-lib.mjs';
+import { stopGate } from './fleet-stop.mjs';
 
 export const DIGEST_TITLE = 'Felguard: needs Austin';
 const LABELS = { 'felguard:triaged': '5319e7', 'felguard:requeued': '0e8a16', 'felguard:needs-austin': 'b60205', 'felguard:lane-visual': 'c5def5', 'felguard:lane-verify': 'c5def5', 'felguard:lane-session': 'c5def5', 'felguard:lockfile': 'fbca04', 'imp:needs-brief': 'fbca04', [SPLIT_LABEL]: 'fbca04' };
@@ -226,7 +227,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     const { values: o } = parseArgs({ options: { 'dry-run': { type: 'boolean' }, max: { type: 'string' } } });
     const { HOME, sh } = await import('./runner.mjs');
     const baseConfig = parse((() => { try { return readFileSync(join(HOME, 'config.json'), 'utf8'); } catch { return ''; } })(), {});
-    if (baseConfig.felguard === false || !roleGate('warlocks', { name: 'felguard', config: baseConfig })) process.exit(0);
+    if (baseConfig.felguard === false || !roleGate('warlocks', { name: 'felguard', config: baseConfig }) || !stopGate('felguard')) process.exit(0);
     const gh = (args) => { const r = sh('gh', args); return { code: r.code, out: r.out }; };
     const config = withLeases(baseConfig, gh, { owners: resolveQueueOwners(baseConfig, null, DEFAULTS.owner) }); // leased repos join excludeRepos
     const gate = process.env.IMPS_RATE_GATE === '0' ? { skip: false } : rateGate(gh, { min: Number(config.minCoreRemaining) || undefined });

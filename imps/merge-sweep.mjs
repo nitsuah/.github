@@ -26,6 +26,7 @@ import { machineName } from './runner.mjs';
 import { proveGreen } from './prove-green.mjs';
 import { riskAck as judgeRisk, staleAck } from './risk-ack.mjs';
 import { main as unstick } from './unstick.mjs';
+import { stopGate } from './fleet-stop.mjs';
 
 export const SWARM_QUIET_MS = 2 * 3600_000;
 export const APPROVE_CAP = 25; // CodeRabbit's `approve` command, per repo per hour
@@ -180,7 +181,7 @@ export async function sweep({ run = gh, repos, tiers = {}, dry = true, max = 10,
 
 export async function main(argv = process.argv.slice(2)) {
     const { values: o } = parseArgs({ args: argv, options: { 'dry-run': { type: 'boolean' }, owner: { type: 'string' }, max: { type: 'string' } } });
-    if (process.env.IMPS_MERGE_SWEEP === '0' || !roleGate('merge', { name: 'merge-sweep' })) return [];
+    if (process.env.IMPS_MERGE_SWEEP === '0' || !roleGate('merge', { name: 'merge-sweep' }) || !stopGate('merge-sweep', { argv })) return [];
     const base = homeConfig();
     const owners = resolveQueueOwners(base, o.owner ?? null, 'nitsuah');
     const config = withLeases(base, gh, { owners });

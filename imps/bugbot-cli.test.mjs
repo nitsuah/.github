@@ -24,6 +24,8 @@ const args = process.argv.slice(2);
 fs.appendFileSync(process.env.GH_LOG, JSON.stringify(args) + '\\n');
 const line = args.join(' ');
 const rule = JSON.parse(fs.readFileSync(process.env.GH_RULES, 'utf8')).find((r) => line.includes(r[0]));
+// mergePr reads the fleet stop issues first: none open.
+if (!rule && line.includes('/issues?state=open&creator=')) process.stdout.write('[]');
 if (!rule) process.exit(0);
 if (rule[2]) { process.stderr.write(rule[1]); process.exit(rule[2]); }
 process.stdout.write(rule[1]);
@@ -96,7 +98,8 @@ async function bugbot(args, { ghRules, answer = '', config = null, env = {} }) {
         child.stderr.on('data', (d) => { err += d; });
         const code = await new Promise((r) => child.on('close', r));
         const lines = (f) => (existsSync(f) ? readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
-        const calls = lines(join(dir, 'gh.log')).map((a) => a.map((x) => (x.startsWith('query=query(') ? 'query=PR_QUERY' : x)));
+        // The fleet stop read (fleet-stop.mjs, covered in fleet-stop.test.mjs) is not part of what this characterizes.
+        const calls = lines(join(dir, 'gh.log')).filter((a) => !String(a[1]).includes('/issues?state=open&creator=')).map((a) => a.map((x) => (x.startsWith('query=query(') ? 'query=PR_QUERY' : x)));
         const events = lines(join(home, 'bugbot.jsonl')).map(({ at, ...e }) => e);
         return { code, out, err: err.trim(), calls, events, prompts };
     } finally {

@@ -50,6 +50,7 @@ import { followupSweep } from './followup.mjs';
 import { isSwarmBranch } from './lease.mjs';
 import { ghOnHead, trustedAuthors, statusDescription, writeStatus, dismissCodeRabbit } from './bugbot-head.mjs';
 import { runReview, carryOverVerdict } from './bugbot-review.mjs';
+import { stopGate } from './fleet-stop.mjs';
 
 const [cmd = 'sweep', target] = positionals;
 
@@ -418,7 +419,7 @@ async function main() {
         console.log(JSON.stringify({ pr: pr.url, head: pr.headSha, ok, risk, reviewGate: verdict, riskGate }, null, 2));
         process.exit(ok ? 0 : 3);
     }
-    if (!roleGate('bugbot', { name: `bugbot ${cmd}` })) return;
+    if (!roleGate('bugbot', { name: `bugbot ${cmd}` }) || !stopGate(`bugbot ${cmd}`)) return;
     // Without its own identity bugbot cannot tell its reviews from pasted markers, so none would ever count:
     // stop loudly instead of posting reviews that can never pass the gate.
     if (!trustedAuthors().length) {
@@ -456,6 +457,7 @@ async function main() {
     const budget = { left: Number(o.max ?? C.maxPerSweep) };
     const results = [];
     await eachLimit(prs, C.parallel, async (p) => {
+        if (!stopGate('bugbot sweep')) return; // a sweep is long: look again before each PR
         try {
             results.push(await handle(p.slug, p.number, { budget, pr: p }));
         } catch (e) {

@@ -12,6 +12,7 @@ import { plainAnswer } from './planner.mjs';
 import { chat } from './chat.mjs';
 import { DEFAULT_MODEL, maxOnlyRefusal } from './job-model.mjs';
 import { roleGate } from './roles.mjs';
+import { stopGate } from './fleet-stop.mjs';
 
 export const RISK_ACK_MARK = '<!-- imp-risk-ack -->';
 export const HOLD_MARK = '<!-- imp-risk-hold -->';
@@ -179,7 +180,7 @@ export function staleAck({ repo, pr, head, labels = [], dry = false, run = gh })
     } catch (e) { return `could not check which head ${RISK_ACK_LABEL} covers: ${String(e.message).slice(0, 160)}`; }
 }
 
-export async function main(argv = process.argv.slice(2), { run = gh, ask = askModel, print = console.log, gate = () => roleGate('merge', { name: 'risk-ack' }) } = {}) {
+export async function main(argv = process.argv.slice(2), { run = gh, ask = askModel, print = console.log, gate = () => roleGate('merge', { name: 'risk-ack' }) && stopGate('risk-ack') } = {}) {
     const dry = argv.includes('--dry-run');
     const [repo, pr, ...rest] = argv.filter((a) => a !== '--dry-run');
     if (rest.length || !/^[\w.-]+\/[\w.-]+$/.test(repo || '') || !/^\d+$/.test(pr || '')) { print('usage: risk-ack.mjs <owner/repo> <pr> [--dry-run]'); return 2; }

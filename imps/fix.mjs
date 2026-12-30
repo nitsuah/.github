@@ -33,6 +33,7 @@ import { expectedFamilies } from './served-model.mjs';
 import { maxOnlyRefusal, runModel } from './job-model.mjs';
 import { scopeProblem } from './scope.mjs';
 import { answeredOnly, feedbackLeft, freshGate, salvageDecisions, salvageOn, withoutEmptyFixes } from './fix-salvage.mjs';
+import { stopGate } from './fleet-stop.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const { values: o, positionals: [id] } = parseArgs({
@@ -45,6 +46,7 @@ const { values: o, positionals: [id] } = parseArgs({
     },
 });
 const dry = o['dry-run'];
+if (!stopGate('fix')) process.exit(0); // before any model round or push (fleet-stop.mjs)
 const r = rows().find((x) => x.id === id);
 if (!r?.pr) throw new Error(`run ${id} has no PR`);
 const slug = r.pr.replace(/^https:\/\/github\.com\//, '').replace(/\/pull\/\d+$/, '');
