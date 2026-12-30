@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mergePr, HOLD_LABEL } from './merge.mjs';
-import { UNJAM_HOLD_LABELS } from './bugbot-unjam.mjs';
+import { UNJAM_HOLD_LABELS, planUnjam } from './bugbot-unjam.mjs';
+import { assessPr } from './guards/demonguard.mjs';
 
 const attempt = (view) => {
     const calls = [];
@@ -9,7 +10,7 @@ const attempt = (view) => {
     const res = mergePr({ run, repo: 'nitsuah/fire', pr: 7, headSha: 'abc', body: 'x', config: {}, env: {} });
     return { res, merged: calls.some((c) => c[1] === 'merge') };
 };
-const labels = (...names) => ({ code: 0, out: JSON.stringify({ labels: names.map((name) => ({ name })) }), err: '' });
+const labels = (...names) => ({ code: 0, out: JSON.stringify({ labels: names.map((name) => ({ name })), reviews: [] }), err: '' });
 
 test('a PR labelled security-review is held with a reason and never merged', () => {
     const { res, merged } = attempt(labels('imp', HOLD_LABEL));
@@ -22,7 +23,7 @@ test('labels that cannot be read hold the PR', () => {
     for (const view of [{ code: 1, out: '', err: 'boom' }, { code: 0, out: 'not json', err: '' }]) {
         const { res, merged } = attempt(view);
         assert.equal(merged, false);
-        assert.match(res.err, /could not read the PR labels/);
+        assert.match(res.err, /could not read the PR labels and reviews/);
     }
 });
 
@@ -34,4 +35,31 @@ test('other labels merge as before', () => {
 
 test('bugbot unjam also leaves a held PR alone', () => {
     assert.ok(UNJAM_HOLD_LABELS.includes(HOLD_LABEL));
+});
+
+test('needs-human, imp:failed, hold and do-not-merge hold every merge path', () => {
+    for (const name of ['needs-human', 'imp:failed', 'hold', 'do-not-merge']) assert.equal(attempt(labels(name)).res.err, `held by the ${name} label`);
+});
+
+const reviewed = (...reviews) => ({ code: 0, out: JSON.stringify({ labels: [], reviews: reviews.map(([login, state]) => ({ author: { login }, state })) }), err: '' });
+
+test('a review still requesting changes holds the merge; a later comment does not lift it, an approval or dismissal does', () => {
+    assert.match(attempt(reviewed(['alice', 'CHANGES_REQUESTED'], ['alice', 'COMMENTED'], ['bob', 'APPROVED'])).res.err, /requests changes/);
+    for (const lift of ['APPROVED', 'DISMISSED']) assert.equal(attempt(reviewed(['alice', 'CHANGES_REQUESTED'], ['alice', lift])).merged, true);
+    assert.equal(attempt({ code: 0, out: '{"labels":[]}', err: '' }).merged, false, 'reviews that were not returned are unknown');
+});
+
+test('unjam leaves a parked PR alone; only on high risk is imp:needs-human its own automatic label', () => {
+    const ok = { headSha: 'h', crStatus: { state: 'silent', stalled: true }, bugbot: { sha: 'h', verdict: 'approve' }, checksGreen: true, risk: 'low', trustedAuthor: true, crossRepository: false, historyComplete: true };
+    assert.equal(planUnjam(ok).action, 'merge');
+    for (const name of ['needs-human', 'imp:failed', 'imp:needs-human']) assert.match(planUnjam({ ...ok, labels: [{ name }] }).reason, /held by/);
+    assert.equal(planUnjam({ ...ok, risk: 'high', ownerAcked: true, labels: [{ name: 'imp:needs-human' }] }).action, 'merge');
+    assert.match(planUnjam({ ...ok, risk: 'high', labels: [{ name: 'needs-human' }] }).reason, /held by/);
+});
+
+test('demonguard: an approval of an older commit, or one with no recorded commit, is not an approval of the head', () => {
+    const now = Date.parse('2026-12-20T12:00:00Z');
+    const base = { now, createdAt: new Date(now - 3600_000).toISOString(), verdict: 'approve', checks: [{ name: 't', state: 'SUCCESS' }], trust: { ok: true, reason: 't' }, risk: 'low', headSha: 'new' };
+    assert.equal(assessPr({ ...base, reviewedSha: 'new' }).action, 'merge');
+    for (const reviewedSha of ['old', undefined]) assert.equal(assessPr({ ...base, reviewedSha }).action, 'rereview');
 });

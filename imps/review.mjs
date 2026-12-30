@@ -43,9 +43,16 @@ o.model ||= reviewModelFor(slug);
 const prNumber = r.pr.match(/\/pull\/(\d+)/)[1];
 const issue = JSON.parse(sh('gh', ['issue', 'view', String(r.issue), '-R', slug, '--json', 'title,body']).out || '{}');
 const brief = r.brief ? readFileSync(r.brief, 'utf8') : '(no brief recorded)';
-const base = r.baseSha || git(r.worktree, 'merge-base', 'HEAD', `origin/${r.base || 'main'}`).out;
-const stat = git(r.worktree, 'diff', '--stat', '--no-renames', `${base}..HEAD`).out;
-let diff = git(r.worktree, 'diff', '--no-renames', `${base}..HEAD`).out;
+// The verdict is recorded against the PR's head, so that is what is read, even when someone else pushed past this worktree.
+const head = sh('gh', ['pr', 'view', r.pr, '--json', 'headRefOid', '--jq', '.headRefOid']).out.trim();
+if (!head) throw new Error('could not read the PR head');
+const local = git(r.worktree, 'rev-parse', 'HEAD').out.trim() === head;
+if (!local && git(r.worktree, 'fetch', '-q', 'origin', r.base || 'main', `pull/${prNumber}/head`).code) throw new Error('could not fetch the PR head');
+const base = (local && r.baseSha) || git(r.worktree, 'merge-base', head, `origin/${r.base || 'main'}`).out;
+if (!base) throw new Error('could not find the merge base of the PR head');
+const stat = git(r.worktree, 'diff', '--stat', '--no-renames', `${base}..${head}`);
+let diff = git(r.worktree, 'diff', '--no-renames', `${base}..${head}`).out;
+if (stat.code || !diff) throw new Error('could not diff the PR head'); // an empty diff would approve code nobody read
 if (diff.length > 60_000) diff = diff.slice(0, 60_000) + '\n… (diff truncated; Read the files for the rest)';
 
 const prompt = [
@@ -54,7 +61,7 @@ const prompt = [
     // reviewer used to block PRs for following a corrected brief (vhs#192, 2026-11-19).
     `---\n\n## The brief the imp was given (this is the scope)\n\n${brief.slice(0, 8000)}`,
     `## Issue ${slug}#${r.issue}: ${issue.title || ''} (background; the brief above wins where they differ)\n\n${(issue.body || '').slice(0, 6000)}`,
-    `## The PR diff (${r.pr})\n\n\`\`\`\n${stat}\n\`\`\`\n\n\`\`\`diff\n${diff}\n\`\`\``,
+    `## The PR diff (${r.pr})\n\n\`\`\`\n${stat.out}\n\`\`\`\n\n\`\`\`diff\n${diff}\n\`\`\``,
 ].join('\n\n');
 
 console.log(`reviewing ${r.pr} (${id})`);
@@ -93,7 +100,7 @@ ${CHAT_ONLY}${extra}` });
         if (!rv.error) break;
         console.log(`chat review unusable (${rv.error}, ${metrics.end}, maxTokens ${maxTokens})`);
     }
-    if (rv.error) mode = 'agent';
+    if (rv.error && local) mode = 'agent'; // a session reads the worktree, which must be the head
 }
 if (mode === 'agent') {
     const previous = metrics;
@@ -129,7 +136,7 @@ ${CHAT_ONLY}
 }
 const minutes = metrics.durationMs ? (metrics.durationMs / 60000).toFixed(1) : null;
 const record = {
-    at: new Date().toISOString(), mode, model: o.model, transcript, end: metrics.end, turns: metrics.turns, minutes: Number(minutes),
+    at: new Date().toISOString(), sha: head, mode, model: o.model, transcript, end: metrics.end, turns: metrics.turns, minutes: Number(minutes),
     served: metrics.served, tokens: metrics.tokens, toolErrors: metrics.toolErrors,
 };
 if (rv.error) {

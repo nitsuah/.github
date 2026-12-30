@@ -39,7 +39,7 @@ export const HUMAN_AFTER_MS = 24 * 3600_000;
  * @param {boolean} [p.botChangesRequested]  a bot's latest review is CHANGES_REQUESTED
  * @param {number} [p.openThreads]      unresolved review threads
  */
-export function assessPr({ now = Date.now(), createdAt, state = 'OPEN', mergeState = '', checks = [], verdict, trust = { ok: false, reason: 'trust unknown' }, botChangesRequested = false, openThreads = 0, minAgeMs = MIN_AGE_MS, humanAfterMs = HUMAN_AFTER_MS, reviewedAt, lastCommitAt, risk, riskNeedsHuman = true, isDraft = false } = {}) {
+export function assessPr({ now = Date.now(), createdAt, state = 'OPEN', mergeState = '', checks = [], verdict, trust = { ok: false, reason: 'trust unknown' }, botChangesRequested = false, openThreads = 0, minAgeMs = MIN_AGE_MS, humanAfterMs = HUMAN_AFTER_MS, reviewedAt, lastCommitAt, risk, riskNeedsHuman = true, isDraft = false, reviewedSha, headSha } = {}) {
     if (state !== 'OPEN') return { action: 'none', reason: `PR is ${state.toLowerCase()}` };
     // A salvaged draft is the fix sweep's until a round passes the gate and marks it ready: no review, no merge.
     if (isDraft) return now - (Date.parse(createdAt || '') || now) >= humanAfterMs ? { action: 'needs-human', reason: 'still a draft after a day of fix rounds' } : { action: 'wait-fix', reason: 'draft; the fix-sweep is finishing it' };
@@ -53,6 +53,8 @@ export function assessPr({ now = Date.now(), createdAt, state = 'OPEN', mergeSta
     if (!verdict) return old ? { action: 'needs-human', reason: 'no imp review could be recorded for over a day' } : { action: 'rereview', reason: 'no imp review is recorded' };
     // A fix round pushed after the recorded review: that verdict is stale. Re-run the reviewer instead of waiting a day for a human.
     if (verdict !== 'approve' && Date.parse(lastCommitAt) > Date.parse(reviewedAt)) return { action: 'rereview', reason: 'the PR changed since the last imp review (a fix round pushed)' };
+    // An approval covers only the commit it read. A row with no sha (an older kit's) proves nothing.
+    if (verdict === 'approve' && reviewedSha !== headSha) return { action: 'rereview', reason: 'the approving review was of another commit' };
     if (verdict !== 'approve') return old ? { action: 'needs-human', reason: `review ${verdict} for over a day` } : { action: 'wait-fix', reason: `review was ${verdict}; the fix-sweep handles it` };
     const ev = evaluateChecks(checks);
     if (!ev.green) return old ? { action: 'needs-human', reason: `checks not green for over a day (${ev.reason})` } : { action: 'wait', reason: `checks: ${ev.reason}` };
@@ -132,7 +134,7 @@ export async function main() {
         });
         if (!dry && !(pr.labels || []).some((l) => l.name === `risk:${risk}`)) applyRiskLabel(r.pr, slug, risk);
         const trust = mayAutoMerge({ repo: r.repo, reviewVerdict: verdict, rows: ledger, trust: threshold, githubCount, githubSeedError, gate: r.gate, risk });
-        const a = assessPr({ createdAt: pr.createdAt, state: pr.state, mergeState: pr.mergeStateStatus, checks, verdict, trust, botChangesRequested, openThreads, minAgeMs, reviewedAt: r.review?.at, lastCommitAt: (pr.commits || []).at(-1)?.committedDate, risk, riskNeedsHuman, isDraft: !!pr.isDraft });
+        const a = assessPr({ createdAt: pr.createdAt, state: pr.state, mergeState: pr.mergeStateStatus, checks, verdict, trust, botChangesRequested, openThreads, minAgeMs, reviewedAt: r.review?.at, lastCommitAt: (pr.commits || []).at(-1)?.committedDate, risk, riskNeedsHuman, isDraft: !!pr.isDraft, reviewedSha: r.review?.sha, headSha: pr.headRefOid });
         summary.assessed++;
         summary.actions[a.action] = (summary.actions[a.action] || 0) + 1;
         const tag = `${r.repo}#${num}`;
