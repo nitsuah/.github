@@ -152,7 +152,8 @@ if (sweepOnly) {
             .filter((p) => !p.labels.some((l) => l.name === 'imp:needs-human'));
         if (o.sweep !== 'tail') await reviewWhile(() => fixSweep(openImp, { onlyDue: !o.sweep }), () => bugbotSweep(['--skip-imp']));
         await bugbotSweep();
-        if (o.sweep === 'full') await demonguard(); // the cycle that handed this off skipped it
+        // Whoever holds the sweep lock runs demonguard, after its fix sweep: a tick too, so ticks cannot starve it.
+        if (o.sweep !== 'tail') await demonguard();
     } catch (e) {
         log({ event: 'sweep-tick-error', error: String(e.message).slice(0, 200) });
     }
@@ -221,8 +222,8 @@ if (!overflow) {
     else if (sweepHeld) await reviewWhile(() => fixSweep(openImp), () => bugbotSweep(['--skip-imp']));
     else log({ event: 'fix-sweep-skip', reason: 'a sweep tick is running the PR sweeps' });
 
-    // Detached, demonguard runs in the sweep process instead: here it could merge a PR a fix round is still writing.
-    if (!detached) await demonguard();
+    // Only under the sweep lock: without it (detached, or a tick holds it) a fix round may be writing the PR it would merge.
+    if (sweepHeld) await demonguard();
 
     // bugbot: early backup when CodeRabbit stalls a PR (rate-limit text at once; silent head after
     // 5 min; pending check after 10). Not alongside a working CodeRabbit. `bugbot.always=true` or
