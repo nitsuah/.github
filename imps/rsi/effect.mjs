@@ -20,14 +20,15 @@ export function signatureRate(rows, sig, from, to, cause) {
  * filed: rsi.jsonl rows { at, key, url }; closed: { [url]: closedAt | null } (null = open; a missing url = unknown).
  * -> one row per gate signature, judged by its newest issue: { key, sig, url, verdict, closedAt, before, after }
  *    open | unknown | too-early | quiet (under minHits since the close) | better (under `keep` of the old rate)
- *    still-failing (file it again) | gave-up (still failing after maxTries issues: a person decides)
+ *    still-failing (file it again) | gave-up (still failing after maxTries issues: a person decides) | dropped (closed "not planned")
  */
-export function reviewFixes({ filed = [], closed = {}, rows = [], now = Date.now(), config = EFFECT } = {}) {
+export function reviewFixes({ filed = [], closed = {}, dropped = new Set(), rows = [], now = Date.now(), config = EFFECT } = {}) {
     const newest = new Map(), tries = {};
     for (const f of filed) if (String(f.key).startsWith('gate:')) { newest.set(f.key, f); tries[f.key] = (tries[f.key] || 0) + 1; }
     return [...newest.values()].map((f) => {
         const [sig, cause] = f.key.slice('gate:'.length).split(CAUSE_SEP);
         const row = { key: f.key, sig, ...(cause ? { cause } : {}), url: f.url, tries: tries[f.key], closedAt: closed[f.url] ?? null };
+        if (row.closedAt && dropped.has(f.url)) return { ...row, verdict: 'dropped' }; // closed "not planned": a person decided
         if (!row.closedAt) return { ...row, verdict: f.url in closed ? 'open' : 'unknown' };
         const at = Date.parse(f.at), done = Date.parse(row.closedAt);
         const before = signatureRate(rows, sig, at - config.windowDays * DAY, at, cause);
