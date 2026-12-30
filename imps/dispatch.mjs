@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync, existsSync, rmSync, statSync, renameSync, 
 import { spawnSync } from 'node:child_process';
 import { releaseLock } from './locks.mjs';
 import { join } from 'node:path';
-import { isPidAlive, sharedLanes, tailSweepDue, sweepDue, reviewWhile, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, STALE_ON_CLOSE, duplicateImpPrs, resolveImpsCodeRoot, targetCheckout, cloneMissingCheckout, outcomeFromPr, COMMIT_RECOVERY_IN_PROGRESS, repoSlug, normalizeModelStrategy } from './lib.mjs';
+import { isPidAlive, sharedLanes, tailSweepDue, sweepDue, reviewWhile, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, STALE_ON_CLOSE, duplicateImpPrs, lockBusyRepos, resolveImpsCodeRoot, targetCheckout, cloneMissingCheckout, outcomeFromPr, COMMIT_RECOVERY_IN_PROGRESS, repoSlug, normalizeModelStrategy } from './lib.mjs';
 import { quotaHold } from './quota-gate.mjs';
 import { machineConfig } from './job-model.mjs';
 import { parseImpResult } from './router-switch-park.mjs';
@@ -32,7 +32,8 @@ import { killWorkerTree, liveWorkers, node, readLedger } from './dispatch-proc.m
 import { markThisDispatcherDead, releaseStrandedClaims } from './dispatch-claims.mjs';
 import { requeueRouterSwitchParks, clearStaleLabels, degradedCycle } from './dispatch-sweeps.mjs';
 import { work } from './dispatch-work.mjs';
-import { keeper, lockInfo, acquire, overflow, SWEEP_LOCK, sweepOnly, myBusy, myPicks, markBusy, markPicks, otherBusy, reserveRepo, tailText } from './dispatch-lock.mjs';
+import { keeper, lockInfo, acquire, overflow, SWEEP_LOCK, sweepOnly, myBusy, myPicks, markBusy, markPicks, otherBusy, reserveRepo, tailText, liveLockText } from './dispatch-lock.mjs';
+import { startSweeps } from './dispatch-sweeper.mjs';
 import { pickCycle } from './dispatch-pick.mjs';
 import { stopState } from './fleet-stop.mjs';
 
@@ -129,15 +130,29 @@ async function bugbotSweep(args = []) {
     }
 }
 
+// demonguard: the deterministic watch over imp PRs that linger. imp.mjs decides about auto-merge once, when it
+// opens a PR, so anything not ready then sat open and ate the open-PR cap. Kill switch: IMPS_DEMONGUARD=0.
+async function demonguard() {
+    if (process.env.IMPS_DEMONGUARD === '0' || dry) return;
+    try {
+        // node() resolves { code, out } and never rejects, so a crash only shows in code.
+        const dg = await node(['demonguard'], 'demonguard.mjs');
+        if (dg.code) log({ event: 'demonguard-error', code: dg.code, out: String(dg.out || '').slice(-300) });
+    } catch (e) {
+        log({ event: 'demonguard-error', error: String(e.message).slice(0, 200) });
+    }
+}
+
 // A sweep tick: release stranded claims, then the fix sweep and bugbot, then exit. Never picks or runs an imp.
 if (sweepOnly) {
     try {
-        const reclaimed = await releaseStrandedClaims(readLedger());
+        const reclaimed = o.sweep ? [] : await releaseStrandedClaims(readLedger()); // a handed-off sweep's parent does this
         if (reclaimed.length) console.log(`reclaimed ${reclaimed.length}: ${reclaimed.join(', ')}`);
         const openImp = searchOwners('prs', ['--state', 'open', '--label', 'imp', '--limit', '100', '--json', 'url,labels,body,number,repository,updatedAt'])
             .filter((p) => !p.labels.some((l) => l.name === 'imp:needs-human'));
-        await reviewWhile(() => fixSweep(openImp, { onlyDue: true }), () => bugbotSweep(['--skip-imp']));
+        if (o.sweep !== 'tail') await reviewWhile(() => fixSweep(openImp, { onlyDue: !o.sweep }), () => bugbotSweep(['--skip-imp']));
         await bugbotSweep();
+        if (o.sweep === 'full') await demonguard(); // the cycle that handed this off skipped it
     } catch (e) {
         log({ event: 'sweep-tick-error', error: String(e.message).slice(0, 200) });
     }
@@ -199,21 +214,15 @@ if (!overflow) {
 
     const openImp = openImpAll.filter((p) => !p.closed && !p.labels.some((l) => l.name === 'imp:needs-human'));
     // The fix sweep and bugbot run under the sweep lock, so a sweep tick never runs them alongside this cycle.
-    const sweepHeld = acquire(SWEEP_LOCK, { ...lockInfo, sweep: true });
-    if (sweepHeld) await reviewWhile(() => fixSweep(openImp), () => bugbotSweep(['--skip-imp']));
+    // They run in a process of their own, so picking below does not wait for them; `detached` null runs them here.
+    const detached = dry ? null : startSweeps({ home: HOME, here: HERE, mode: 'full', config: HOME_CONFIG });
+    const sweepHeld = !detached && acquire(SWEEP_LOCK, { ...lockInfo, sweep: true });
+    if (detached) { lastBugbotSweepAt = Date.now(); log({ event: 'sweeps-detached', pid: detached }); }
+    else if (sweepHeld) await reviewWhile(() => fixSweep(openImp), () => bugbotSweep(['--skip-imp']));
     else log({ event: 'fix-sweep-skip', reason: 'a sweep tick is running the PR sweeps' });
 
-    // demonguard: the deterministic watch over imp PRs that linger. imp.mjs decides about auto-merge once, when it
-    // opens a PR, so anything not ready then sat open and ate the open-PR cap. Kill switch: IMPS_DEMONGUARD=0.
-    if (process.env.IMPS_DEMONGUARD !== '0' && !dry) {
-        try {
-            // node() resolves { code, out } and never rejects, so a crash only shows in code.
-            const dg = await node(['demonguard'], 'demonguard.mjs');
-            if (dg.code) log({ event: 'demonguard-error', code: dg.code, out: String(dg.out || '').slice(-300) });
-        } catch (e) {
-            log({ event: 'demonguard-error', error: String(e.message).slice(0, 200) });
-        }
-    }
+    // Detached, demonguard runs in the sweep process instead: here it could merge a PR a fix round is still writing.
+    if (!detached) await demonguard();
 
     // bugbot: early backup when CodeRabbit stalls a PR (rate-limit text at once; silent head after
     // 5 min; pending check after 10). Not alongside a working CodeRabbit. `bugbot.always=true` or
@@ -362,7 +371,7 @@ if (picked.length) {
     // by queue depth and the last hour's infra (429/503) rate.
     if (reclaimDockerCache()) { log({ event: 'docker-cache-dropped' }); await new Promise((r) => { setTimeout(r, 20_000); }); }
     const { base, burst } = machineLanes(HOME_CONFIG); // sized to this machine (capacity.mjs)
-    const running = readLedger().filter((r) => !r.endedAt && r.machine === MACHINE && isPidAlive(r.pid)).length + Number(baseCheckBusy(HOME)); // a groom base check holds a lane
+    const running = readLedger().filter((r) => !r.endedAt && r.machine === MACHINE && isPidAlive(r.pid)).length + Number(baseCheckBusy(HOME)) + Number(lockBusyRepos(liveLockText(SWEEP_LOCK)).length > 0); // a base check or a fix round holds a lane
     const lanes = o.concurrency !== undefined
         ? Math.max(1, Math.min(Number(o.concurrency), pool.length))
         : sharedLanes(floatConcurrency({ base, burst, repos: pool.length, rows: readLedger() }), running, base + burst);
@@ -415,7 +424,9 @@ if (overflow) process.exit(0);
 // they ran, instead of waiting for the next cycle. Same sweep lock; skipped if a sweep tick holds it. IMPS_BUGBOT_TAIL=0.
 {
     const tail = tailSweepDue({ env: process.env, lastSweepAt: lastBugbotSweepAt });
-    if (tail.ok && !dry && acquire(SWEEP_LOCK, { ...lockInfo, sweep: true })) {
+    const handed = tail.ok && !dry ? startSweeps({ home: HOME, here: HERE, mode: 'tail', config: HOME_CONFIG }) : null;
+    if (handed) log({ event: 'bugbot-tail-sweep', reason: tail.reason, pid: handed });
+    else if (tail.ok && !dry && acquire(SWEEP_LOCK, { ...lockInfo, sweep: true })) {
         log({ event: 'bugbot-tail-sweep', reason: tail.reason });
         await bugbotSweep();
         releaseLock(SWEEP_LOCK, lockInfo);
