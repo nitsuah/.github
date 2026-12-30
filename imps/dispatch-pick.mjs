@@ -8,6 +8,7 @@ import { feedbackEligible, feedbackSection, parseBrief, parseDepends, unmetDepen
 import { DEFAULTS } from './defaults.mjs';
 import { claimRows, dayCapped } from './attempts.mjs';
 import { maxOnlyRefusal } from './job-model.mjs';
+import { timeoutHold } from './timeouts.mjs';
 import { repoSigCooling } from './run-signature.mjs';
 import { HOME, HOME_CONFIG, o, briefAuthors, perRepo, dry, MACHINE, PROVENANCE, log, gh, ghJson, githubNow } from './dispatch-ctx.mjs';
 import { relabel, comment } from './dispatch-github.mjs';
@@ -143,6 +144,21 @@ This issue is labelled \`ux-review\` (visual work: promo spots, screenshots), wh
     const briefAt = briefCommentAt(comments, { allowedAuthors: briefAuthors });
     i.briefAt = briefAt;
     i.elsewhere = claimRows(comments, i.repo, i.number, MACHINE); // other machines' failed runs count too
+    // A brief that hit the run limit twice, on any machine, does not run again (timeouts.mjs, #1108).
+    const hold = timeoutHold({ comments, rows: readLedger(), repo: i.repo, issue: i.number, allowedAuthors: briefAuthors });
+    if (hold) {
+        log({ event: 'timeout-rebrief', repo: i.repo, number: i.number, runs: hold.runs });
+        if (!dry) {
+            try {
+                // The note first: without it the issue keeps imp:ready, so a later cycle posts it.
+                if (hold.note) comment(i.repo, i.number, hold.note);
+                relabel(i.repo, i.number, 'imp:failed', ['imp:ready']);
+            } catch (e) {
+                log({ event: 'issue-note-error', repo: i.repo, number: i.number, error: e.message });
+            }
+        }
+        continue;
+    }
     // Rate-limit cooldown: the issue stays imp:ready but is not picked until the old runs age out.
     if (infraCooling(readLedger(), i.repo, i.number)) {
         log({ event: 'infra-cooldown', repo: i.repo, number: i.number });

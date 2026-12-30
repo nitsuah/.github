@@ -88,6 +88,7 @@ if (cmd === 'run') {
     if (flaky) set(args[0], { model: 'p/aaa-1', metrics: { end: 'success', turns: 30, toolTurns: 30, toolErrors: 99, served: ['m'] } });
     const pass = !flaky && !fs.existsSync(dir + '/fail-gate');
     const noop = !pass && !flaky && fs.readFileSync(dir + '/fail-gate', 'utf8') === 'noop';
+    if (!pass && !flaky && fs.readFileSync(dir + '/fail-gate', 'utf8') === 'timeout') set(args[0], { metrics: { end: 'killed-timeout', turns: 18, toolTurns: 18, firstEditTurn: 3, served: ['m'], durationMs: 900000 } });
     set(args[0], { gate: { pass, reasons: pass ? [] : [noop ? 'no commits' : 'tests exit 1'], testTail: noop ? '' : 'boom' }, ...(noop ? { metrics: { end: 'success', turns: 1, toolTurns: 1, served: ['m'] } } : {}) });
 } else if (cmd === 'pr') {
     const r = rows().find((x) => x.id === args[0]);
@@ -224,6 +225,36 @@ test('an issue that keeps failing gets two runs across the fleet, not two per ma
     for (const m of ['control', 'desk1', 'desk2', 'control', 'desk1']) await f.run(m);
     assert.equal(f.work().length, 2);
     assert.deepEqual(f.issue(1).labels, ['imp:failed']);
+});
+
+test('a brief that hit the time limit twice never runs a third time, on any machine, however it is requeued', posix, async (t) => {
+    const f = await fleet(t, [['one', 1]]);
+    writeFileSync(join(f.dir, 'fail-gate'), 'timeout');
+    await f.run('control');
+    assert.deepEqual(f.issue(1).labels, ['imp:ready'], 'the first timeout gets one retry');
+    await f.run('desk1');
+    assert.deepEqual(f.issue(1).labels, ['imp:failed']);
+    const note = () => f.issue(1).comments.filter((c) => c.body.startsWith('<!-- imp-timeout-rebrief -->'));
+    assert.equal(note().length, 1);
+    assert.match(note()[0].body, /kept in the runner's local ledger/);
+    assert.doesNotMatch(note()[0].body, /boom/, 'raw output is not posted unless the machine opted in');
+    // Requeued as felguard does it: the same brief posted again with a "Start here" section, which resets the attempt cap.
+    const requeue = (edit) => {
+        const s = f.gh();
+        const i = s.items[0];
+        const brief = i.comments.find((c) => c.body.startsWith('<!-- imp-brief -->'));
+        const at = new Date().toISOString();
+        i.comments.push({ ...brief, id: ++s.seq, createdAt: at, created_at: at, body: edit(brief.body) });
+        i.labels = ['imp:ready'];
+        writeFileSync(join(f.dir, 'gh.json'), JSON.stringify(s));
+    };
+    requeue((b) => b.replace('Change src/a.js.', '## Start here (felguard)\nPrevious attempt: test failed.\n1. Open `src/a.js` first.\n\nChange src/a.js.'));
+    await f.run('desk2'); // this machine's ledger is empty: GitHub alone says no
+    assert.equal(f.work().length, 2);
+    assert.deepEqual(f.issue(1).labels, ['imp:failed']);
+    requeue((b) => b.replace('Change src/a.js.', 'Change only the default in src/a.js.'));
+    await f.run('desk2');
+    assert.equal(f.work().length, 3, 'a brief that asks for something else runs');
 });
 
 test('do-nothing runs on other machines use up the same free retries', posix, async (t) => {
