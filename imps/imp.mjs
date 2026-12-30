@@ -163,7 +163,7 @@ async function run() {
 
     if (scripted) return finishRun(id, meta, scriptRun(id, wt, bm, row.scope));
     // Containers a killed dispatcher's runs left behind would hold the node_modules volume this run needs.
-    removeRunContainers(rows().filter((x) => !x.endedAt && x.pid && !isPidAlive(x.pid)).map((x) => x.worktree));
+    removeRunContainers(rows().filter((x) => !x.endedAt && x.pid && !isPidAlive(x.pid) && !(x.gatePid && isPidAlive(x.gatePid))).map((x) => x.worktree));
     // Base preflight: run the brief's test once on the unchanged base, before any model time. A command that cannot run at
     // all (bad flag, missing script, broken docker build) ends `brief-broken` in seconds (vhs#178, 2026-11-19); an ordinary
     // failing test is expected on a bug's base and only recorded. Kill switch: IMPS_BASE_PREFLIGHT=0.

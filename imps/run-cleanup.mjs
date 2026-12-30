@@ -7,6 +7,11 @@ import { join } from 'node:path';
 
 const exec = (bin, args, opts = {}) => spawnSync(bin, args, { encoding: 'utf8', windowsHide: true, timeout: 30_000, ...opts });
 const base = (p) => String(p).split(/[\\/]/).filter(Boolean).at(-1) || '';
+// One spelling per directory: Docker Desktop reports a Windows path as C:\x, /host_mnt/c/x or /run/desktop/mnt/host/c/x.
+const mountPath = (p) => {
+    const s = String(p).replace(/\\/g, '/').replace(/^\/(?:run\/desktop\/mnt\/host|host_mnt)\//, '/').replace(/^([A-Za-z]):/, '/$1').replace(/\/+$/, '');
+    return /^\/[A-Za-z]\//.test(s) ? s.toLowerCase() : s; // drive paths are case-insensitive
+};
 // Only a run's own worktree (`<repo>-imp_<id>`): never a main checkout, whose containers may be someone's.
 export const isRunWorktree = (wt) => /-imp_\w/.test(base(wt));
 
@@ -29,27 +34,34 @@ export function stopTree(child, { run = exec, platform = process.platform, grace
         child.kill('SIGTERM');
         return () => {};
     }
-    const below = child.pid ? descendants(child.pid, run) : [];
+    const below = new Set(child.pid ? descendants(child.pid, run) : []);
     child.kill('SIGTERM');
     const finish = () => {
         clearTimeout(timer);
         for (const pid of below) { try { kill(pid, 'SIGKILL'); } catch { /* gone */ } }
     };
     // A child that ignores SIGTERM, or a grandchild holding its pipes, would keep the run open for ever.
-    const timer = setTimeout(() => { child.kill('SIGKILL'); finish(); }, graceMs);
+    const timer = setTimeout(() => {
+        if (child.pid) for (const pid of descendants(child.pid, run)) below.add(pid); // started since the first look
+        child.kill('SIGKILL');
+        finish();
+        // A process already re-parented is in neither list and can hold the pipes: stop waiting for it.
+        child.stdout?.destroy();
+        child.stderr?.destroy();
+    }, graceMs);
     timer.unref?.();
     return finish;
 }
 
 /** Removes containers that mount one of these run worktrees; returns their ids. */
 export function removeRunContainers(worktrees = [], run = exec) {
-    const names = new Set([worktrees].flat().filter((w) => w && isRunWorktree(w)).map(base));
-    if (!names.size) return [];
+    const roots = [worktrees].flat().filter((w) => w && isRunWorktree(w)).map(mountPath);
+    if (!roots.length) return [];
     const ids = String(run('docker', ['ps', '-aq']).stdout || '').split(/\s+/).filter(Boolean);
     if (!ids.length) return [];
     const mine = String(run('docker', ['inspect', '--format', '{{.Id}}|{{range .Mounts}}{{.Source}}|{{end}}', ...ids]).stdout || '')
         .split(/\r?\n/).filter(Boolean).map((l) => l.split('|'))
-        .filter(([, ...sources]) => sources.some((s) => s.split(/[\\/]/).some((part) => names.has(part))))
+        .filter(([, ...sources]) => sources.map(mountPath).some((s) => roots.some((r) => s === r || s.startsWith(`${r}/`))))
         .map(([id]) => id);
     if (mine.length) run('docker', ['rm', '-f', ...mine], { timeout: 60_000 });
     return mine;

@@ -19,7 +19,7 @@ test('only containers mounting this run\'s worktree are removed', () => {
     const run = (bin, args) => {
         calls.push([bin, ...args]);
         if (args[0] === 'ps') return { stdout: 'aaa\nbbb\n' };
-        if (args[0] === 'inspect') return { stdout: 'aaa|C:\\code\\one-imp_1_2_one|\nbbb|/code/one|\n' };
+        if (args[0] === 'inspect') return { stdout: 'aaa|/code/one-imp_1_2_one/app|\nbbb|/code/one|\nccc|/backup/one-imp_1_2_one|\n' };
         return { stdout: '' };
     };
     assert.deepEqual(removeRunContainers(['/code/one-imp_1_2_one'], run), ['aaa']);
@@ -49,4 +49,28 @@ test('stopping a run stops what it started', { skip: process.platform === 'win32
     await closed;
     for (let i = 0; i < 50 && isPidAlive(grandchild); i++) await new Promise((r) => { setTimeout(r, 100); });
     assert.equal(isPidAlive(grandchild), false);
+});
+
+test('Docker Desktop spellings of a Windows worktree match it', () => {
+    for (const source of ['C:\\Code\\one-imp_1_2_one', '/run/desktop/mnt/host/c/code/one-imp_1_2_one', '/host_mnt/c/code/one-imp_1_2_one']) {
+        const run = (bin, args) => ({ stdout: args[0] === 'ps' ? 'aaa\n' : args[0] === 'inspect' ? `aaa|${source}|\n` : '' });
+        assert.deepEqual(removeRunContainers(['c:\\code\\one-imp_1_2_one'], run), ['aaa'], source);
+    }
+});
+
+test('a process that keeps the pipes open cannot keep a stopped run waiting', { skip: process.platform === 'win32' ? 'taskkill does this on Windows' : false }, async (t) => {
+    // The grandchild is started detached and its parent exits, so it is in no descendant list but holds stdout.
+    const holder = "setInterval(() => {}, 1000)";
+    const middle = `const c = require('child_process').spawn(process.execPath, ['-e', '${holder}'], { stdio: ['ignore', 'inherit', 'ignore'], detached: true }); console.log(c.pid); c.unref();`;
+    const script = `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(middle)}], { stdio: 'inherit' }); setInterval(() => {}, 1000);`;
+    const child = spawn(process.execPath, ['-e', script], { stdio: ['ignore', 'pipe', 'pipe'] });
+    const stray = Number(await new Promise((r) => child.stdout.once('data', (d) => r(String(d).trim()))));
+    t.after(() => { try { process.kill(stray, 'SIGKILL'); } catch { /* gone */ } });
+    await new Promise((r) => { setTimeout(r, 300); });
+    const closed = new Promise((r) => child.once('close', r));
+    stopTree(child, { graceMs: 200 });
+    const alive = setTimeout(() => {}, 10_000);
+    await closed;
+    clearTimeout(alive);
+    assert.equal(isPidAlive(stray), true, 'it outlived the run, and the run still ended');
 });

@@ -18,6 +18,7 @@ export const ENOTEMPTY_WAIT_MS = Number(process.env.IMPS_ENOTEMPTY_WAIT_MS) >= 0
 
 export async function runGate(id) {
     const r = rows().find((x) => x.id === id);
+    update(id, { gatePid: process.pid }); // the stale-container sweep leaves a worktree with a live gate alone
     const { meta } = loadBrief(r.brief, r.worktree);
     const scope = gateScope(id, r, meta);
     if (!scope) return;
