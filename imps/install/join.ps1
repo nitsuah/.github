@@ -53,7 +53,8 @@ if (Test-Path -LiteralPath $claude) { Ok 'claude' } else { Bad 'claude' "npm $($
 if ($bad) { Write-Host "`n$bad missing. Fix those, open a new terminal and rerun." -ForegroundColor Red; exit 1 }
 
 & gh auth status 2>&1 | Out-Null
-if ($LASTEXITCODE -eq 0) { Ok 'gh signed in' } else { Bad 'gh not signed in' 'gh auth login' }
+$signedIn = $LASTEXITCODE -eq 0
+if ($signedIn) { Ok 'gh signed in' } else { Bad 'gh not signed in' 'gh auth login' }
 & docker info 2>&1 | Out-Null
 if ($LASTEXITCODE -eq 0) { Ok 'docker running' } else { Bad 'docker not running' 'Start Docker Desktop and turn on "Start when you sign in".' }
 
@@ -79,14 +80,20 @@ $fresh = -not $worked -and -not $workerConfig -and -not ($Main -and $config)
 # No `roles` means every role. With run history that is the control machine, which must not be demoted.
 if ($Main -and $workerConfig) { Bad "this PC is set up as a worker ($configPath)" 'To make it the main PC, move config.json away and rerun.' }
 if ($worked -and -not $workerConfig -and -not $Main) { Bad "this PC already runs imps with every role ($configPath)" 'It looks like the control PC: do not join it. To make it a worker, move config.json away and rerun.' }
+# Both reads need a sign-in: without one they crashed the script before it could say what to fix.
+if ($signedIn) {
 $beats = @(& gh issue list -R "$($Owners[0])/.github" --state open --search 'imps heartbeat in:title' --json title --jq '.[].title')
 if ($fresh -and ($beats | Where-Object { $_.Trim() -eq "imps heartbeat: $env:COMPUTERNAME" })) { Bad "another machine is already called $env:COMPUTERNAME" 'Rename this PC (Settings > System > About), restart, rerun.' }
 else { Ok "machine name $env:COMPUTERNAME; already in the fleet: $(($beats -replace 'imps heartbeat: ', '') -join ', ')" }
 
 # Claims expire on the clock: one that is far off would free another machine's live run.
-$date = (& gh api -i rate_limit | Select-String '^Date: (.+)$').Matches[0].Groups[1].Value
-$skew = [math]::Abs(((Get-Date).ToUniversalTime() - [DateTimeOffset]::Parse($date).UtcDateTime).TotalSeconds)
-if ($skew -gt 120) { Bad "clock is off by $([int]$skew) s" 'Settings > Time & language > Date & time > Sync now' } else { Ok 'clock matches GitHub' }
+$date = & gh api -i rate_limit | Select-String '^Date: (.+)$'
+if (-not $date) { Bad 'could not read the time from GitHub' 'Check the network, then rerun.' }
+else {
+    $skew = [math]::Abs(((Get-Date).ToUniversalTime() - [DateTimeOffset]::Parse($date.Matches[0].Groups[1].Value).UtcDateTime).TotalSeconds)
+    if ($skew -gt 120) { Bad "clock is off by $([int]$skew) s" 'Settings > Time & language > Date & time > Sync now' } else { Ok 'clock matches GitHub' }
+}
+}
 
 $saved = if ($env:NINEROUTER_URL) { $env:NINEROUTER_URL } else { Get-UserEnv 'NINEROUTER_URL' } # an old terminal does not see the saved one
 $url = if ($Main) { 'http://localhost:20128' } elseif ($RouterUrl) { $RouterUrl } elseif ($saved) { $saved } else { 'http://localhost:20128' }
