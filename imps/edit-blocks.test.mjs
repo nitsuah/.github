@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { extractEdits, applyEdits, editBlocksEnabled } from './edit-blocks.mjs';
+import { parseReply } from './bugbot-reply.mjs';
 
 const reply = [
     'Fixing the null check.',
@@ -93,7 +94,7 @@ test('kill switch and bugbot wiring', () => {
     assert.equal(editBlocksEnabled({}), true);
     assert.equal(editBlocksEnabled({ IMPS_EDIT_BLOCKS: '0' }), false);
     const bot = readFileSync(new URL('./bugbot-fixrun.mjs', import.meta.url), 'utf8');
-    assert.match(bot, /useEdits && metrics\.end === 'success' \? extractEdits/);
+    assert.match(bot, /askForFix\(\{ chat, ask, useEdits,/);
     assert.match(bot, /useEdits \? 'BUGBOT-FIX\.md' : 'BUGBOT-FIX-DIFF\.md'/);
     assert.match(bot, /realpathSync\(join\(dir, f\)\)/);
     assert.match(readFileSync(new URL('./BUGBOT-FIX-DIFF.md', import.meta.url), 'utf8'), /unified `diff --git` patch/);
@@ -129,8 +130,8 @@ test('a PR file named like an Object key is read, and two paths to one file reje
 });
 
 test('bugbot never parses a truncated auto-fix reply', () => {
+    const block = 'FILE: a.js\n<<<<<<< SEARCH\nx\n=======\ny\n>>>>>>> REPLACE';
+    for (const end of ['length', 'timeout']) assert.deepEqual(parseReply({ end, finalText: block }, { useEdits: true }), { edits: [], patch: null });
     const src = readFileSync(new URL('./bugbot-fixrun.mjs', import.meta.url), 'utf8');
-    assert.match(src, /const edits = useEdits && metrics\.end === 'success' \? extractEdits/);
-    assert.match(src, /let patch = edits\.length \|\| metrics\.end !== 'success' \? null : extractPatch/);
     assert.match(src, /applyEdits\(edits, read, \{ allowed: new Set\(prPaths\), resolve: inClone \}\)/);
 });

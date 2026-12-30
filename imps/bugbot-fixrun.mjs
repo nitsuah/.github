@@ -3,10 +3,11 @@
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { sh, git, chat } from './runner.mjs';
-import { editBlocksEnabled, extractEdits, applyEdits } from './edit-blocks.mjs';
+import { HOME, sh, git, chat } from './runner.mjs';
+import { editBlocksEnabled, applyEdits } from './edit-blocks.mjs';
+import { askForFix, saveRejected } from './bugbot-reply.mjs';
 import { DEFAULT_MODEL } from './job-model.mjs';
-import { canAutoFix, extractPatch, patchStats, promptFindings } from './bugbot-lib.mjs';
+import { canAutoFix, patchStats, promptFindings } from './bugbot-lib.mjs';
 import { o, log, gh } from './bugbot-ctx.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -22,7 +23,7 @@ export const singleFile = (findings = []) => {
 };
 
 /** Did the model or the router fail to answer, as opposed to answering with something that could not be used? */
-export const routerFailed = ({ end, finalText } = {}) => !end || /^(timeout|chat-error|http-(408|429|5\d\d))$/.test(end) || (end === 'success' && !String(finalText || '').trim());
+export const routerFailed = ({ end, finalText } = {}) => !end || /^(timeout|chat-error|http-(402|408|429|5\d\d))$/.test(end) || (end === 'success' && !String(finalText || '').trim());
 
 export async function applyAutoFix(pr, findings, prPaths, defaultBranch) {
     log({ event: 'bugbot-autofix-attempt', pr: pr.url, sha: pr.headSha });
@@ -32,21 +33,24 @@ export async function applyAutoFix(pr, findings, prPaths, defaultBranch) {
         .map((f) => `- **${f.severity}** \`${f.file}:${f.line || '?'}\` ${f.title}\n  ${String(f.detail || '').slice(0, 800)}`).join('\n');
     const useEdits = editBlocksEnabled(); // picks both the prompt and the parser
     const prompt = `${readFileSync(join(HERE, useEdits ? 'BUGBOT-FIX.md' : 'BUGBOT-FIX-DIFF.md'), 'utf8')}\n\n## Findings\n\n${list}\n\n## The diff (head ${pr.headSha})\n\n\`\`\`diff\n${diff.slice(0, 60_000)}\n\`\`\``;
-    const metrics = await chat({ model: DEFAULT_MODEL, maxTokens: 8000, minutes: 8, stream: true, prompt });
+    const ask = { model: DEFAULT_MODEL, maxTokens: 8000, minutes: 8, stream: true, prompt };
+    const save = (reason, m) => saveRejected({ home: HOME, pr, reason, metrics: m });
     // Edit blocks first (exact SEARCH/REPLACE, applied in code); a unified diff stays accepted as the fallback.
-    const edits = useEdits && metrics.end === 'success' ? extractEdits(metrics.finalText || '', { onlyFile: singleFile(asked) }) : []; // a truncated reply may stop between blocks
+    let { metrics, edits, patch, problem, retried } = await askForFix({ chat, ask, useEdits, onlyFile: singleFile(asked), failed: routerFailed, save });
+    if (retried) log({ event: 'bugbot-autofix-retry', pr: pr.url, sha: pr.headSha, ...retried });
     const format = edits.length ? 'edits' : 'diff';
-    let patch = edits.length || metrics.end !== 'success' ? null : extractPatch(metrics.finalText || '');
     // A cut-off or unparseable reply has neither edits nor a patch: pass '' so it is refused as empty (null means "edits, no patch yet").
     const check = canAutoFix({ fork: false, isDefaultBranch: false, findings, prPaths, patch: edits.length ? null : patch || '', attemptsThisHead: 0, attemptsToday: 0 });
     if (!check.ok) {
         const outage = routerFailed(metrics);
-        log({ event: 'bugbot-autofix-failed', pr: pr.url, sha: pr.headSha, reason: check.reason, format, served: metrics.served, tokens: metrics.tokens, outage: outage || undefined, end: metrics.end, said: String(metrics.finalText || '').trim().slice(0, 200) || undefined });
-        return { ok: false, reason: outage ? `no reply from the model (${metrics.end || 'cut off'})` : check.reason, outage };
+        const reason = (check.reason === 'empty patch' && problem) || check.reason;
+        const reply = outage ? undefined : save(reason, metrics);
+        log({ event: 'bugbot-autofix-failed', pr: pr.url, sha: pr.headSha, reply, reason, format, served: metrics.served, tokens: metrics.tokens, outage: outage || undefined, end: metrics.end, said: String(metrics.finalText || '').trim().slice(0, 200) || undefined });
+        return { ok: false, reason: outage ? `no reply from the model (${metrics.end || 'cut off'})` : reason, outage };
     }
     if (!pr.headRef || pr.headRef === defaultBranch) return { ok: false, reason: 'default branch' };
     const dir = mkdtempSync('/tmp/bugbot-fix-XXXXXX');
-    const fail = (reason) => { log({ event: 'bugbot-autofix-failed', pr: pr.url, sha: pr.headSha, reason, format }); return { ok: false, reason }; };
+    const fail = (reason) => { log({ event: 'bugbot-autofix-failed', pr: pr.url, sha: pr.headSha, reason, format, reply: save(reason, metrics) }); return { ok: false, reason }; };
     try {
         const clone = gh(['repo', 'clone', pr.slug, dir, '--', '--depth', '1', '--branch', pr.headRef]);
         if (clone.code) return fail(`clone failed: ${clone.err.slice(0, 120)}`);

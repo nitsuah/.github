@@ -27,7 +27,7 @@ export async function requeueRouterSwitchParks() {
     const candidates = new Map();
     for (const label of ['imp:failed', 'imp:working']) {
         try {
-            for (const issue of searchOwners('issues', ['--state', 'open', '--label', label, '--limit', '100', '--json', 'repository,number,labels'])) {
+            for (const issue of searchOwners('issues', ['--state', 'open', '--label', label, '--limit', '100', '--json', 'repository,number,labels,updatedAt'])) {
                 const repo = hitRepo(issue);
                 if (!repo) { log({ event: 'router-requeue-skip', number: issue.number, reason: 'search hit has no repo' }); continue; }
                 candidates.set(`${repo}#${issue.number}`, { ...issue, repo });
@@ -40,7 +40,15 @@ export async function requeueRouterSwitchParks() {
     // Pace releases (.github#499): six parks released at once into a degraded route made the 10:30 cliff.
     // None while the circuit is open; at most requeueCap per cycle otherwise.
     const cap = circuit.open ? 0 : requeueCap(process.env, HOME_CONFIG);
-    for (const issue of candidates.values()) {
+    // Every machine ran one `issue view` per parked or failed issue per tick. A park note's date only changes when the
+    // issue does, so it is remembered by updatedAt (an issue with no park note is not read again until it changes).
+    const seenFile = join(HOME, 'park-seen.json');
+    let parkSeen = {};
+    try { parkSeen = JSON.parse(readFileSync(seenFile, 'utf8')) || {}; } catch { /* first run */ }
+    const parkNow = {};
+    for (const [key, v] of Object.entries(parkSeen)) if (candidates.get(key)?.updatedAt === v.updatedAt) parkNow[key] = v;
+    for (const [key, issue] of candidates) {
+        if (parkNow[key]?.dueAt === null) continue;
         if (requeued.length >= cap) {
             log({ event: 'router-requeue-capped', cap, circuitOpen: Boolean(circuit.open) });
             break;
@@ -49,6 +57,7 @@ export async function requeueRouterSwitchParks() {
         try {
             const comments = ghJson(['issue', 'view', String(issue.number), '-R', slug, '--json', 'comments']).comments || [];
             const dueAt = routerSwitchRequeueAt(comments);
+            if (issue.updatedAt) parkNow[key] = { updatedAt: issue.updatedAt, dueAt };
             if (!dueAt) continue;
             const labels = new Set((issue.labels || []).map((x) => typeof x === 'string' ? x : x.name));
             if (dueAt > Date.now()) {
@@ -78,6 +87,9 @@ export async function requeueRouterSwitchParks() {
             log({ event: 'router-requeue-issue-error', repo: issue.repo, number: issue.number, error: String(e.message).slice(0, 250) });
             continue;
         }
+    }
+    if (!dry) {
+        try { writeFileSync(seenFile, JSON.stringify(parkNow)); } catch { /* read again next tick */ }
     }
     return requeued;
 }

@@ -2,7 +2,7 @@
 // wait, read back, and the oldest open claim keeps the issue. GitHub's comment ids give every machine the same order, and
 // each one posts before it reads, so two bids cannot miss each other. The loser deletes its comment: left behind, even
 // marked ended, it would be the newest claim, and the stale-claim sweep would free the winner's run.
-import { claimExpired, parseClaim } from './claims.mjs';
+import { claimExpired, parseClaim, fromOutsider } from './claims.mjs';
 
 export const CLAIM_SETTLE_MS = 4000;
 const TAKEN = ['imp:working', 'imp:pr', 'imp:failed', 'imp:needs-human'];
@@ -43,7 +43,7 @@ function commentsSince(gh, slug, number, since) {
 /** Pure: why claim `cid` does not hold the issue, or null when it does. */
 export function claimLost({ labels = [], comments = [], cid, machine, now = Date.now() }) {
     const winner = comments.find((c) => {
-        const p = Number(c.id) < Number(cid) ? parseClaim(c.body || '') : null;
+        const p = Number(c.id) < Number(cid) && !fromOutsider(c) ? parseClaim(c.body || '') : null;
         return p && !p.legacy && p.machine !== machine && !p.endedAt && !claimExpired(p, now);
     });
     if (winner) return `${parseClaim(winner.body).machine} claimed it first`;
@@ -75,7 +75,7 @@ export async function settleClaim({ gh, slug, number, cid, machine, now = Date.n
 export async function takenOver({ gh, slug, number, cid, machine, since, lapsed = false, pause = sleep }) {
     if (!cid) return null;
     const later = () => commentsSince(gh, slug, number, since)
-        .filter((c) => Number(c.id) > Number(cid)).map((c) => ({ id: c.id, ...parseClaim(c.body || '') }))
+        .filter((c) => Number(c.id) > Number(cid) && !fromOutsider(c)).map((c) => ({ id: c.id, ...parseClaim(c.body || '') }))
         .find((p) => p.machine && !p.legacy && p.machine !== machine);
     try {
         const first = later();

@@ -20,6 +20,7 @@ import { ghCache, withCacheSync } from '../gh-cache.mjs';
 import { withLeases } from '../lease.mjs';
 import { roleGate } from '../roles.mjs';
 import { runnerBaseCheck } from './groom-base.mjs';
+import { stopGate } from '../fleet-stop.mjs';
 
 export const GROOM_MARK = '<!-- imp-groom';
 const SKIP_LABEL = /^(?:parked|safety-critical|ux-review|security|needs-review|blocked|wontfix|duplicate|epic|tracking|vuln:.*|bot:.*|felguard:(?:lane-.*|needs-austin|lockfile))$/i;
@@ -259,7 +260,13 @@ export function runGroomDet({ gh, config = {}, briefAuthors = ['nitsuah'], max =
         const issue = { repo: h.repository.name, number: h.number, title: h.title, body: h.body, labels, author: h.author?.login };
         if (skipReason(issue)) { sum.skipped++; continue; }
         const slug = repoSlug(issue.repo, owner);
-        const comments = parse(gh(['issue', 'view', String(h.number), '-R', slug, '--json', 'comments']).out, {}).comments || [];
+        const view = gh(['issue', 'view', String(h.number), '-R', slug, '--json', 'comments']);
+        const comments = view.code ? null : parse(view.out, null)?.comments;
+        if (!comments) { // unread is not "no brief": a templated one would replace the brief that is there
+            sum.errors++;
+            log({ event: 'groom-lookup-error', call: 'issue view', error: String(view.out ?? 'no output').slice(-200) });
+            continue;
+        }
         if (held && !templateHold(comments, briefAuthors)) { sum.skipped++; continue; }
         const ck = owner + '/' + issue.repo;
         if (!ctx.has(ck)) ctx.set(ck, { tree: fetchRepoTree(text, owner, issue.repo), example: recentBrief((a) => parse(text(a), null), owner, issue.repo, { exclude: h.number }) });
@@ -292,7 +299,7 @@ export async function main() {
     const { values: o } = parseArgs({ options: { 'dry-run': { type: 'boolean' }, max: { type: 'string' } } });
     const { HOME, sh } = await import('../runner.mjs');
     const baseConfig = (() => { try { return JSON.parse(readFileSync(join(HOME, 'config.json'), 'utf8')); } catch { return {}; } })();
-    if (process.env.IMPS_GROOM === '0' || baseConfig.groom === false || !roleGate('warlocks', { name: 'groom-det', config: baseConfig })) process.exit(0);
+    if (process.env.IMPS_GROOM === '0' || baseConfig.groom === false || !roleGate('warlocks', { name: 'groom-det', config: baseConfig }) || !stopGate('groom-det')) process.exit(0);
     const baseGh = (args) => { const r = sh('gh', args); return { code: r.code, out: r.out }; };
     const gh = process.env.IMPS_GH_CACHE === '0' ? baseGh : cachedGh(baseGh, join(HOME, 'gh-cache'));
     const config = withLeases(baseConfig, baseGh, { owners: resolveQueueOwners(baseConfig, null, DEFAULTS.owner) }); // leased repos join excludeRepos

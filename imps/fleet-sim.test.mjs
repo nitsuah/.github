@@ -18,6 +18,7 @@ const fs = require('fs');
 const a = process.argv.slice(2);
 const dir = process.env.SIM_DIR;
 for (;;) { try { fs.mkdirSync(dir + '/lock'); break; } catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); } }
+if (a[1] === 'rate_limit') { fs.rmdirSync(dir + '/lock'); process.exit(0); }
 const s = JSON.parse(fs.readFileSync(dir + '/gh.json'));
 const all = (f) => a.flatMap((x, i) => (x === f ? [a[i + 1]] : []));
 const opt = (f) => all(f)[0];
@@ -68,16 +69,15 @@ process.exitCode = code;
 // The runner: takes a moment (or waits for a release file), records who did the work, then gates and opens the PR.
 const IMP = `import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
+// The kit's own locked ledger: two lanes on one machine write it at once, and an unlocked rewrite dropped rows.
+import { rows, update as set, appendRow } from './runner-ledger.mjs';
 const [cmd, ...args] = process.argv.slice(2);
-const { IMPS_HOME: home, IMPS_MACHINE: machine, SIM_DIR: dir } = process.env;
-const file = home + '/runs.jsonl';
-const rows = () => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\\n').filter(Boolean).map(JSON.parse) : []);
-const set = (id, patch) => fs.writeFileSync(file, rows().map((r) => JSON.stringify(r.id === id ? { ...r, ...patch } : r)).join('\\n') + '\\n');
+const { IMPS_MACHINE: machine, SIM_DIR: dir } = process.env;
 if (cmd === 'run') {
     const brief = fs.readFileSync(args[args.indexOf('--brief') + 1], 'utf8');
     const repo = brief.match(/^repo: (.+)$/m)[1], issue = Number(brief.match(/^issue: (\\d+)$/m)[1]);
     const id = 'imp_' + Date.now() + '_' + issue + '_' + repo;
-    fs.appendFileSync(file, JSON.stringify({ id, repo, issue, machine, pid: process.ppid, startedAt: new Date().toISOString() }) + '\\n');
+    appendRow({ id, repo, issue, machine, pid: process.ppid, startedAt: new Date().toISOString() });
     fs.appendFileSync(dir + '/work.jsonl', JSON.stringify({ machine, repo, issue }) + '\\n');
     console.log(id);
     const hold = dir + '/release-' + machine;
@@ -89,9 +89,16 @@ if (cmd === 'run') {
     if (flaky) set(args[0], { model: 'p/aaa-1', metrics: { end: 'success', turns: 30, toolTurns: 30, toolErrors: 99, served: ['m'] } });
     const pass = !flaky && !fs.existsSync(dir + '/fail-gate');
     const noop = !pass && !flaky && fs.readFileSync(dir + '/fail-gate', 'utf8') === 'noop';
+    if (!pass && !flaky && fs.readFileSync(dir + '/fail-gate', 'utf8') === 'timeout') set(args[0], { metrics: { end: 'killed-timeout', turns: 18, toolTurns: 18, firstEditTurn: 3, served: ['m'], durationMs: 900000 } });
     set(args[0], { gate: { pass, reasons: pass ? [] : [noop ? 'no commits' : 'tests exit 1'], testTail: noop ? '' : 'boom' }, ...(noop ? { metrics: { end: 'success', turns: 1, toolTurns: 1, served: ['m'] } } : {}) });
 } else if (cmd === 'pr') {
     const r = rows().find((x) => x.id === args[0]);
+    if (fs.existsSync(dir + '/fail-pr')) { // one refusal per line, the last one repeats
+        const [first, ...rest] = fs.readFileSync(dir + '/fail-pr', 'utf8').split('\\n');
+        if (rest.length) fs.writeFileSync(dir + '/fail-pr', rest.join('\\n'));
+        console.log(first);
+        process.exit(1);
+    }
     const made = spawnSync('gh', ['sim-pr', r.repo, String(r.issue)], { encoding: 'utf8' });
     if (made.status) process.exit(1);
     set(r.id, { pr: made.stdout, outcome: 'open' });
@@ -99,7 +106,7 @@ if (cmd === 'run') {
 }
 `;
 
-const OFF = ['BUGBOT', 'DEMONGUARD', 'FELGUARD', 'LOCKFILE_LANE', 'SPLIT', 'GROOM', 'MERGE_SWEEP', 'METRICS', 'RSI', 'GUARD_PINS', 'SEARCH_PACE', 'CIRCUIT', 'PREDISPATCH_PROBE', 'OVERFLOW'];
+const OFF = ['BUGBOT', 'DEMONGUARD', 'FELGUARD', 'LOCKFILE_LANE', 'SPLIT', 'GROOM', 'MERGE_SWEEP', 'METRICS', 'RSI', 'GUARD_PINS', 'SEARCH_PACE', 'CIRCUIT', 'PREDISPATCH_PROBE', 'OVERFLOW', 'START_JITTER'];
 
 async function fleet(t, issues) {
     const dir = mkdtempSync(join(tmpdir(), 'fleet-'));
@@ -157,9 +164,10 @@ async function fleet(t, issues) {
 
 test('three machines picking the same queue at once do every issue exactly once', posix, async (t) => {
     const f = await fleet(t, [['one', 1], ['one', 2], ['two', 3], ['two', 4]]);
-    await Promise.all(['control', 'desk1', 'desk2'].map((m) => f.run(m)));
-    assert.deepEqual(f.work().map((w) => w.issue).sort(), [1, 2, 3, 4]);
-    assert.deepEqual(f.prs().map((p) => p.issue).sort(), [1, 2, 3, 4]);
+    const outs = await Promise.all(['control', 'desk1', 'desk2'].map((m) => f.run(m)));
+    const said = () => JSON.stringify(outs); // shown on failure: which machine skipped or failed which issue, and why
+    assert.deepEqual(f.work().map((w) => w.issue).sort(), [1, 2, 3, 4], said());
+    assert.deepEqual(f.prs().map((p) => p.issue).sort(), [1, 2, 3, 4], said());
     for (const n of [1, 2, 3, 4]) assert.deepEqual(f.issue(n).labels, ['imp:pr']);
 });
 
@@ -224,6 +232,36 @@ test('an issue that keeps failing gets two runs across the fleet, not two per ma
     for (const m of ['control', 'desk1', 'desk2', 'control', 'desk1']) await f.run(m);
     assert.equal(f.work().length, 2);
     assert.deepEqual(f.issue(1).labels, ['imp:failed']);
+});
+
+test('a brief that hit the time limit twice never runs a third time, on any machine, however it is requeued', posix, async (t) => {
+    const f = await fleet(t, [['one', 1]]);
+    writeFileSync(join(f.dir, 'fail-gate'), 'timeout');
+    await f.run('control');
+    assert.deepEqual(f.issue(1).labels, ['imp:ready'], 'the first timeout gets one retry');
+    await f.run('desk1');
+    assert.deepEqual(f.issue(1).labels, ['imp:failed']);
+    const note = () => f.issue(1).comments.filter((c) => c.body.startsWith('<!-- imp-timeout-rebrief -->'));
+    assert.equal(note().length, 1);
+    assert.match(note()[0].body, /kept in the runner's local ledger/);
+    assert.doesNotMatch(note()[0].body, /boom/, 'raw output is not posted unless the machine opted in');
+    // Requeued as felguard does it: the same brief posted again with a "Start here" section, which resets the attempt cap.
+    const requeue = (edit) => {
+        const s = f.gh();
+        const i = s.items[0];
+        const brief = i.comments.find((c) => c.body.startsWith('<!-- imp-brief -->'));
+        const at = new Date().toISOString();
+        i.comments.push({ ...brief, id: ++s.seq, createdAt: at, created_at: at, body: edit(brief.body) });
+        i.labels = ['imp:ready'];
+        writeFileSync(join(f.dir, 'gh.json'), JSON.stringify(s));
+    };
+    requeue((b) => b.replace('Change src/a.js.', '## Start here (felguard)\nPrevious attempt: test failed.\n1. Open `src/a.js` first.\n\nChange src/a.js.'));
+    await f.run('desk2'); // this machine's ledger is empty: GitHub alone says no
+    assert.equal(f.work().length, 2);
+    assert.deepEqual(f.issue(1).labels, ['imp:failed']);
+    requeue((b) => b.replace('Change src/a.js.', 'Change only the default in src/a.js.'));
+    await f.run('desk2');
+    assert.equal(f.work().length, 3, 'a brief that asks for something else runs');
 });
 
 test('do-nothing runs on other machines use up the same free retries', posix, async (t) => {
@@ -321,6 +359,17 @@ test('a machine that lost the issue during the retry run publishes nothing', pos
     f.release('desk1');
     await taker.done;
     assert.equal(f.prs().length, 1);
+});
+
+test('a PR GitHub could not take goes back to the queue; one it refused after a blip is a failure', posix, async (t) => {
+    for (const [refusals, label] of [['HTTP 502: Bad Gateway', 'imp:ready'], ['HTTP 502: Bad Gateway\nHTTP 403: Resource not accessible', 'imp:failed']]) {
+        const f = await fleet(t, [['one', 1]]);
+        const work = join(f.dir, 'kit', 'dispatch-work.mjs');
+        writeFileSync(work, readFileSync(work, 'utf8').replace('[20_000, 60_000]', '[10, 10]'));
+        writeFileSync(join(f.dir, 'fail-pr'), refusals);
+        await f.cycle('desk1').done;
+        assert.deepEqual(f.issue(1).labels, [label], refusals);
+    }
 });
 
 test('only the machine with the warlocks role releases a router-switch park', posix, async (t) => {

@@ -12,10 +12,14 @@ import { readFileSync, writeFileSync, existsSync, rmSync, statSync, renameSync, 
 import { spawnSync } from 'node:child_process';
 import { releaseLock } from './locks.mjs';
 import { join } from 'node:path';
-import { isPidAlive, sharedLanes, tailSweepDue, sweepDue, reviewWhile, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, STALE_ON_CLOSE, duplicateImpPrs, lockBusyRepos, resolveImpsCodeRoot, targetCheckout, cloneMissingCheckout, outcomeFromPr, COMMIT_RECOVERY_IN_PROGRESS, repoSlug } from './lib.mjs';
+import { isPidAlive, sharedLanes, tailSweepDue, sweepDue, reviewWhile, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, STALE_ON_CLOSE, duplicateImpPrs, lockBusyRepos, resolveImpsCodeRoot, targetCheckout, cloneMissingCheckout, outcomeFromPr, COMMIT_RECOVERY_IN_PROGRESS, repoSlug, normalizeModelStrategy } from './lib.mjs';
+import { quotaHold } from './quota-gate.mjs';
+import { machineConfig } from './job-model.mjs';
 import { parseImpResult } from './router-switch-park.mjs';
 import { originUrl, update as updateRun } from './runner.mjs'; import { machineLanes, reclaimDockerCache } from './capacity.mjs'; import { baseCheckBusy } from './groom/groom-base.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
+import { githubCycleGate, activeBackoff } from './gh-limit.mjs';
+import { inFlightRepos } from './fleet-caps.mjs';
 import { rsiDue } from './rsi/rsi-lib.mjs';
 import { guardPinsDue } from './guards/guard-pins.mjs';
 
@@ -65,6 +69,13 @@ if (!router.up) {
 if (router.attempts > 1) log({ event: 'router-up', attempts: router.attempts, waitedMs: router.waitedMs });
 
 refreshCircuit();
+
+// The account is shared by every machine: stay off GitHub while it is rate limited (gh-limit.mjs).
+const limit = await githubCycleGate({ home: HOME, gh, dry });
+if (limit.skip) {
+    log({ event: 'skip', reason: limit.why });
+    process.exit(0);
+}
 
 // ── PR sweeps (main cycle and sweep ticks; see the fix-sweep note in the main cycle) ──
 // A sweep tick (onlyDue) skips PRs unchanged since its last look, until the recheck window (red CI keeps updatedAt).
@@ -303,20 +314,23 @@ for (const i of queuedRaw) {
 }
 const impPRs = searchOwners('prs', ['--state', 'open', '--label', 'imp', '--limit', '100', '--json', 'repository'], { cache: true }).map((p) => p.repo);
 
+// WIP holds fleet-wide: an issue another machine (or cycle) is working on is a PR about to open.
+const inFlight = inFlightRepos(searchOwners('issues', ['--state', 'open', '--label', 'imp:working', '--limit', '100', '--json', 'repository,number']));
+
 const repos = {};
-for (const name of new Set([...queued.map((i) => i.repo), ...impPRs])) {
+for (const name of new Set([...queued.map((i) => i.repo), ...impPRs, ...inFlight])) {
     const prs = ghJson(['pr', 'list', '-R', repoSlug(name), '--state', 'open', '--json', 'labels,author']);
     const branch = gh(['api', `repos/${repoSlug(name)}`, '--jq', '.default_branch']);
     const last = gh(['api', `repos/${repoSlug(name)}/commits/${branch}`, '--jq', '.commit.committer.date']);
     repos[name] = {
-        impPRs: prs.filter((p) => p.labels.some((l) => l.name === 'imp')).length,
+        impPRs: prs.filter((p) => p.labels.some((l) => l.name === 'imp')).length + inFlight.filter((r) => r === name).length,
         humanPRs: prs.filter((p) => !p.labels.some((l) => l.name === 'imp') && !p.author.is_bot && !/\[bot\]|^app\//.test(p.author.login)).length,
         lastCommitHours: Math.round((Date.now() - Date.parse(last)) / 3600_000),
     };
 }
 
 const { picked, budget } = pickCycle(queued, repos);
-log({ event: 'cycle', ...(overflow ? { overflow: true } : {}), queued: queued.length, queuedBeforePreflight: queuedRaw.length, skippedMissingCheckout: missingCheckoutRepos.size, openImpPRs: impPRs.length, runsLast24h: budget.runsLast24h, cooldown: budget.cooldown, repos, picked: picked.map((i) => `${i.repo}#${i.number}`) });
+log({ event: 'cycle', ...(overflow ? { overflow: true } : {}), queued: queued.length, queuedBeforePreflight: queuedRaw.length, skippedMissingCheckout: missingCheckoutRepos.size, openImpPRs: impPRs.length, inFlight: inFlight.length, runsLast24h: budget.runsLast24h, cooldown: budget.cooldown, repos, picked: picked.map((i) => `${i.repo}#${i.number}`) });
 if (dry) process.exit(0);
 // A low queue refills while this cycle's imps run. Overflow cycles too: a slow review can hold the main cycle for 20 minutes (2026-12-25).
 if (keeper && !o.only) {
@@ -328,6 +342,9 @@ if (keeper && !o.only) {
 // they share the repo's `imp-nm-<repo>` node_modules volume, and two `npm ci` runs on it would race.
 // A cycle that picks nothing still goes on to RSI and the heartbeat below: it used to exit here, so an
 // idle machine never beat and the watchdog would have called it down after 4 quiet hours.
+// A spent machine claims nothing (quota-gate.mjs); the issues stay for machines that can run them.
+const spent = () => { const cfg = machineConfig(loadHomeConfig()); return quotaHold(cfg, log, { strategy: normalizeModelStrategy(cfg) }); };
+if (picked.length && spent()) picked.length = 0;
 if (picked.length && circuit.open) {
     log({ event: 'circuit-skip', until: circuit.openUntil, picked: picked.length, reason: circuit.reason });
     picked.length = 0;
@@ -360,11 +377,18 @@ if (picked.length) {
             for (const i of group) {
                 // Check the route before each run, not just once per cycle: a route that degrades mid-cycle
                 // stops further launches instead of eating a 15-minute slot each. IMPS_PREDISPATCH_PROBE=0 skips it.
+                const held = activeBackoff(HOME);
+                if (held) { // a claim would fail, or land without its labels
+                    log({ event: 'github-backoff', repo: i.repo, number: i.number, until: held.until });
+                    pool.length = 0;
+                    break;
+                }
                 if (refreshCircuit().open) {
                     log({ event: 'circuit-skip', repo: i.repo, number: i.number, until: circuit.openUntil });
                     pool.length = 0;
                     break;
                 }
+                if (spent()) { pool.length = 0; break; }
                 if (process.env.IMPS_PREDISPATCH_PROBE !== '0') {
                     const h = await routerCheck();
                     if (!h.ok) {
