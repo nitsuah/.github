@@ -66,6 +66,17 @@ A worker with only a local model (no 9router, so no `MAX`) names it in `~/.imps/
 - `modelContext` is the model's context window in tokens. It goes to the CLI as `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (default 120,000; `IMPS_CLI_CONTEXT_TOKENS` wins).
 - Such a machine refuses `security-program` work, which stays on `MAX` machines.
 
+## Stop the fleet
+
+| To | Run (in `$env:LOCALAPPDATA\imps-runner`; `~/.local/share/imps-runner` on Linux) |
+| --- | --- |
+| stop every machine | `node imps/fleet-stop.mjs on "reason"`, or open an issue titled `imps fleet stop` in `nitsuah/.github` (works from a phone) |
+| resume every machine | `node imps/fleet-stop.mjs off`, or close that issue |
+| check | `node imps/fleet-stop.mjs status` (exit 0 running, 3 stopped) |
+| stop or resume this machine only, no GitHub needed | `node imps/fleet-stop.mjs local on` / `local off` |
+
+Only an issue opened by `nitsuah` (or a login in `config.json` `stopAuthors`) counts, and every kit machine's `gh` is signed in as the owner. Each cycle checks it first and each claim checks it again; a stopped machine claims, files, reviews and merges nothing, and one that cannot read GitHub counts as stopped. An imp already running finishes and may open its PR. The wrappers still update the runner, so a fix reaches a stopped machine. A machine has this once its runner has updated to a kit that contains it.
+
 ## Fresh machine (macOS / Linux)
 
 ```bash

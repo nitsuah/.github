@@ -31,6 +31,7 @@ import { preflightProblem, baseTail, failingFiles, baseKey, heldBase, readChecks
 import { mergedByAgentCommitBody, mergePr } from './merge.mjs';
 import { expectedFamilies, mismatchLine, MODEL_MISMATCH_MARK } from './served-model.mjs';
 import { runWithSwitchRecovery } from './switch-recover.mjs';
+import { withQuota } from './quota-gate.mjs';
 import { isComboModel, allowedRequestModels, orderRequestModels, probeCandidates, quotaPool, comboCandidates } from './model-pin.mjs';
 import { DEFAULTS } from './defaults.mjs';
 import { mayAutoMerge, cleanMergesForRepo, fetchGithubSeedTrust, mergeReady, NEEDS_HUMAN_LABEL } from './checks.mjs';
@@ -39,6 +40,8 @@ import { writeTelemetry } from './telemetry.mjs';
 import { lockPush, pushUnlocked } from './push-lock.mjs';
 import { loadHomeConfig, assertCodeRepoBase, validateBrief, finishRun, waitForChecks, outcome } from './imp-support.mjs';
 import { NL, briefBase, briefShell, scriptRun, acceptScope } from './imp-worktree.mjs';
+import { removeRunContainers } from './run-cleanup.mjs';
+import { isPidAlive } from './claims.mjs';
 import { missingFixSymbols } from './fix-symbols.mjs'; import { codeLanes } from './apply-lane.mjs'; import { runSection } from './run-section.mjs';
 import { runGate } from './imp-gate.mjs'; import { machineConfig, machineModel } from './job-model.mjs';
 
@@ -87,7 +90,10 @@ async function run() {
             process.exit(1);
         }
         // Not pinning: the requested combo (MAX) first, then config `fallbackModels` (e.g. "nvd") only if it can't serve.
-        const probe = await probeCandidates(pinned.length ? pinned : comboCandidates(o.model, cfg.fallbackModels), { baseUrl: router.baseUrl, key: router.key, expected });
+        // Only ids this machine still has quota for: a spent first choice must not stop a run another id could take.
+        const all = pinned.length ? pinned : comboCandidates(o.model, cfg.fallbackModels);
+        const open = withQuota(all, o.modelStrategy || 'fallback');
+        const probe = await probeCandidates(open.length ? open : all, { baseUrl: router.baseUrl, key: router.key, expected });
         if (!probe.ok) {
             console.error(mismatchLine(probe));
             process.exit(1);
@@ -160,6 +166,8 @@ async function run() {
     console.log(`${id}  ${wt}`);
 
     if (scripted) return finishRun(id, meta, scriptRun(id, wt, bm, row.scope));
+    // Containers a killed dispatcher's runs left behind would hold the node_modules volume this run needs.
+    removeRunContainers(rows().filter((x) => !x.endedAt && x.pid && !isPidAlive(x.pid) && !(x.gatePid && isPidAlive(x.gatePid))).map((x) => x.worktree));
     // Base preflight: run the brief's test once on the unchanged base, before any model time. A command that cannot run at
     // all (bad flag, missing script, broken docker build) ends `brief-broken` in seconds (vhs#178, 2026-11-19); an ordinary
     // failing test is expected on a bug's base and only recorded. Kill switch: IMPS_BASE_PREFLIGHT=0.
@@ -295,7 +303,8 @@ function openPr(id, { salvage = false } = {}) {
     const live = sh('gh', ['pr', 'view', pr.out, '--json', 'headRefOid']);
     let headSha = '';
     try { headSha = String(JSON.parse(live.out || '{}').headRefOid || ''); } catch { /* fall through */ }
-    const ready = mergeReady({ headSha, pushedHead, checks: finalChecks });
+    const reviewedSha = rows().find((x) => x.id === id)?.review?.sha ?? null;
+    const ready = mergeReady({ headSha, pushedHead, reviewedSha, checks: finalChecks });
     if (!ready.ok) return console.log(`pre-merge recheck failed: ${ready.reason}, leaving the PR open`);
     const commitInfo = sh('gh', ['pr', 'view', pr.out, '-R', repoSlug, '--json', 'commits']);
     if (commitInfo.code) return console.log(`could not collect squash attribution: ${commitInfo.err}, leaving the PR open`);

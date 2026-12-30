@@ -12,7 +12,9 @@ import { readFileSync, writeFileSync, existsSync, rmSync, statSync, renameSync, 
 import { spawnSync } from 'node:child_process';
 import { releaseLock } from './locks.mjs';
 import { join } from 'node:path';
-import { isPidAlive, touchDeadPid, sharedLanes, tailSweepDue, sweepDue, reviewWhile, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, staleClaim, STALE_ON_CLOSE, parseClaim, duplicateImpPrs, resolveImpsCodeRoot, targetCheckout, cloneMissingCheckout, outcomeFromPr, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryFailureBlocksReclaim, repoSlug } from './lib.mjs';
+import { isPidAlive, sharedLanes, tailSweepDue, sweepDue, reviewWhile, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, STALE_ON_CLOSE, duplicateImpPrs, resolveImpsCodeRoot, targetCheckout, cloneMissingCheckout, outcomeFromPr, COMMIT_RECOVERY_IN_PROGRESS, repoSlug, normalizeModelStrategy } from './lib.mjs';
+import { quotaHold } from './quota-gate.mjs';
+import { machineConfig } from './job-model.mjs';
 import { parseImpResult } from './router-switch-park.mjs';
 import { originUrl, update as updateRun } from './runner.mjs'; import { machineLanes, reclaimDockerCache } from './capacity.mjs'; import { baseCheckBusy } from './groom/groom-base.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
@@ -24,13 +26,14 @@ import { guardPinsDue } from './guards/guard-pins.mjs';
 import { startFeeder } from './feed-trigger.mjs'; import { runnableCount } from './dispatch-quiet.mjs';
 import { HERE, HOME, HOME_CONFIG, loadHomeConfig, o, queueOwners, excludedRepos, dry, LOG, MACHINE, log, gh, ghJson } from './dispatch-ctx.mjs';
 import { lastRouterHealth, routerCheck, routerUp, waitForRouter, circuit, refreshCircuit } from './dispatch-router.mjs';
-import { searchOwners, relabel, comment, leasedSlugs } from './dispatch-github.mjs';
+import { searchOwners, leasedSlugs } from './dispatch-github.mjs';
 import { killWorkerTree, liveWorkers, node, readLedger } from './dispatch-proc.mjs';
-import { readDeadPids, writeDeadPids, markThisDispatcherDead, releaseStrandedClaims } from './dispatch-claims.mjs';
+import { markThisDispatcherDead, releaseStrandedClaims } from './dispatch-claims.mjs';
 import { requeueRouterSwitchParks, clearStaleLabels, degradedCycle } from './dispatch-sweeps.mjs';
 import { work } from './dispatch-work.mjs';
 import { keeper, lockInfo, acquire, overflow, SWEEP_LOCK, sweepOnly, myBusy, myPicks, markBusy, markPicks, otherBusy, reserveRepo, tailText } from './dispatch-lock.mjs';
 import { pickCycle } from './dispatch-pick.mjs';
+import { stopState } from './fleet-stop.mjs';
 
 let stoppingOnSignal = false;
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
@@ -46,6 +49,14 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
     } catch { /* signal not supported on this platform */ }
 }
 // ── the cycle ─────────────────────────────────────────────────────────────
+// Fleet or local stop (fleet-stop.mjs): nothing is claimed, swept, filed or merged. The main cycle still beats, so
+// a stopped machine does not read as a dead one.
+const halt = dry ? { stopped: false } : stopState();
+if (halt.stopped) {
+    log({ event: 'fleet-stopped', source: halt.source, why: halt.why });
+    if (!sweepOnly && !overflow && halt.source !== 'unreadable') await node(['heartbeat'], 'heartbeat.mjs');
+    process.exit(0);
+}
 // A sweep tick never waits out a router outage: the next tick, or the main cycle, tries again.
 const router = sweepOnly ? { up: (await routerUp()) !== false, attempts: 1, waitedMs: 0 } : await waitForRouter();
 if (!router.up) {
@@ -80,6 +91,7 @@ async function fixSweep(openImp, { onlyDue = false } = {}) {
         const row = ledger.find((r) => r.pr === p.url);
         if (!row) continue; // opened from another machine's ledger
         if (onlyDue && !sweepDue({ updatedAt: p.updatedAt, seen: seen[p.url], now: Date.now() })) continue;
+        if (!dry && stopState({ fresh: false }).stopped) break;
         // A fix round runs the repo's gate on its imp-nm-<repo> volume: hold the repo so another cycle
         // does not start an imp there meanwhile, and skip it if one already has.
         if (!reserveRepo(p.repo)) {
@@ -227,21 +239,6 @@ if (!overflow) {
         const ll = await node(['lockfile-lane'], 'lockfile-lane.mjs').catch((e) => ({ code: 1, out: e.message }));
         if (ll.code) log({ event: 'lockfile-lane-error', code: ll.code, out: String(ll.out || '').slice(-300) });
     }
-
-    // Release stale imp:working claims whose heartbeat is older than 90 min (#69).
-    for (const w of searchOwners('issues', ['--state', 'open', '--label', 'imp:working', '--limit', '100', '--json', 'repository,number'])) {
-        const slug = repoSlug(w.repo);
-        const comments = ghJson(['issue', 'view', String(w.number), '-R', slug, '--json', 'comments']).comments;
-        const c = comments.map((x) => parseClaim(x.body)).filter(Boolean).pop();
-        const tracked = touchDeadPid(readDeadPids(), c, MACHINE, isPidAlive, Date.now());
-        if (tracked.changed) writeDeadPids(tracked.store);
-        const why = commitRecoveryFailureBlocksReclaim(comments) ? null : staleClaim({ labels: ['imp:working'], comments, machine: MACHINE, deadSince: tracked.deadSince });
-        if (!why) continue;
-        relabel(w.repo, w.number, 'imp:ready', ['imp:working']);
-        try { const fresh = ghJson(['issue', 'view', String(w.number), '-R', slug, '--json', 'comments']).comments || []; if (commitRecoveryFailureBlocksReclaim(fresh) || !staleClaim({ labels: ['imp:working'], comments: fresh, machine: MACHINE, deadSince: tracked.deadSince })) { relabel(w.repo, w.number, 'imp:working', ['imp:ready']); continue; } } catch { relabel(w.repo, w.number, 'imp:working', ['imp:ready']); continue; }
-        comment(w.repo, w.number, `Released: ${why}. Back to imp:ready.`);
-        log({ event: 'claim-released', repo: w.repo, number: w.number, machine: c?.machine, why });
-    }
 }
 
 // Slice filing (no model): the next part of each tastemaker `## Slices` plan becomes a child issue, one at a time (splitter.mjs).
@@ -337,6 +334,9 @@ if (keeper && !o.only) {
 // they share the repo's `imp-nm-<repo>` node_modules volume, and two `npm ci` runs on it would race.
 // A cycle that picks nothing still goes on to RSI and the heartbeat below: it used to exit here, so an
 // idle machine never beat and the watchdog would have called it down after 4 quiet hours.
+// A spent machine claims nothing (quota-gate.mjs); the issues stay for machines that can run them.
+const spent = () => { const cfg = machineConfig(loadHomeConfig()); return quotaHold(cfg, log, { strategy: normalizeModelStrategy(cfg) }); };
+if (picked.length && spent()) picked.length = 0;
 if (picked.length && circuit.open) {
     log({ event: 'circuit-skip', until: circuit.openUntil, picked: picked.length, reason: circuit.reason });
     picked.length = 0;
@@ -380,6 +380,7 @@ if (picked.length) {
                     pool.length = 0;
                     break;
                 }
+                if (spent()) { pool.length = 0; break; }
                 if (process.env.IMPS_PREDISPATCH_PROBE !== '0') {
                     const h = await routerCheck();
                     if (!h.ok) {

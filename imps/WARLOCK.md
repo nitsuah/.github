@@ -78,6 +78,7 @@ Machines are independent. Each has its own warlock, its own runner, its own
   as unknown and skips. Fix rounds therefore happen on the machine that
   opened the PR.
 - **A claim beats.** While an imp runs, the warlock edits its own claim comment every 10 min with a fresh `heartbeatAt` and the PR URL once one opens, so a live run and a dead one look different from the issue alone. A claim with no heartbeat for 90 min is released to `imp:ready` by any machine — a long but live run is never stolen, because it is still beating.
+- **Claim times follow GitHub's clock.** A machine more than 2 min off corrects for it from the API's `Date:` header. A run whose beats all failed for a whole 90 min lease gives up if it cannot read the claim back, instead of publishing.
 - **The heartbeat is the one shared thing.** With `heartbeat: true` in
   `config.json` (or `IMPS_HEARTBEAT=1`), a cycle updates one issue titled
   `imps heartbeat: <machine>` with its kit sha, last cycle, and runs today. A
@@ -123,6 +124,7 @@ local state and prints one line per check:
 | exactly one dispatch task | zero, or more than one, task whose action runs a dispatcher |
 | groomer task (opt-in) | never fails; reports whether the opt-in `imps-groom` task (`setup.ps1 -WithGroomer`) is registered |
 | lock not stale | `dispatch.lock` names a dead pid, predates the last boot, or is older than 3 h (a cycle died and never unlocked) |
+| local stop | never fails; says whether this machine is stopped (`~/.imps/STOP` or `IMPS_STOP`, README "Stop the fleet") |
 | 9router reachable | the `MAX` probe fails (the warlock skips every cycle) |
 | ledger is readable | `~/.imps/runs.jsonl` is missing or has unparseable lines |
 | imp runs healthy (24h) | one failure signature (run-signature.mjs) hit 3+ runs in 24 h; the detail names the fix |

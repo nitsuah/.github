@@ -18,6 +18,7 @@ import { pacedGh } from './search-pace.mjs';
 import { noteGithubLimit } from './gh-limit.mjs';
 import { roleGate } from './roles.mjs';
 import { cyclePicks } from './capacity.mjs';
+import { githubClock } from './claim-race.mjs';
 
 export function loadHomeConfig() {
     try {
@@ -86,3 +87,5 @@ export const gh = (args) => {
     return r.stdout.trim();
 };
 export const ghJson = (args) => JSON.parse(gh(args) || 'null');
+// The time claims are written and judged by (claim-race.mjs).
+export const githubNow = githubClock(gh);

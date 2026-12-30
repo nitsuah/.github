@@ -12,6 +12,7 @@ import { node } from './dispatch-proc.mjs';
 import { noteBlocked, runDegradedCycle, hitRepo } from './dispatch-quiet.mjs';
 import { circuit } from './dispatch-router.mjs';
 import { searchOwners, relabel, note } from './dispatch-github.mjs';
+import { roleOn } from './roles.mjs';
 
 // Bound to the dispatcher's state for dispatch.mjs (dispatch-quiet.mjs holds the logic).
 export const blockedDep = (issue, blockers) => noteBlocked(issue, blockers, { file: join(HOME, 'blocked-dep.json'), emit: log, dry });
@@ -20,6 +21,9 @@ export const degradedCycle = () => runDegradedCycle({ node, dry, emit: log });
 // Router-switch failures are infrastructure, not brief failures. Park them briefly, then
 // automatically return them to the queue even if no human rewrites the brief.
 export async function requeueRouterSwitchParks() {
+    // One machine releases parks: several on the same tick would each release `cap` of them, and a slow one would take a
+    // newer claim's imp:working off.
+    if (!roleOn('warlocks', HOME_CONFIG)) return [];
     const candidates = new Map();
     for (const label of ['imp:failed', 'imp:working']) {
         try {

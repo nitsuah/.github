@@ -56,6 +56,9 @@ export function planUnjam({
     const held = UNJAM_HOLD_LABELS.find((l) => names.includes(l));
     if (held) return no(`held by the ${held} label`);
     if (humanBlocks) return no('a person requested changes');
+    // `imp:needs-human` is automatic on a high-risk PR, which the owner lets unjam finish; anywhere else it means stop.
+    const parked = ['needs-human', 'imp:failed', ...(risk === 'high' ? [] : ['imp:needs-human'])].find((l) => names.includes(l));
+    if (parked) return no(`held by the ${parked} label`);
     if (!historyComplete) return no('review history is incomplete');
     if (!bugbot || bugbot.sha !== headSha) return no('no bugbot verdict on the head');
     if (!bugbotPassed(bugbot)) return no(bugbot.scope === 'partial' ? 'bugbot only reviewed part of the diff' : 'bugbot requests changes on the head');

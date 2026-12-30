@@ -95,13 +95,14 @@ export const INFRA_COOLDOWN_MS = 6 * 3600_000;
 export const RATE_LIMIT_MARK = '<!-- imp-rate-limit -->';
 
 // "Cooling": INFRA_RETRY_CAP or more infra runs inside the window and the latest one ended on a rate limit.
+// or on GitHub refusing the publish (its finalText is the model's successful reply, so the kind says it).
 // Other router errors are not held back, so a human re-queue after an outage is picked up at once.
 export function infraCooling(rows = [], repo, issue, now = Date.now()) {
     const since = now - INFRA_COOLDOWN_MS;
     if (infraRuns(rows, repo, issue, since) < INFRA_RETRY_CAP) return false;
     const latest = rows.filter((r) => r.repo === repo && Number(r.issue) === Number(issue) && r.infra && Date.parse(r.startedAt) >= since)
         .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
-    return isRateLimitError(latest.metrics?.finalText);
+    return latest.infra === 'github' || isRateLimitError(latest.metrics?.finalText);
 }
 
 /**

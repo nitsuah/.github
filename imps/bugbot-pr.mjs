@@ -3,7 +3,8 @@
 
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { STATUS_CONTEXT, headArrival, isCodeRabbit, parseBugbotMarker, checksBesidesRiskGuard, UNJAM_HOLD_REASONS } from './bugbot-lib.mjs';
+import { STATUS_CONTEXT, headArrival, isCodeRabbit, bugbotVerdictFor, checksBesidesRiskGuard, UNJAM_HOLD_REASONS } from './bugbot-lib.mjs';
+import { trustedAuthors } from './bugbot-head.mjs';
 import { evaluateChecks, prRisk, fetchPrPaths, fetchAckEvents, ownerAcknowledged, rollupCheck, dropSupersededRuns } from './checks.mjs';
 import { maxRisk, highRiskReason } from './lib.mjs';
 import { HOME, rows } from './runner.mjs';
@@ -16,10 +17,10 @@ const PR_QUERY = `query($owner:String!,$repo:String!,$n:Int!){repository(owner:$
     __typename ... on CheckRun{name status conclusion databaseId checkSuite{workflowRun{databaseId event workflow{id}}}}
     ... on StatusContext{context state}}}}}}}
   reviews(last:100){pageInfo{hasPreviousPage} nodes{databaseId author{login} state submittedAt body url commit{oid}}}
-  comments(last:100){pageInfo{hasPreviousPage} nodes{author{login} createdAt body}}
+  comments(last:100){pageInfo{hasPreviousPage} nodes{author{login} authorAssociation createdAt body}}
   reviewThreads(first:100){pageInfo{hasNextPage} nodes{id isResolved isOutdated path line originalLine
     first: comments(first:1){nodes{id author{login} body createdAt originalCommit{oid} pullRequestReview{databaseId}}}
-    latest: comments(last:30){nodes{id author{login} body createdAt originalCommit{oid}}}}}
+    latest: comments(last:30){nodes{id author{login} authorAssociation body createdAt originalCommit{oid}}}}}
 }}}`;
 
 /** When bugbot first saw each PR head (GitHub has no push time). Kept in ~/.imps/bugbot-heads.json. */
@@ -51,12 +52,15 @@ export function loadPr(slug, number) {
     const reviews = d.reviews.nodes.map((r) => ({ id: r.databaseId, author: r.author?.login || '', state: r.state, submittedAt: r.submittedAt, body: r.body, url: r.url, commit: r.commit?.oid }));
     // Fail closed: a response without pageInfo cannot prove the history is complete.
     const commentsComplete = d.comments.pageInfo ? !d.comments.pageInfo.hasPreviousPage : false;
-    const comments = d.comments.nodes.map((c) => ({ author: c.author?.login || '', createdAt: c.createdAt, body: c.body }));
+    // On a public repo anyone can comment. A stranger's reply must not answer a finding, and nobody else's kit marker counts.
+    const kit = trustedAuthors().map((a) => a.toLowerCase());
+    const trusted = (c) => ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(c.authorAssociation) || isCodeRabbit(c.author?.login) || kit.includes(String(c.author?.login || '').toLowerCase());
+    const comments = d.comments.nodes.filter((c) => trusted(c) || !String(c.body).includes('<!-- bugbot')).map((c) => ({ author: c.author?.login || '', createdAt: c.createdAt, body: c.body }));
     // The original finding plus the latest replies (a long thread's newest word is what bugbot must read).
     const toComment = (c) => ({ id: c.id, author: c.author?.login || '', body: c.body, createdAt: c.createdAt, originalCommit: c.originalCommit?.oid, reviewId: c.pullRequestReview?.databaseId });
     const threads = d.reviewThreads.nodes.map(({ first, latest, ...t }) => {
         const head0 = first.nodes[0];
-        const rest = latest.nodes.filter((c) => !head0 || c.id !== head0.id);
+        const rest = latest.nodes.filter((c) => (!head0 || c.id !== head0.id) && trusted(c));
         return { ...t, comments: [...(head0 ? [head0] : []), ...rest].map(toComment) };
     });
     // Fail closed past one page: an unseen check could be red and an unseen thread could be open.
@@ -81,9 +85,9 @@ export function loadPr(slug, number) {
         // Same rule for reviews and threads: needed before a head may be reviewed a second time.
         reviewHistoryComplete: !moreThreads && Boolean(d.reviews.pageInfo) && !d.reviews.pageInfo.hasPreviousPage,
         checksGreen: !moreChecks && evaluateChecks(gateChecks).green, crLatestState, hasBugbotStatus: checks.some((c) => c.name === STATUS_CONTEXT),
-        crApprovedHead: reviews.some((r) => isCodeRabbit(r.author) && r.state === 'APPROVED' && r.commit === head.oid),
+        crApprovedHead: crLatestState === 'APPROVED' && reviews.some((r) => isCodeRabbit(r.author) && r.state === 'APPROVED' && r.commit === head.oid),
         crBlocksHead: reviews.some((r) => isCodeRabbit(r.author) && r.state === 'CHANGES_REQUESTED' && r.commit === head.oid),
-        bugbotApprovedHead: reviews.some((r) => r.state === 'APPROVED' && r.commit === head.oid && parseBugbotMarker(r.body)),
+        bugbotApprovedHead: bugbotVerdictFor(reviews.filter((r) => r.state === 'APPROVED'), head.oid, { trustedAuthors: kit })?.verdict === 'approve',
     };
 }
 
