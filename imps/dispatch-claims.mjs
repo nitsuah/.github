@@ -2,7 +2,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { claimOver, isPidAlive, withFirstSeenDead, touchDeadPid, CLAIM_HEARTBEAT_TTL_MS, claimBody, latestClaim, staleClaim, parseClaim, claimExpired, commitRecoveryFailureBlocksReclaim, repoSlug } from './lib.mjs';
-import { HOME, dry, MACHINE, log, gh, ghJson } from './dispatch-ctx.mjs';
+import { HOME, dry, MACHINE, log, gh, ghJson, githubNow } from './dispatch-ctx.mjs';
 import { searchOwners, relabel, comment } from './dispatch-github.mjs';
 
 // How often a running claim refreshes its heartbeat. Well under the 90 min TTL
@@ -68,14 +68,18 @@ export async function releaseStrandedClaims(ledgerRows) {
         const repo = issue.repo;
         const number = issue.number;
         const key = `${repo}#${number}`;
-        const labels = issue.labels.map((l) => l.name);
+        let labels = [];
         let comments = [];
         try {
-            comments = ghJson(['issue', 'view', String(number), '-R', repoSlug(repo), '--json', 'comments']).comments || [];
+            const live = ghJson(['issue', 'view', String(number), '-R', repoSlug(repo), '--json', 'comments,labels']);
+            comments = live.comments || [];
+            labels = (live.labels || []).map((l) => l.name);
         } catch (e) {
             log({ event: 'label-cleanup-error', repo, number, error: e.message });
             continue;
         }
+        // Search lags by up to a minute: the run may have just finished, or another machine released it.
+        if (!labels.includes('imp:working')) continue;
         const row = ledgerRows.filter((r) => `${r.repo}#${r.issue}` === key).at(-1);
         if (commitRecoveryFailureBlocksReclaim(comments)) {
             log({ event: 'commit-recovery-reclaim-held', repo, number });
@@ -84,11 +88,13 @@ export async function releaseStrandedClaims(ledgerRows) {
         const claim = parseClaim((latestClaim(comments) || {}).body || '');
         const tracked = touchDeadPid(deadPids, claim, MACHINE, isPidAlive, Date.now());
         if (tracked.changed) { deadPids = tracked.store; writeDeadPids(deadPids); }
-        const why = staleClaim({ labels, comments, ledgerHasRow: !!row, ledgerRow: row || null, machine: MACHINE, deadSince: tracked.deadSince });
+        const now = githubNow();
+        const deadSince = tracked.deadSince === null ? null : tracked.deadSince + (now - Date.now()); // kept in local time
+        const why = staleClaim({ labels, comments, ledgerHasRow: !!row, ledgerRow: row || null, machine: MACHINE, now, deadSince });
         if (!why) continue;
         // A heartbeat that stopped is a dead run even before the claim is old:
         // release it so a long-but-live run is never stolen (#69).
-        const expired = !claimOver(claim, MACHINE) && claimExpired(claim, Date.now());
+        const expired = !claimOver(claim, MACHINE) && claimExpired(claim, now);
         log({ event: expired ? 'claim-released' : 'reclaim', repo, number, why, machine: claim?.machine });
         if (dry) continue;
         try {
@@ -104,7 +110,7 @@ export async function releaseStrandedClaims(ledgerRows) {
             log({ event: 'label-cleanup-error', repo, number, error: e.message });
         }
         try { comments = ghJson(['issue', 'view', String(number), '-R', repoSlug(repo), '--json', 'comments']).comments || []; } catch { try { relabel(repo, number, 'imp:working', ['imp:ready']); } catch { /* keep ready */ } continue; }
-        if (commitRecoveryFailureBlocksReclaim(comments) || !staleClaim({ labels, comments, ledgerHasRow: !!row, ledgerRow: row || null, machine: MACHINE, deadSince: tracked.deadSince })) { try { relabel(repo, number, 'imp:working', ['imp:ready']); } catch (e) { log({ event: 'label-cleanup-error', repo, number, error: e.message }); } continue; }
+        if (commitRecoveryFailureBlocksReclaim(comments) || !staleClaim({ labels, comments, ledgerHasRow: !!row, ledgerRow: row || null, machine: MACHINE, now, deadSince })) { try { relabel(repo, number, 'imp:working', ['imp:ready']); } catch (e) { log({ event: 'label-cleanup-error', repo, number, error: e.message }); } continue; }
         stranded.push(key);
     }
     return stranded;

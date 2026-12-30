@@ -24,7 +24,7 @@ import { join } from 'node:path';
 import { maxRisk } from './lib.mjs';
 import { prRisk, fetchPrPaths, fetchAckEvents, ownerAcknowledged, riskMergeGate } from './checks.mjs';
 import { HOME, chat, rows, machineName } from './runner.mjs';
-import { mergedByAgentCommitBody, mergePr } from './merge.mjs';
+import { mergedByAgentCommitBody, mergePr, HOLD_LABELS } from './merge.mjs';
 import { roleGate } from './roles.mjs';
 import {
     STATUS_CONTEXT, codeRabbitStatus, bugbotVerdictFor, shouldDismissCodeRabbit,
@@ -50,6 +50,7 @@ import { followupSweep } from './followup.mjs';
 import { isSwarmBranch } from './lease.mjs';
 import { ghOnHead, trustedAuthors, statusDescription, writeStatus, dismissCodeRabbit } from './bugbot-head.mjs';
 import { runReview, carryOverVerdict } from './bugbot-review.mjs';
+import { stopGate } from './fleet-stop.mjs';
 
 const [cmd = 'sweep', target] = positionals;
 
@@ -286,7 +287,9 @@ async function handle(slug, number, { force = false, budget = { left: Infinity }
         const review = pr.reviews.find((r) => r.url === a.bugbot.url);
         if (await answerOutside(pr, review, budget)) pr = loadPr(slug, number);
         const accepted = acceptedOutside(outsideFindings(review?.body), { sha: pr.headSha, comments: pr.comments, trusted: trustedAuthors() });
-        const openBugbot = pr.threads.filter((t) => !t.isResolved && String(t.comments[0]?.body || '').includes(THREAD_MARK)).length;
+        // Threads past the first page are unread, so any of them may be an open finding.
+        const unread = pr.openThreads - pr.threads.filter((t) => !t.isResolved).length;
+        const openBugbot = unread + pr.threads.filter((t) => !t.isResolved && String(t.comments[0]?.body || '').includes(THREAD_MARK)).length;
         if (canClearVerdict({ verdict: a.bugbot.verdict, scope: a.bugbot.scope, openBugbotThreads: openBugbot, reviewBody: review?.body, accepted })) {
             const body = `<!-- bugbot sha=${pr.headSha} verdict=comment scope=full -->\n### Bugbot review: 💬 Findings answered\n\nEvery finding from the [earlier review](${a.bugbot.url}) of this commit was answered and accepted, so the verdict is cleared.\n\n<sub>bugbot</sub>`;
             const post = ghOnHead(pr, pr.headSha, ['api', `repos/${pr.slug}/pulls/${pr.number}/reviews`, '-X', 'POST', '--input', '-', '--jq', '.html_url'], {
@@ -409,11 +412,14 @@ async function main() {
         const risk = prRisk({ ...fetchPrPaths(slug, n, { run: gh, base: pr.baseRef, head: pr.headSha }), recorded, labels: pr.labels });
         const ownerAcked = ownerAcknowledged({ labels: pr.labels, events: fetchAckEvents(slug, n, { run: gh }), owners: [owner] });
         const riskGate = riskMergeGate({ risk, checksGreen: pr.checksGreen, openThreads: pr.openThreads, headSha: pr.headSha, bugbot: a.bugbot, crApprovedHead: pr.crApprovedHead, ownerAcked, crStalled: unjamEnabled() && a.crStatus.stalled });
-        const ok = pr.state === 'OPEN' && !pr.isDraft && a.gate.ok && riskGate.ok;
-        console.log(JSON.stringify({ pr: pr.url, head: pr.headSha, ok, risk, reviewGate: a.gate, riskGate }, null, 2));
+        // A person's stop outranks both gates: a hand merge is told the same thing an automatic one is.
+        const held = HOLD_LABELS.find((h) => pr.labels.some((l) => l.name === h));
+        const verdict = held || pr.humanBlocks ? { ok: false, reason: held ? `held by the ${held} label` : 'a person requested changes' } : a.gate;
+        const ok = pr.state === 'OPEN' && !pr.isDraft && verdict.ok && riskGate.ok;
+        console.log(JSON.stringify({ pr: pr.url, head: pr.headSha, ok, risk, reviewGate: verdict, riskGate }, null, 2));
         process.exit(ok ? 0 : 3);
     }
-    if (!roleGate('bugbot', { name: `bugbot ${cmd}` })) return;
+    if (!roleGate('bugbot', { name: `bugbot ${cmd}` }) || !stopGate(`bugbot ${cmd}`)) return;
     // Without its own identity bugbot cannot tell its reviews from pasted markers, so none would ever count:
     // stop loudly instead of posting reviews that can never pass the gate.
     if (!trustedAuthors().length) {
@@ -451,6 +457,7 @@ async function main() {
     const budget = { left: Number(o.max ?? C.maxPerSweep) };
     const results = [];
     await eachLimit(prs, C.parallel, async (p) => {
+        if (!stopGate('bugbot sweep')) return; // a sweep is long: look again before each PR
         try {
             results.push(await handle(p.slug, p.number, { budget, pr: p }));
         } catch (e) {

@@ -149,6 +149,8 @@ For opted-in repositories, require **Nitsuah Risk Guard** from the **Nitsuah Ris
 Label changes automatically rerun the caller, so an owner-added `risk-ack` and `no-changelog` label are re-evaluated without an empty commit. The shared reusable workflows check out only the pinned kit and never check out PR-head code. A configured Client ID without a working App installation/private key fails the App job closed.
 
 **Bootstrap exception:** the first PR that introduces or migrates the caller cannot run that new base-branch caller until it is merged. Merge that adoption PR through the existing protections with ordinary owner review and the current owner-ack process; then verify the App-backed check on a new PR before removing the old Actions check from branch protection.
+**No automatic path merges** a PR labelled `security-review`, `needs-human`, `imp:failed`, `hold` or `do-not-merge`, or one where anyone's latest review requests changes (`mergePr`). `mergePr` also never merges a fork PR, or one whose origin it cannot read: a person merges it. The merge sweep also leaves fork PRs and `risk:high` PRs without `risk-ack` to a person. A lookup that fails, or more threads than one page, waits; it is never read as clean. `merge-check` refuses the same labels and a person's change request.
+
 **Every merge by a person or session runs `node imps/bugbot.mjs merge-check <owner/repo#n>` first.** The two automatic paths (`imp.mjs pr`, demonguard) merge only `risk:low` imp PRs, under their own rules above. It exits 0 only when the review gate (§ Bugbot) and the table above both pass. It prints the head SHA: merge in the same command, with `--match-head-commit <sha>`, and never with `--auto`. The head binding catches a new commit, not a label or review changed in the seconds between; only branch protection can close that gap. An `imp:needs-human` PR is skipped by the fix sweep and demonguard, so a high-risk one is finished by hand.
 
 ## Guardrails
@@ -385,9 +387,9 @@ Before commit recovery and before its verification, the runner deletes untracked
 
 | Action | When | What it does |
 | --- | --- | --- |
-| `merge` | `risk:low`, imp review `approve`, every check green, repo trust earned, no open bot threads | squash-merge with `--match-head-commit`; the same rules as `imp.mjs pr`, applied later |
+| `merge` | `risk:low`, imp review `approve` of the current head, every check green, repo trust earned, no open bot threads | squash-merge with `--match-head-commit`; the same rules as `imp.mjs pr`, applied later |
 | `rereview` | no imp review recorded | reruns `review.mjs` (9router) |
-| `dismiss-stale-review` | a bot's latest review is CHANGES_REQUESTED and none of its threads is open | dismisses it |
+| `dismiss-stale-review` | a bot's latest review is CHANGES_REQUESTED, it is of an older commit and no thread is open | dismisses it |
 | `owner` | all good but trust is not earned, or the PR is not `risk:low` | logged in the `demonguard` event's `owner` list; never merged |
 | `needs-human` | red checks, conflicts or a non-approve review for over 24 h; at once for `risk:high` without both a CodeRabbit and a bugbot approval of the head | labels the PR `imp:needs-human` |
 | `wait` / `wait-fix` | too young (< 30 min), checks pending, or the fix-sweep is on it | nothing |
@@ -454,6 +456,10 @@ The new review is an ordinary one: the settled filter below drops the refuted fi
 **In the status line** (`statusline.mjs`, read-only from `bugbot.jsonl`): one dim `○ bugbot idle · 24h N reviews · N lifted · last … · swept …` line when quiet, or full rows while it is busy, blocks a PR or erred in the last hour: `● bugbot · 24h N reviews · N ⛔ · N ✓ · N partial · threads N✓ N✗ · N CodeRabbit blocks lifted`, then `✗ repo#n 2 blocking │ repo#n partial`. Each sweep logs a `bugbot-sweep` heartbeat and writes `~/.imps/bugbot-open.json` so the line only lists PRs still open.
 
 Events go to `~/.imps/bugbot.jsonl` (`bugbot-review` with verdict, counts, inline count, served model and tokens; `bugbot-dismiss`; `bugbot-skip`; `bugbot-force-refused`; `bugbot-error`). Kill switch: `IMPS_BUGBOT=0`. Opt-in always mode: `IMPS_BUGBOT_ALWAYS=1`. Auto-fix replies are SEARCH/REPLACE edit blocks applied in code (`imps/edit-blocks.mjs`, each SEARCH must match once; `bugbot-autofix*` events carry `format`); a unified diff is still accepted and retried with `git apply --recount`. `IMPS_EDIT_BLOCKS=0` turns edit blocks off. **Tail sweep:** the main cycle runs bugbot again after its imps finish, under the same sweep lock, if the first sweep is at least 10 minutes old (`tailSweepDue`). The `bugbot-tail-sweep` and `bugbot-tail-skip` events go to dispatch.jsonl. Kill switch: `IMPS_BUGBOT_TAIL=0`. Each sweep handles PRs with replies waiting on bugbot threads first, because a judgement is cheap and can unblock a merge. Kill switch: `IMPS_BUGBOT_ANSWERED_FIRST=0`. Why: on Dec 2, .github#520 waited 55 minutes after its threads were answered, and #526 waited 37 minutes for a review, all on the one sweep per hour. By hand: `node imps/bugbot.mjs review <owner/repo#n> [--force] [--dry-run]` (`--force` reviews even when CodeRabbit is not stalled; on a head with a verdict, only as in the forced re-review rule above), `node imps/bugbot.mjs sweep --dry-run`. Opt-in always mode: `IMPS_BUGBOT_ALWAYS=1`.
+
+## Two runs at the time limit: a new brief
+
+A brief that hits the run limit (`killed-timeout`) twice does not run a third time (`timeouts.mjs`). The count comes from the `imp-run` records trusted brief authors' accounts posted on the issue, plus the local ledger, so it holds across machines. A brief is "the same" when only felguard's "Start here", a dead PR's pitfalls, `maxLines:` or spacing differ. The issue goes to `imp:failed` with a `<!-- imp-timeout-rebrief -->` note; felguard re-briefs it (`rebrief-agent`, `split`, `digest`), never a requeue. Write a smaller slice or the exact code. With `IMPS_COMMENT_OUTPUT=1` the note carries the last red test output (redacted, and none of it when anything there looks like a credential); by default that output stays in the runner's ledger, because the issue may be public. Kill switch: `IMPS_TIMEOUT_REBRIEF=0`. A run stopped by any limit also has its process tree, its worktree's containers and a leftover `index.lock` removed (`run-cleanup.mjs`).
 
 ## One retry with the failing output
 

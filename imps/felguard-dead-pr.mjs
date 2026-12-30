@@ -103,14 +103,14 @@ const parse = (s, d) => { try { return JSON.parse(s || ''); } catch { return d; 
 const THREADS_QUERY = 'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:50){nodes{isResolved comments(first:1){nodes{body path}}}}}}}';
 
 /**
- * Run the remedy for one dead PR. gh(args) -> { code, out }. Returns { status: 'applied' | 'needs-human' | 'skipped' | 'error' | 'dry' (with `would`), ... };
- * `skipped` means nothing was changed and the normal ladder may handle it. `dry` changes nothing.
+ * Run the remedy for one dead PR. gh(args) -> { code, out }. Returns { status: 'applied' | 'needs-human' | 'skipped' | 'error' | 'deferred' | 'dry' (with `would`), ... };
+ * `skipped` means nothing was changed and the normal ladder may handle it; `deferred` (a failed read) leaves it for the next cycle. `dry` changes nothing.
  */
 export function rebriefDeadPr({ gh, slug, pr, prData, dry = false } = {}) {
     const issue = linkedIssue(prData.body);
     if (!issue) return { status: 'skipped', why: 'no linked issue' };
     const iv = gh(['issue', 'view', String(issue), '-R', slug, '--json', 'state,labels,comments']);
-    if (iv.code) return { status: 'skipped', why: 'issue unreadable' };
+    if (iv.code) return { status: 'deferred', why: 'issue unreadable' };
     const ij = parse(iv.out, {});
     if (ij.state && ij.state !== 'OPEN') return { status: 'skipped', why: 'issue is closed' };
     const issueComments = ij.comments || [];
@@ -118,7 +118,7 @@ export function rebriefDeadPr({ gh, slug, pr, prData, dry = false } = {}) {
     if (!brief) return { status: 'skipped', why: 'no brief on the issue' };
     const [owner, name] = slug.split('/');
     const tr = gh(['api', 'graphql', '-f', `query=${THREADS_QUERY}`, '-f', `o=${owner}`, '-f', `r=${name}`, '-F', `n=${pr}`]);
-    if (tr.code) return { status: 'skipped', why: 'threads unreadable' }; // the PR is not closed on a partial brief
+    if (tr.code) return { status: 'deferred', why: 'threads unreadable' }; // the PR is not closed on a partial brief
     const threads = parse(tr.out, {})?.data?.repository?.pullRequest?.reviewThreads?.nodes?.map((t) => ({ isResolved: t.isResolved, path: t.comments?.nodes?.[0]?.path, body: t.comments?.nodes?.[0]?.body })) || [];
     const { lines, gateCap } = collectFindings({ prComments: prData.comments, issueComments, threads });
     const { n, has } = rebriefCount(issueComments, pr);

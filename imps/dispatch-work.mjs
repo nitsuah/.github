@@ -1,5 +1,5 @@
 // dispatch.mjs's per-issue run: claim the issue, then imp run -> gate -> PR, retry, salvage or fail.
-import { isFreeRun, noopRetryOk, feedbackEligible, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraKind, isTransientNetworkError, outputSection, claimBody, prGuard, issueFailures, normalizeModelStrategy, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_FAILED_MARK, salvageEligible, repoSlug } from './lib.mjs';
+import { isFreeRun, noopRetryOk, feedbackEligible, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraKind, isTransientNetworkError, outputSection, claimBody, prGuard, issueFailures, normalizeModelStrategy, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_FAILED_MARK, salvageEligible, repoSlug, CLAIM_HEARTBEAT_TTL_MS } from './lib.mjs';
 import { MODEL_MISMATCH_MARK, expectedFamilies, modelSwitched } from './served-model.mjs';
 import { switchScoredInfra } from './switch-recover.mjs';
 import { providerLimited } from './infra.mjs';
@@ -7,17 +7,24 @@ import { retryModel, allowedRequestModels } from './model-pin.mjs';
 import { isGithubRateLimit } from './gh-limit.mjs';
 import { lookupIssueGuard, update as updateRun } from './runner.mjs';
 import { DEFAULTS } from './defaults.mjs';
-import { HOME_CONFIG, loadHomeConfig, dry, MACHINE, lastIssueEvent, log, gh, ghJson } from './dispatch-ctx.mjs';
+import { HOME_CONFIG, loadHomeConfig, briefAuthors, dry, MACHINE, lastIssueEvent, log, gh, ghJson, githubNow } from './dispatch-ctx.mjs';
 import { relabel, comment, note, giveUpInfra } from './dispatch-github.mjs';
 import { node, readLedger, ledgerRow } from './dispatch-proc.mjs';
 import { CLAIM_BEAT_MS } from './dispatch-claims.mjs';
 import { settleClaim, takenOver } from './claim-race.mjs';
+import { briefFromComments } from './brief-comments.mjs';
+import { briefSourceHash } from './queue.mjs';
 import { briefBrokenNote } from './brief-broken-note.mjs';
 import { machineConfig, machineModel } from './job-model.mjs';
+import { TIMEOUT_LIMIT, timeoutRebriefOn, hitLimit, timeoutRuns, timeoutNote, timeoutHold } from './timeouts.mjs';
+import { stopState } from './fleet-stop.mjs';
 
 // ── an imp, end to end ────────────────────────────────────────────────────
 export async function work(issue) {
     const { repo, number } = issue;
+    // Looked up fresh before every claim: a stop opened mid-cycle takes no more issues (fleet-stop.mjs).
+    const halt = dry ? { stopped: false } : stopState();
+    if (halt.stopped) return log({ event: 'skip-stopped', repo, number, source: halt.source, why: halt.why });
     const slug = repoSlug(repo);
     // One PR per issue: look again right before claiming. The issue may have been
     // fixed, or a PR opened, since the cycle picked it.
@@ -41,7 +48,13 @@ export async function work(issue) {
         }
         return;
     }
-    const claim = { machine: MACHINE, pid: process.pid, startedAt: new Date().toISOString(), heartbeatAt: new Date().toISOString(), pr: null };
+    const stamp = () => new Date(githubNow()).toISOString();
+    const startedAt = stamp();
+    const claim = { machine: MACHINE, pid: process.pid, startedAt, heartbeatAt: startedAt, pr: null };
+    // Sticky: once no beat got through for a whole lease (sleep, outage), another machine may have freed and re-run the issue.
+    let beatAt = Date.now();
+    let lapsed = false;
+    const checkLapse = () => { lapsed ||= Date.now() - beatAt > CLAIM_HEARTBEAT_TTL_MS; return lapsed; };
     let cid = null;
     if (!dry) {
         try {
@@ -49,15 +62,17 @@ export async function work(issue) {
         } catch (e) {
             log({ event: 'claim-comment-error', repo, number });
         }
-        const why = await settleClaim({ gh, slug, number, cid, machine: MACHINE });
+        const why = await settleClaim({ gh, slug, number, cid, machine: MACHINE, now: githubNow });
         if (why) return log({ event: 'claim-lost', repo, number, reason: why });
     }
     const beat = (pr) => {
         if (!cid) return;
-        claim.heartbeatAt = new Date().toISOString();
+        checkLapse();
+        claim.heartbeatAt = stamp();
         if (pr) claim.pr = pr;
         try {
             gh(['api', '-X', 'PATCH', `repos/${slug}/issues/comments/${cid}`, '-f', `body=${claimBody(claim)}`]);
+            beatAt = Date.now();
         } catch {}
     };
     const hb = setInterval(beat, CLAIM_BEAT_MS);
@@ -68,7 +83,7 @@ export async function work(issue) {
         const ended = String(outcome || lastIssueEvent.get(key) || 'ended').slice(0, 60);
         lastIssueEvent.delete(key);
         if (ended === 'commit-recovery-in-progress') return;
-        claim.endedAt = new Date().toISOString();
+        claim.endedAt = stamp();
         claim.outcome = ended;
         try {
             gh(['api', '-X', 'PATCH', `repos/${slug}/issues/comments/${cid}`, '-f', `body=${claimBody(claim)}`]);
@@ -76,6 +91,32 @@ export async function work(issue) {
             log({ event: 'claim-close-error', repo, number, error: String(e.message).slice(0, 200) });
         }
     };
+    // Asked again under the claim: another machine may have hit the limit on this brief since the pick (#1108).
+    let comments = [];
+    if (!dry) {
+        try {
+            comments = ghJson(['issue', 'view', String(number), '-R', slug, '--json', 'comments']).comments || [];
+            // The run would start the file saved at pick time: a brief changed since then is picked afresh next cycle.
+            const current = briefFromComments(comments, { allowedAuthors: briefAuthors });
+            if (current && issue.sourceBriefHash && briefSourceHash(current) !== issue.sourceBriefHash) {
+                log({ event: 'brief-changed', repo, number });
+                clearInterval(hb);
+                return closeClaim('brief-changed');
+            }
+            const hold = timeoutHold({ comments, rows: readLedger(), repo, issue: number, allowedAuthors: briefAuthors });
+            if (hold) {
+                // The note first: without it the issue keeps imp:ready, so a later cycle posts it.
+                if (!hold.note || note(repo, number, hold.note)) relabel(repo, number, 'imp:failed', ['imp:ready']);
+                log({ event: 'timeout-rebrief', repo, number, runs: hold.runs });
+                clearInterval(hb);
+                return closeClaim('timeout-held');
+            }
+        } catch (e) {
+            clearInterval(hb);
+            log({ event: 'timeout-check-error', repo, number, error: String(e.message).slice(0, 200) });
+            return closeClaim('timeout-check-error'); // stays imp:ready for the next cycle
+        }
+    }
     // Post the claim comment BEFORE relabeling to imp:working, so another dispatcher
     // sees the claim and does not reclaim it while this run is starting.
     try {
@@ -87,14 +128,14 @@ export async function work(issue) {
     }
     // True when another machine holds the issue now: this run is dropped, with no PR, label or comment from here on.
     const dropped = async (id) => {
-        const by = await takenOver({ gh, slug, number, cid, machine: MACHINE, since: claim.startedAt });
+        const by = await takenOver({ gh, slug, number, cid, machine: MACHINE, since: claim.startedAt, lapsed: checkLapse() });
         if (!by) return false;
         if (id) updateRun(id, { infra: 'superseded' }); // not an attempt on the issue
         log({ event: 'claim-superseded', repo, number, id, by });
         return true;
     };
     try {
-        return await workClaimed(issue, { repo, number, slug, beat, dropped });
+        return await workClaimed(issue, { repo, number, slug, beat, dropped, comments });
     } catch (e) {
         const error = String(e?.message || e).replace(/\s+/g, ' ').slice(0, 200);
         log({ event: 'run-crash', repo, number, error });
@@ -107,7 +148,7 @@ export async function work(issue) {
         closeClaim();
     }
 }
-async function workClaimed(issue, { repo, number, slug, beat, dropped }) {
+async function workClaimed(issue, { repo, number, slug, beat, dropped, comments }) {
     {
         const cfg = machineConfig(loadHomeConfig());
         const modelStrategy = normalizeModelStrategy(cfg);
@@ -228,7 +269,7 @@ async function workClaimed(issue, { repo, number, slug, beat, dropped }) {
                     ? 'The imp:working label was removed; the issue is left unlabelled.'
                     : 'Removal of imp:working was not confirmed after three attempts; the label may remain, but the failure marker prevents automatic requeue until a newer claim is posted.';
                 try {
-                    note(repo, number, COMMIT_RECOVERY_FAILED_MARK + String.fromCharCode(10) + 'Commit recovery for run `' + id + '` failed: ' + reason + '. No normal gate ran. This is the distinct `commit-recovery-failed` outcome and does not consume the issue attempt or repo cooldown. ' + labelState + ' Inspect the worktree and requeue only after a corrected brief/manual recovery.');
+                    note(repo, number, COMMIT_RECOVERY_FAILED_MARK + String.fromCharCode(10) + 'Commit recovery for run `' + id + '` failed: ' + reason + '. No normal gate ran. This is the distinct `commit-recovery-failed` outcome and does not consume the issue attempt or repo cooldown. ' + labelState + ' Inspect the worktree and requeue only after a corrected brief/manual recovery.' + (hitLimit(row?.metrics) ? failurePointBlock(row) : ''));
                 } catch (e) {
                     log({ event: 'commit-recovery-note-error', repo, number, id, error: String(e.message).slice(0, 200) });
                 }
@@ -244,7 +285,8 @@ async function workClaimed(issue, { repo, number, slug, beat, dropped }) {
         }
         // One retry, inside the same claim, for a run that drowned in tool errors (#388). The first row
         // keeps its diagnostics and is marked `retriedBy`, so the pair counts as one attempt.
-        const next = retryModel({
+        // A run that used its whole limit is not repeated inside the same claim: it counts towards the re-brief below.
+        const next = timeoutRebriefOn() && hitLimit(row?.metrics) ? null : retryModel({
             row, rows: readLedger(),
             allowed: cfg.pinModels === false ? [] : allowedRequestModels({ pinned: cfg.pinnedModels ?? DEFAULTS.pinnedModels, expected: expectedFamilies(cfg, process.env) }),
         });
@@ -264,6 +306,11 @@ async function workClaimed(issue, { repo, number, slug, beat, dropped }) {
                 row = retried;
             } else {
                 log({ event: 'tool-error-retry-void', repo, number, id, retryId: retryId || null });
+            }
+            // The retry can take as long as the first run: look again before anything is published.
+            if (await dropped(retryId || id)) {
+                updateRun(id, { infra: 'superseded' });
+                return;
             }
         }
         const switched = !row.gate?.pass && modelSwitched(row.metrics?.served);
@@ -310,16 +357,19 @@ async function workClaimed(issue, { repo, number, slug, beat, dropped }) {
             // and again at the end; an adopted PR skips imp.mjs's review/merge step (a fix-sweep and the owner cover it).
             let adopted = false;
             let transientSeen = !url && (isTransientNetworkError(pr.out) || isGithubRateLimit(pr.out));
+            let lookupFailed = false;
             const adoptByBranch = () => {
                 try {
                     const branch = ledgerRow(id)?.branch;
                     const found = branch ? ghJson(['pr', 'list', '-R', slug, '--head', branch, '--state', 'open', '--json', 'url']) : [];
+                    lookupFailed = false;
                     if (found?.[0]?.url) {
                         updateRun(id, { pr: found[0].url });
                         adopted = true;
                         return found[0].url;
                     }
                 } catch (e) {
+                    lookupFailed = true;
                     log({ event: 'pr-lookup-error', repo, number, id, error: String(e.message).slice(0, 200) });
                 }
                 return undefined;
@@ -337,12 +387,14 @@ async function workClaimed(issue, { repo, number, slug, beat, dropped }) {
             if (!url && transientSeen) url = adoptByBranch();
             if (url) {
                 beat(url);
-                relabel(repo, number, 'imp:pr', ['imp:working']);
+                relabel(repo, number, 'imp:pr', ['imp:working', 'imp:ready']);
                 note(repo, number, `An imp opened a PR: ${url} (run \`${id}\`: ${stats}). Auto-merge runs only after review approve, every check green, and earned trust.`);
                 // The review + merge decision live inside `imp.mjs pr`.
                 return log({ event: 'pr', repo, number, id, url, review: adopted ? 'skipped (adopted after a lost response)' : (pr.out.match(/posted (\w+)/) || [])[1] || 'failed' });
             }
-            if (transientSeen) {
+            // The last answer decides: an early blip before a permanent refusal is a real PR error. A branch lookup that
+            // failed leaves it unknown whether the PR exists, which is GitHub's failure too.
+            if (transientSeen && (lookupFailed || isTransientNetworkError(pr.out) || isGithubRateLimit(pr.out))) {
                 // GitHub, not the work: back to the queue, and the run is no attempt on the issue.
                 updateRun(id, { infra: 'github' });
                 log({ event: 'infra-fail', repo, number, id, reason: 'GitHub unavailable while opening the PR', out: pr.out.slice(-300) });
@@ -365,10 +417,18 @@ async function workClaimed(issue, { repo, number, slug, beat, dropped }) {
             return log({ event: 'retry-scope-missing', repo, number, id });
         }
         const diagSummary = failureDiagnosticSummary(row.gate);
+        // The second time this brief hits the limit it goes back for a new one instead of running again (#1108).
+        let limitRuns = [];
+        if (timeoutRebriefOn() && hitLimit(row.metrics)) {
+            let now = comments;
+            try { now = ghJson(['issue', 'view', String(number), '-R', slug, '--json', 'comments']).comments || comments; } catch { /* the claim-time read stands */ }
+            limitRuns = timeoutRuns({ comments: now, rows: readLedger(), repo, issue: number, allowedAuthors: briefAuthors, briefHash: issue.sourceBriefHash });
+        }
+        const outOfTime = limitRuns.length >= TIMEOUT_LIMIT;
         // One automatic second attempt, with the failing output in the brief, when a second try can plausibly fix it.
         // The same safe summary is included on retry and terminal failure comments.
         // Kill switch: IMPS_RETRY_FEEDBACK=0.
-        if (process.env.IMPS_RETRY_FEEDBACK !== '0' && feedbackEligible(row.gate) && issueFailures([...readLedger(), ...(issue.elsewhere || [])], repo, number) <= 1) {
+        if (!outOfTime && process.env.IMPS_RETRY_FEEDBACK !== '0' && feedbackEligible(row.gate) && issueFailures([...readLedger(), ...(issue.elsewhere || [])], repo, number) <= 1) {
             relabel(repo, number, 'imp:ready', ['imp:working']);
             note(repo, number, "The imp didn't pass the gate (run " + id + ": " + stats + "): " + row.gate.reasons.join('; ') + "." + diagSummary + failurePointBlock(row) + "\n\nRetrying once with the failing output.");
             return log({ event: 'retry-feedback', repo, number, id, reasons: row.gate.reasons });
@@ -380,11 +440,19 @@ async function workClaimed(issue, { repo, number, slug, beat, dropped }) {
             const url = (sv.out.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) || [])[0];
             if (url) {
                 beat(url);
-                relabel(repo, number, 'imp:pr', ['imp:working']);
+                relabel(repo, number, 'imp:pr', ['imp:working', 'imp:ready']);
                 note(repo, number, "The imp didn't pass the gate (run " + id + ": " + stats + "): " + row.gate.reasons.join('; ') + "." + diagSummary + failurePointBlock(row) + "\n\nKept the committed work as draft PR " + url + ": the fix sweep finishes it from the gate output and CI, then marks it ready for review.");
                 return log({ event: 'salvaged', repo, number, id, url, reasons: row.gate.reasons });
             }
             log({ event: 'salvage-error', repo, number, id, out: String(sv.out || '').slice(-300) });
+        }
+        if (outOfTime) {
+            // The note first. If it cannot be posted the issue goes back to imp:ready: this machine's next pick holds
+            // the brief from its ledger and posts it, so it is never left failed with only one run on record.
+            const noted = note(repo, number, timeoutNote({ runs: limitRuns, rows: readLedger(), gate: row.gate }) + "\n\nThe imp didn't pass the gate (run " + id + ": " + stats + "): " + (row.gate?.reasons || ['no gate result']).join('; ') + "." + failurePointBlock(row));
+            relabel(repo, number, noted ? 'imp:failed' : 'imp:ready', ['imp:working']);
+            // The event stays `gate-fail`: it becomes the claim's outcome, which every kit version counts.
+            return log({ event: 'gate-fail', repo, number, id, reasons: row.gate?.reasons, timeoutRebrief: limitRuns });
         }
         relabel(repo, number, 'imp:failed', ['imp:working']);
         note(repo, number, "The imp didn't pass the gate (run " + id + ": " + stats + ").\n\n" + (row.gate?.reasons || ['no gate result']).map((x) => "- " + x).join('\n') + diagSummary + (process.env.IMPS_COMMENT_OUTPUT === '1' ? outputSection('Test', 1, row.gate?.testTail) + outputSection('Lint', 1, row.gate?.lintTail) : '') + failurePointBlock(row) + "\n\nNeeds a new brief or a human.");

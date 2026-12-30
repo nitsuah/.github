@@ -5,7 +5,7 @@ import { ciState, planPr, sweep, openImpReview, MERGE_DECISION, staleCodeRabbitB
 
 const NOW = Date.parse('2026-12-18T12:00:00Z');
 const green = [{ status: 'COMPLETED', conclusion: 'SUCCESS', name: 'test' }, { state: 'SUCCESS', context: 'CodeRabbit' }];
-const pr = (over = {}) => ({ number: 1, isDraft: false, headRefName: 'feat/x', headRefOid: 'abc', mergeable: 'MERGEABLE', reviewDecision: '', reviews: [], statusCheckRollup: green, commits: [{ committedDate: '2026-12-18T01:00:00Z', messageHeadline: 'feat: x', messageBody: 'Co-Authored-By: A <a@b>' }], ...over });
+const pr = (over = {}) => ({ number: 1, isDraft: false, isCrossRepository: false, headRefName: 'feat/x', headRefOid: 'abc', mergeable: 'MERGEABLE', reviewDecision: '', reviews: [], statusCheckRollup: green, commits: [{ committedDate: '2026-12-18T01:00:00Z', messageHeadline: 'feat: x', messageBody: 'Co-Authored-By: A <a@b>' }], ...over });
 const plan = (p, o) => planPr(p, { now: NOW, ...o });
 
 test('ciState: green, red, pending and none', () => {
@@ -61,7 +61,8 @@ function fakeRun(prs, { threads = [] } = {}) {
     const run = (args) => {
         calls.push(args);
         if (args[0] === 'pr' && args[1] === 'list') return { code: 0, out: JSON.stringify((prs[args[args.indexOf('-R') + 1]] || []).map(({ commits, reviews, ...light }) => light)), err: '' };
-        if (args[0] === 'pr' && args[1] === 'view') { const p = (prs[args[args.indexOf('-R') + 1]] || []).find((x) => x.number === Number(args[2])); return { code: 0, out: JSON.stringify({ commits: p.commits, reviews: p.reviews }), err: '' }; }
+        if (args[0] === 'pr' && args[1] === 'view') { const p = (prs[args[args.indexOf('-R') + 1]] || []).find((x) => x.number === Number(args[2])); return { code: 0, out: JSON.stringify({ commits: p.commits, reviews: p.reviews, labels: [], isCrossRepository: p.isCrossRepository }), err: '' }; }
+        if (args[0] === 'api' && args[1].includes('/issues?')) return { code: 0, out: '[]', err: '' }; // no fleet stop
         if (args[0] === 'api') return { code: 0, out: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: threads } } } } }), err: '' };
         return { code: 0, out: '', err: '' };
     };
@@ -188,4 +189,21 @@ test('staleCodeRabbitBlock: a later comment neither lifts a block nor makes it l
     assert.equal(staleCodeRabbitBlock([r('coderabbitai', 'CHANGES_REQUESTED'), r('coderabbitai', 'COMMENTED')]), true);
     assert.equal(staleCodeRabbitBlock([r('coderabbitai', 'CHANGES_REQUESTED'), r('coderabbitai', 'APPROVED')]), false);
     assert.equal(staleCodeRabbitBlock([r('coderabbitai', 'CHANGES_REQUESTED'), r('alice', 'CHANGES_REQUESTED'), r('alice', 'COMMENTED')]), false);
+});
+
+test('a fork PR is never swept, and neither is one whose origin is unknown', () => {
+    for (const isCrossRepository of [true, undefined]) assert.match(plan(pr({ isCrossRepository })).reason, /from a fork/);
+    assert.ok(LIST_FIELDS.split(',').includes('isCrossRepository'));
+});
+
+test('a blank reviewDecision hides no change request, and risk:high without risk-ack is not merged', () => {
+    const human = [{ state: 'CHANGES_REQUESTED', author: { login: 'alice' } }];
+    assert.equal(plan(pr({ reviews: human })).reason, 'changes requested by a human');
+    assert.equal(plan(pr({ labels: [{ name: 'risk:high' }] })).reason, 'risk:high without risk-ack');
+    assert.equal(plan(pr({ labels: [{ name: 'risk:high' }, { name: 'risk-ack' }] })).action, 'merge');
+});
+
+test('review threads past the first page are unknown, not resolved', () => {
+    const run = () => ({ code: 0, out: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: true }, nodes: [] } } } } }) });
+    assert.throws(() => fetchThreads('o/a', 1, run), /more than 100/);
 });

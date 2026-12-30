@@ -15,6 +15,7 @@ import { proveGreen } from './prove-green.mjs';
 import { riskAck, staleAck } from './risk-ack.mjs';
 import { roleGate } from './roles.mjs';
 import { unstickPr, bugbotStatus } from './unstick.mjs';
+import { stopGate } from './fleet-stop.mjs';
 
 export const MIN_DECISION = 40; // a reason, not "ok"
 const WAIT = /^(checks pending|not mergeable \(unknown\)|prove-green: .*\(pending\)|could not read)/;
@@ -27,7 +28,7 @@ const REVIEW_MISSING = /bugbot has not reviewed the head|bugbot only reviewed pa
  *   check   `bugbot.mjs merge-check` output; `plan` this PR's merge-sweep dry-run row; `done` the steps already taken for this head
  *   -> { step: 'review' | 'decide' | 'dismiss' | 'sweep' | 'wait' | 'stop' | 'merged', reason }
  */
-export function nextStep({ state = 'OPEN', check = null, plan = null, decision = '', done = new Set(), crOnlyBlock = false } = {}) {
+export function nextStep({ state = 'OPEN', check = null, plan = null, decision = '', done = new Set(), crOnlyBlock = false, acked = false } = {}) {
     const s = (step, reason) => ({ step, reason });
     if (state === 'MERGED') return s('merged', 'merged');
     if (state !== 'OPEN') return s('stop', `the PR is ${state.toLowerCase()}`);
@@ -40,6 +41,7 @@ export function nextStep({ state = 'OPEN', check = null, plan = null, decision =
         if (/^waiting for CodeRabbit/.test(why)) return s('wait', why);
         if (!REVIEW_MISSING.test(why)) return s('stop', why);
         if (!done.has('review')) return s('review', why);
+        if (check.risk === 'high' && !acked) return s('stop', `${why}. A decision cannot stand in for the owner's risk-ack`);
         if (!decision) return s('stop', `${why}. Read the diff, then pass --decision "what you checked"`);
         if (!done.has('decide')) return s('decide', 'recording your decision');
     }
@@ -71,7 +73,7 @@ export async function land({ slug, number, decision = '', dry = false, minutes =
         head ??= pr?.headRefOid ?? null;
         if (pr?.state === 'OPEN' && pr.labels.some((l) => l.name === 'needs-human') && !dry) print(`unstick: ${unstickPr({ run, slug, number, status }).reason}`);
         const open = pr?.state === 'OPEN';
-        const n = nextStep({ state: pr?.state, decision, done, crOnlyBlock: staleCodeRabbitBlock(pr?.reviews), plan: open ? (await sweepOne(true))[0] : null, check: open ? json(bot('merge-check', ref)) : null });
+        const n = nextStep({ state: pr?.state, decision, done, acked: pr?.labels?.some((l) => l.name === 'risk-ack'), crOnlyBlock: staleCodeRabbitBlock(pr?.reviews), plan: open ? (await sweepOne(true))[0] : null, check: open ? json(bot('merge-check', ref)) : null });
         if (`${n.step} ${n.reason}` !== last) print(`${ref} ${n.step}: ${n.reason}`);
         last = `${n.step} ${n.reason}`;
         if (n.step === 'merged') return { code: 0, reason: n.reason };
@@ -104,7 +106,7 @@ export async function main(argv = process.argv.slice(2)) {
     const m = ref.match(/^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+)(?:#|\/pull\/)(\d+)$/);
     if (!m) { console.error('usage: land.mjs owner/repo#n [--decision "what you checked"] [--dry-run]'); return 2; }
     if (o.decision && o.decision.trim().length < MIN_DECISION) { console.error(`--decision must say what you checked (${MIN_DECISION}+ characters)`); return 2; }
-    if (!roleGate('merge', { name: 'land' })) return 2;
+    if (!roleGate('merge', { name: 'land' }) || !stopGate('land', { argv })) return 2;
     const r = await land({ slug: m[1], number: Number(m[2]), decision: o.decision.trim(), dry: o['dry-run'], minutes: Number(o.minutes) || 30 });
     console.log(`${m[1]}#${m[2]} ${['landed', '', 'stopped', 'waiting'][r.code]}: ${r.reason}`);
     return r.code;
