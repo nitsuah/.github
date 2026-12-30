@@ -20,6 +20,8 @@ let out = [];
 if (a[0] === 'search') out = a[1] === 'issues' && (all('--state')[0] || 'open') === 'open' && !a.includes('--merged') && all('--label').every((l) => i.labels.includes(l)) ? [view()] : [];
 else if (a[0] === 'issue' && a[1] === 'view') out = view();
 else if (a[0] === 'issue' && a[1] === 'edit') i.labels = [...new Set([...i.labels.filter((l) => !all('--remove-label').includes(l)), ...all('--add-label')])];
+else if (a[0] === 'api' && !a.some((x) => x.startsWith('repos/'))) out = 'HTTP/2.0 200 OK\\nDate: ' + new Date().toUTCString() + '\\n\\n{}';
+else if (a[0] === 'api' && a.some((x) => x.includes('/issues?state=open&creator='))) out = [];
 else if (a[0] === 'api') {
     const path = a.find((x) => x.startsWith('repos/')), text = (all('-f')[0] || '').replace(/^body=/, '');
     const byId = path.match(/issues\\/comments\\/(\\d+)/);

@@ -9,6 +9,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { ROUTER_SWITCH_PARK_MARK } from './router-switch-park.mjs';
 
 const posix = { skip: process.platform === 'win32' ? 'the fake gh is a shebang script' : false };
 
@@ -28,7 +29,8 @@ const add = (i, body) => { const id = ++s.seq; i.comments.push({ id, body, creat
 const body = () => (opt('-b') ?? opt('--body') ?? (opt('-f') || '').replace(/^body=/, ''));
 let code = 0;
 if (a[0] === 'search') {
-    out(s.items.filter((i) => Boolean(i.pr) === (a[1] === 'prs') && (a.includes('--merged') ? i.state === 'MERGED' : i.state === (opt('--state') || 'open').toUpperCase())
+    const index = fs.existsSync(dir + '/index.json') ? JSON.parse(fs.readFileSync(dir + '/index.json')) : s.items;
+    out(index.filter((i) => Boolean(i.pr) === (a[1] === 'prs') && (a.includes('--merged') ? i.state === 'MERGED' : i.state === (opt('--state') || 'open').toUpperCase())
         && opt('--owner') === 'nitsuah' && all('--label').every((l) => i.labels.includes(l))).map(view));
 } else if (a[0] === 'issue' && a[1] === 'view') out(view(item(a[2])));
 else if (a[0] === 'issue' && a[1] === 'edit') {
@@ -45,9 +47,11 @@ else if (a[0] === 'sim-pr') {
     else { const n = ++s.seq; s.items.push({ pr: true, repo, issue: Number(issue), number: n, state: 'OPEN', labels: ['imp'], body: 'Fixes #' + issue, head: 'imp/' + issue + '-x', comments: [], updatedAt: now() }); out('https://github.com/nitsuah/' + repo + '/pull/' + n); }
 } else if (a[0] === 'api') {
     const path = a.find((x) => x.startsWith('repos/'));
-    const byId = path.match(/issues\\/comments\\/(\\d+)/);
-    const list = path.match(/issues\\/(\\d+)\\/comments/);
-    if (byId) {
+    const byId = path?.match(/issues\\/comments\\/(\\d+)/);
+    const list = path?.match(/issues\\/(\\d+)\\/comments/);
+    if (!path) out('HTTP/2.0 200 OK\\nDate: ' + new Date().toUTCString() + '\\n\\n{}');
+    else if (path.includes('/issues?state=open&creator=')) out(s.stop || []);
+    else if (byId) {
         const i = s.items.find((x) => x.comments.some((c) => c.id === Number(byId[1])));
         if (a.includes('DELETE')) i.comments = i.comments.filter((c) => c.id !== Number(byId[1]));
         else i.comments.find((c) => c.id === Number(byId[1])).body = body();
@@ -77,11 +81,14 @@ if (cmd === 'run') {
     fs.appendFileSync(dir + '/work.jsonl', JSON.stringify({ machine, repo, issue }) + '\\n');
     console.log(id);
     const hold = dir + '/release-' + machine;
-    do { await new Promise((r) => setTimeout(r, 200)); } while (fs.existsSync(hold + '.hold') && !fs.existsSync(hold));
+    const held = rows().filter((r) => r.issue === issue && r.repo === repo && !r.seed).length > 1 ? hold + '-retry' : hold;
+    do { await new Promise((r) => setTimeout(r, 200)); } while (fs.existsSync(held + '.hold') && !fs.existsSync(held));
     set(id, { endedAt: new Date().toISOString(), metrics: { end: 'success', turns: 9, toolTurns: 9, served: ['m'] } });
 } else if (cmd === 'gate') {
-    const pass = !fs.existsSync(dir + '/fail-gate');
-    const noop = !pass && fs.readFileSync(dir + '/fail-gate', 'utf8') === 'noop';
+    const flaky = fs.existsSync(dir + '/flaky') && rows().filter((r) => !r.seed).length === 1;
+    if (flaky) set(args[0], { model: 'p/aaa-1', metrics: { end: 'success', turns: 30, toolTurns: 30, toolErrors: 99, served: ['m'] } });
+    const pass = !flaky && !fs.existsSync(dir + '/fail-gate');
+    const noop = !pass && !flaky && fs.readFileSync(dir + '/fail-gate', 'utf8') === 'noop';
     set(args[0], { gate: { pass, reasons: pass ? [] : [noop ? 'no commits' : 'tests exit 1'], testTail: noop ? '' : 'boom' }, ...(noop ? { metrics: { end: 'success', turns: 1, toolTurns: 1, served: ['m'] } } : {}) });
 } else if (cmd === 'pr') {
     const r = rows().find((x) => x.id === args[0]);
@@ -121,8 +128,8 @@ async function fleet(t, issues) {
     t.after(() => { for (const p of running) try { process.kill(-p.pid, 'SIGKILL'); } catch { /* gone */ } server.close(); rmSync(dir, { recursive: true, force: true }); });
     const read = (f) => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) : []);
     const gh = () => JSON.parse(readFileSync(join(dir, 'gh.json'), 'utf8'));
-    const cycle = (name) => {
-        const p = spawn(process.execPath, [join(kit, 'dispatch.mjs')], { env: machines[name], detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+    const cycle = (name, env = {}) => {
+        const p = spawn(process.execPath, [join(kit, 'dispatch.mjs')], { env: { ...machines[name], ...env }, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
         running.add(p);
         let out = '';
         p.stdout.on('data', (d) => (out += d));
@@ -132,7 +139,7 @@ async function fleet(t, issues) {
     };
     return {
         dir, gh, cycle, work: () => read('work.jsonl'), fixes: () => read('fix.jsonl'), calls: () => read('calls.jsonl'),
-        run: (name) => cycle(name).done,
+        run: (name, env) => cycle(name, env).done,
         issue: (n) => gh().items.find((i) => i.number === n),
         prs: () => gh().items.filter((i) => i.pr),
         hold: (name) => writeFileSync(join(dir, `release-${name}.hold`), ''),
@@ -242,4 +249,118 @@ test('gh calls of an idle cycle and a busy one', posix, async (t) => {
         if (busy) t.diagnostic(`busy (2 issues) ${JSON.stringify(busy)}`);
         t.diagnostic(`idle ${m} ${JSON.stringify(await tally(m))}`);
     }
+});
+
+// A machine whose clock is off: every Date in its dispatcher (not in the fake GitHub) is shifted.
+const SKEW = `const R = Date; const off = Number(process.env.SIM_SKEW_MS || 0);
+if (off && !String(process.argv[1]).endsWith('gh')) globalThis.Date = class extends R { constructor(...a) { super(...(a.length ? a : [R.now() + off])); } static now() { return R.now() + off; } };`;
+
+test('a machine whose clock is three hours ahead does not free a live claim', posix, async (t) => {
+    const f = await fleet(t, [['one', 1]]);
+    writeFileSync(join(f.dir, 'skew.mjs'), SKEW);
+    f.hold('control');
+    const live = f.cycle('control');
+    await f.until(() => f.work().length === 1);
+    await f.run('desk1', { NODE_OPTIONS: `--import=${join(f.dir, 'skew.mjs')}`, SIM_SKEW_MS: String(3 * 3600_000) });
+    assert.equal(f.work().length, 1);
+    assert.deepEqual(f.issue(1).labels, ['imp:working']);
+    f.release('control');
+    await live.done;
+    assert.equal(f.prs().length, 1);
+});
+
+test('a search that still shows imp:working does not put a failed issue back on imp:ready', posix, async (t) => {
+    const f = await fleet(t, [['one', 1]]);
+    f.hold('control');
+    writeFileSync(join(f.dir, 'fail-gate'), '');
+    const first = f.cycle('control');
+    await f.until(() => f.work().length === 1);
+    const lagging = JSON.stringify(f.gh().items); // the index as it was during the run
+    f.release('control');
+    await first.done;
+    await f.run('desk1'); // the second and last attempt
+    assert.deepEqual(f.issue(1).labels, ['imp:failed']);
+    writeFileSync(join(f.dir, 'index.json'), lagging);
+    await f.run('desk2');
+    assert.deepEqual(f.issue(1).labels, ['imp:failed']);
+    assert.equal(f.work().length, 2);
+});
+
+test('an issue put back on imp:ready during a run leaves the queue when the run opens its PR', posix, async (t) => {
+    const f = await fleet(t, [['one', 1]]);
+    f.hold('control');
+    const run = f.cycle('control');
+    await f.until(() => f.work().length === 1);
+    const s = f.gh();
+    s.items[0].labels = ['imp:ready']; // as a release by another machine leaves it, with nobody having taken it yet
+    writeFileSync(join(f.dir, 'gh.json'), JSON.stringify(s));
+    f.release('control');
+    await run.done;
+    assert.deepEqual(f.issue(1).labels, ['imp:pr']);
+});
+
+test('a machine that lost the issue during the retry run publishes nothing', posix, async (t) => {
+    const f = await fleet(t, [['one', 1]]);
+    const config = join(f.dir, 'control', 'imps', 'config.json');
+    writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, 'utf8')), pinnedModels: ['p/aaa-1', 'p/aaa-2'], expectedModelFamilies: ['aaa'] }));
+    const at = new Date().toISOString();
+    writeFileSync(join(f.dir, 'control', 'imps', 'runs.jsonl'), JSON.stringify({ seed: true, id: 'imp_1', repo: 'x', issue: 9, model: 'p/aaa-2', startedAt: at, endedAt: at, pr: 'x', gate: { pass: true, at } }) + '\n');
+    writeFileSync(join(f.dir, 'flaky'), '');
+    writeFileSync(join(f.dir, 'release-control-retry.hold'), '');
+    const slept = f.cycle('control');
+    await f.until(() => f.work().length === 2); // the first run failed, the retry is running
+    rmSync(join(f.dir, 'flaky'));
+    f.age(1);
+    f.hold('desk1');
+    const taker = f.cycle('desk1');
+    await f.until(() => f.work().length === 3);
+    writeFileSync(join(f.dir, 'release-control-retry'), '');
+    await slept.done;
+    assert.equal(f.prs().length, 0);
+    assert.deepEqual(f.issue(1).labels, ['imp:working']);
+    f.release('desk1');
+    await taker.done;
+    assert.equal(f.prs().length, 1);
+});
+
+test('only the machine with the warlocks role releases a router-switch park', posix, async (t) => {
+    const f = await fleet(t, [['one', 1]]);
+    const s = f.gh();
+    s.items[0].labels = ['imp:failed'];
+    s.items[0].comments.push({ id: 900, createdAt: '2026-01-01T00:00:00Z', body: `${ROUTER_SWITCH_PARK_MARK}\nrequeue-after: 2026-01-01T00:00:00Z` });
+    writeFileSync(join(f.dir, 'gh.json'), JSON.stringify(s));
+    await f.run('desk1');
+    assert.deepEqual(f.issue(1).labels, ['imp:failed']);
+    await f.run('control');
+    assert.equal(f.work().length, 1);
+});
+
+const setStop = (f, on) => {
+    const s = f.gh();
+    s.stop = on ? [{ number: 99, title: 'imps fleet stop', user: { login: 'nitsuah' } }] : [];
+    writeFileSync(join(f.dir, 'gh.json'), JSON.stringify(s));
+};
+
+test('one stop issue stops every machine, and closing it resumes them', posix, async (t) => {
+    const f = await fleet(t, [['one', 1], ['two', 2]]);
+    setStop(f, true);
+    await Promise.all(['control', 'desk1', 'desk2'].map((m) => f.run(m)));
+    assert.equal(f.work().length, 0);
+    assert.deepEqual([f.issue(1).labels, f.issue(2).labels], [['imp:ready'], ['imp:ready']]);
+    setStop(f, false);
+    await f.run('desk1');
+    assert.deepEqual(f.work().map((w) => w.issue).sort(), [1, 2]);
+});
+
+test('a stop opened mid-cycle lets the running imps open their PRs and claims nothing more', posix, async (t) => {
+    const f = await fleet(t, [['one', 1], ['two', 2], ['three', 3], ['four', 4]]);
+    f.hold('control');
+    const cycle = f.cycle('control');
+    await f.until(() => f.work().length === 2);
+    setStop(f, true);
+    f.release('control');
+    await cycle.done;
+    assert.equal(f.work().length, 2);
+    assert.equal(f.prs().length, 2);
+    assert.equal([1, 2, 3, 4].filter((n) => f.issue(n).labels.join() === 'imp:ready').length, 2);
 });
