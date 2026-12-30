@@ -62,4 +62,7 @@ test('demonguard: an approval of an older commit, or one with no recorded commit
     const base = { now, createdAt: new Date(now - 3600_000).toISOString(), verdict: 'approve', checks: [{ name: 't', state: 'SUCCESS' }], trust: { ok: true, reason: 't' }, risk: 'low', headSha: 'new' };
     assert.equal(assessPr({ ...base, reviewedSha: 'new' }).action, 'merge');
     for (const reviewedSha of ['old', undefined]) assert.equal(assessPr({ ...base, reviewedSha }).action, 'rereview');
+    // A re-review that keeps failing goes to a person instead of running every tick.
+    assert.equal(assessPr({ ...base, reviewedSha: 'old', rereviewFailures: 2 }).action, 'rereview');
+    assert.equal(assessPr({ ...base, reviewedSha: 'old', rereviewFailures: 3 }).action, 'needs-human');
 });
