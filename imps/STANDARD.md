@@ -149,6 +149,8 @@ For opted-in repositories, require **Nitsuah Risk Guard** from the **Nitsuah Ris
 Label changes automatically rerun the caller, so an owner-added `risk-ack` and `no-changelog` label are re-evaluated without an empty commit. The shared reusable workflows check out only the pinned kit and never check out PR-head code. A configured Client ID without a working App installation/private key fails the App job closed.
 
 **Bootstrap exception:** the first PR that introduces or migrates the caller cannot run that new base-branch caller until it is merged. Merge that adoption PR through the existing protections with ordinary owner review and the current owner-ack process; then verify the App-backed check on a new PR before removing the old Actions check from branch protection.
+**No automatic path merges** a PR labelled `security-review`, `needs-human`, `imp:failed`, `hold` or `do-not-merge`, or one where anyone's latest review requests changes (`mergePr`). `mergePr` also never merges a fork PR, or one whose origin it cannot read: a person merges it.
+
 **Every merge by a person or session runs `node imps/bugbot.mjs merge-check <owner/repo#n>` first.** The two automatic paths (`imp.mjs pr`, demonguard) merge only `risk:low` imp PRs, under their own rules above. It exits 0 only when the review gate (§ Bugbot) and the table above both pass. It prints the head SHA: merge in the same command, with `--match-head-commit <sha>`, and never with `--auto`. The head binding catches a new commit, not a label or review changed in the seconds between; only branch protection can close that gap. An `imp:needs-human` PR is skipped by the fix sweep and demonguard, so a high-risk one is finished by hand.
 
 ## Guardrails
@@ -385,7 +387,7 @@ Before commit recovery and before its verification, the runner deletes untracked
 
 | Action | When | What it does |
 | --- | --- | --- |
-| `merge` | `risk:low`, imp review `approve`, every check green, repo trust earned, no open bot threads | squash-merge with `--match-head-commit`; the same rules as `imp.mjs pr`, applied later |
+| `merge` | `risk:low`, imp review `approve` of the current head, every check green, repo trust earned, no open bot threads | squash-merge with `--match-head-commit`; the same rules as `imp.mjs pr`, applied later |
 | `rereview` | no imp review recorded | reruns `review.mjs` (9router) |
 | `dismiss-stale-review` | a bot's latest review is CHANGES_REQUESTED and none of its threads is open | dismisses it |
 | `owner` | all good but trust is not earned, or the PR is not `risk:low` | logged in the `demonguard` event's `owner` list; never merged |
