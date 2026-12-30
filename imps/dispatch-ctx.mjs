@@ -41,6 +41,7 @@ export const { values: o } = parseArgs({
         'dry-run': { type: 'boolean', default: false },
         only: { type: 'string', default: '' }, // controlled runs: --only vhs#102,skyview#213
         rsi: { type: 'boolean', default: false },
+        sweep: { type: 'string', default: '' }, // 'full' or 'tail': only the PR sweeps (dispatch-sweeper.mjs)
     },
 });
 export const ownerWasExplicit = hasExplicitOwnerArg(process.argv.slice(2));

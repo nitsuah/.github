@@ -53,7 +53,14 @@ export const acquire = (file, info) => dry || acquireLock(file, info, stalenessO
 export let overflow = false;
 export const SWEEP_LOCK = join(HOME, 'dispatch-sweep.lock');
 export let sweepOnly = false;
-if (!acquire(LOCK, lockInfo)) {
+// --sweep: the sweeps a main cycle handed off (dispatch-sweeper.mjs). It never takes a cycle lock.
+if (o.sweep) {
+    if (!acquire(SWEEP_LOCK, { ...lockInfo, sweep: true })) {
+        log({ event: 'skip', reason: 'the PR sweeps are already running' });
+        process.exit(0);
+    }
+    sweepOnly = true;
+} else if (!acquire(LOCK, lockInfo)) {
     const main = lockState(LOCK);
     const overflowAfterMs = Number(loadHomeConfig().overflowAfterMs ?? DEFAULTS.overflowAfterMs);
     const tail = tailText(LOG, 64 * 1024).split(/\r?\n/);
