@@ -260,6 +260,9 @@ test('mergeReady requires green checks on the commit actually at the head (#55)'
     assert.equal(moved.ok, false);
     assert.equal(moved.reason, 'head moved since the checks ran');
 
+    const green = { headSha: 'abc', pushedHead: 'abc', checks: [{ name: 'test', state: 'SUCCESS' }] };
+    assert.equal(mergeReady({ ...green, reviewedSha: 'abc' }).ok, true);
+    for (const reviewedSha of ['def', null]) assert.match(mergeReady({ ...green, reviewedSha }).reason, /another commit/);
     const none = mergeReady({ headSha: '', pushedHead: '', checks: [] });
     assert.equal(none.ok, false);
     assert.equal(none.reason, 'no head sha');

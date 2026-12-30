@@ -10,7 +10,7 @@ import { claimRows, dayCapped } from './attempts.mjs';
 import { maxOnlyRefusal } from './job-model.mjs';
 import { timeoutHold } from './timeouts.mjs';
 import { repoSigCooling } from './run-signature.mjs';
-import { HOME, HOME_CONFIG, o, briefAuthors, perRepo, dry, MACHINE, PROVENANCE, log, gh, ghJson } from './dispatch-ctx.mjs';
+import { HOME, HOME_CONFIG, o, briefAuthors, perRepo, dry, MACHINE, PROVENANCE, log, gh, ghJson, githubNow } from './dispatch-ctx.mjs';
 import { relabel, comment } from './dispatch-github.mjs';
 import { readLedger } from './dispatch-proc.mjs';
 import { blockedDep } from './dispatch-sweeps.mjs';
@@ -207,7 +207,7 @@ ${fails} imp attempts on this issue failed or were killed without a PR, so the d
     });
     if (blockers.length) { blockedDep(i, blockers); continue; } // logs on a state change only (dispatch-quiet.mjs)
     blockedDep(i, []); // no longer blocked: clear its note. Next: skip an issue another machine holds a live claim on
-    if (foreignLiveClaim(comments, MACHINE, Date.now()) || liveCommitRecoveryClaim(comments)) {
+    if (foreignLiveClaim(comments, MACHINE, githubNow()) || liveCommitRecoveryClaim(comments)) {
         log({ event: 'skip-foreign-claim', repo: i.repo, number: i.number });
         continue;
     }

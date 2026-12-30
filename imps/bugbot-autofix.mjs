@@ -55,9 +55,16 @@ export function promptFindings(findings = [], prPaths = []) {
     const severe = findings.filter((f) => f.severity === 'blocker' || f.severity === 'major');
     return severe.length ? severe : findings.filter((f) => f.severity === 'minor' && prPaths.includes(f.file));
 }
+export const OUTAGE_RETRY_MS = 30 * 60_000;
+/** True while the last auto-fix on this PR found no model to answer and is too recent to try again. */
+export function recentOutage(events = [], prUrl, now = Date.now()) {
+    return events.some((e) => e && e.event === 'bugbot-autofix-failed' && e.outage && e.pr === prUrl && now - ts(e.at) < OUTAGE_RETRY_MS);
+}
 export function autofixAttempts(events = [], prUrl, sha, now = Date.now()) {
+    const outages = events.filter((e) => e && e.event === 'bugbot-autofix-failed' && e.outage && e.pr === prUrl && now - ts(e.at) < 24 * 3600_000);
     const day = events.filter((e) => e && e.event === 'bugbot-autofix-attempt' && !e.dryRun && e.pr === prUrl && now - ts(e.at) < 24 * 3600_000);
-    return { today: day.length, thisHead: day.filter((e) => e.sha === sha).length };
+    const left = (tried, unanswered) => Math.max(0, tried - unanswered); // an attempt the model never answered is not one
+    return { today: left(day.length, outages.length), thisHead: left(day.filter((e) => e.sha === sha).length, outages.filter((e) => e.sha === sha).length) };
 }
 export function findingsFromThreads(threads = []) {
     return (threads || []).flatMap((t) => {

@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
+import { roleGate } from './roles.mjs';
 
 const num = (v) => String(v || '0').split(/[.+-]/).slice(0, 3).map((x) => Number.parseInt(x, 10) || 0);
 export function cmpVer(a, b) {
@@ -87,7 +88,8 @@ export function fixRepo({ slug, alerts, sh, workdir, dry = false, issue = null, 
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-    if (process.env.IMPS_LOCKFILE_LANE === '0') process.exit(0);
+    // Gated here, not only by the dispatcher: the router-down cycle (dispatch-quiet.mjs) runs it on every machine.
+    if (process.env.IMPS_LOCKFILE_LANE === '0' || !roleGate('warlocks', { name: 'lockfile-lane' })) process.exit(0);
     const { values: o } = parseArgs({ options: { 'dry-run': { type: 'boolean' }, repo: { type: 'string' } } });
     const sh = (bin, args, opts = {}) => { const r = spawnSync(bin, args, { encoding: 'utf8', windowsHide: true, timeout: 300_000, shell: process.platform === 'win32' && bin === 'npm', ...opts }); return { code: r.status ?? 1, out: r.stdout || '' }; };
     const parse = (s, d) => { try { return JSON.parse(s || ''); } catch { return d; } };
