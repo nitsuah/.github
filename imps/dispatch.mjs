@@ -16,6 +16,7 @@ import { isPidAlive, touchDeadPid, sharedLanes, tailSweepDue, sweepDue, reviewWh
 import { parseImpResult } from './router-switch-park.mjs';
 import { originUrl, update as updateRun } from './runner.mjs'; import { machineLanes, reclaimDockerCache } from './capacity.mjs'; import { baseCheckBusy } from './groom/groom-base.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
+import { githubCycleGate, activeBackoff } from './gh-limit.mjs';
 import { rsiDue } from './rsi/rsi-lib.mjs';
 import { guardPinsDue } from './guards/guard-pins.mjs';
 
@@ -30,7 +31,6 @@ import { requeueRouterSwitchParks, clearStaleLabels, degradedCycle } from './dis
 import { work } from './dispatch-work.mjs';
 import { keeper, lockInfo, acquire, overflow, SWEEP_LOCK, sweepOnly, myBusy, myPicks, markBusy, markPicks, otherBusy, reserveRepo, tailText } from './dispatch-lock.mjs';
 import { pickCycle } from './dispatch-pick.mjs';
-import { githubCycleGate, activeBackoff } from './gh-limit.mjs';
 
 let stoppingOnSignal = false;
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
