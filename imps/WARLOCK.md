@@ -83,7 +83,7 @@ Machines are independent. Each has its own warlock, its own runner, its own
   `imps heartbeat: <machine>` with its kit sha, last cycle, and runs today. A
   row that has stopped moving is a machine that is not running. It is opt-in
   and never fatal.
-- **The account and router are shared, so limits are.** A GitHub rate limit is never read as "not found": the pass that hits it changes nothing, the machine keeps a jittered backoff (`~/.imps/gh-backoff.json`), and a cycle does not start while the core or GraphQL budget is nearly spent. A provider 429 or quota refusal puts the issue back on `imp:ready` without an attempt. Cycle starts, router backoffs and search retries are jittered. Kill switches: `IMPS_GH_BACKOFF=0`, `IMPS_START_JITTER=0`.
+- **The account and router are shared, so limits are.** A GitHub rate limit is never read as "not found": the pass that hits it changes nothing, the machine keeps a jittered backoff (`~/.imps/gh-backoff.json`), and a cycle does not start while the core or GraphQL budget is nearly spent. A provider 429 or quota refusal puts the issue back on `imp:ready` without an attempt. Cycle starts, router backoffs and search retries are jittered. WIP counts every machine's `imp:working` issues; the daily cap adds what other machines' heartbeats report, so it is per machine with heartbeats off. Both are checked before claiming, so machines picking in the same minute can overshoot by one cycle's picks. Kill switches: `IMPS_GH_BACKOFF=0`, `IMPS_START_JITTER=0`, `IMPS_FLEET_CAPS=0`.
 - **Nothing else is shared.** No shared lock, no shared volume, no leader
   election. Adding either is a design change, not a config change.
 
