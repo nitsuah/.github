@@ -12,7 +12,7 @@ import { readFileSync, writeFileSync, existsSync, rmSync, statSync, renameSync, 
 import { spawnSync } from 'node:child_process';
 import { releaseLock } from './locks.mjs';
 import { join } from 'node:path';
-import { isPidAlive, touchDeadPid, sharedLanes, tailSweepDue, sweepDue, reviewWhile, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, staleClaim, STALE_ON_CLOSE, parseClaim, duplicateImpPrs, resolveImpsCodeRoot, targetCheckout, cloneMissingCheckout, outcomeFromPr, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryFailureBlocksReclaim, repoSlug } from './lib.mjs';
+import { isPidAlive, sharedLanes, tailSweepDue, sweepDue, reviewWhile, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, STALE_ON_CLOSE, duplicateImpPrs, resolveImpsCodeRoot, targetCheckout, cloneMissingCheckout, outcomeFromPr, COMMIT_RECOVERY_IN_PROGRESS, repoSlug } from './lib.mjs';
 import { parseImpResult } from './router-switch-park.mjs';
 import { originUrl, update as updateRun } from './runner.mjs'; import { machineLanes, reclaimDockerCache } from './capacity.mjs'; import { baseCheckBusy } from './groom/groom-base.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
@@ -23,9 +23,9 @@ import { guardPinsDue } from './guards/guard-pins.mjs';
 import { startFeeder } from './feed-trigger.mjs'; import { runnableCount } from './dispatch-quiet.mjs';
 import { HERE, HOME, HOME_CONFIG, loadHomeConfig, o, queueOwners, excludedRepos, dry, LOG, MACHINE, log, gh, ghJson } from './dispatch-ctx.mjs';
 import { lastRouterHealth, routerCheck, routerUp, waitForRouter, circuit, refreshCircuit } from './dispatch-router.mjs';
-import { searchOwners, relabel, comment, leasedSlugs } from './dispatch-github.mjs';
+import { searchOwners, leasedSlugs } from './dispatch-github.mjs';
 import { killWorkerTree, liveWorkers, node, readLedger } from './dispatch-proc.mjs';
-import { readDeadPids, writeDeadPids, markThisDispatcherDead, releaseStrandedClaims } from './dispatch-claims.mjs';
+import { markThisDispatcherDead, releaseStrandedClaims } from './dispatch-claims.mjs';
 import { requeueRouterSwitchParks, clearStaleLabels, degradedCycle } from './dispatch-sweeps.mjs';
 import { work } from './dispatch-work.mjs';
 import { keeper, lockInfo, acquire, overflow, SWEEP_LOCK, sweepOnly, myBusy, myPicks, markBusy, markPicks, otherBusy, reserveRepo, tailText } from './dispatch-lock.mjs';
@@ -218,21 +218,6 @@ if (!overflow) {
     if (process.env.IMPS_FELGUARD !== '0' && process.env.IMPS_LOCKFILE_LANE !== '0' && keeper && !dry) {
         const ll = await node(['lockfile-lane'], 'lockfile-lane.mjs').catch((e) => ({ code: 1, out: e.message }));
         if (ll.code) log({ event: 'lockfile-lane-error', code: ll.code, out: String(ll.out || '').slice(-300) });
-    }
-
-    // Release stale imp:working claims whose heartbeat is older than 90 min (#69).
-    for (const w of searchOwners('issues', ['--state', 'open', '--label', 'imp:working', '--limit', '100', '--json', 'repository,number'])) {
-        const slug = repoSlug(w.repo);
-        const comments = ghJson(['issue', 'view', String(w.number), '-R', slug, '--json', 'comments']).comments;
-        const c = comments.map((x) => parseClaim(x.body)).filter(Boolean).pop();
-        const tracked = touchDeadPid(readDeadPids(), c, MACHINE, isPidAlive, Date.now());
-        if (tracked.changed) writeDeadPids(tracked.store);
-        const why = commitRecoveryFailureBlocksReclaim(comments) ? null : staleClaim({ labels: ['imp:working'], comments, machine: MACHINE, deadSince: tracked.deadSince });
-        if (!why) continue;
-        relabel(w.repo, w.number, 'imp:ready', ['imp:working']);
-        try { const fresh = ghJson(['issue', 'view', String(w.number), '-R', slug, '--json', 'comments']).comments || []; if (commitRecoveryFailureBlocksReclaim(fresh) || !staleClaim({ labels: ['imp:working'], comments: fresh, machine: MACHINE, deadSince: tracked.deadSince })) { relabel(w.repo, w.number, 'imp:working', ['imp:ready']); continue; } } catch { relabel(w.repo, w.number, 'imp:working', ['imp:ready']); continue; }
-        comment(w.repo, w.number, `Released: ${why}. Back to imp:ready.`);
-        log({ event: 'claim-released', repo: w.repo, number: w.number, machine: c?.machine, why });
     }
 }
 
