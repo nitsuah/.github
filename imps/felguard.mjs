@@ -105,6 +105,7 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
             const dead = deadPrTrigger({ labels: ev.labels, headRefName: j.headRefName, comments, commits: j.commits }, { now, leased: excluded.has(it.repo.toLowerCase()) || excluded.has(slug.toLowerCase()) });
             if (dead.dead) {
                 const r = rebriefDeadPr({ gh, slug, pr: it.number, prData: j, dry });
+                if (r.status === 'deferred') { write({ event: 'dead-imp-skip', ref, why: r.why }); continue; }
                 if (r.status !== 'skipped') {
                     triaged++;
                     write({ event: 'dead-imp-rebrief', ref, repo: it.repo, number: it.number, why: dead.why, ...r });

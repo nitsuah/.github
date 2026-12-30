@@ -357,16 +357,19 @@ async function workClaimed(issue, { repo, number, slug, beat, dropped, comments 
             // and again at the end; an adopted PR skips imp.mjs's review/merge step (a fix-sweep and the owner cover it).
             let adopted = false;
             let transientSeen = !url && (isTransientNetworkError(pr.out) || isGithubRateLimit(pr.out));
+            let lookupFailed = false;
             const adoptByBranch = () => {
                 try {
                     const branch = ledgerRow(id)?.branch;
                     const found = branch ? ghJson(['pr', 'list', '-R', slug, '--head', branch, '--state', 'open', '--json', 'url']) : [];
+                    lookupFailed = false;
                     if (found?.[0]?.url) {
                         updateRun(id, { pr: found[0].url });
                         adopted = true;
                         return found[0].url;
                     }
                 } catch (e) {
+                    lookupFailed = true;
                     log({ event: 'pr-lookup-error', repo, number, id, error: String(e.message).slice(0, 200) });
                 }
                 return undefined;
@@ -389,7 +392,9 @@ async function workClaimed(issue, { repo, number, slug, beat, dropped, comments 
                 // The review + merge decision live inside `imp.mjs pr`.
                 return log({ event: 'pr', repo, number, id, url, review: adopted ? 'skipped (adopted after a lost response)' : (pr.out.match(/posted (\w+)/) || [])[1] || 'failed' });
             }
-            if (transientSeen) {
+            // The last answer decides: an early blip before a permanent refusal is a real PR error. A branch lookup that
+            // failed leaves it unknown whether the PR exists, which is GitHub's failure too.
+            if (transientSeen && (lookupFailed || isTransientNetworkError(pr.out) || isGithubRateLimit(pr.out))) {
                 // GitHub, not the work: back to the queue, and the run is no attempt on the issue.
                 updateRun(id, { infra: 'github' });
                 log({ event: 'infra-fail', repo, number, id, reason: 'GitHub unavailable while opening the PR', out: pr.out.slice(-300) });
