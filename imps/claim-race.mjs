@@ -8,6 +8,38 @@ export const CLAIM_SETTLE_MS = 4000;
 const TAKEN = ['imp:working', 'imp:pr', 'imp:failed', 'imp:needs-human'];
 const sleep = (ms) => new Promise((r) => { setTimeout(r, ms); });
 
+// Claim times are compared across machines, so every machine tells them by GitHub's clock. One hours off would free a live
+// run, or never free a dead one. Small differences are ignored: the Date header has one-second steps.
+export const SKEW_MIN_MS = 2 * 60_000;
+export function clockSkewMs(headers, localNow) {
+    const off = Date.parse(String(headers).match(/^date:\s*(.+?)\s*$/im)?.[1] || '') - localNow;
+    return Number.isFinite(off) && Math.abs(off) >= SKEW_MIN_MS ? off : 0;
+}
+
+/** `Date.now()` corrected to GitHub's clock, re-measured every 10 minutes (rate_limit costs no quota). A failed read keeps the last one. */
+export function githubClock(gh, now = Date.now) {
+    let offset = 0;
+    let at = -Infinity;
+    return () => {
+        if (Math.abs(now() - at) >= 10 * 60_000) {
+            at = now();
+            try { offset = clockSkewMs(gh(['api', '-i', 'rate_limit']), now()); } catch { /* keep the last offset */ }
+        }
+        return now() + offset;
+    };
+}
+
+/** Every comment on an issue edited since `since`. Paged: a claim past the first 100 must not be invisible. */
+function commentsSince(gh, slug, number, since) {
+    const all = [];
+    for (let page = 1; page <= 20; page++) {
+        const batch = JSON.parse(gh(['api', `repos/${slug}/issues/${number}/comments?per_page=100&since=${since}&page=${page}`]) || '[]');
+        all.push(...batch);
+        if (batch.length < 100) break;
+    }
+    return all;
+}
+
 /** Pure: why claim `cid` does not hold the issue, or null when it does. */
 export function claimLost({ labels = [], comments = [], cid, machine, now = Date.now() }) {
     const winner = comments.find((c) => {
@@ -27,7 +59,7 @@ export async function settleClaim({ gh, slug, number, cid, machine, now = Date.n
     try {
         await pause(CLAIM_SETTLE_MS);
         const since = new Date(now() - 3 * 3600_000).toISOString();
-        const comments = JSON.parse(gh(['api', `repos/${slug}/issues/${number}/comments?per_page=100&since=${since}`]) || '[]');
+        const comments = commentsSince(gh, slug, number, since);
         const labels = (JSON.parse(gh(['issue', 'view', String(number), '-R', slug, '--json', 'labels']) || '{}').labels || []).map((l) => l.name);
         why = claimLost({ labels, comments, cid, machine, now: now() });
     } catch (e) { why = `the claim could not be checked: ${String(e.message).slice(0, 120)}`; }
@@ -37,11 +69,12 @@ export async function settleClaim({ gh, slug, number, cid, machine, now = Date.n
 
 /**
  * The machine that took the issue over while we ran (our claim expired: the machine slept, or GitHub was out of reach), or
- * null. Two reads, because a bid that lost is on the issue for a few seconds. A failed read says null.
+ * null. Two reads, because a bid that lost is on the issue for a few seconds. A failed read says null, unless our claim
+ * `lapsed` (no heartbeat got through for its whole lease): then nobody can say it is still ours, and the run is given up.
  */
-export async function takenOver({ gh, slug, number, cid, machine, since, pause = sleep }) {
+export async function takenOver({ gh, slug, number, cid, machine, since, lapsed = false, pause = sleep }) {
     if (!cid) return null;
-    const later = () => JSON.parse(gh(['api', `repos/${slug}/issues/${number}/comments?per_page=100&since=${since}`]) || '[]')
+    const later = () => commentsSince(gh, slug, number, since)
         .filter((c) => Number(c.id) > Number(cid) && !fromOutsider(c)).map((c) => ({ id: c.id, ...parseClaim(c.body || '') }))
         .find((p) => p.machine && !p.legacy && p.machine !== machine);
     try {
@@ -50,5 +83,5 @@ export async function takenOver({ gh, slug, number, cid, machine, since, pause =
         await pause(2 * CLAIM_SETTLE_MS);
         const again = later();
         return again?.id === first.id ? again.machine : null;
-    } catch { return null; }
+    } catch { return lapsed ? 'unknown (our claim lapsed and GitHub cannot be read)' : null; }
 }
