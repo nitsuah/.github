@@ -121,8 +121,9 @@ const filedState = (() => {
 let effect = [];
 try {
     const filed = readFileSync(join(HOME, 'rsi.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
-    const issues = ghJson(['issue', 'list', '-R', `${o.owner}/${o['kit-repo']}`, '--label', 'imp-rsi', '--state', 'all', '--limit', '500', '--json', 'url,closedAt']);
-    effect = reviewFixes({ filed, closed: Object.fromEntries(issues.map((i) => [i.url, i.closedAt || null])), rows: ledger });
+    const issues = ghJson(['issue', 'list', '-R', `${o.owner}/${o['kit-repo']}`, '--label', 'imp-rsi', '--state', 'all', '--limit', '500', '--json', 'url,closedAt,stateReason']);
+    const dropped = new Set(issues.filter((i) => String(i.stateReason || '').toUpperCase() === 'NOT_PLANNED').map((i) => i.url));
+    effect = reviewFixes({ filed, dropped, closed: Object.fromEntries(issues.map((i) => [i.url, i.closedAt || null])), rows: ledger });
     if (!o['dry-run']) writeFileSync(join(HOME, 'rsi-effect.json'), JSON.stringify({ at: new Date().toISOString(), effect }, null, 2) + '\n');
 } catch (e) {
     console.error('effect check skipped:', e.message);

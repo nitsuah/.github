@@ -60,3 +60,12 @@ test('a fix that did not work is filed again without a ready brief; any other fi
     assert.equal(proposeRsiIssues({ rows, filedKeys: [KEY], retries: rearmed([{ ...bad, verdict: 'better' }]) }).length, 0);
     assert.equal(proposeRsiIssues({ rows, filedKeys: [KEY] }).length, 0);
 });
+
+test('reviewFixes: an issue closed as "not planned" is never filed again', () => {
+    const rows = [...before, ...runs(5, 100, 28)];
+    const r = judge(rows, { dropped: new Set([URL]) });
+    assert.equal(r.verdict, 'dropped');
+    assert.deepEqual(rearmed([r]), {});
+    assert.match(summary([r])[0], /^dropped/);
+    assert.deepEqual(proposeRsiIssues({ rows, filedKeys: [KEY], retries: rearmed([r]), minRecurrence: 3 }).map((p) => p.key), []);
+});
