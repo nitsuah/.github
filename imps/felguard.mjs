@@ -23,6 +23,7 @@ import { withLeases } from './lease.mjs';
 import { roleGate } from './roles.mjs';
 import { isEpicIssueBody } from './brief-comments.mjs';
 import { isGroomable } from './groom/groom-select.mjs';
+import { fixRoundHolds } from './fix-lock.mjs';
 import { deadPrTrigger, deadPrEnabled, rebriefDeadPr } from './felguard-dead-pr.mjs';
 import { decideItem, decideEnabled, findVetoes } from './felguard-act.mjs';
 import { suspendedKinds, pendingDecisions } from './felguard-veto.mjs';
@@ -102,7 +103,7 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
         // A dead imp PR (failed fix rounds, quiet for 2 h) is closed and its issue re-briefed (felguard-dead-pr.mjs). Checked before the
         // signature skip because "quiet for 2 h" changes without the PR changing. `skipped` falls through to the normal ladder.
         if (it.kind === 'pr' && deadPrEnabled() && triaged < max) {
-            const dead = deadPrTrigger({ labels: ev.labels, headRefName: j.headRefName, comments, commits: j.commits }, { now, leased: excluded.has(it.repo.toLowerCase()) || excluded.has(slug.toLowerCase()) });
+            const dead = deadPrTrigger({ labels: ev.labels, headRefName: j.headRefName, comments, commits: j.commits }, { now, leased: excluded.has(it.repo.toLowerCase()) || excluded.has(slug.toLowerCase()) || fixRoundHolds(slug) });
             if (dead.dead) {
                 const r = rebriefDeadPr({ gh, slug, pr: it.number, prData: j, dry });
                 if (r.status === 'deferred') { write({ event: 'dead-imp-skip', ref, why: r.why }); continue; }
