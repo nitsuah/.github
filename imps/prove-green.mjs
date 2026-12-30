@@ -8,7 +8,7 @@
 //   node imps/prove-green.mjs add-trigger <workflow.yml>      (adds workflow_dispatch to a workflow that lacks it)
 //
 // Idempotent: a repeat call finds the dispatched run for the same head sha and reports its result, so merge-sweep calls it
-// once an hour without waiting. Kill switch for the sweep: IMPS_PROVE_GREEN=0. A lookup that fails never blocks a merge.
+// once an hour without waiting. Kill switch for the sweep: IMPS_PROVE_GREEN=0. A lookup that fails waits for the next run.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -83,13 +83,17 @@ export function withDispatchTrigger(text) {
  * and runs through `run(args) -> { code, out }`. `dry` reads only (nothing is dispatched).
  */
 export function proveGreen({ run = gh, repo, pr, dry = false } = {}) {
-    const open = (reason) => ({ state: 'pass', reason: `${reason}; not blocking`, results: [] });
+    const unread = (reason) => ({ state: 'pending', reason: `${reason} (pending)`, results: [] }); // unread is not "nothing to prove"
     const view = json(run, ['pr', 'view', String(pr), '-R', repo, '--json', 'headRefName,headRefOid']);
     const wf = json(run, ['api', `repos/${repo}/actions/workflows?per_page=100`]);
-    if (!view || !wf) return open('workflow lookup failed');
+    if (!view || !wf) return unread('workflow lookup failed');
     const results = [];
     for (const w of (wf.workflows || []).filter((x) => x.state === 'active')) {
-        const file = json(run, ['api', `repos/${repo}/contents/${w.path}?ref=${view.headRefOid}`]);
+        const read = run(['api', `repos/${repo}/contents/${w.path}?ref=${view.headRefOid}`]);
+        // A 404 is a workflow with no file on this head (GitHub's own `dynamic/` ones): nothing to read.
+        if (read.code && !/404/.test(`${read.err} ${read.out}`)) return unread('workflow file lookup failed');
+        let file = null;
+        try { file = read.code ? null : JSON.parse(read.out); } catch { return unread('workflow file unreadable'); }
         if (!file?.content) continue;
         const text = Buffer.from(file.content, 'base64').toString('utf8');
         const t = triggers(text);
@@ -97,7 +101,7 @@ export function proveGreen({ run = gh, repo, pr, dry = false } = {}) {
         const risky = sideEffects(w.name, w.path, text);
         if (risky) { results.push({ workflow: w.name, status: 'unprovable', reason: risky }); continue; } // left for a human or the lead; never dispatched
         const found = json(run, ['api', `repos/${repo}/actions/workflows/${w.id}/runs?head_sha=${view.headRefOid}&per_page=20`]); // REST: works on every gh version
-        if (!found) return open('run lookup failed');
+        if (!found) return unread('run lookup failed');
         const runs = found.workflow_runs || [];
         const dispatched = runs.filter((r) => r.event === 'workflow_dispatch');
         if (runs.some((r) => r.event !== 'workflow_dispatch')) continue; // it already ran on the PR

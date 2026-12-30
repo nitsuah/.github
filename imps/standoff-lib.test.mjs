@@ -83,3 +83,8 @@ test('bugbot wires the lane behind IMPS_STANDOFF and logs bugbot-standoff events
     assert.match(src, /event: 'bugbot-standoff'/);
     assert.match(src, /standoff\.stage === 'need-bugbot' && !a\.bugbot/);
 });
+
+test("standoffPlan: a person's open thread is never resolved by the standoff, however it reads", () => {
+    const human = th('T9', { author: 'alice', body: 'Consider whether this belongs in a separate PR.' });
+    assert.deepEqual([standoffPlan({ pr: base([PLATFORM, human]), bugbot: approve, now }).stage, standoffPlan({ pr: base([human]), bugbot: approve, now }).reason], ['none', "a person's thread is open"]);
+});

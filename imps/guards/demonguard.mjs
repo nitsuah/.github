@@ -39,7 +39,7 @@ export const HUMAN_AFTER_MS = 24 * 3600_000;
  * @param {boolean} [p.botChangesRequested]  a bot's latest review is CHANGES_REQUESTED
  * @param {number} [p.openThreads]      unresolved review threads
  */
-export function assessPr({ now = Date.now(), createdAt, state = 'OPEN', mergeState = '', checks = [], verdict, trust = { ok: false, reason: 'trust unknown' }, botChangesRequested = false, openThreads = 0, minAgeMs = MIN_AGE_MS, humanAfterMs = HUMAN_AFTER_MS, reviewedAt, lastCommitAt, risk, riskNeedsHuman = true, isDraft = false, reviewedSha, headSha } = {}) {
+export function assessPr({ now = Date.now(), createdAt, state = 'OPEN', mergeState = '', checks = [], verdict, trust = { ok: false, reason: 'trust unknown' }, botChangesRequested = false, openThreads = 0, minAgeMs = MIN_AGE_MS, humanAfterMs = HUMAN_AFTER_MS, reviewedAt, lastCommitAt, risk, riskNeedsHuman = true, isDraft = false, reviewedSha, headSha, botBlocksHead = false } = {}) {
     if (state !== 'OPEN') return { action: 'none', reason: `PR is ${state.toLowerCase()}` };
     // A salvaged draft is the fix sweep's until a round passes the gate and marks it ready: no review, no merge.
     if (isDraft) return now - (Date.parse(createdAt || '') || now) >= humanAfterMs ? { action: 'needs-human', reason: 'still a draft after a day of fix rounds' } : { action: 'wait-fix', reason: 'draft; the fix-sweep is finishing it' };
@@ -49,7 +49,8 @@ export function assessPr({ now = Date.now(), createdAt, state = 'OPEN', mergeSta
     const old = age >= humanAfterMs;
     if (age < minAgeMs) return { action: 'wait', reason: 'young; give review and CI time' };
     if (mergeState === 'DIRTY') return old ? { action: 'needs-human', reason: 'merge conflicts for over a day' } : { action: 'wait-fix', reason: 'merge conflicts' };
-    if (botChangesRequested && openThreads === 0) return { action: 'dismiss-stale-review', reason: 'a bot review still requests changes but none of its threads is open' };
+    // A block on the head itself (findings in the review body have no thread) is not stale.
+    if (botChangesRequested && !botBlocksHead && openThreads === 0) return { action: 'dismiss-stale-review', reason: 'a bot review still requests changes but none of its threads is open' };
     if (!verdict) return old ? { action: 'needs-human', reason: 'no imp review could be recorded for over a day' } : { action: 'rereview', reason: 'no imp review is recorded' };
     // A fix round pushed after the recorded review: that verdict is stale. Re-run the reviewer instead of waiting a day for a human.
     if (verdict !== 'approve' && Date.parse(lastCommitAt) > Date.parse(reviewedAt)) return { action: 'rereview', reason: 'the PR changed since the last imp review (a fix round pushed)' };
@@ -134,7 +135,7 @@ export async function main() {
         });
         if (!dry && !(pr.labels || []).some((l) => l.name === `risk:${risk}`)) applyRiskLabel(r.pr, slug, risk);
         const trust = mayAutoMerge({ repo: r.repo, reviewVerdict: verdict, rows: ledger, trust: threshold, githubCount, githubSeedError, gate: r.gate, risk });
-        const a = assessPr({ createdAt: pr.createdAt, state: pr.state, mergeState: pr.mergeStateStatus, checks, verdict, trust, botChangesRequested, openThreads, minAgeMs, reviewedAt: r.review?.at, lastCommitAt: (pr.commits || []).at(-1)?.committedDate, risk, riskNeedsHuman, isDraft: !!pr.isDraft, reviewedSha: r.review?.sha, headSha: pr.headRefOid });
+        const a = assessPr({ createdAt: pr.createdAt, state: pr.state, mergeState: pr.mergeStateStatus, checks, verdict, trust, botChangesRequested, openThreads, minAgeMs, reviewedAt: r.review?.at, lastCommitAt: (pr.commits || []).at(-1)?.committedDate, risk, riskNeedsHuman, isDraft: !!pr.isDraft, reviewedSha: r.review?.sha, headSha: pr.headRefOid, botBlocksHead: botChangesRequestedIn((pr.reviews || []).filter((v) => v.commit?.oid === pr.headRefOid)) });
         summary.assessed++;
         summary.actions[a.action] = (summary.actions[a.action] || 0) + 1;
         const tag = `${r.repo}#${num}`;

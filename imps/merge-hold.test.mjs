@@ -63,3 +63,10 @@ test('demonguard: an approval of an older commit, or one with no recorded commit
     assert.equal(assessPr({ ...base, reviewedSha: 'new' }).action, 'merge');
     for (const reviewedSha of ['old', undefined]) assert.equal(assessPr({ ...base, reviewedSha }).action, 'rereview');
 });
+
+test('demonguard does not dismiss a bot block on the head itself as stale', () => {
+    const now = Date.parse('2026-12-20T12:00:00Z');
+    const base = { now, createdAt: new Date(now - 3600_000).toISOString(), botChangesRequested: true, verdict: 'approve', reviewedSha: 'h', headSha: 'h', risk: 'low' };
+    assert.equal(assessPr(base).action, 'dismiss-stale-review');
+    assert.notEqual(assessPr({ ...base, botBlocksHead: true }).action, 'dismiss-stale-review');
+});

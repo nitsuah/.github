@@ -8,7 +8,7 @@ export const MERGE_READY_LABEL = 'imps:merge-ready';
 export const HOLD_LABEL = 'security-review'; // nothing in the kit merges a PR carrying it until it is removed
 
 // A person, or a check that gave up, said stop. `imp:needs-human` is left to the callers: every high-risk imp PR opens with it.
-const HOLD_LABELS = [HOLD_LABEL, 'needs-human', 'imp:failed', 'hold', 'do-not-merge'];
+export const HOLD_LABELS = [HOLD_LABEL, 'needs-human', 'imp:failed', 'hold', 'do-not-merge'];
 const DECISIVE = ['APPROVED', 'CHANGES_REQUESTED', 'DISMISSED'];
 
 /** Does anyone's latest decisive review (gh `pr view --json reviews`, oldest first) still request changes? */

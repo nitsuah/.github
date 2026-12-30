@@ -194,3 +194,15 @@ test('a fork PR is never swept, and neither is one whose origin is unknown', () 
     for (const isCrossRepository of [true, undefined]) assert.match(plan(pr({ isCrossRepository })).reason, /from a fork/);
     assert.ok(LIST_FIELDS.split(',').includes('isCrossRepository'));
 });
+
+test('a blank reviewDecision hides no change request, and risk:high without risk-ack is not merged', () => {
+    const human = [{ state: 'CHANGES_REQUESTED', author: { login: 'alice' } }];
+    assert.equal(plan(pr({ reviews: human })).reason, 'changes requested by a human');
+    assert.equal(plan(pr({ labels: [{ name: 'risk:high' }] })).reason, 'risk:high without risk-ack');
+    assert.equal(plan(pr({ labels: [{ name: 'risk:high' }, { name: 'risk-ack' }] })).action, 'merge');
+});
+
+test('review threads past the first page are unknown, not resolved', () => {
+    const run = () => ({ code: 0, out: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: true }, nodes: [] } } } } }) });
+    assert.throws(() => fetchThreads('o/a', 1, run), /more than 100/);
+});
