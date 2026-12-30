@@ -2,6 +2,7 @@
 import { isFreeRun, noopRetryOk, feedbackEligible, INFRA_RETRY_CAP, infraRuns, INFRA_COOLDOWN_MS, infraKind, isTransientNetworkError, outputSection, claimBody, prGuard, issueFailures, normalizeModelStrategy, failureDiagnosticSummary, failurePointBlock, COMMIT_RECOVERY_FAILED, COMMIT_RECOVERY_FAILED_MARK, salvageEligible, repoSlug } from './lib.mjs';
 import { MODEL_MISMATCH_MARK, expectedFamilies, modelSwitched } from './served-model.mjs';
 import { switchScoredInfra } from './switch-recover.mjs';
+import { providerLimited } from './infra.mjs';
 import { retryModel, allowedRequestModels } from './model-pin.mjs';
 import { lookupIssueGuard, update as updateRun } from './runner.mjs';
 import { DEFAULTS } from './defaults.mjs';
@@ -121,6 +122,10 @@ async function workClaimed(issue, { repo, number, slug, beat, dropped }) {
             // quota, worktree or ledger row, so no attempt was consumed: put the issue back.
             relabel(repo, number, 'imp:ready', ['imp:working']);
             return log({ event: 'infra-fail', repo, number, reason: 'model-mismatch', out: run.out.slice(-300) });
+        }
+        if (!id && run.out.includes('every model in the pool is out of quota')) {
+            relabel(repo, number, 'imp:ready', ['imp:working']);
+            return log({ event: 'infra-fail', repo, number, reason: 'local model quota used up until the next window' });
         }
         if (!id && isTransientNetworkError(run.out)) {
             // GitHub or the network was unreachable before the imp started: nothing was tried on the issue.
@@ -275,6 +280,19 @@ async function workClaimed(issue, { repo, number, slug, beat, dropped }) {
             log({ event: 'infra-fail', repo, number, id, reason: `model switch: ${switched.join(' -> ')}` });
             relabel(repo, number, 'imp:ready', ['imp:working']);
             return;
+        }
+        // The provider cut the run off part-way (429, quota): a failed gate then is not the brief's. Work that only
+        // fails its tests is still kept by the salvage below.
+        if (!row.gate?.pass && providerLimited(row.metrics) && !salvageEligible(row.gate || {})) {
+            updateRun(id, { infra: 'api-error' });
+            const why = String(row.metrics.finalText).slice(0, 120);
+            const recent = infraRuns(readLedger(), repo, number, Date.now() - INFRA_COOLDOWN_MS);
+            if (recent >= INFRA_RETRY_CAP) {
+                giveUpInfra(repo, number, String(row.metrics.finalText), recent, '');
+                return log({ event: 'infra-giveup', repo, number, id, runs: recent, reason: why });
+            }
+            relabel(repo, number, 'imp:ready', ['imp:working']);
+            return log({ event: 'infra-fail', repo, number, id, reason: why });
         }
         // A gate that crashed leaves no verdict: keep its exit code and output in the local ledger, or nothing says why.
         if (!row.gate) updateRun(id, { gateError: { code: gateRun.code, tail: String(gateRun.out).slice(-600) } });
