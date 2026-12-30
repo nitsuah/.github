@@ -6,7 +6,8 @@
 // run before a runtime that a truncated or stubbed checkout cannot support.
 // A stub `dispatch.mjs` used to satisfy the hourly wrapper's existence check
 // and produce exit-0 no-ops forever (#62).
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -34,4 +35,12 @@ if (missing.length || thin.length) {
     for (const f of thin) console.error(`!! ${f} is too small to be the real kit (stub or truncated)`);
     console.error('!! this checkout is not a usable imps kit — re-run setup.ps1/setup.sh with a fresh -RunnerPath');
     process.exit(1);
+}
+
+// A byte-order mark (Windows PowerShell 5.1, some editors) makes JSON.parse throw, and every reader then ignores the
+// whole config: a worker without its `roles` runs every role. Every wrapper runs this first, so take the mark off here.
+const config = join(process.env.IMPS_HOME || join(homedir(), '.imps'), 'config.json');
+if (existsSync(config)) {
+    const text = readFileSync(config, 'utf8');
+    if (text.startsWith('\uFEFF')) writeFileSync(config, text.slice(1));
 }
