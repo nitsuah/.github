@@ -20,11 +20,14 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-foreach ($t in @('imps-dispatch', 'imps-label-watch')) {
+# Windows PowerShell 5.1 turns schtasks' "no such task" line into a stop under 'Stop', leaving the later tasks in place.
+$ErrorActionPreference = 'Continue'
+foreach ($t in @('imps-dispatch', 'imps-label-watch', 'imps-groom')) {
     & schtasks /Delete /TN $t /F 2>$null | Out-Null
     Write-Host "removed task '$t' (if it existed)"
 }
-foreach ($f in @('hourly.cmd', 'label-watch.cmd')) {
+$ErrorActionPreference = 'Stop'
+foreach ($f in @('hourly.cmd', 'label-watch.cmd', 'groom.cmd')) {
     $p = Join-Path $HomePath $f
     if (Test-Path -LiteralPath $p) {
         Remove-Item -LiteralPath $p -Force
