@@ -10,7 +10,7 @@ import { ensureFinalNewlines } from './eol.mjs';
 import { HOME, rows, update, git, runClaude, loadBrief, reserveQuota, MODEL_POOL, waitForFreeVolumes, claimCommitRecovery, autoCommitScoped } from './runner.mjs';
 import { writeTelemetry, gateFailureSignatures } from './telemetry.mjs';
 import { loadHomeConfig, noteCommitRecovery } from './imp-support.mjs';
-import { removeStrayUntracked, porcelainStatus, revertOutOfScope, gateScope, briefShell } from './imp-worktree.mjs';
+import { removeStrayUntracked, porcelainStatus, revertOutOfScope, gateScope, briefShell, exitCode } from './imp-worktree.mjs';
 
 export const COMMIT_RECOVERY_TOOLS = ['Read', 'Bash(git status:*)', 'Bash(git diff:*)', 'Bash(git add:*)', 'Bash(git commit:*)', 'Bash(git log:*)'];
 
@@ -18,6 +18,7 @@ export const ENOTEMPTY_WAIT_MS = Number(process.env.IMPS_ENOTEMPTY_WAIT_MS) >= 0
 
 export async function runGate(id) {
     const r = rows().find((x) => x.id === id);
+    update(id, { gatePid: process.pid }); // the stale-container sweep leaves a worktree with a live gate alone
     const { meta } = loadBrief(r.brief, r.worktree);
     const scope = gateScope(id, r, meta);
     if (!scope) return;
@@ -49,7 +50,7 @@ export async function runGate(id) {
                 };
             }
         }
-        return p.status;
+        return exitCode(p);
     };
     // Formatting is mechanical, so the runner does it, not the model: run the
     // repo's formatter and commit any change as a separate runner commit.
