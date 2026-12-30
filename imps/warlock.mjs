@@ -80,8 +80,8 @@ const hourlyBody = read(hourly);
 if (!hourlyBody) {
     check(`${process.platform === 'win32' ? 'hourly.cmd' : 'hourly.sh'} exists`, false, `${hourly} missing — run setup.ps1 or setup.sh`);
 } else {
-    const m = hourlyBody.match(/set IMPS_KIT_PATH=(.+)/i) || hourlyBody.match(/export IMPS_KIT_PATH=(.+)/i);
-    let pointed = m ? m[1].trim().replace(/\r$/, '') : null;
+    const m = hourlyBody.match(/set "?IMPS_KIT_PATH=([^"\r\n]+)/i) || hourlyBody.match(/export IMPS_KIT_PATH=(.+)/i);
+    let pointed = m ? m[1].trim().replace(/%%/g, '%') : null;
     // Setup may quote the value (Unix wrapper). Strip surrounding quotes.
     if (pointed && ((pointed.startsWith('"') && pointed.endsWith('"')) || (pointed.startsWith("'") && pointed.endsWith("'")))) {
         pointed = pointed.slice(1, -1);

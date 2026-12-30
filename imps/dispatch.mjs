@@ -30,6 +30,7 @@ import { requeueRouterSwitchParks, clearStaleLabels, degradedCycle } from './dis
 import { work } from './dispatch-work.mjs';
 import { keeper, lockInfo, acquire, overflow, SWEEP_LOCK, sweepOnly, myBusy, myPicks, markBusy, markPicks, otherBusy, reserveRepo, tailText } from './dispatch-lock.mjs';
 import { pickCycle } from './dispatch-pick.mjs';
+import { stopState } from './fleet-stop.mjs';
 
 let stoppingOnSignal = false;
 for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
@@ -45,6 +46,14 @@ for (const sig of ['SIGINT', 'SIGTERM', 'SIGBREAK', 'SIGHUP']) {
     } catch { /* signal not supported on this platform */ }
 }
 // ── the cycle ─────────────────────────────────────────────────────────────
+// Fleet or local stop (fleet-stop.mjs): nothing is claimed, swept, filed or merged. The main cycle still beats, so
+// a stopped machine does not read as a dead one.
+const halt = dry ? { stopped: false } : stopState();
+if (halt.stopped) {
+    log({ event: 'fleet-stopped', source: halt.source, why: halt.why });
+    if (!sweepOnly && !overflow && halt.source !== 'unreadable') await node(['heartbeat'], 'heartbeat.mjs');
+    process.exit(0);
+}
 // A sweep tick never waits out a router outage: the next tick, or the main cycle, tries again.
 const router = sweepOnly ? { up: (await routerUp()) !== false, attempts: 1, waitedMs: 0 } : await waitForRouter();
 if (!router.up) {
@@ -72,6 +81,7 @@ async function fixSweep(openImp, { onlyDue = false } = {}) {
         const row = ledger.find((r) => r.pr === p.url);
         if (!row) continue; // opened from another machine's ledger
         if (onlyDue && !sweepDue({ updatedAt: p.updatedAt, seen: seen[p.url], now: Date.now() })) continue;
+        if (!dry && stopState({ fresh: false }).stopped) break;
         // A fix round runs the repo's gate on its imp-nm-<repo> volume: hold the repo so another cycle
         // does not start an imp there meanwhile, and skip it if one already has.
         if (!reserveRepo(p.repo)) {

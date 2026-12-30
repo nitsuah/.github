@@ -2,6 +2,7 @@
 // PR is only labelled `imps:merge-ready`, and the machine with the merge role picks it up. Callers keep their own safety
 // checks (review gate, head match, attribution body); this only decides who may press the button.
 import { roleOn, homeConfig } from './roles.mjs';
+import { stopState } from './fleet-stop.mjs';
 export { mergedByAgentCommitBody } from './merge-attribution.mjs';
 
 export const MERGE_READY_LABEL = 'imps:merge-ready';
@@ -23,6 +24,8 @@ export function holdReason({ run, repo, pr }) {
  * Returns the merge's { code, out, err }, or { code: 1, deferred: true, err } when this machine lacks the merge role.
  */
 export function mergePr({ run, repo, pr, headSha, body, deleteBranch = false, config = homeConfig(), env = process.env }) {
+    const stop = stopState({ run, config, env }); // fleet-stop.mjs: no merge while stopped, or while that cannot be read
+    if (stop.stopped) return { code: 1, out: '', held: true, err: `fleet stopped (${stop.source}): ${stop.why}` };
     const held = holdReason({ run, repo, pr });
     if (held) return { code: 1, out: '', held: true, err: held };
     if (!roleOn('merge', config, env)) {

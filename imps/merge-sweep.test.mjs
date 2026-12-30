@@ -62,6 +62,7 @@ function fakeRun(prs, { threads = [] } = {}) {
         calls.push(args);
         if (args[0] === 'pr' && args[1] === 'list') return { code: 0, out: JSON.stringify((prs[args[args.indexOf('-R') + 1]] || []).map(({ commits, reviews, ...light }) => light)), err: '' };
         if (args[0] === 'pr' && args[1] === 'view') { const p = (prs[args[args.indexOf('-R') + 1]] || []).find((x) => x.number === Number(args[2])); return { code: 0, out: JSON.stringify({ commits: p.commits, reviews: p.reviews }), err: '' }; }
+        if (args[0] === 'api' && args[1].includes('/issues?')) return { code: 0, out: '[]', err: '' }; // no fleet stop
         if (args[0] === 'api') return { code: 0, out: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: threads } } } } }), err: '' };
         return { code: 0, out: '', err: '' };
     };

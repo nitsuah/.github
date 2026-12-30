@@ -12,10 +12,14 @@ import { CLAIM_BEAT_MS } from './dispatch-claims.mjs';
 import { settleClaim, takenOver } from './claim-race.mjs';
 import { briefBrokenNote } from './brief-broken-note.mjs';
 import { machineConfig, machineModel } from './job-model.mjs';
+import { stopState } from './fleet-stop.mjs';
 
 // ── an imp, end to end ────────────────────────────────────────────────────
 export async function work(issue) {
     const { repo, number } = issue;
+    // Looked up fresh before every claim: a stop opened mid-cycle takes no more issues (fleet-stop.mjs).
+    const halt = dry ? { stopped: false } : stopState();
+    if (halt.stopped) return log({ event: 'skip-stopped', repo, number, source: halt.source, why: halt.why });
     const slug = repoSlug(repo);
     // One PR per issue: look again right before claiming. The issue may have been
     // fixed, or a PR opened, since the cycle picked it.

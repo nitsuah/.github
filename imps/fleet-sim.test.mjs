@@ -50,6 +50,7 @@ else if (a[0] === 'sim-pr') {
     const byId = path?.match(/issues\\/comments\\/(\\d+)/);
     const list = path?.match(/issues\\/(\\d+)\\/comments/);
     if (!path) out('HTTP/2.0 200 OK\\nDate: ' + new Date().toUTCString() + '\\n\\n{}');
+    else if (path.includes('/issues?state=open&creator=')) out(s.stop || []);
     else if (byId) {
         const i = s.items.find((x) => x.comments.some((c) => c.id === Number(byId[1])));
         if (a.includes('DELETE')) i.comments = i.comments.filter((c) => c.id !== Number(byId[1]));
@@ -332,4 +333,34 @@ test('only the machine with the warlocks role releases a router-switch park', po
     assert.deepEqual(f.issue(1).labels, ['imp:failed']);
     await f.run('control');
     assert.equal(f.work().length, 1);
+});
+
+const setStop = (f, on) => {
+    const s = f.gh();
+    s.stop = on ? [{ number: 99, title: 'imps fleet stop', user: { login: 'nitsuah' } }] : [];
+    writeFileSync(join(f.dir, 'gh.json'), JSON.stringify(s));
+};
+
+test('one stop issue stops every machine, and closing it resumes them', posix, async (t) => {
+    const f = await fleet(t, [['one', 1], ['two', 2]]);
+    setStop(f, true);
+    await Promise.all(['control', 'desk1', 'desk2'].map((m) => f.run(m)));
+    assert.equal(f.work().length, 0);
+    assert.deepEqual([f.issue(1).labels, f.issue(2).labels], [['imp:ready'], ['imp:ready']]);
+    setStop(f, false);
+    await f.run('desk1');
+    assert.deepEqual(f.work().map((w) => w.issue).sort(), [1, 2]);
+});
+
+test('a stop opened mid-cycle lets the running imps open their PRs and claims nothing more', posix, async (t) => {
+    const f = await fleet(t, [['one', 1], ['two', 2], ['three', 3], ['four', 4]]);
+    f.hold('control');
+    const cycle = f.cycle('control');
+    await f.until(() => f.work().length === 2);
+    setStop(f, true);
+    f.release('control');
+    await cycle.done;
+    assert.equal(f.work().length, 2);
+    assert.equal(f.prs().length, 2);
+    assert.equal([1, 2, 3, 4].filter((n) => f.issue(n).labels.join() === 'imp:ready').length, 2);
 });
