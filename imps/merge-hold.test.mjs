@@ -6,7 +6,7 @@ import { assessPr } from './guards/demonguard.mjs';
 
 const attempt = (view) => {
     const calls = [];
-    const run = (args) => { calls.push(args); return args[1] === 'view' ? view : { code: 0, out: '', err: '' }; };
+    const run = (args) => { calls.push(args); if (/\/issues\?/.test(args[1])) return { code: 0, out: '[]', err: '' }; return args[1] === 'view' ? view : { code: 0, out: '', err: '' }; };
     const res = mergePr({ run, repo: 'nitsuah/fire', pr: 7, headSha: 'abc', body: 'x', config: {}, env: {} });
     return { res, merged: calls.some((c) => c[1] === 'merge') };
 };
