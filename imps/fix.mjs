@@ -18,6 +18,7 @@
 //    ones (pushback stays open for the reviewer). Gate fails: the worktree is
 //    reset and the PR is labelled imp:needs-human.
 // After --max-rounds rounds the PR is labelled imp:needs-human instead.
+import { providerLimited } from './infra.mjs';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -162,6 +163,13 @@ const salvaged = !!g?.pass;
 if (salvaged) {
     decisions = record.decisions = salvageDecisions(decisions);
     record.salvaged = true;
+}
+// The provider cut the round off (429, quota): it is no round, and says nothing about the PR.
+if (!salvaged && providerLimited(metrics)) {
+    git(r.worktree, 'reset', '-q', '--hard', before);
+    if (g) update(id, { gate: r.gate || null });
+    say('infra', { why: String(metrics.finalText).slice(0, 120) });
+    process.exit(0);
 }
 if (incomplete && !salvaged) {
     let rollbackFailure = null;

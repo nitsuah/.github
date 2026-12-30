@@ -74,3 +74,16 @@ test('a process that keeps the pipes open cannot keep a stopped run waiting', { 
     clearTimeout(alive);
     assert.equal(isPidAlive(stray), true, 'it outlived the run, and the run still ended');
 });
+
+test('only Windows paths are compared without regard to case', () => {
+    const run = (bin, args) => ({ stdout: args[0] === 'ps' ? 'aaa\nbbb\n' : args[0] === 'inspect' ? 'aaa|/A/one-imp_1|\nbbb|/a/one-imp_1|\n' : '' });
+    assert.deepEqual(removeRunContainers(['/a/one-imp_1'], run), ['bbb']);
+});
+
+test('on Windows the wait for the pipes is bounded too', async () => {
+    const destroyed = [];
+    const child = { pid: 7, kill: () => {}, stdout: { destroy: () => destroyed.push('out') }, stderr: { destroy: () => destroyed.push('err') } };
+    stopTree(child, { platform: 'win32', run: () => ({}), graceMs: 5 });
+    await new Promise((r) => { setTimeout(r, 30); });
+    assert.deepEqual(destroyed, ['out', 'err']);
+});

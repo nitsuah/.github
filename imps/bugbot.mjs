@@ -24,12 +24,12 @@ import { join } from 'node:path';
 import { maxRisk } from './lib.mjs';
 import { prRisk, fetchPrPaths, fetchAckEvents, ownerAcknowledged, riskMergeGate } from './checks.mjs';
 import { HOME, chat, rows, machineName } from './runner.mjs';
-import { mergedByAgentCommitBody, mergePr } from './merge.mjs';
+import { mergedByAgentCommitBody, mergePr, HOLD_LABELS } from './merge.mjs';
 import { roleGate } from './roles.mjs';
 import {
     STATUS_CONTEXT, codeRabbitStatus, bugbotVerdictFor, shouldDismissCodeRabbit,
     reviewGate, sweepCandidates, prioritizeCandidates, shouldReviewHead, shouldApproveInPlace, isDependabot, isLockfileOnly,
-    canAutoFix, autofixAttempts, buildHandoffComment, alreadyHandedBack, handBackDue, findingsFromThreads, actionableFindings, isImpPr,
+    canAutoFix, autofixAttempts, recentOutage, buildHandoffComment, alreadyHandedBack, handBackDue, findingsFromThreads, actionableFindings, isImpPr,
     reviewsInLastDay, THREAD_MARK,
     settledFindings, canClearVerdict, acceptedOutside, outsideFindings, APPROVE_ASK_MARK, shouldAskCodeRabbitApproval,
     canRerollVerdict, shouldSupersedePartial,
@@ -165,6 +165,7 @@ function postHandoff(pr, findings, reason) {
 async function fixOrHandBack(pr, findings) {
     if (isSwarmBranch(pr.headRef)) return null; // reviewed, never pushed to: the swarm lead owns swarm/* branches
     if (alreadyHandedBack(pr.comments, pr.headSha) && autofixAttempts(events(), pr.url, pr.headSha).thisHead) return null;
+    if (recentOutage(events(), pr.url)) return null; // no model to ask: neither an attempt nor a hand-back
     const paths = fetchPrPaths(pr.slug, pr.number, { run: gh, base: pr.baseRef, head: pr.headSha });
     const def = (gh(['api', `repos/${pr.slug}`, '--jq', '.default_branch']).out || '').trim();
     const attempts = autofixAttempts(events(), pr.url, pr.headSha);
@@ -176,6 +177,7 @@ async function fixOrHandBack(pr, findings) {
     if (gate.ok) {
         const applied = await applyAutoFix(pr, open, prPaths, def);
         if (applied.ok) return 'autofixed';
+        if (applied.outage) return null; // tried again after recentOutage's wait
         gate.reason = applied.reason;
     } else log({ event: 'bugbot-autofix-skip', pr: pr.url, sha: pr.headSha, reason: gate.reason });
     return handBackDue({ findings: open, comments: pr.comments, sha: pr.headSha }) ? postHandoff(pr, open, gate.reason) : null;
@@ -285,7 +287,9 @@ async function handle(slug, number, { force = false, budget = { left: Infinity }
         const review = pr.reviews.find((r) => r.url === a.bugbot.url);
         if (await answerOutside(pr, review, budget)) pr = loadPr(slug, number);
         const accepted = acceptedOutside(outsideFindings(review?.body), { sha: pr.headSha, comments: pr.comments, trusted: trustedAuthors() });
-        const openBugbot = pr.threads.filter((t) => !t.isResolved && String(t.comments[0]?.body || '').includes(THREAD_MARK)).length;
+        // Threads past the first page are unread, so any of them may be an open finding.
+        const unread = pr.openThreads - pr.threads.filter((t) => !t.isResolved).length;
+        const openBugbot = unread + pr.threads.filter((t) => !t.isResolved && String(t.comments[0]?.body || '').includes(THREAD_MARK)).length;
         if (canClearVerdict({ verdict: a.bugbot.verdict, scope: a.bugbot.scope, openBugbotThreads: openBugbot, reviewBody: review?.body, accepted })) {
             const body = `<!-- bugbot sha=${pr.headSha} verdict=comment scope=full -->\n### Bugbot review: 💬 Findings answered\n\nEvery finding from the [earlier review](${a.bugbot.url}) of this commit was answered and accepted, so the verdict is cleared.\n\n<sub>bugbot</sub>`;
             const post = ghOnHead(pr, pr.headSha, ['api', `repos/${pr.slug}/pulls/${pr.number}/reviews`, '-X', 'POST', '--input', '-', '--jq', '.html_url'], {
@@ -408,8 +412,11 @@ async function main() {
         const risk = prRisk({ ...fetchPrPaths(slug, n, { run: gh, base: pr.baseRef, head: pr.headSha }), recorded, labels: pr.labels });
         const ownerAcked = ownerAcknowledged({ labels: pr.labels, events: fetchAckEvents(slug, n, { run: gh }), owners: [owner] });
         const riskGate = riskMergeGate({ risk, checksGreen: pr.checksGreen, openThreads: pr.openThreads, headSha: pr.headSha, bugbot: a.bugbot, crApprovedHead: pr.crApprovedHead, ownerAcked, crStalled: unjamEnabled() && a.crStatus.stalled });
-        const ok = pr.state === 'OPEN' && !pr.isDraft && a.gate.ok && riskGate.ok;
-        console.log(JSON.stringify({ pr: pr.url, head: pr.headSha, ok, risk, reviewGate: a.gate, riskGate }, null, 2));
+        // A person's stop outranks both gates: a hand merge is told the same thing an automatic one is.
+        const held = HOLD_LABELS.find((h) => pr.labels.some((l) => l.name === h));
+        const verdict = held || pr.humanBlocks ? { ok: false, reason: held ? `held by the ${held} label` : 'a person requested changes' } : a.gate;
+        const ok = pr.state === 'OPEN' && !pr.isDraft && verdict.ok && riskGate.ok;
+        console.log(JSON.stringify({ pr: pr.url, head: pr.headSha, ok, risk, reviewGate: verdict, riskGate }, null, 2));
         process.exit(ok ? 0 : 3);
     }
     if (!roleGate('bugbot', { name: `bugbot ${cmd}` }) || !stopGate(`bugbot ${cmd}`)) return;
