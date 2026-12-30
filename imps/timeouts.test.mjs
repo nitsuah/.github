@@ -1,7 +1,7 @@
 // A brief that hit the run limit twice goes back for a new one (#1108).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { briefKey, hitLimit, publicOutput, timeoutHold, timeoutRuns } from './timeouts.mjs';
+import { briefKey, hitLimit, publicOutput, timeoutNote, timeoutHold, timeoutRuns } from './timeouts.mjs';
 import { briefFromComments } from './brief-comments.mjs';
 import { briefSourceHash } from './queue.mjs';
 import { failurePointBlock } from './diagnostics.mjs';
@@ -72,4 +72,10 @@ test('felguard sends it to a re-brief, never a requeue or a "Start here" copy', 
     assert.equal(hold([...comments, by('nitsuah', note)]).note, '', 'posted once');
     const same = brief('Change   src/a.js.', 'maxLines: 300\n');
     assert.match(checkRebrief(same, brief(), { repo: 'one', number: 1, timedOut: true }).why, /same instructions/);
+});
+
+test('raw test output is posted only when the machine opted in', () => {
+    const rows = [{ id: 'imp_1', gate: { testTail: 'not ok 1 - boom' } }];
+    assert.doesNotMatch(timeoutNote({ runs: ['imp_1'], rows, env: {} }), /boom/);
+    assert.match(timeoutNote({ runs: ['imp_1'], rows, env: { IMPS_COMMENT_OUTPUT: '1' } }), /boom/);
 });

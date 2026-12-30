@@ -95,7 +95,8 @@ export function publicOutput(tail = '') {
 /** The note that sends the issue back. `rows` supply the last red test output this machine has for these runs. */
 export function timeoutNote({ runs = [], rows = [], gate = null, env = process.env } = {}) {
     const red = gate?.testTail ? gate : rows.findLast((r) => runs.includes(r.id) && r.gate?.testTail)?.gate;
-    const shown = env.IMPS_TIMEOUT_OUTPUT === '0' ? '' : publicOutput(red?.testTail);
+    // The repo is public: raw output is posted only when this machine opted in (the same switch as other failure comments).
+    const shown = env.IMPS_COMMENT_OUTPUT === '1' ? publicOutput(red?.testTail) : '';
     const output = shown ? outputSection('Last red test', 1, shown)
         : red?.testTail ? '\n\nThe last red test output is kept in the runner\'s local ledger, not posted here.' : '';
     return `${TIMEOUT_MARK}\nThis brief hit the ${DEFAULTS.runMinutes}-minute limit ${runs.length} times (${runs.map((id) => `\`${id}\``).join(', ')}), so it will not run again unchanged. `

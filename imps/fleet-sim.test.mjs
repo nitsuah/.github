@@ -229,7 +229,8 @@ test('a brief that hit the time limit twice never runs a third time, on any mach
     assert.deepEqual(f.issue(1).labels, ['imp:failed']);
     const note = () => f.issue(1).comments.filter((c) => c.body.startsWith('<!-- imp-timeout-rebrief -->'));
     assert.equal(note().length, 1);
-    assert.match(note()[0].body, /Last red test output[\s\S]*boom/);
+    assert.match(note()[0].body, /kept in the runner's local ledger/);
+    assert.doesNotMatch(note()[0].body, /boom/, 'raw output is not posted unless the machine opted in');
     // Requeued as felguard does it: the same brief posted again with a "Start here" section, which resets the attempt cap.
     const requeue = (edit) => {
         const s = f.gh();
