@@ -79,6 +79,7 @@ const body = [
     `| kit sha | \`${kitSha() || 'unknown'}\` |`,
     `| last cycle | ${cycle ? `${cycle.at} (${cycle.event || 'cycle'})` : 'never'} |`,
     `| runs today | ${runsToday} |`,
+    `| runs (24 h) | ${budget.runsLast24h} |`,
     `| runs (last ${outcome.hours} h) | ${outcome.attempted} tried, ${outcome.succeeded} produced, ${outcome.infra} infra |`,
     `| last successful run | ${outcome.lastSuccessAt || 'never'} |`,
     `| outcome | ${stalled ? '**stalled**' : 'ok'} |`,
@@ -102,7 +103,12 @@ if (dry) {
 }
 
 // Reuse this machine's issue if it exists; one per machine keeps the list short.
-const match = findHeartbeatIssue(gh, repo, title);
+let unlisted = false; // a failed listing is not "no issue yet": creating one then would duplicate it
+const match = findHeartbeatIssue((args) => { const r = gh(args); unlisted = r.status !== 0; return r; }, repo, title);
+if (unlisted) {
+    console.error('heartbeat skipped: could not list the heartbeat issues');
+    process.exit(0);
+}
 
 // Edit the existing issue body instead of appending a comment so issue-list
 // queries for heartbeat bodies always show current status.

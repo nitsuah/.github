@@ -18,9 +18,11 @@
 //    ones (pushback stays open for the reviewer). Gate fails: the worktree is
 //    reset and the PR is labelled imp:needs-human.
 // After --max-rounds rounds the PR is labelled imp:needs-human instead.
+import { providerLimited } from './infra.mjs';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isGithubUnavailable } from './gh-limit.mjs';
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { salvageGateItem, outcomeFromPr, feedbackItems, shouldAskCodeRabbitApprove, parseFixDecisions, latestDecisiveReviews, shouldResolveFixDecision, parseBriefAuthors, fixRoundProgress, feedbackCutoff } from './lib.mjs';
@@ -32,6 +34,7 @@ import { expectedFamilies } from './served-model.mjs';
 import { maxOnlyRefusal, runModel } from './job-model.mjs';
 import { scopeProblem } from './scope.mjs';
 import { answeredOnly, feedbackLeft, freshGate, salvageDecisions, salvageOn, withoutEmptyFixes } from './fix-salvage.mjs';
+import { stopGate } from './fleet-stop.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const { values: o, positionals: [id] } = parseArgs({
@@ -44,12 +47,18 @@ const { values: o, positionals: [id] } = parseArgs({
     },
 });
 const dry = o['dry-run'];
+if (!stopGate('fix')) process.exit(0); // before any model round or push (fleet-stop.mjs)
 const r = rows().find((x) => x.id === id);
 if (!r?.pr) throw new Error(`run ${id} has no PR`);
 const slug = r.pr.replace(/^https:\/\/github\.com\//, '').replace(/\/pull\/\d+$/, '');
 const [owner, repo] = slug.split('/');
 const number = Number(r.pr.match(/\/pull\/(\d+)/)[1]);
-const ghJson = (args) => JSON.parse(sh('gh', args).out || 'null');
+const ghJson = (args) => {
+    const res = sh('gh', args);
+    // A rate limit is not "no comments" or "no checks".
+    if (res.code && isGithubUnavailable(res.err)) throw new Error(`GitHub unavailable, nothing is changed: ${res.err.slice(0, 200)}`);
+    return JSON.parse(res.out || 'null');
+};
 const say = (event, extra = {}) => console.log(JSON.stringify({ id, pr: r.pr, event, ...extra }));
 
 const refused = maxOnlyRefusal(slug);
@@ -160,6 +169,13 @@ const salvaged = !!g?.pass;
 if (salvaged) {
     decisions = record.decisions = salvageDecisions(decisions);
     record.salvaged = true;
+}
+// The provider cut the round off (429, quota): it is no round, and says nothing about the PR.
+if (!salvaged && providerLimited(metrics)) {
+    git(r.worktree, 'reset', '-q', '--hard', before);
+    if (g) update(id, { gate: r.gate || null });
+    say('infra', { why: String(metrics.finalText).slice(0, 120) });
+    process.exit(0);
 }
 if (incomplete && !salvaged) {
     let rollbackFailure = null;

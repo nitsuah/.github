@@ -103,3 +103,11 @@ test('land: stops when the head moves, when the record cannot be posted, and at 
     assert.equal((await land({ ...d, dry: true })).code, 2);
     assert.ok(d.calls.every((c) => /view|merge-check/.test(c)));
 });
+
+test('nextStep: a decision never stands in for review on a risk:high PR without risk-ack', () => {
+    const check = { ok: false, risk: 'high', reviewGate: { ok: true }, riskGate: { ok: false, reason: 'risk:high: needs a bugbot approve verdict on the head commit' } };
+    const at = (over) => step({ check, done: new Set(['review']), decision: 'x'.repeat(50), ...over });
+    assert.equal(at({}), 'stop');
+    assert.equal(at({ acked: true }), 'decide');
+    assert.equal(at({ done: new Set() }), 'review');
+});

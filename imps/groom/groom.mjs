@@ -24,6 +24,7 @@ import { withLeases } from '../lease.mjs';
 import { roleGate } from '../roles.mjs';
 import { maxOnlyRefusal } from '../job-model.mjs';
 import { runnerBaseCheck } from './groom-base.mjs';
+import { stopGate } from '../fleet-stop.mjs';
 
 const HOME = process.env.IMPS_HOME || join(homedir(), '.imps');
 mkdirSync(HOME, { recursive: true });
@@ -44,7 +45,7 @@ if (!groomEnabled(config, process.env)) {
     process.exit(0);
 }
 
-if (!roleGate('warlocks', { name: 'groom', config })) process.exit(0);
+if (!roleGate('warlocks', { name: 'groom', config }) || !stopGate('groom')) process.exit(0);
 
 const gh = (args) => {
     const r = spawnSync('gh', args, { encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 });

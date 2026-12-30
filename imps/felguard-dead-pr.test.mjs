@@ -181,3 +181,11 @@ test('a failed label edit leaves the PR open so the next cycle retries', () => {
     assert.equal(r.status, 'error');
     assert.ok(!f.calls.some((x) => x[0] === 'pr' && x[1] === 'close'));
 });
+
+test('a failed read leaves the dead PR alone: no close, and no rung of the normal ladder either', () => withHome(async (home) => {
+    const f = fakeGh({ prLabels: ['imp', 'imp:needs-human'] });
+    const gh = (args) => (args[1] === 'graphql' ? { code: 1, out: 'HTTP 502' } : f.gh(args));
+    await runFelguard({ gh, home, now, max: 6 });
+    assert.ok(rows(home).some((x) => x.event === 'dead-imp-skip' && x.why === 'threads unreadable'));
+    assert.ok(!f.calls.some((x) => x[0] === 'pr' && ['close', 'edit', 'comment'].includes(x[1])));
+}));

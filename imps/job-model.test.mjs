@@ -63,7 +63,7 @@ test('reviews and briefs use their setting; anything that writes code stays on M
     assert.doesNotMatch(src('./imp.mjs'), /'review\.mjs'\), id, '--model'/); // MAX passed by hand would hide the setting
     for (const f of ['./bugbot.mjs', './bugbot-threads.mjs', './risk-ack.mjs']) { assert.match(src(f), /DEFAULT_MODEL/, f); assert.doesNotMatch(src(f), /jobModel|reviewModelFor/, f); }
     for (const f of ['./feed.mjs', './groom/groom-lib.mjs']) assert.match(src(f), /jobModel\('brief'/, f);
-    assert.match(src('./bugbot-fixrun.mjs'), /chat\(\{ model: DEFAULT_MODEL,/);
+    assert.match(src('./bugbot-fixrun.mjs'), /const ask = \{ model: DEFAULT_MODEL,/);
     for (const f of ['./imp.mjs', './imp-gate.mjs', './fix.mjs']) assert.doesNotMatch(src(f), /jobModel/, f);
 });
 

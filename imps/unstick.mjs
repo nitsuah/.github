@@ -16,6 +16,7 @@ import { HANDOFF_MARK } from './bugbot-autofix.mjs';
 import { resolveQueueOwners } from './checkout.mjs';
 import { withLeases } from './lease.mjs';
 import { homeConfig, roleGate } from './roles.mjs';
+import { stopGate } from './fleet-stop.mjs';
 
 export const UNSTICK_MARK = '<!-- imp-unstick -->';
 export const MAX_REQUEUES = 2;
@@ -113,7 +114,7 @@ export const bugbotStatus = (slug, n) => { const r = spawnSync(process.execPath,
 
 export function main(argv = process.argv.slice(2)) {
     const { values: o } = parseArgs({ args: argv, options: { 'dry-run': { type: 'boolean', default: false }, pr: { type: 'string' } } });
-    if (process.env.IMPS_UNSTICK === '0' || !roleGate('merge', { name: 'unstick' })) return [];
+    if (process.env.IMPS_UNSTICK === '0' || !roleGate('merge', { name: 'unstick' }) || !stopGate('unstick', { argv })) return [];
     const dry = o['dry-run'];
     const home = process.env.IMPS_HOME || join(homedir(), '.imps');
     mkdirSync(home, { recursive: true });

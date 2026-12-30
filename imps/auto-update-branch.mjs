@@ -3,6 +3,7 @@
 
 import { execSync } from 'node:child_process';
 import { isSwarmBranch } from './lease.mjs';
+import { stopGate } from './fleet-stop.mjs';
 
 const GH = 'gh';
 
@@ -43,6 +44,8 @@ function main() {
     console.error('Usage: node auto-update-branch.mjs <repo1> [repo2...]');
     process.exit(1);
   }
+
+  if (!stopGate('auto-update-branch', { argv: [] })) return;
 
   let updated = 0;
   for (const repo of repos) {

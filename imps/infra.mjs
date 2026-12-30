@@ -41,6 +41,15 @@ export function transientText(text) {
     return TRANSIENT.test(t) && !PERMANENT.test(t);
 }
 
+const QUOTA = /quota (?:has been )?(?:exceeded|exhausted|reached)|exceeded your (?:current )?quota|insufficient[_ ](?:quota|credits)|usage limit|credit balance|out of (?:credits|quota)|all accounts/i;
+/** The CLI ended on the provider refusing for rate or quota (not on the model's own words about one). */
+export function providerLimited(metrics) {
+    const text = String(metrics?.finalText || '');
+    if (!metrics?.isError || !/^(?:API Error|Claude (?:AI )?usage limit|You(?:'ve| have) (?:hit|reached) your)/i.test(text)) return false;
+    if (/prompt is too long|context.?(?:length|window)/i.test(text)) return false;
+    return isRateLimitError(text) || /\b402\b|hit your|reached your/i.test(text);
+}
+
 export function isApiInfraError(metrics) {
     return Boolean(infraKind(metrics));
 }
@@ -56,6 +65,7 @@ export function infraKind(metrics) {
     const noEdit = metrics.firstEditTurn == null;
     if (metrics.end === 'main-red') return 'main-red'; // the repo's own tests fail before the imp starts
     if (metrics.end === 'router-stall') return noEdit ? 'router-stall' : null;
+    if (noEdit && providerLimited(metrics)) return 'api-error'; // a 429 after twenty reads is still the provider's
     const text = String(metrics.finalText || '');
     const killed = metrics.end === 'killed-timeout' || metrics.end === 'no-result' || /^exit-\d+$/.test(String(metrics.end || ''));
     if (metrics.isError && !(metrics.toolTurns > 0)) {
@@ -85,13 +95,14 @@ export const INFRA_COOLDOWN_MS = 6 * 3600_000;
 export const RATE_LIMIT_MARK = '<!-- imp-rate-limit -->';
 
 // "Cooling": INFRA_RETRY_CAP or more infra runs inside the window and the latest one ended on a rate limit.
+// or on GitHub refusing the publish (its finalText is the model's successful reply, so the kind says it).
 // Other router errors are not held back, so a human re-queue after an outage is picked up at once.
 export function infraCooling(rows = [], repo, issue, now = Date.now()) {
     const since = now - INFRA_COOLDOWN_MS;
     if (infraRuns(rows, repo, issue, since) < INFRA_RETRY_CAP) return false;
     const latest = rows.filter((r) => r.repo === repo && Number(r.issue) === Number(issue) && r.infra && Date.parse(r.startedAt) >= since)
         .sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
-    return isRateLimitError(latest.metrics?.finalText);
+    return latest.infra === 'github' || isRateLimitError(latest.metrics?.finalText);
 }
 
 /**
@@ -104,5 +115,5 @@ export function isRateLimitError(text) {
     if (!text) return false;
     const t = String(text);
     // Retry-After alone is not enough (a 503 can carry it). The router can also wrap a 429 inside a 503.
-    return /\b429\b|rate.?limit|too many requests/i.test(t);
+    return /\b429\b|rate.?limit|too many requests/i.test(t) || QUOTA.test(t);
 }
