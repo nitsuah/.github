@@ -4,6 +4,7 @@ import { readFileSync, existsSync } from 'node:fs';
 import { DEFAULTS } from '../defaults.mjs';
 import { retryBody } from './effect.mjs';
 import { BRIEF_MARK } from '../lib.mjs';
+import { causeLines } from './cause.mjs';
 
 export const KIT_TEST = 'docker run --rm -v {wt}://app -w //app node:22 node --test "imps/**/*.test.mjs"';
 
@@ -57,6 +58,17 @@ export function gateSignature(reason = '') {
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, 120);
+}
+
+/** Between the reason and the cause id in a ledger key. Keys without it are the pre-#1112 ones. */
+export const CAUSE_SEP = ' ~cause:';
+
+/** The latest two runs of a cause: run ids, and their failing lines when their repo is public. */
+function exampleRuns(runs, isPublic) {
+    return runs.slice(-2).map((r) => {
+        const lines = isPublic(r.repo) ? causeLines(r.cause.text) : '';
+        return `Example run \`${String(r.id || `${r.repo}#${r.issue}`).replace(/[^\w.#/-]/g, '')}\`${lines ? `:\n\n${lines}` : ' (failing lines are in the runner\'s transcript, not posted here).'}`;
+    });
 }
 
 /** Internal model state for the fallback policy. */
@@ -154,7 +166,8 @@ export function testFromIssueBody(body = '') {
 /**
  * Propose up to `dailyCap` issues.
  * Sources:
- *  1. Recurring gate-failure signatures across the ledger
+ *  1. Recurring gate-failure signatures across the ledger, one issue per cause (`row.cause`, cause.mjs); runs whose
+ *     cause is unknown or too rare share the reason's issue. Failing lines are posted only for repos `isPublic` allows.
  *  2. High needs-human / fix-round exhaustion (from dispatchLog + ledger fixes)
  *  3. Open bot:journey / bot:review issues that already name a `test:` command
  *
@@ -175,6 +188,7 @@ export function proposeRsiIssues({
     testsByRepo = {},
     struggling = [],
     retries = {}, // effect.mjs rearmed(): filed before, still failing
+    isPublic = () => false,
 } = {}) {
     const openTitles = new Set(openRsi.map((i) => i.title));
     const used = new Set(filedKeys.filter((k) => !retries[k]));
@@ -192,21 +206,26 @@ export function proposeRsiIssues({
     // ── 1. Recurring gate failures → kit PREAMBLE / gate lesson ───────────
     const reasons = {};
     for (const r of rows) {
-        for (const x of r.gate?.reasons || []) {
-            const k = gateSignature(x);
-            (reasons[k] ||= { count: 0, samples: [] }).count++;
-            if (reasons[k].samples.length < 5) reasons[k].samples.push(`${r.repo}#${r.issue || r.id}`);
-        }
+        for (const k of new Set((r.gate?.reasons || []).map(gateSignature))) (reasons[k] ||= []).push(r);
     }
-    const ranked = Object.entries(reasons)
-        .filter(([, v]) => v.count >= minRecurrence)
-        .sort((a, b) => b[1].count - a[1].count);
+    const groups = [];
+    for (const [sig, runs] of Object.entries(reasons)) {
+        const causes = new Map();
+        for (const r of runs) if (r.cause) causes.set(r.cause.id, [...(causes.get(r.cause.id) || []), r]);
+        const named = [...causes.values()].filter((g) => g.length >= minRecurrence);
+        groups.push(...named.map((g) => ({ sig, runs: g, cause: g.at(-1).cause })));
+        const rest = runs.filter((r) => !named.some((g) => g.includes(r)));
+        if (rest.length >= minRecurrence) groups.push({ sig, runs: rest });
+    }
+    groups.sort((a, b) => b.runs.length - a.runs.length);
 
-    for (const [sig, v] of ranked) {
-        const title = `imps RSI: reduce gate failure "${sig}"`;
-        const key = `gate:${sig}`;
+    for (const { sig, runs, cause } of groups) {
+        const v = { count: runs.length, samples: runs.slice(0, 5).map((r) => `${r.repo}#${r.issue || r.id}`) };
+        const title = cause ? `imps RSI: "${sig}" from ${cause.label}` : `imps RSI: reduce gate failure "${sig}"`;
+        const key = cause ? `gate:${sig}${CAUSE_SEP}${cause.id}` : `gate:${sig}`;
+        const why = cause ? ` caused by ${cause.label}` : '';
         if (retries[key]) {
-            take({ key, title: `imps RSI: "${sig}" still fails after its fix`, repo: targetKit, body: retryBody(retries[key]), brief: null, kind: 'gate-retry' });
+            take({ key, title: `imps RSI: "${sig}"${why} still fails after its fix`, repo: targetKit, body: retryBody(retries[key]), brief: null, kind: 'gate-retry' });
             continue;
         }
         const isSize = /^diff N lines/.test(sig);
@@ -219,7 +238,7 @@ export function proposeRsiIssues({
             `allow: ${allow}`,
             `test: ${KIT_TEST}`,
             '---',
-            `## Recurring gate failure: \`${sig}\` (×${v.count})`,
+            `## Recurring gate failure: \`${sig}\`${why} (×${v.count})`,
             '',
             `Samples: ${v.samples.join(', ')}.`,
             '',
@@ -236,7 +255,8 @@ export function proposeRsiIssues({
             key,
             title,
             repo: targetKit,
-            body: `Recurring gate failure \`${sig}\` appeared **${v.count}** times.\n\nSamples: ${v.samples.join(', ')}.`,
+            body: [`Recurring gate failure \`${sig}\`${why} appeared **${v.count}** times.`, `Samples: ${v.samples.join(', ')}.`,
+                ...(cause ? exampleRuns(runs, isPublic) : [])].join('\n\n'),
             brief,
             kind: 'gate',
         });
