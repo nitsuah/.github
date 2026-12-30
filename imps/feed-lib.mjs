@@ -158,6 +158,16 @@ export function repoPaused(fed = [], repo, now = Date.now(), days = FEED_DEFAULT
     return failed.length >= 2 && now - Date.parse(failed.at(-1).outcomeAt || failed.at(-1).at) < days * 86400_000;
 }
 
+/** The skip line for a paused repo: which issues failed, when the pause lifts by itself, and what would lift it sooner. */
+export function pauseReason(fed = [], repo, now = Date.now(), days = FEED_DEFAULTS.pauseDays) {
+    const failed = fed.filter((f) => f.repo === repo && f.outcome && !f.broken).slice(-3).filter((f) => f.outcome === 'failed');
+    const until = new Date(Date.parse(failed.at(-1).outcomeAt || failed.at(-1).at) + days * 86400_000).toISOString().slice(0, 16);
+    const open = fed.filter((f) => f.repo === repo && !f.outcome && !f.broken);
+    const ids = (list) => list.map((f) => `#${f.issue}`).join(', ');
+    const sooner = open.length && !repoPaused(fed.map((f) => (open.includes(f) ? { ...f, outcome: 'done' } : f)), repo, now, days);
+    return `paused: 2 of its last 3 fed issues failed (${ids(failed)}); lifts ${until}Z${sooner ? `, or sooner if ${ids(open)} close${open.length > 1 ? '' : 's'} as done` : ''}`;
+}
+
 /** A fed issue's outcome from its state and labels; '' while undecided. */
 export function fedOutcome({ state, stateReason, labels = [] }) {
     // imp:split is felguard giving up on it. The state decides first: a fixed issue may keep an old label.
