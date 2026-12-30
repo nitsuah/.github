@@ -31,6 +31,7 @@ import { preflightProblem, baseTail, failingFiles, baseKey, heldBase, readChecks
 import { mergedByAgentCommitBody, mergePr } from './merge.mjs';
 import { expectedFamilies, mismatchLine, MODEL_MISMATCH_MARK } from './served-model.mjs';
 import { runWithSwitchRecovery } from './switch-recover.mjs';
+import { withQuota } from './quota-gate.mjs';
 import { isComboModel, allowedRequestModels, orderRequestModels, probeCandidates, quotaPool, comboCandidates } from './model-pin.mjs';
 import { DEFAULTS } from './defaults.mjs';
 import { mayAutoMerge, cleanMergesForRepo, fetchGithubSeedTrust, mergeReady, NEEDS_HUMAN_LABEL } from './checks.mjs';
@@ -89,7 +90,10 @@ async function run() {
             process.exit(1);
         }
         // Not pinning: the requested combo (MAX) first, then config `fallbackModels` (e.g. "nvd") only if it can't serve.
-        const probe = await probeCandidates(pinned.length ? pinned : comboCandidates(o.model, cfg.fallbackModels), { baseUrl: router.baseUrl, key: router.key, expected });
+        // Only ids this machine still has quota for: a spent first choice must not stop a run another id could take.
+        const all = pinned.length ? pinned : comboCandidates(o.model, cfg.fallbackModels);
+        const open = withQuota(all, o.modelStrategy || 'fallback');
+        const probe = await probeCandidates(open.length ? open : all, { baseUrl: router.baseUrl, key: router.key, expected });
         if (!probe.ok) {
             console.error(mismatchLine(probe));
             process.exit(1);
