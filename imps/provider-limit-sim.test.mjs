@@ -1,9 +1,9 @@
 // The real dispatcher against a fake GitHub and a fake runner: a provider that refuses the model must not mark the issue.
 import assert from 'node:assert/strict';
-import { existsSync, test } from 'node:test';
+import { test } from 'node:test';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, cpSync } from 'node:fs';
+import { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, cpSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
