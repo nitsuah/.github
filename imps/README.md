@@ -362,6 +362,10 @@ What the numbers count:
 
 **In a spare pane (full screen).** `node imps/watch.mjs` redraws at 1 Hz; `q` quits. Flags for both modes: `--once` (one frame, no TTY), `--home <dir>` (default `IMPS_HOME` or `~/.imps`), `--no-color`.
 
+## Measuring a machine
+
+`node imps/measure.mjs [--since 7d|2026-12-24] [--json]` prints the tables of [the fleet evaluation](./docs/FLEET-EVAL-2026-12-27.md) from this machine's `runs.jsonl` and transcripts: pass rate, time limit, think cap, failed Edits, unchanged test re-runs, refusals, gate failures and tokens (when the router reports them). Transcripts are per machine, so run it on each one.
+
 ## AQE and shared evidence
 
 The AQE scaffold defines an independent evidence contract for acceptance criteria, focused tests, CI artifacts, reviewer independence and risk acknowledgement. It is advisory until calibrated; it has no merge authority. See [AQE.md](./docs/AQE.md) and run `node --test imps/aqe-lib.test.mjs`.

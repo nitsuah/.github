@@ -24,9 +24,11 @@ export function summarizeRun(events, { startedAt, endedAt } = {}) {
     let toolTurn = 0;
     const stamps = [];
     const streamedText = [];
+    const perReply = new Map(); // usage by message id: the fallback when the result event reports none
     let last = null;
     for (const e of events) {
         if (e.type === 'assistant') {
+            if (e.message?.usage) perReply.set(e.message.id || perReply.size, e.message.usage);
             const model = e.message?.model || e.model;
             if (model) {
                 if (!s.served.includes(model)) s.served.push(model);
@@ -75,6 +77,11 @@ export function summarizeRun(events, { startedAt, endedAt } = {}) {
                 cacheWrite: u.cache_creation_input_tokens || 0,
             };
         }
+    }
+    if (!s.tokens.input && !s.tokens.output) {
+        const add = (k) => [...perReply.values()].reduce((n, u) => n + (u[k] || 0), 0);
+        const t = { input: add('input_tokens'), output: add('output_tokens'), cacheRead: add('cache_read_input_tokens'), cacheWrite: add('cache_creation_input_tokens') };
+        if (t.input || t.output) { s.tokens = t; s.unmetered = false; }
     }
     // A turn-capped stream has no result event; preserve the tail of its
     // assistant notes so the one-shot salvage step receives the actual findings.
