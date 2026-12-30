@@ -3,6 +3,7 @@
 // checks (review gate, head match, attribution body); this only decides who may press the button.
 import { roleOn, homeConfig } from './roles.mjs';
 import { stopState } from './fleet-stop.mjs';
+import { fixRoundHolds } from './fix-lock.mjs';
 export { mergedByAgentCommitBody } from './merge-attribution.mjs';
 
 export const MERGE_READY_LABEL = 'imps:merge-ready';
@@ -42,6 +43,7 @@ export function holdReason({ run, repo, pr }) {
 export function mergePr({ run, repo, pr, headSha, body, deleteBranch = false, config = homeConfig(), env = process.env }) {
     const stop = stopState({ run, config, env }); // fleet-stop.mjs: no merge while stopped, or while that cannot be read
     if (stop.stopped) return { code: 1, out: '', held: true, err: `fleet stopped (${stop.source}): ${stop.why}` };
+    if (fixRoundHolds(repo, env)) return { code: 1, out: '', held: true, err: 'held: a fix round is working in this repository' };
     const held = holdReason({ run, repo, pr });
     if (held) return { code: 1, out: '', held: true, err: held };
     if (!roleOn('merge', config, env)) {
