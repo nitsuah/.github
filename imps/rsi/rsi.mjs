@@ -18,6 +18,7 @@ import { parseArgs } from 'node:util';
 import { BRIEF_MARK, report } from '../lib.mjs';
 import { DEFAULTS } from '../defaults.mjs';
 import { proposeRsiIssues, loadRsiConfig, rsiEnabled } from './rsi-lib.mjs';
+import { runCause } from './cause.mjs';
 import { reviewFixes, rearmed, summary } from './effect.mjs';
 import { nudgeProposals, refresh } from '../nudges.mjs';
 import { rows, resolveVaultPrompt } from '../runner.mjs';
@@ -52,6 +53,21 @@ const gh = (args) => {
 const ghJson = (args) => JSON.parse(gh(args) || 'null');
 
 const ledger = rows();
+for (const r of ledger) {
+    if (!r.gate?.reasons?.length) continue;
+    let transcript = '';
+    try { transcript = readFileSync(r.transcript, 'utf8'); } catch { /* pruned, or none: the ledger row alone */ }
+    r.cause = runCause(r, transcript);
+}
+// Failing lines: only when this machine opted in (as for failure comments) and the run's repo is known to be public.
+const visibility = new Map();
+const isPublic = (repo) => {
+    if (process.env.IMPS_COMMENT_OUTPUT !== '1') return false;
+    if (!visibility.has(repo)) {
+        try { visibility.set(repo, ghJson(['repo', 'view', repo.includes('/') ? repo : `${o.owner}/${repo}`, '--json', 'visibility']).visibility); } catch { visibility.set(repo, 'unknown'); }
+    }
+    return visibility.get(repo) === 'PUBLIC';
+};
 const dispatchLog = existsSync(join(HOME, 'dispatch.jsonl'))
     ? readFileSync(join(HOME, 'dispatch.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean)
     : [];
@@ -125,6 +141,7 @@ const proposals = proposeRsiIssues({
     dailyCap: remaining,
     testsByRepo: config.testsByRepo || {},
     retries: rearmed(effect),
+    isPublic,
     struggling: strugglingRepos(ledger, { hasLessons: (repo) => curatedMemory(join(import.meta.dirname, '..'), repo) !== '' }),
 });
 

@@ -210,7 +210,7 @@ node imps/dispatch.mjs --rsi          # or IMPS_RSI=1 on the hourly tick
 
 With `"rsi": true` in `~/.imps/config.json` the dispatcher also runs it once a UTC day at the end of a cycle (`rsiDue`). Before 2026-11-19 nothing read that setting, so RSI never ran on the hourly loop.
 
-Sources, in order: recurring gate-failure signatures; **repos where imps keep failing** (at least 4 recent runs and under 35% merged, from `memory.mjs strugglingRepos`), whose brief asks for `imps/memory/<repo>.md`; fix rounds escalating to needs-human; journey/review findings.
+Sources, in order: recurring gate-failure signatures, **one issue per cause** (`rsi/cause.mjs`, from the run's transcript: a `run-signature.mjs` name, the repeated tool error, refused command or failed Edit, else the gate's failing line; runs with no cause, or one seen under `rsiMinRecurrence` times, share the reason's issue), with two example run ids, and their failing lines only with `IMPS_COMMENT_OUTPUT=1` for a public repo; **repos where imps keep failing** (at least 4 recent runs and under 35% merged, from `memory.mjs strugglingRepos`), whose brief asks for `imps/memory/<repo>.md`; fix rounds escalating to needs-human; journey/review findings.
 
 **Kill switch:** `IMPS_RSI=0` or `~/.imps/config.json` → `{"rsi": false}`.
 
