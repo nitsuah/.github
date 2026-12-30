@@ -22,10 +22,11 @@ export function changesRequested(reviews = []) {
 /** Why this PR must not be merged now, or null. Labels or reviews that cannot be read hold it too. */
 export function holdReason({ run, repo, pr }) {
     const unread = 'held: could not read the PR labels and reviews';
-    const r = run(['pr', 'view', String(pr), '-R', repo, '--json', 'labels,reviews']);
+    const r = run(['pr', 'view', String(pr), '-R', repo, '--json', 'labels,reviews,isCrossRepository']);
     try {
-        const { labels, reviews } = JSON.parse(r.out);
+        const { labels, reviews, isCrossRepository } = JSON.parse(r.out);
         if (r.code || !Array.isArray(labels) || !Array.isArray(reviews)) return unread;
+        if (isCrossRepository !== false) return 'held: from a fork (or origin unknown); a person merges it';
         const held = HOLD_LABELS.find((h) => labels.some((l) => l.name === h));
         if (held) return `held by the ${held} label`;
         return changesRequested(reviews) ? 'held: a review still requests changes' : null;

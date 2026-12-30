@@ -10,7 +10,7 @@ const attempt = (view) => {
     const res = mergePr({ run, repo: 'nitsuah/fire', pr: 7, headSha: 'abc', body: 'x', config: {}, env: {} });
     return { res, merged: calls.some((c) => c[1] === 'merge') };
 };
-const labels = (...names) => ({ code: 0, out: JSON.stringify({ labels: names.map((name) => ({ name })), reviews: [] }), err: '' });
+const labels = (...names) => ({ code: 0, out: JSON.stringify({ labels: names.map((name) => ({ name })), reviews: [], isCrossRepository: false }), err: '' });
 
 test('a PR labelled security-review is held with a reason and never merged', () => {
     const { res, merged } = attempt(labels('imp', HOLD_LABEL));
@@ -41,7 +41,7 @@ test('needs-human, imp:failed, hold and do-not-merge hold every merge path', () 
     for (const name of ['needs-human', 'imp:failed', 'hold', 'do-not-merge']) assert.equal(attempt(labels(name)).res.err, `held by the ${name} label`);
 });
 
-const reviewed = (...reviews) => ({ code: 0, out: JSON.stringify({ labels: [], reviews: reviews.map(([login, state]) => ({ author: { login }, state })) }), err: '' });
+const reviewed = (...reviews) => ({ code: 0, out: JSON.stringify({ labels: [], isCrossRepository: false, reviews: reviews.map(([login, state]) => ({ author: { login }, state })) }), err: '' });
 
 test('a review still requesting changes holds the merge; a later comment does not lift it, an approval or dismissal does', () => {
     assert.match(attempt(reviewed(['alice', 'CHANGES_REQUESTED'], ['alice', 'COMMENTED'], ['bob', 'APPROVED'])).res.err, /requests changes/);
@@ -65,4 +65,13 @@ test('demonguard: an approval of an older commit, or one with no recorded commit
     // A re-review that keeps failing goes to a person instead of running every tick.
     assert.equal(assessPr({ ...base, reviewedSha: 'old', rereviewFailures: 2 }).action, 'rereview');
     assert.equal(assessPr({ ...base, reviewedSha: 'old', rereviewFailures: 3 }).action, 'needs-human');
+});
+
+// PMO, demonguard, bugbot, merge-sweep and imp all merge through mergePr (roles.test.mjs), so this covers each of them.
+test('a fork PR, or one whose origin was not returned, is never merged', () => {
+    for (const isCrossRepository of [true, undefined, null]) {
+        const { res, merged } = attempt({ code: 0, out: JSON.stringify({ labels: [], reviews: [], isCrossRepository }), err: '' });
+        assert.equal(merged, false);
+        assert.match(res.err, /from a fork/);
+    }
 });
