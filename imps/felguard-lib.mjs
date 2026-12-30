@@ -18,6 +18,8 @@ export const LADDERS = {
     // The dispatcher rejected the brief's front matter before any run (imp-invalid-brief note): fix the brief, never split
     // (nitsuah-io#680: a 20-line brief went to imp:split over depends: []).
     'brief-invalid': ['rebrief-focus', 'kit-proposal'],
+    // The brief hit the run limit twice (timeouts.mjs): only a different brief may run. No requeue, no rebrief-focus.
+    timeout: ['rebrief-agent', 'split', 'digest'],
     'test-fail': ['requeue', 'rebrief-focus', 'rebrief-agent', 'split', 'digest'],
     // The imp edited and stopped without committing: a brief that says to commit early, then a smaller one.
     'no-commit': ['rebrief-focus', 'rebrief-agent', 'split', 'digest'],
@@ -91,9 +93,11 @@ export function classify(ev = {}) {
     if (hasAny(/<!-- imp-visual -->/) || labels.has('ux-review')) return { cls: 'visual', why: 'visual work (screenshots/promo) an agent session with a browser can do' };
     if (/live acceptance|verify (?:it )?live|no repo-side implementation remains/i.test(recent)) return { cls: 'verify', why: 'only live verification remains' };
     if (/^\s*research\b|\bprimary sources?\b/i.test(ev.title || '')) return { cls: 'research', why: 'source research needs web access, which imps do not have' };
+    const lastIdx = (re) => comments.reduce((n, c, i) => (re.test(String(c)) ? i : n), -1);
+    const outOfTime = lastIdx(/^\s*<!-- imp-timeout-rebrief -->/);
+    if (outOfTime >= 0 && outOfTime >= lastRun && outOfTime > lastIdx(/^\s*<!-- imp-brief -->/)) return { cls: 'timeout', why: 'the brief hit the run limit twice' };
     // The runner had no clone of the target repo (imp.mjs 'missing checkout'); the dispatcher clones it now (#826), so requeue.
     // Only when it is the newest failure note: a later run record or brief note supersedes it.
-    const lastIdx = (re) => comments.reduce((n, c, i) => (re.test(String(c)) ? i : n), -1);
     const missing = lastIdx(/\bmissing checkout\b/i);
     if (missing >= comments.length - 3 && missing > lastIdx(/<!-- imp-(?:run \{|invalid-brief|brief-broken|script-failed|rate-limit)|imp-router-switch/)) {
         return { cls: 'infra', why: 'the target repo was not cloned on the runner' };

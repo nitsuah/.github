@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { summarizeRun, resolveRouter, errorKind, repeatFailureGuard, progressNudge, writeStreamJsonMessage, cliTransportEnv } from './lib.mjs';
 import { capFor } from './think-cap.mjs';
 import { machineContext } from './job-model.mjs';
+import { stopTree, cleanupKilledRun } from './run-cleanup.mjs';
 import { HOME, rows } from './runner-ledger.mjs';
 
 export function cleanEnv(src = process.env, settings) {
@@ -133,6 +134,8 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
         return spawnFailed(t0);
     }
     let buf = '', toolTurns = 0;
+    let timedOut = false, reap = null; // every limit stops the whole tree, not just the CLI (run-cleanup.mjs)
+    const stop = () => { reap ||= stopTree(child); };
     let capped = false;
     let edited = false;
     let firstEditTurn = null; // tool turn of the first Edit/Write, for tuning noEditTurns from data
@@ -199,7 +202,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
                         if (!tolerateSwitch && shouldAbortModelSwitch({ edited, continuedAfterSwitch, transitioned })) {
                             continuedAfterSwitch = false;
                             console.log(`  router model switched after edits began: ${switchedModels.join(' → ')}; stopping this run`);
-                            child.kill('SIGTERM');
+                            stop();
                         } else if (!continuedAfterSwitch) {
                             // Continue through a pre-edit route change; a later transition after edits
                             // is still fatal, but stable responses from the new model are not.
@@ -220,7 +223,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
                 if (uses.length && noEditByTurn && !edited && toolTurns + 1 > noEditByTurn && !capped && !noEdit && !stalled) {
                     noEdit = true;
                     console.log(`  ${noEditByTurn} tool calls with no edit; stopping`);
-                    child.kill('SIGTERM');
+                    stop();
                 }
                 if (uses.length) {
                     toolTurns++;
@@ -231,7 +234,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
                     if (maxTurns > 0 && toolTurns > maxTurns && !capped && !stalled) {
                         capped = true;
                         console.log(`  turn cap ${maxTurns} reached; stopping`);
-                        child.kill('SIGTERM');
+                        stop();
                     }
                 }
             } else if (guardEnabled && ev.type === 'user') {
@@ -253,7 +256,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     });
     child.stderr.setEncoding('utf8'); // decode incrementally: a multibyte char can span chunks
     child.stderr.on('data', (d) => { stderrTail = appendTail(stderrTail, d); });
-    const timer = setTimeout(() => child.kill('SIGTERM'), Number(minutes) * 60_000);
+    const timer = setTimeout(() => { timedOut = !resultSeen; stop(); }, Number(minutes) * 60_000);
     const limits = watchdog || watchdogLimits();
     const watch = setInterval(() => {
         if (stalled || resultSeen || capped || noEdit) return; // the first stop reason wins
@@ -261,7 +264,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
         if (!v) return;
         stalled = { ...v, at: Date.now() };
         console.log(`  router stall: ${v.kind === 'first-reply' ? 'no model reply' : 'no model event'} in ${v.sec}s; stopping`);
-        child.kill('SIGTERM');
+        stop();
     }, watchPollMs(limits));
     watch.unref?.();
     // `close`, not `exit`: stdout can still hold the final result event at exit.
@@ -285,6 +288,7 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
     });
     clearTimeout(timer);
     clearInterval(watch);
+    if (reap) { reap(); cleanupKilledRun(cwd); }
     await Promise.all([new Promise((done) => out.end(done)), cap.close()]);
     if (spawnError) return spawnFailed(t0);
     const metrics = { ...summarizeRun(events, { startedAt: t0, endedAt: Date.now() }), thinkCap: cap.stats };
@@ -307,6 +311,8 @@ export async function runClaude({ cwd, prompt, model, tools, deny = [], minutes,
         metrics.finalText = `Router stall: ${stalled.kind === 'first-reply' ? 'no model reply' : 'no model event'} within ${stalled.sec}s; stopped by the watchdog.`;
     } else if (capped) metrics.end = 'killed-max-turns';
     else if (noEdit) metrics.end = 'no-edit-timeout';
+    // The CLI may still write a result while it handles the kill; the limit is what ended the run.
+    else if (timedOut && metrics.end !== 'model-switched') metrics.end = 'killed-timeout';
     else if (metrics.end === 'no-result') metrics.end = code == null ? 'killed-timeout' : `exit-${code}`;
     metrics.toolTurns = toolTurns;
     const noModel = noModelReason(metrics);

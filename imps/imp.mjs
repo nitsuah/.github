@@ -39,6 +39,8 @@ import { writeTelemetry } from './telemetry.mjs';
 import { lockPush, pushUnlocked } from './push-lock.mjs';
 import { loadHomeConfig, assertCodeRepoBase, validateBrief, finishRun, waitForChecks, outcome } from './imp-support.mjs';
 import { NL, briefBase, briefShell, scriptRun, acceptScope } from './imp-worktree.mjs';
+import { removeRunContainers } from './run-cleanup.mjs';
+import { isPidAlive } from './claims.mjs';
 import { missingFixSymbols } from './fix-symbols.mjs'; import { codeLanes } from './apply-lane.mjs'; import { runSection } from './run-section.mjs';
 import { runGate } from './imp-gate.mjs'; import { machineConfig, machineModel } from './job-model.mjs';
 
@@ -163,6 +165,8 @@ async function run() {
     // Base preflight: run the brief's test once on the unchanged base, before any model time. A command that cannot run at
     // all (bad flag, missing script, broken docker build) ends `brief-broken` in seconds (vhs#178, 2026-11-19); an ordinary
     // failing test is expected on a bug's base and only recorded. Kill switch: IMPS_BASE_PREFLIGHT=0.
+    // Containers a killed dispatcher's runs left behind would hold the node_modules volume this run needs.
+    removeRunContainers(rows().filter((x) => !x.endedAt && x.pid && !isPidAlive(x.pid)).map((x) => x.worktree));
     const held = bm.test && heldBase([...readChecks(HOME), ...rows()], row, bm); // a base run already made is not repeated
     if (held) { update(id, { baseTest: held.baseTest }); if (held.metrics) return finishRun(id, meta, held.metrics); }
     if (!held && bm.test && process.env.IMPS_BASE_PREFLIGHT !== '0') {
