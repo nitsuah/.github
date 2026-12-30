@@ -1,6 +1,7 @@
 // dispatch.mjs's GitHub queue helpers: owner-wide search, imp:* labels, issue comments and the infra give-up.
 import { spawnSync } from 'node:child_process';
 import { isRateLimitError, hasMark, RATE_LIMIT_MARK, repoRef, repoSlug } from './lib.mjs';
+import { isGithubUnavailable } from './gh-limit.mjs';
 import { routerSwitchParkNote } from './router-switch-park.mjs';
 import { queueOwners, excludedRepos, HOME_CONFIG, dry, log, gh, ghJson, searchCache } from './dispatch-ctx.mjs';
 import { listLeases, leasesOn } from './lease.mjs';
@@ -9,9 +10,12 @@ import { listLeases, leasesOn } from './lease.mjs';
 let leased = null;
 export const leasedSlugs = () => {
     if (leased) return leased;
+    if (!leasesOn(HOME_CONFIG)) return (leased = new Set());
+    let failure = '';
+    const all = listLeases({ gh: (args) => { try { return { code: 0, out: gh(args) }; } catch (e) { failure = String(e.message); return { code: 1, out: failure }; } }, owners: queueOwners });
+    // Rate limited is not "no leases": give up on this pass rather than work a repo somebody else holds.
+    if (!all && isGithubUnavailable(failure)) throw new Error(`lease lookup failed, no repo is safe to touch: ${failure.slice(0, 200)}`);
     leased = new Set();
-    if (!leasesOn(HOME_CONFIG)) return leased;
-    const all = listLeases({ gh: (args) => { try { return { code: 0, out: gh(args) }; } catch (e) { return { code: 1, out: String(e.message) }; } }, owners: queueOwners });
     if (!all) log({ event: 'lease-lookup-error', note: 'no repos treated as leased this cycle' });
     else {
         leased = new Set(all.filter((l) => !l.expired).map((l) => l.repo.toLowerCase()));

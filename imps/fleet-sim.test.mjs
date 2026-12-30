@@ -92,6 +92,12 @@ if (cmd === 'run') {
     set(args[0], { gate: { pass, reasons: pass ? [] : [noop ? 'no commits' : 'tests exit 1'], testTail: noop ? '' : 'boom' }, ...(noop ? { metrics: { end: 'success', turns: 1, toolTurns: 1, served: ['m'] } } : {}) });
 } else if (cmd === 'pr') {
     const r = rows().find((x) => x.id === args[0]);
+    if (fs.existsSync(dir + '/fail-pr')) { // one refusal per line, the last one repeats
+        const [first, ...rest] = fs.readFileSync(dir + '/fail-pr', 'utf8').split('\\n');
+        if (rest.length) fs.writeFileSync(dir + '/fail-pr', rest.join('\\n'));
+        console.log(first);
+        process.exit(1);
+    }
     const made = spawnSync('gh', ['sim-pr', r.repo, String(r.issue)], { encoding: 'utf8' });
     if (made.status) process.exit(1);
     set(r.id, { pr: made.stdout, outcome: 'open' });
@@ -352,6 +358,17 @@ test('a machine that lost the issue during the retry run publishes nothing', pos
     f.release('desk1');
     await taker.done;
     assert.equal(f.prs().length, 1);
+});
+
+test('a PR GitHub could not take goes back to the queue; one it refused after a blip is a failure', posix, async (t) => {
+    for (const [refusals, label] of [['HTTP 502: Bad Gateway', 'imp:ready'], ['HTTP 502: Bad Gateway\nHTTP 403: Resource not accessible', 'imp:failed']]) {
+        const f = await fleet(t, [['one', 1]]);
+        const work = join(f.dir, 'kit', 'dispatch-work.mjs');
+        writeFileSync(work, readFileSync(work, 'utf8').replace('[20_000, 60_000]', '[10, 10]'));
+        writeFileSync(join(f.dir, 'fail-pr'), refusals);
+        await f.cycle('desk1').done;
+        assert.deepEqual(f.issue(1).labels, [label], refusals);
+    }
 });
 
 test('only the machine with the warlocks role releases a router-switch park', posix, async (t) => {

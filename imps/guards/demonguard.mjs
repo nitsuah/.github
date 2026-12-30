@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DEFAULTS } from '../defaults.mjs';
+import { isGithubUnavailable } from '../gh-limit.mjs';
 import { mergedByAgentCommitBody, mergePr } from '../merge.mjs';
 import { evaluateChecks, cleanMergesForRepo, fetchGithubSeedTrust, mayAutoMerge, prRisk, fetchPrPaths, riskMergeGate } from '../checks.mjs';
 import { bugbotVerdictFor, isCodeRabbit } from '../bugbot-lib.mjs';
@@ -114,6 +115,8 @@ export async function main() {
     const open = ledger.filter((r) => r.pr && (!r.outcome || r.outcome === 'open')).slice(-30);
     const summary = { assessed: 0, actions: {}, owner: [], humans: [] };
     const me = gh(['api', 'user', '--jq', '.login']);
+    // Without our own login no bugbot approval counts, and a rate limit would label approved PRs needs-human.
+    if (me.code && isGithubUnavailable(me.err)) return console.log(`demonguard: skipped, GitHub unavailable: ${me.err.slice(0, 120)}`);
     const bugbotAuthors = [...(me.code ? [] : [me.out.trim()]), ...(cfg.bugbot?.trustedAuthors || [])].filter(Boolean);
     const out = [];
     for (const r of open) {
@@ -123,7 +126,10 @@ export async function main() {
         const pr = ghJson(['pr', 'view', r.pr, '--json', 'state,isDraft,mergeStateStatus,headRefOid,createdAt,reviews,labels,commits']);
         if (!pr) continue; // GitHub unreachable this tick: try again next one
         if ((pr.labels || []).some((l) => l.name === 'imp:needs-human')) continue; // a human owns it now (the fix-sweep skips these too)
-        const checks = ghJson(['pr', 'checks', r.pr, '--json', 'name,state']) || [];
+        const listed = gh(['pr', 'checks', r.pr, '--json', 'name,state']);
+        if (listed.code && isGithubUnavailable(listed.err)) continue; // unread is not "no checks"
+        let checks = [];
+        try { checks = JSON.parse(listed.out || '[]'); } catch { /* none reported */ }
         const botChangesRequested = botChangesRequestedIn(pr.reviews);
         // Every PR that could be merged must have its open threads counted; unknown means skip this tick.
         const openThreads = openThreadCount(slug, num);
@@ -137,7 +143,9 @@ export async function main() {
             githubSeedError = seed.error;
         }
         // Classed from what GitHub says the PR touches now, not from what the run first pushed.
-        const risk = prRisk({ ...fetchPrPaths(slug, num, { run: gh }), recorded: r.risk, labels: pr.labels });
+        const paths = fetchPrPaths(slug, num, { run: gh });
+        if (paths.error && isGithubUnavailable(paths.error)) continue; // never write risk:high or needs-human from a rate limit
+        const risk = prRisk({ ...paths, recorded: r.risk, labels: pr.labels });
         const reviews = (pr.reviews || []).map((v) => ({ author: v.author?.login || '', commit: v.commit?.oid, body: v.body, submittedAt: v.submittedAt, state: v.state }));
         const { needsHuman: riskNeedsHuman } = riskMergeGate({
             risk, headSha: pr.headRefOid, bugbot: bugbotVerdictFor(reviews, pr.headRefOid, { trustedAuthors: bugbotAuthors }),

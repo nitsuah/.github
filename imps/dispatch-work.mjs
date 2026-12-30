@@ -4,6 +4,7 @@ import { MODEL_MISMATCH_MARK, expectedFamilies, modelSwitched } from './served-m
 import { switchScoredInfra } from './switch-recover.mjs';
 import { providerLimited } from './infra.mjs';
 import { retryModel, allowedRequestModels } from './model-pin.mjs';
+import { isGithubRateLimit } from './gh-limit.mjs';
 import { lookupIssueGuard, update as updateRun } from './runner.mjs';
 import { DEFAULTS } from './defaults.mjs';
 import { HOME_CONFIG, loadHomeConfig, briefAuthors, dry, MACHINE, lastIssueEvent, log, gh, ghJson, githubNow } from './dispatch-ctx.mjs';
@@ -168,7 +169,7 @@ async function workClaimed(issue, { repo, number, slug, beat, dropped, comments 
             relabel(repo, number, 'imp:ready', ['imp:working']);
             return log({ event: 'infra-fail', repo, number, reason: 'local model quota used up until the next window' });
         }
-        if (!id && isTransientNetworkError(run.out)) {
+        if (!id && (isTransientNetworkError(run.out) || isGithubRateLimit(run.out))) {
             // GitHub or the network was unreachable before the imp started: nothing was tried on the issue.
             // Record first: if the network is still down the relabel below throws, and the issue (left on
             // imp:working) is released by the stale-claim sweep, with this event explaining why.
@@ -355,17 +356,20 @@ async function workClaimed(issue, { repo, number, slug, beat, dropped, comments 
             // transient error. So remember that a transient failure happened and look the branch up before retrying
             // and again at the end; an adopted PR skips imp.mjs's review/merge step (a fix-sweep and the owner cover it).
             let adopted = false;
-            let transientSeen = !url && isTransientNetworkError(pr.out);
+            let transientSeen = !url && (isTransientNetworkError(pr.out) || isGithubRateLimit(pr.out));
+            let lookupFailed = false;
             const adoptByBranch = () => {
                 try {
                     const branch = ledgerRow(id)?.branch;
                     const found = branch ? ghJson(['pr', 'list', '-R', slug, '--head', branch, '--state', 'open', '--json', 'url']) : [];
+                    lookupFailed = false;
                     if (found?.[0]?.url) {
                         updateRun(id, { pr: found[0].url });
                         adopted = true;
                         return found[0].url;
                     }
                 } catch (e) {
+                    lookupFailed = true;
                     log({ event: 'pr-lookup-error', repo, number, id, error: String(e.message).slice(0, 200) });
                 }
                 return undefined;
@@ -378,7 +382,7 @@ async function workClaimed(issue, { repo, number, slug, beat, dropped, comments 
                 await new Promise((r) => setTimeout(r, waitMs));
                 pr = await node(['pr', id]);
                 url = prUrl(pr.out);
-                if (!url && isTransientNetworkError(pr.out)) transientSeen = true;
+                if (!url && (isTransientNetworkError(pr.out) || isGithubRateLimit(pr.out))) transientSeen = true;
             }
             if (!url && transientSeen) url = adoptByBranch();
             if (url) {
@@ -387,6 +391,14 @@ async function workClaimed(issue, { repo, number, slug, beat, dropped, comments 
                 note(repo, number, `An imp opened a PR: ${url} (run \`${id}\`: ${stats}). Auto-merge runs only after review approve, every check green, and earned trust.`);
                 // The review + merge decision live inside `imp.mjs pr`.
                 return log({ event: 'pr', repo, number, id, url, review: adopted ? 'skipped (adopted after a lost response)' : (pr.out.match(/posted (\w+)/) || [])[1] || 'failed' });
+            }
+            // The last answer decides: an early blip before a permanent refusal is a real PR error. A branch lookup that
+            // failed leaves it unknown whether the PR exists, which is GitHub's failure too.
+            if (transientSeen && (lookupFailed || isTransientNetworkError(pr.out) || isGithubRateLimit(pr.out))) {
+                // GitHub, not the work: back to the queue, and the run is no attempt on the issue.
+                updateRun(id, { infra: 'github' });
+                log({ event: 'infra-fail', repo, number, id, reason: 'GitHub unavailable while opening the PR', out: pr.out.slice(-300) });
+                return relabel(repo, number, 'imp:ready', ['imp:working']);
             }
             relabel(repo, number, 'imp:failed', ['imp:working']);
             note(repo, number, `The imp passed the gate but the PR couldn't be opened (run \`${id}\`).`);
