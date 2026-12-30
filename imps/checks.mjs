@@ -74,9 +74,11 @@ export function dropSupersededRuns(checks = []) {
  * May the runner merge right now? The checks must describe the commit that is
  * actually at the head: a push after the poll invalidates the green result (#55).
  */
-export function mergeReady({ headSha, pushedHead, checks = [] } = {}) {
+export function mergeReady({ headSha, pushedHead, reviewedSha, checks = [] } = {}) {
     if (!headSha) return { ok: false, reason: 'no head sha' };
     if (headSha !== pushedHead) return { ok: false, reason: 'head moved since the checks ran' };
+    // The reviewer reads the PR head, which can differ from the worktree's: only the commit it read may merge.
+    if (reviewedSha !== undefined && reviewedSha !== pushedHead) return { ok: false, reason: 'the review was of another commit' };
     const ev = evaluateChecks(checks);
     if (!ev.green) return { ok: false, reason: ev.reason };
     return { ok: true };

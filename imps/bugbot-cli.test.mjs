@@ -127,6 +127,11 @@ test('a stranger pasting the bugbot marker on an APPROVE review does not pass th
     assert.equal(JSON.parse(r.out).bugbot, null);
 });
 
+test('merge-check refuses a held PR whatever the reviews say', posix, async () => {
+    const r = await bugbot(['merge-check', 'o/r#7'], { ghRules: rules().map(([k, v, c]) => [k, k === 'api graphql' ? v.replace('"name":"risk-ack"', '"name":"hold"') : v, c]), config: { owner: 'o' } });
+    assert.deepEqual([r.code, JSON.parse(r.out).reviewGate.reason], [3, 'held by the hold label']);
+});
+
 test('status and merge-check read config.json, and a failed gh read is reported', posix, async () => {
     const status = await bugbot(['status', 'o/r#7'], { ghRules: rules() });
     const merge = await bugbot(['merge-check', 'o/r#7'], { ghRules: rules(), config: { owner: 'o' } });

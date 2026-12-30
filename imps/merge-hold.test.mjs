@@ -75,3 +75,10 @@ test('a fork PR, or one whose origin was not returned, is never merged', () => {
         assert.match(res.err, /from a fork/);
     }
 });
+
+test('demonguard does not dismiss a bot block on the head itself as stale', () => {
+    const now = Date.parse('2026-12-20T12:00:00Z');
+    const base = { now, createdAt: new Date(now - 3600_000).toISOString(), botChangesRequested: true, verdict: 'approve', reviewedSha: 'h', headSha: 'h', risk: 'low' };
+    assert.equal(assessPr(base).action, 'dismiss-stale-review');
+    assert.notEqual(assessPr({ ...base, botBlocksHead: true }).action, 'dismiss-stale-review');
+});
