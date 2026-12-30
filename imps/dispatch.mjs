@@ -130,6 +130,19 @@ async function bugbotSweep(args = []) {
     }
 }
 
+// demonguard: the deterministic watch over imp PRs that linger. imp.mjs decides about auto-merge once, when it
+// opens a PR, so anything not ready then sat open and ate the open-PR cap. Kill switch: IMPS_DEMONGUARD=0.
+async function demonguard() {
+    if (process.env.IMPS_DEMONGUARD === '0' || dry) return;
+    try {
+        // node() resolves { code, out } and never rejects, so a crash only shows in code.
+        const dg = await node(['demonguard'], 'demonguard.mjs');
+        if (dg.code) log({ event: 'demonguard-error', code: dg.code, out: String(dg.out || '').slice(-300) });
+    } catch (e) {
+        log({ event: 'demonguard-error', error: String(e.message).slice(0, 200) });
+    }
+}
+
 // A sweep tick: release stranded claims, then the fix sweep and bugbot, then exit. Never picks or runs an imp.
 if (sweepOnly) {
     try {
@@ -139,6 +152,7 @@ if (sweepOnly) {
             .filter((p) => !p.labels.some((l) => l.name === 'imp:needs-human'));
         if (o.sweep !== 'tail') await reviewWhile(() => fixSweep(openImp, { onlyDue: !o.sweep }), () => bugbotSweep(['--skip-imp']));
         await bugbotSweep();
+        if (o.sweep === 'full') await demonguard(); // the cycle that handed this off skipped it
     } catch (e) {
         log({ event: 'sweep-tick-error', error: String(e.message).slice(0, 200) });
     }
@@ -207,17 +221,8 @@ if (!overflow) {
     else if (sweepHeld) await reviewWhile(() => fixSweep(openImp), () => bugbotSweep(['--skip-imp']));
     else log({ event: 'fix-sweep-skip', reason: 'a sweep tick is running the PR sweeps' });
 
-    // demonguard: the deterministic watch over imp PRs that linger. imp.mjs decides about auto-merge once, when it
-    // opens a PR, so anything not ready then sat open and ate the open-PR cap. Kill switch: IMPS_DEMONGUARD=0.
-    if (process.env.IMPS_DEMONGUARD !== '0' && !dry) {
-        try {
-            // node() resolves { code, out } and never rejects, so a crash only shows in code.
-            const dg = await node(['demonguard'], 'demonguard.mjs');
-            if (dg.code) log({ event: 'demonguard-error', code: dg.code, out: String(dg.out || '').slice(-300) });
-        } catch (e) {
-            log({ event: 'demonguard-error', error: String(e.message).slice(0, 200) });
-        }
-    }
+    // Detached, demonguard runs in the sweep process instead: here it could merge a PR a fix round is still writing.
+    if (!detached) await demonguard();
 
     // bugbot: early backup when CodeRabbit stalls a PR (rate-limit text at once; silent head after
     // 5 min; pending check after 10). Not alongside a working CodeRabbit. `bugbot.always=true` or
