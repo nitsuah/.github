@@ -117,7 +117,9 @@ export function rebriefDeadPr({ gh, slug, pr, prData, dry = false } = {}) {
     const brief = briefFromComments(issueComments);
     if (!brief) return { status: 'skipped', why: 'no brief on the issue' };
     const [owner, name] = slug.split('/');
-    const threads = parse(gh(['api', 'graphql', '-f', `query=${THREADS_QUERY}`, '-f', `o=${owner}`, '-f', `r=${name}`, '-F', `n=${pr}`]).out, {})?.data?.repository?.pullRequest?.reviewThreads?.nodes?.map((t) => ({ isResolved: t.isResolved, path: t.comments?.nodes?.[0]?.path, body: t.comments?.nodes?.[0]?.body })) || [];
+    const tr = gh(['api', 'graphql', '-f', `query=${THREADS_QUERY}`, '-f', `o=${owner}`, '-f', `r=${name}`, '-F', `n=${pr}`]);
+    if (tr.code) return { status: 'skipped', why: 'threads unreadable' }; // the PR is not closed on a partial brief
+    const threads = parse(tr.out, {})?.data?.repository?.pullRequest?.reviewThreads?.nodes?.map((t) => ({ isResolved: t.isResolved, path: t.comments?.nodes?.[0]?.path, body: t.comments?.nodes?.[0]?.body })) || [];
     const { lines, gateCap } = collectFindings({ prComments: prData.comments, issueComments, threads });
     const { n, has } = rebriefCount(issueComments, pr);
     const capped = n >= DEAD_PR_MAX_REBRIEFS && !has;

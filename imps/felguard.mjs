@@ -71,8 +71,10 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
     // 2. Scan. Issues and PRs under both labels, every queue owner, deduped.
     const owners = resolveQueueOwners(config, null, DEFAULTS.owner);
     const items = new Map();
+    let blind = false; // a failed scan is not "nothing needs a person"
     for (const owner of owners) for (const kind of ['issues', 'prs']) for (const label of ['imp:failed', 'imp:needs-human']) {
         const r = gh(['search', kind, '--owner', owner, '--state', 'open', '--label', label, '--limit', '100', '--json', 'repository,number,updatedAt']);
+        if (r.code) blind = true;
         for (const hit of parse(r.out, [])) {
             if (excluded.has(`${owner}/${hit.repository.name}`.toLowerCase())) continue;
             const repo = repoRef(hit.repository.name, owner);
@@ -197,8 +199,9 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
     const all = [...history, ...(dry ? [] : readJsonl(logFile).slice(history.length))];
     const filedToday = all.filter((e) => e.event === 'proposal' && now - Date.parse(e.at) < 86400_000).length;
     if (cap > 0) {
-        const openTitles = parse(gh(['issue', 'list', '-R', kitRepo, '--state', 'open', '--search', 'felguard in:title', '--limit', '50', '--json', 'title']).out, []).map((i) => i.title);
-        for (const p of dueProposals({ log: all, openTitles, filedToday, cap, now, kitName })) {
+        const listed = gh(['issue', 'list', '-R', kitRepo, '--state', 'open', '--search', 'felguard in:title', '--limit', '50', '--json', 'title']);
+        const openTitles = parse(listed.out, []).map((i) => i.title);
+        for (const p of listed.code ? [] : dueProposals({ log: all, openTitles, filedToday, cap, now, kitName })) {
             if (dry) { log({ event: 'proposal-dry', cls: p.cls, title: p.title }); continue; }
             const made = gh(['issue', 'create', '-R', kitRepo, '--title', p.title, '--body', p.body]);
             const num = (String(made.out).match(/\/issues\/(\d+)/) || [])[1];
@@ -212,11 +215,12 @@ export async function runFelguard({ gh, home, config = {}, now = Date.now(), max
     // 4. The one digest. Rebuilt every cycle from the human items still open.
     const open = [...human.values()].filter((h) => h.cls === 'human' && items.has(h.ref) && !trackers.has(h.ref) && !isTracker({ title: h.title }));
     const body = digestBody(open.map((h) => ({ ref: h.ref, title: h.title, ask: h.ask || 'a decision', exact: h.exact })), { at: new Date(now).toISOString(), resolved, decided: pendingDecisions(dry ? history : readJsonl(logFile), now), paused: suspended });
-    if (!dry) {
+    if (!dry && !blind) {
         // The status line's `need you` reads this: the same items the digest lists.
         writeFileSync(join(home, 'felguard-owner.json'), JSON.stringify({ at: new Date(now).toISOString(), refs: open.map((h) => h.ref) }));
-        const found = parse(gh(['issue', 'list', '-R', kitRepo, '--state', 'open', '--search', `"${DIGEST_TITLE}" in:title`, '--json', 'number,title']).out, []).find((i) => i.title === DIGEST_TITLE);
-        gh(found ? ['issue', 'edit', String(found.number), '-R', kitRepo, '--body', body] : ['issue', 'create', '-R', kitRepo, '--title', DIGEST_TITLE, '--body', body]);
+        const seen = gh(['issue', 'list', '-R', kitRepo, '--state', 'open', '--search', `"${DIGEST_TITLE}" in:title`, '--json', 'number,title']);
+        const found = parse(seen.out, []).find((i) => i.title === DIGEST_TITLE);
+        if (!seen.code) gh(found ? ['issue', 'edit', String(found.number), '-R', kitRepo, '--body', body] : ['issue', 'create', '-R', kitRepo, '--title', DIGEST_TITLE, '--body', body]);
     }
     return { triaged, resolved, human: open.length, deferred, digest: body };
 }

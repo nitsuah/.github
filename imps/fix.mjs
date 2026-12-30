@@ -22,6 +22,7 @@ import { providerLimited } from './infra.mjs';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isGithubUnavailable } from './gh-limit.mjs';
 import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { salvageGateItem, outcomeFromPr, feedbackItems, shouldAskCodeRabbitApprove, parseFixDecisions, latestDecisiveReviews, shouldResolveFixDecision, parseBriefAuthors, fixRoundProgress, feedbackCutoff } from './lib.mjs';
@@ -50,7 +51,12 @@ if (!r?.pr) throw new Error(`run ${id} has no PR`);
 const slug = r.pr.replace(/^https:\/\/github\.com\//, '').replace(/\/pull\/\d+$/, '');
 const [owner, repo] = slug.split('/');
 const number = Number(r.pr.match(/\/pull\/(\d+)/)[1]);
-const ghJson = (args) => JSON.parse(sh('gh', args).out || 'null');
+const ghJson = (args) => {
+    const res = sh('gh', args);
+    // A rate limit is not "no comments" or "no checks".
+    if (res.code && isGithubUnavailable(res.err)) throw new Error(`GitHub unavailable, nothing is changed: ${res.err.slice(0, 200)}`);
+    return JSON.parse(res.out || 'null');
+};
 const say = (event, extra = {}) => console.log(JSON.stringify({ id, pr: r.pr, event, ...extra }));
 
 const refused = maxOnlyRefusal(slug);

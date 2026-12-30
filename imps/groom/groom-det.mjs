@@ -259,7 +259,13 @@ export function runGroomDet({ gh, config = {}, briefAuthors = ['nitsuah'], max =
         const issue = { repo: h.repository.name, number: h.number, title: h.title, body: h.body, labels, author: h.author?.login };
         if (skipReason(issue)) { sum.skipped++; continue; }
         const slug = repoSlug(issue.repo, owner);
-        const comments = parse(gh(['issue', 'view', String(h.number), '-R', slug, '--json', 'comments']).out, {}).comments || [];
+        const view = gh(['issue', 'view', String(h.number), '-R', slug, '--json', 'comments']);
+        const comments = view.code ? null : parse(view.out, null)?.comments;
+        if (!comments) { // unread is not "no brief": a templated one would replace the brief that is there
+            sum.errors++;
+            log({ event: 'groom-lookup-error', call: 'issue view', error: String(view.out ?? 'no output').slice(-200) });
+            continue;
+        }
         if (held && !templateHold(comments, briefAuthors)) { sum.skipped++; continue; }
         const ck = owner + '/' + issue.repo;
         if (!ctx.has(ck)) ctx.set(ck, { tree: fetchRepoTree(text, owner, issue.repo), example: recentBrief((a) => parse(text(a), null), owner, issue.repo, { exclude: h.number }) });
