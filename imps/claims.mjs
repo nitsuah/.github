@@ -1,6 +1,7 @@
 // Claim leases (who holds an issue, until when) and the cycle lock, moved out of lib.mjs unchanged in small
 // pure-move PRs. lib.mjs re-exports everything here, so existing imports keep working. Pure helpers, no I/O.
 import { DEFAULTS } from './defaults.mjs';
+import { parseBriefAuthors } from './brief-comments.mjs';
 
 export const COMMIT_RECOVERY_FAILED = 'commit-recovery-failed';
 export const COMMIT_RECOVERY_IN_PROGRESS = 'commit-recovery-in-progress';
@@ -13,6 +14,14 @@ export const COMMIT_RECOVERY_FAILED_MARK = '<!-- imp-commit-recovery-failed -->'
 // runs.jsonl is per machine (#60). So a claim is written as a comment carrying
 // who took it and when, and the dispatcher reclaims stale ones.
 export const CLAIM_MARK = '<!-- imp-claim -->';
+
+// A marker is not authorization: on a public repo a stranger could post a claim and hold an issue for ever. Trusted: write
+// access, or a brief author (IMPS_BRIEF_AUTHORS). A comment that carries no association is one gh did not shape; it counts.
+export function fromOutsider(c = {}, env = process.env) {
+    const association = c.authorAssociation || c.author_association;
+    if (!association || ['OWNER', 'MEMBER', 'COLLABORATOR'].includes(association)) return false;
+    return !parseBriefAuthors(env.IMPS_BRIEF_AUTHORS).includes(String(c.author?.login || c.user?.login || '').toLowerCase());
+}
 export const RECLAIM_MARK = '<!-- imp-reclaim -->';
 
 // Generous: an imp run is `--minutes 25`, plus gate, PR, review. A claim older
@@ -109,7 +118,7 @@ export function parseCommitRecovery(body = '') {
     try { return line ? JSON.parse(line.trim().slice(5, -4)) : null; } catch { return null; }
 }
 export function liveCommitRecoveryClaim(comments = [], now = Date.now(), lease = COMMIT_RECOVERY_LEASE_MS) {
-    const rec = [...comments].reverse().find((c) => String(c.body || '').trimStart().startsWith(COMMIT_RECOVERY_MARK));
+    const rec = [...comments].reverse().find((c) => !fromOutsider(c) && String(c.body || '').trimStart().startsWith(COMMIT_RECOVERY_MARK));
     const parsed = parseCommitRecovery(rec?.body || '');
     const at = Date.parse(parsed?.claimedAt || '');
     return !!(parsed && !parsed.endedAt && Number.isFinite(at) && now - at < lease);
@@ -117,14 +126,14 @@ export function liveCommitRecoveryClaim(comments = [], now = Date.now(), lease =
 // The newest claim comment on an issue, or null. Comments come from the API
 // in creation order.
 export function latestClaim(comments = []) {
-    return [...comments].reverse().find((c) => (c.body || '').trimStart().startsWith(CLAIM_MARK)) || null;
+    return [...comments].reverse().find((c) => !fromOutsider(c) && (c.body || '').trimStart().startsWith(CLAIM_MARK)) || null;
 }
 
 // A failed commit-only recovery must not be automatically requeued by the
 // stale-claim sweep. A later claim comment represents an explicit new attempt.
 export function commitRecoveryFailureBlocksReclaim(comments = []) {
     const failure = [...comments].reverse().find((c) =>
-        String(c.body || '').trimStart().startsWith(COMMIT_RECOVERY_FAILED_MARK));
+        !fromOutsider(c) && String(c.body || '').trimStart().startsWith(COMMIT_RECOVERY_FAILED_MARK));
     if (!failure) return false;
     const claim = latestClaim(comments);
     if (!claim) return true;

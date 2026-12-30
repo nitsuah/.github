@@ -70,7 +70,8 @@ const transcript = join(HOME, 'runs', `${id}.review.jsonl`);
 // retry; the second attempt is reminded up front.
 let metrics;
 let rv;
-let mode = o.mode;
+// A tool session reads the worktree, so without the head checked out only the chat review (the fetched diff) will do.
+let mode = local ? o.mode : 'chat';
 const CHAT_ONLY = `**You cannot read other files in this mode: judge the diff and the context above only, and do not report a file as missing because you cannot see it. Keep the reasoning short and end with the required \`json\` block.**`;
 
 function combineMetrics(earlier, later) {

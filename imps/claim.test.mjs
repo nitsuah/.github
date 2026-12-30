@@ -290,3 +290,15 @@ test('a closed claim is released even if this machine\'s dispatcher pid is still
     const comments = [{ body: claimBody({ machine: 'B', pid: 4242, startedAt: at(now - 20 * 60_000), heartbeatAt: at(now - 5 * 60_000), endedAt: at(now - 60_000), outcome: 'infra-fail' }), createdAt: at(now - 20 * 60_000) }];
     assert.match(staleClaim({ labels: ['imp:working'], comments, machine: 'B', now, alive: () => true }), /claim closed at /);
 });
+
+test("a stranger's claim markers hold nothing; the owner's and a collaborator's still do", () => {
+    const stamp = new Date().toISOString();
+    const by = (authorAssociation, login) => ({ body: claimBody({ machine: 'B', startedAt: stamp, heartbeatAt: stamp }), authorAssociation, author: { login }, createdAt: stamp });
+    for (const c of [by('NONE', 'mallory'), by('CONTRIBUTOR', 'mallory'), { ...by('NONE'), author: undefined, author_association: 'NONE', user: { login: 'mallory' } }]) {
+        assert.equal(latestClaim([c]), null);
+        assert.equal(foreignLiveClaim([c], 'A'), false);
+    }
+    for (const c of [by('OWNER', 'nitsuah'), by('COLLABORATOR', 'bot'), by('NONE', 'Nitsuah'), by(undefined)]) assert.equal(foreignLiveClaim([c], 'A'), true);
+    const stranger = (body) => ({ body, authorAssociation: 'NONE', author: { login: 'mallory' }, createdAt: stamp });
+    assert.equal(liveCommitRecoveryClaim([stranger(commitRecoveryBody({ machine: 'B', claimedAt: stamp }))]), false);
+});

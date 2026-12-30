@@ -29,7 +29,7 @@ import { roleGate } from './roles.mjs';
 import {
     STATUS_CONTEXT, codeRabbitStatus, bugbotVerdictFor, shouldDismissCodeRabbit,
     reviewGate, sweepCandidates, prioritizeCandidates, shouldReviewHead, shouldApproveInPlace, isDependabot, isLockfileOnly,
-    canAutoFix, autofixAttempts, buildHandoffComment, alreadyHandedBack, handBackDue, findingsFromThreads, actionableFindings, isImpPr,
+    canAutoFix, autofixAttempts, recentOutage, buildHandoffComment, alreadyHandedBack, handBackDue, findingsFromThreads, actionableFindings, isImpPr,
     reviewsInLastDay, THREAD_MARK,
     settledFindings, canClearVerdict, acceptedOutside, outsideFindings, APPROVE_ASK_MARK, shouldAskCodeRabbitApproval,
     canRerollVerdict, shouldSupersedePartial,
@@ -164,6 +164,7 @@ function postHandoff(pr, findings, reason) {
 async function fixOrHandBack(pr, findings) {
     if (isSwarmBranch(pr.headRef)) return null; // reviewed, never pushed to: the swarm lead owns swarm/* branches
     if (alreadyHandedBack(pr.comments, pr.headSha) && autofixAttempts(events(), pr.url, pr.headSha).thisHead) return null;
+    if (recentOutage(events(), pr.url)) return null; // no model to ask: neither an attempt nor a hand-back
     const paths = fetchPrPaths(pr.slug, pr.number, { run: gh, base: pr.baseRef, head: pr.headSha });
     const def = (gh(['api', `repos/${pr.slug}`, '--jq', '.default_branch']).out || '').trim();
     const attempts = autofixAttempts(events(), pr.url, pr.headSha);
@@ -175,6 +176,7 @@ async function fixOrHandBack(pr, findings) {
     if (gate.ok) {
         const applied = await applyAutoFix(pr, open, prPaths, def);
         if (applied.ok) return 'autofixed';
+        if (applied.outage) return null; // tried again after recentOutage's wait
         gate.reason = applied.reason;
     } else log({ event: 'bugbot-autofix-skip', pr: pr.url, sha: pr.headSha, reason: gate.reason });
     return handBackDue({ findings: open, comments: pr.comments, sha: pr.headSha }) ? postHandoff(pr, open, gate.reason) : null;
