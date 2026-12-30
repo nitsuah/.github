@@ -274,6 +274,8 @@ export function failurePointBlock(row = {}) {
     const num = (x) => (x != null && Number.isFinite(Number(x)) ? Number(x) : null);
     const topTools = Object.entries(m.tools || {}).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => `${k}:${v}`).join(' ');
     const record = {
+        // Which run and which brief (timeouts.mjs counts limit hits per brief across machines).
+        run: row.id || undefined, brief: row.sourceBriefHash ? String(row.sourceBriefHash).slice(0, 16) : undefined,
         v: 1, phase: fp.phase, end: String(m.end || '').slice(0, 40) || null,
         turns: num(m.turns), toolTurns: num(m.toolTurns), firstEditTurn: num(m.firstEditTurn), noEditTurns: num(m.noEditTurns),
         toolErrors: num(m.toolErrors), errorKinds: m.errorKinds || {}, lastErrorKind: m.lastErrorKind || null,
