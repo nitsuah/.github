@@ -122,6 +122,7 @@ local state and prints one line per check:
 | exactly one dispatch task | zero, or more than one, task whose action runs a dispatcher |
 | groomer task (opt-in) | never fails; reports whether the opt-in `imps-groom` task (`setup.ps1 -WithGroomer`) is registered |
 | lock not stale | `dispatch.lock` names a dead pid, predates the last boot, or is older than 3 h (a cycle died and never unlocked) |
+| local stop | never fails; says whether this machine is stopped (`~/.imps/STOP` or `IMPS_STOP`, README "Stop the fleet") |
 | 9router reachable | the `MAX` probe fails (the warlock skips every cycle) |
 | ledger is readable | `~/.imps/runs.jsonl` is missing or has unparseable lines |
 | imp runs healthy (24h) | one failure signature (run-signature.mjs) hit 3+ runs in 24 h; the detail names the fix |

@@ -15,6 +15,7 @@ import { proveGreen } from './prove-green.mjs';
 import { riskAck, staleAck } from './risk-ack.mjs';
 import { roleGate } from './roles.mjs';
 import { unstickPr, bugbotStatus } from './unstick.mjs';
+import { stopGate } from './fleet-stop.mjs';
 
 export const MIN_DECISION = 40; // a reason, not "ok"
 const WAIT = /^(checks pending|not mergeable \(unknown\)|prove-green: .*\(pending\)|could not read)/;
@@ -104,7 +105,7 @@ export async function main(argv = process.argv.slice(2)) {
     const m = ref.match(/^(?:https:\/\/github\.com\/)?([\w.-]+\/[\w.-]+)(?:#|\/pull\/)(\d+)$/);
     if (!m) { console.error('usage: land.mjs owner/repo#n [--decision "what you checked"] [--dry-run]'); return 2; }
     if (o.decision && o.decision.trim().length < MIN_DECISION) { console.error(`--decision must say what you checked (${MIN_DECISION}+ characters)`); return 2; }
-    if (!roleGate('merge', { name: 'land' })) return 2;
+    if (!roleGate('merge', { name: 'land' }) || !stopGate('land', { argv })) return 2;
     const r = await land({ slug: m[1], number: Number(m[2]), decision: o.decision.trim(), dry: o['dry-run'], minutes: Number(o.minutes) || 30 });
     console.log(`${m[1]}#${m[2]} ${['landed', '', 'stopped', 'waiting'][r.code]}: ${r.reason}`);
     return r.code;

@@ -19,6 +19,7 @@ import { resolve as resolvePath } from 'node:path';
 import { lastJsonObject } from './lib.mjs';
 import { fetchPrPaths } from './checks.mjs';
 import { mergePr } from './merge.mjs';
+import { stopGate } from './fleet-stop.mjs';
 
 const BUGBOT = fileURLToPath(new URL('./bugbot.mjs', import.meta.url));
 
@@ -410,6 +411,7 @@ async function triage(rs) {
 export { healthLine, checkHealth, isMajorBump, isOwnDraft, isFeatureOff, publicOnly, searchSince, SENSITIVE };
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolvePath(process.argv[1])) {
+  if (LIVE && !stopGate('pmo')) process.exit(0);
   const rs = repos();
   log(`mode=${MODE} live=${LIVE} repos=${rs.length}`);
   // Public-only by default, whatever the home's visibility: private repo data reaches the pulse only

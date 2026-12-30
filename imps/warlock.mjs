@@ -9,7 +9,7 @@
 // they turn into unexplainable gate failures.
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
-import { homedir } from 'node:os';
+import { homedir, hostname, uptime } from 'node:os';
 import { join } from 'node:path';
 import { resolveRouter, describeRouter } from './lib.mjs';
 import { sigHealth, signatureCounts } from './run-signature.mjs';
@@ -17,6 +17,8 @@ import { PROBE_MAX_TOKENS } from './router-config.mjs';
 import { swarmChecks, workerChecks } from './warlock-topology.mjs';
 import { vulnDir } from './statusline.mjs';
 import { machineModel } from './job-model.mjs';
+import { lockIsStale, isPidAlive } from './lib.mjs';
+import { localStop } from './fleet-stop.mjs';
 
 const HOME = process.env.IMPS_HOME || join(homedir(), '.imps');
 const CODE = process.env.IMPS_CODE || join(homedir(), 'code');
@@ -230,10 +232,17 @@ const lock = join(HOME, 'dispatch.lock');
 if (!existsSync(lock)) {
     check('no dispatch lock held', true, 'idle');
 } else {
-    const ageMs = Date.now() - statSync(lock).mtimeMs;
-    const ageMin = Math.round(ageMs / 60_000);
-    check('no dispatch lock held', ageMs < STALE_LOCK_MS, ageMs < STALE_LOCK_MS ? `held ${ageMin}m (a cycle is running)` : `stale ${ageMin}m — a cycle died; delete ${lock}`);
+    // The same rule the dispatcher uses (claims.mjs), so a lock left by a reboot or a killed cycle does not read as
+    // "a cycle is running".
+    const mtimeMs = statSync(lock).mtimeMs;
+    const ageMin = Math.round((Date.now() - mtimeMs) / 60_000);
+    const why = lockIsStale({ text: read(lock) || '', mtimeMs, bootTimeMs: Date.now() - uptime() * 1000, host: hostname(), alive: isPidAlive, maxAgeMs: STALE_LOCK_MS });
+    check('no dispatch lock held', !why, why ? `stale (${why}, ${ageMin}m) — a cycle died; the next cycle clears ${lock}` : `held ${ageMin}m (a cycle is running)`);
 }
+
+// ── the local stop (fleet-stop.mjs) ───────────────────────────────────────
+// Informational: the fleet-wide stop lives on GitHub, and this command reads only local state.
+check('local stop', true, localStop() ? `STOPPED: ${localStop()}` : 'not set (fleet: node imps/fleet-stop.mjs status)');
 
 // ── the ledger is the warlock's memory ────────────────────────────────────
 const ledger = join(HOME, 'runs.jsonl');
