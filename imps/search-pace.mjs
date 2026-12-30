@@ -14,7 +14,7 @@ const isSearchLimit = (text) => isSecondaryLimit(text) || /API rate limit exceed
  * Wraps a gh runner. Only `gh search` is paced and retried; anything else passes straight through.
  * After one search has used up its retries the process stops waiting, so a long block costs minutes, not one wait per search.
  */
-export function pacedGh(run, { pause, now = Date.now, env = process.env } = {}) {
+export function pacedGh(run, { pause, now = Date.now, env = process.env, jitter = () => 0 } = {}) {
     let lastAt = -Infinity;
     let gaveUp = false;
     const once = (args) => {
@@ -28,7 +28,7 @@ export function pacedGh(run, { pause, now = Date.now, env = process.env } = {}) 
         if (args[0] !== 'search' || env.IMPS_SEARCH_PACE === '0') return run(args);
         let r = once(args);
         for (let i = 0; i < SEARCH_RETRIES && !gaveUp && r.status && isSearchLimit(r.stderr); i++) {
-            pause(SEARCH_WAIT_MS);
+            pause(SEARCH_WAIT_MS + Math.floor(SEARCH_WAIT_MS / 2 * jitter())); // machines that hit it together must not retry together
             r = once(args);
         }
         if (r.status && isSearchLimit(r.stderr)) gaveUp = true;

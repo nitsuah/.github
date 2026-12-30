@@ -18,6 +18,7 @@ const fs = require('fs');
 const a = process.argv.slice(2);
 const dir = process.env.SIM_DIR;
 for (;;) { try { fs.mkdirSync(dir + '/lock'); break; } catch { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5); } }
+if (a[1] === 'rate_limit') { fs.rmdirSync(dir + '/lock'); process.exit(0); }
 const s = JSON.parse(fs.readFileSync(dir + '/gh.json'));
 const all = (f) => a.flatMap((x, i) => (x === f ? [a[i + 1]] : []));
 const opt = (f) => all(f)[0];
@@ -105,7 +106,7 @@ if (cmd === 'run') {
 }
 `;
 
-const OFF = ['BUGBOT', 'DEMONGUARD', 'FELGUARD', 'LOCKFILE_LANE', 'SPLIT', 'GROOM', 'MERGE_SWEEP', 'METRICS', 'RSI', 'GUARD_PINS', 'SEARCH_PACE', 'CIRCUIT', 'PREDISPATCH_PROBE', 'OVERFLOW'];
+const OFF = ['BUGBOT', 'DEMONGUARD', 'FELGUARD', 'LOCKFILE_LANE', 'SPLIT', 'GROOM', 'MERGE_SWEEP', 'METRICS', 'RSI', 'GUARD_PINS', 'SEARCH_PACE', 'CIRCUIT', 'PREDISPATCH_PROBE', 'OVERFLOW', 'START_JITTER'];
 
 async function fleet(t, issues) {
     const dir = mkdtempSync(join(tmpdir(), 'fleet-'));

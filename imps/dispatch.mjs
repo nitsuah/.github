@@ -18,6 +18,7 @@ import { machineConfig } from './job-model.mjs';
 import { parseImpResult } from './router-switch-park.mjs';
 import { originUrl, update as updateRun } from './runner.mjs'; import { machineLanes, reclaimDockerCache } from './capacity.mjs'; import { baseCheckBusy } from './groom/groom-base.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
+import { githubCycleGate, activeBackoff } from './gh-limit.mjs';
 import { rsiDue } from './rsi/rsi-lib.mjs';
 import { guardPinsDue } from './guards/guard-pins.mjs';
 
@@ -66,6 +67,13 @@ if (!router.up) {
 if (router.attempts > 1) log({ event: 'router-up', attempts: router.attempts, waitedMs: router.waitedMs });
 
 refreshCircuit();
+
+// The account is shared by every machine: stay off GitHub while it is rate limited (gh-limit.mjs).
+const limit = await githubCycleGate({ home: HOME, gh, dry });
+if (limit.skip) {
+    log({ event: 'skip', reason: limit.why });
+    process.exit(0);
+}
 
 // ── PR sweeps (main cycle and sweep ticks; see the fix-sweep note in the main cycle) ──
 // A sweep tick (onlyDue) skips PRs unchanged since its last look, until the recheck window (red CI keeps updatedAt).
@@ -361,6 +369,12 @@ if (picked.length) {
             for (const i of group) {
                 // Check the route before each run, not just once per cycle: a route that degrades mid-cycle
                 // stops further launches instead of eating a 15-minute slot each. IMPS_PREDISPATCH_PROBE=0 skips it.
+                const held = activeBackoff(HOME);
+                if (held) { // a claim would fail, or land without its labels
+                    log({ event: 'github-backoff', repo: i.repo, number: i.number, until: held.until });
+                    pool.length = 0;
+                    break;
+                }
                 if (refreshCircuit().open) {
                     log({ event: 'circuit-skip', repo: i.repo, number: i.number, until: circuit.openUntil });
                     pool.length = 0;

@@ -1,7 +1,7 @@
 // dispatch.mjs's view of the router: the health probe, the bounded wait for it, and the circuit breaker.
 // `lastRouterHealth` and `circuit` are live bindings: only this module assigns them.
 import { routerWaitDelays, resolveRouter } from './lib.mjs';
-import { routerHealth, nextCircuit, confirmSwitch, circuitKinds, readCircuit, writeCircuit } from './circuit.mjs';
+import { routerHealth, nextCircuit, confirmSwitch, spreadOpen, circuitKinds, readCircuit, writeCircuit } from './circuit.mjs';
 import { HOME, HOME_CONFIG, dry, MACHINE, log } from './dispatch-ctx.mjs';
 import { readLedger } from './dispatch-proc.mjs';
 
@@ -26,8 +26,9 @@ export async function waitForRouter() {
     const delays = routerWaitDelays();
     let waited = 0;
     for (let i = 0; i < delays.length; i++) {
-        await new Promise((r) => setTimeout(r, delays[i]));
-        waited += delays[i];
+        const ms = Math.round(delays[i] * (1 - 0.3 * Math.random())); // jitter only shortens: the wait stays bounded
+        await new Promise((r) => setTimeout(r, ms));
+        waited += ms;
         if (await routerUp()) return { up: true, attempts: i + 2, waitedMs: waited };
     }
     return { up: false, attempts: delays.length + 1, waitedMs: waited };
@@ -40,7 +41,7 @@ export let circuit = { open: false };
 export function refreshCircuit() {
     if (!circuitOn) return circuit;
     const prev = readCircuit(HOME);
-    const next = confirmSwitch(nextCircuit({ rows: readLedger(), prev, machine: MACHINE, kinds: circuitKinds() }), lastRouterHealth);
+    const next = spreadOpen(confirmSwitch(nextCircuit({ rows: readLedger(), prev, machine: MACHINE, kinds: circuitKinds() }), lastRouterHealth), prev);
     if (next.open && !prev.open) log({ event: 'circuit-open', until: next.openUntil, level: next.level, reason: next.reason });
     if (!next.open && prev.open) log({ event: 'circuit-close', consecutive: next.consecutive });
     if (JSON.stringify(next) !== JSON.stringify(prev) && !dry) {

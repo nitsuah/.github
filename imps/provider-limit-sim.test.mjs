@@ -14,6 +14,7 @@ const GH = `#!/usr/bin/env node
 const fs = require('fs');
 const a = process.argv.slice(2), file = process.env.SIM_DIR + '/issue.json';
 const i = JSON.parse(fs.readFileSync(file));
+if (a[1] === 'rate_limit') { try { process.stdout.write(fs.readFileSync(process.env.SIM_DIR + '/limited', 'utf8')); } catch { process.stdout.write('{}'); } process.exit(0); }
 const all = (f) => a.flatMap((x, n) => (x === f ? [a[n + 1]] : []));
 const view = () => ({ ...i, url: 'https://github.com/nitsuah/one/issues/1', repository: { name: 'one' }, labels: i.labels.map((name) => ({ name })), author: { login: 'nitsuah' } });
 let out = [];
@@ -79,11 +80,12 @@ async function fleet(t) {
     return { dir, tick, issue: () => JSON.parse(readFileSync(join(dir, 'issue.json'), 'utf8')) };
 }
 
-for (const [name, flag] of [['a provider 429 part-way through a run', ''], ['a quota that runs out under the run', 'no-quota']]) {
+const spent = JSON.stringify({ resources: { core: { remaining: 0, reset: Math.floor(Date.now() / 1000) + 600 } } });
+for (const [name, flag, expected] of [['a provider 429 part-way through a run', '', /infra-fail/], ['a quota that runs out under the run', 'no-quota', /infra-fail/], ['a spent GitHub budget', 'limited', /core budget 0/]]) {
     test(`${name} leaves the issue queued, not failed`, posix, async (t) => {
         const f = await fleet(t);
-        if (flag) writeFileSync(join(f.dir, flag), '1');
-        assert.match(await f.tick('desk1'), /infra-fail/);
+        if (flag) writeFileSync(join(f.dir, flag), flag === 'limited' ? spent : '1');
+        assert.match(await f.tick('desk1'), expected);
         assert.deepEqual(f.issue().labels, ['imp:ready']);
     });
 }
