@@ -28,7 +28,7 @@ test('the generated wrappers keep a non-ASCII, spaced, & and % path, and stop wh
         const text = readFileSync(join(home, name), 'utf8');
         assert.ok(text.startsWith('@echo off'), `${name}: no byte-order mark`);
         assert.ok(text.indexOf('chcp 65001') < text.indexOf('José'), `${name}: the code page is set before the first path`);
-        assert.ok(text.includes(`set "IMPS_HOME=${home.replace('%', '%%')}"`), text);
+        assert.ok(text.includes(`set "IMPS_HOME=${home.replaceAll('%', '%%')}"`), text);
         assert.match(text, /cd \/d ".*José runner" \|\| exit \/b 1/);
     }
 });
