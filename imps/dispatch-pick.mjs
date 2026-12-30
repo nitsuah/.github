@@ -15,6 +15,7 @@ import { relabel, comment } from './dispatch-github.mjs';
 import { readLedger } from './dispatch-proc.mjs';
 import { blockedDep } from './dispatch-sweeps.mjs';
 import { otherLock } from './dispatch-lock.mjs';
+import { fleetRuns } from './fleet-caps.mjs';
 
 export function pickCycle(queued, repos) {
 const picked = [];
@@ -46,6 +47,10 @@ const budget = loopBudget(readLedger(), Date.now(), { kit: PROVENANCE.kitSha, ev
 // The other cycle's accepted-but-unstarted picks have no ledger row yet; count them so main and overflow
 // together never exceed the daily cap.
 budget.runsLast24h += pendingPicks(otherLock(), readLedger());
+// And so do the other machines' runs, as their heartbeats report them (fleet-caps.mjs).
+const peers = fleetRuns({ gh, config: HOME_CONFIG, machine: MACHINE });
+if (peers.error) log({ event: 'fleet-cap-unreadable', error: peers.error }); // fail closed: nothing is picked
+budget.runsLast24h += peers.runs;
 // An issue with no brief is skipped below, so it must not use up one of the --max
 // slots (with --max 1 a briefless issue at the head of the queue starved the cycle
 // every hour). Pick in batches until the slots hold issues that can run.

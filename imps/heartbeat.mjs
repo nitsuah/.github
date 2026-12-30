@@ -79,6 +79,7 @@ const body = [
     `| kit sha | \`${kitSha() || 'unknown'}\` |`,
     `| last cycle | ${cycle ? `${cycle.at} (${cycle.event || 'cycle'})` : 'never'} |`,
     `| runs today | ${runsToday} |`,
+    `| runs (24 h) | ${budget.runsLast24h} |`,
     `| runs (last ${outcome.hours} h) | ${outcome.attempted} tried, ${outcome.succeeded} produced, ${outcome.infra} infra |`,
     `| last successful run | ${outcome.lastSuccessAt || 'never'} |`,
     `| outcome | ${stalled ? '**stalled**' : 'ok'} |`,

@@ -19,6 +19,7 @@ import { parseImpResult } from './router-switch-park.mjs';
 import { originUrl, update as updateRun } from './runner.mjs'; import { machineLanes, reclaimDockerCache } from './capacity.mjs'; import { baseCheckBusy } from './groom/groom-base.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
 import { githubCycleGate, activeBackoff } from './gh-limit.mjs';
+import { inFlightRepos } from './fleet-caps.mjs';
 import { rsiDue } from './rsi/rsi-lib.mjs';
 import { guardPinsDue } from './guards/guard-pins.mjs';
 
@@ -309,20 +310,23 @@ for (const i of queuedRaw) {
 }
 const impPRs = searchOwners('prs', ['--state', 'open', '--label', 'imp', '--limit', '100', '--json', 'repository'], { cache: true }).map((p) => p.repo);
 
+// WIP holds fleet-wide: an issue another machine (or cycle) is working on is a PR about to open.
+const inFlight = inFlightRepos(searchOwners('issues', ['--state', 'open', '--label', 'imp:working', '--limit', '100', '--json', 'repository,number']));
+
 const repos = {};
-for (const name of new Set([...queued.map((i) => i.repo), ...impPRs])) {
+for (const name of new Set([...queued.map((i) => i.repo), ...impPRs, ...inFlight])) {
     const prs = ghJson(['pr', 'list', '-R', repoSlug(name), '--state', 'open', '--json', 'labels,author']);
     const branch = gh(['api', `repos/${repoSlug(name)}`, '--jq', '.default_branch']);
     const last = gh(['api', `repos/${repoSlug(name)}/commits/${branch}`, '--jq', '.commit.committer.date']);
     repos[name] = {
-        impPRs: prs.filter((p) => p.labels.some((l) => l.name === 'imp')).length,
+        impPRs: prs.filter((p) => p.labels.some((l) => l.name === 'imp')).length + inFlight.filter((r) => r === name).length,
         humanPRs: prs.filter((p) => !p.labels.some((l) => l.name === 'imp') && !p.author.is_bot && !/\[bot\]|^app\//.test(p.author.login)).length,
         lastCommitHours: Math.round((Date.now() - Date.parse(last)) / 3600_000),
     };
 }
 
 const { picked, budget } = pickCycle(queued, repos);
-log({ event: 'cycle', ...(overflow ? { overflow: true } : {}), queued: queued.length, queuedBeforePreflight: queuedRaw.length, skippedMissingCheckout: missingCheckoutRepos.size, openImpPRs: impPRs.length, runsLast24h: budget.runsLast24h, cooldown: budget.cooldown, repos, picked: picked.map((i) => `${i.repo}#${i.number}`) });
+log({ event: 'cycle', ...(overflow ? { overflow: true } : {}), queued: queued.length, queuedBeforePreflight: queuedRaw.length, skippedMissingCheckout: missingCheckoutRepos.size, openImpPRs: impPRs.length, inFlight: inFlight.length, runsLast24h: budget.runsLast24h, cooldown: budget.cooldown, repos, picked: picked.map((i) => `${i.repo}#${i.number}`) });
 if (dry) process.exit(0);
 // A low queue refills while this cycle's imps run. Overflow cycles too: a slow review can hold the main cycle for 20 minutes (2026-12-25).
 if (keeper && !o.only) {
