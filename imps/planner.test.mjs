@@ -100,3 +100,21 @@ test('feed.mjs asks the runner first, falls back to one plain call, and always r
 test('a read-only run never gets the "finish and commit" nudges', () => {
     assert.match(src('./runner-claude.mjs'), /if \(guardEnabled && guardSettings && process\.env\.IMPS_PROGRESS_NUDGE !== '0'/);
 });
+
+test('a patient caller waits out the router failover, asks again after a failed call, and reports the call (#1113)', async () => {
+    const run = async (answers, opts = {}) => {
+        const calls = [];
+        const chat = async (c) => { calls.push([c.maxTokens, c.effort, c.minutes]); return answers[calls.length - 1]; };
+        try { return { text: await plainAnswer(chat, { prompt: 'prompt', maxTokens: 100, patient: true, ...opts }), calls }; } catch (e) { return { error: e.message, call: e.call, calls }; }
+    };
+    const ok = { end: 'success', finalText: 'SLICE: x' }, cut = { end: 'length', finalText: '', tokens: { output: 200 }, served: ['m'] };
+    for (const end of ['timeout', 'chat-error', 'http-502']) assert.deepEqual(await run([{ end, finalText: 'err' }, ok], { looked: true }), { text: 'SLICE: x', calls: [[100, 'low', 7], [100, 'low', 7]] });
+    assert.deepEqual(await run([cut, cut, ok]), { text: 'SLICE: x', calls: [[100, null, 8], [200, 'low', 8], [200, 'none', 8]] });
+    assert.equal((await run([{ end: 'http-400', finalText: 'bad request' }])).calls.length, 1);
+    const failed = await run([{ end: 'timeout', finalText: 'AbortError' }, { end: 'chat-error', finalText: `E${'z'.repeat(500)}` }]);
+    assert.equal(failed.error, 'model call ended chat-error', 'the message carries no router text: callers may post it');
+    const { seconds, detail, ...call } = failed.call;
+    assert.deepEqual(call, { end: 'chat-error', asks: 2, promptChars: 6, maxTokens: 100, effort: null, minutes: 8, outputTokens: undefined, served: undefined });
+    assert.equal(detail.length, 200);
+    assert.equal(seconds, 0);
+});

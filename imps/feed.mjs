@@ -24,7 +24,7 @@ import { targetCheckout } from './checkout.mjs';
 import { PLANNER_RULES, PLANNER_RUN, closeCheckout, evidence, openCheckout, plainAnswer, plannerAnswer, plannerOn, withEvidence } from './planner.mjs';
 import { groomEligible, fetchRepoTree, treeContext, treeExists } from './groom/groom-select.mjs';
 import { inScope, promotionVerdict, sensitiveTerm } from './groom/groom-promote.mjs';
-import { FEED_DEFAULTS, RETRY_TRIES, buildBrief, handOff, inPool, epicDone, refusal, refusedBefore, retryDue, freshRefusal, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
+import { FEED_DEFAULTS, RETRY_TRIES, buildBrief, handOff, inPool, epicDone, refusal, refusedBefore, retryDue, freshRefusal, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pauseReason, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
 import { TASTE_DEFAULTS, TASTE_LABEL, parseTaste, tasteBody, tasteCandidates, tasteCriticPrompt, tasteProblem, tastePrompt, tasteRecord } from './tastemaker.mjs';
 import { epicFiles, epicFinished, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
 import { SIZE_DEFAULTS, countLines } from './guards/size-ratchet.mjs';
@@ -167,7 +167,7 @@ const ask = async (prompt, maxTokens, { repo = null, look = false } = {}) => {
     }
     s.planned.add(repo && s.found ? 'runner' : 'chat');
     if (repo) prompt = withEvidence(prompt, s.found);
-    return plainAnswer((q) => chat({ model: briefModel, ...q }), { prompt, maxTokens, looked: Boolean(repo && s.found) });
+    return plainAnswer((q) => chat({ model: briefModel, ...q }), { prompt, maxTokens, looked: Boolean(repo && s.found), patient: true });
 };
 
 /** Nothing an imp can do here: make the product call for one waiting TASKS.md item and file it to be sliced (tastemaker.mjs). One per pass. */
@@ -433,7 +433,7 @@ async function feedOne(repo) {
     if (filed >= limits.perRun) return;
     if (fedToday() >= limits.dailyCap) return log({ event: 'hold', repo, reason: 'daily cap reached' });
     if (upper > 0 && tiered.fallback.has(repo)) return log({ event: 'skip', repo, reason: 'tier 3: fed only when Tier 1-2 filed nothing' });
-    if (repoPaused(state.fed, repo)) return log({ event: 'skip', repo, reason: 'paused: 2 of its last 3 fed issues failed' });
+    if (repoPaused(state.fed, repo)) return log({ event: 'skip', repo, reason: pauseReason(state.fed, repo) });
     const s = scratch.getStore();
     const startedAt = Date.now();
     const done = (e) => log({ ...e, planner: [...s.planned].join('+') || undefined, seconds: Math.round((Date.now() - startedAt) / 1000) });
@@ -442,7 +442,7 @@ async function feedOne(repo) {
         if (r.filed) { filed++; if (!tiered.fallback.has(repo)) upper++; }
         done(r.filed ? { event: 'filed', issue: r.filed, task: r.task } : r.tasted ? { event: 'tasted', issue: r.tasted, task: r.task } : { event: 'skip', repo, reason: r.skip });
         if (r.brief) console.log(r.brief);
-    } catch (e) { done({ event: 'error', repo, reason: String(e.message).slice(0, 240) }); } finally {
+    } catch (e) { done({ event: 'error', repo, reason: String(e.message).slice(0, 240), call: e.call }); } finally {
         if (s.checkout) closeCheckout(s.checkout.repoDir, join(HOME, 'plan', repo), git);
     }
     save();

@@ -5,6 +5,7 @@
 // config.json, or IMPS_FEED_RUNNER=0.
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { dirname } from 'node:path';
+import { CLI_API_TIMEOUT_MS } from './router-config.mjs';
 
 export const plannerOn = (config = {}, env = process.env) => config.feedRunner !== false && env.IMPS_FEED_RUNNER !== '0';
 
@@ -48,12 +49,31 @@ export const withEvidence = (prompt, found) => (found ? `${prompt}\n\n# What a r
  * The text of one plain 9router call, asked for at most twice. `looked`: the evidence is in the prompt, so little thinking is needed
  * (11 s at low effort, over 70 s without, for the same evidence). An answer cut off by the limit, which includes the thinking, gets
  * double the room and less thinking. An empty one, which low effort sometimes gives (vhs, 2026-12-03), gets the normal effort.
+ * `patient` (the feeder, which no one waits on) also waits out the router's failover and asks again after a failed call.
  */
-export async function plainAnswer(chat, { prompt, maxTokens, looked = false }) {
-    let r = await chat({ prompt, maxTokens, minutes: looked ? 4 : 8, stream: true, effort: looked ? 'low' : null });
+export async function plainAnswer(chat, { prompt, maxTokens, looked = false, patient = false }) {
+    let asks = 0;
+    let call;
+    const once = async (q) => {
+        asks++;
+        const started = Date.now();
+        const r = await chat({ prompt, stream: true, ...q });
+        // What was asked and how it ended, for the caller's local log: a failure with no size on it could not be explained (#1113).
+        call = { end: r.end, asks, promptChars: prompt.length, maxTokens: q.maxTokens, effort: q.effort, minutes: q.minutes, seconds: Math.round((Date.now() - started) / 1000), outputTokens: r.tokens?.output, served: r.served?.[0] };
+        if (!['success', 'length'].includes(r.end)) call.detail = String(r.finalText || '').slice(0, 200);
+        return r;
+    };
+    // 9router holds a dead upstream about 370 s before it fails over, so a `patient` caller never gives up sooner.
+    const minutes = (m) => (patient ? Math.max(m, CLI_API_TIMEOUT_MS / 60_000) : m);
+    let q = { maxTokens, minutes: minutes(looked ? 4 : 8), effort: looked ? 'low' : null };
+    let r = await once(q);
     const empty = r.end === 'success' && !r.finalText;
-    if (r.end === 'length' || empty) r = await chat({ prompt, maxTokens: maxTokens * 2, minutes: 8, stream: true, effort: empty ? null : 'low' });
-    if (r.end !== 'success' || !r.finalText) throw new Error(`model call ended ${r.end}${r.finalText ? "" : " with no text"}${r.error ? `: ${String(r.error).slice(0, 160)}` : ""}`);
+    if (r.end === 'length' || empty) r = await once(q = { maxTokens: maxTokens * 2, minutes: 8, effort: empty ? null : 'low' });
+    // The router has moved off a route that timed out or dropped by now.
+    else if (patient && /^(timeout|chat-error|http-5\d\d)$/.test(r.end)) r = await once(q);
+    // Reasoning alone filled even the doubled limit: ask once with it off (think-cap.mjs does the same for imps).
+    if (patient && r.end === 'length' && !r.finalText) r = await once({ ...q, effort: 'none' });
+    if (r.end !== 'success' || !r.finalText) throw Object.assign(new Error(`model call ended ${r.end}${r.finalText ? "" : " with no text"}${r.error ? `: ${String(r.error).slice(0, 160)}` : ""}`), { call });
     return r.finalText;
 }
 

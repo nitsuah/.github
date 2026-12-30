@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FEED_DEFAULTS, buildBrief, criticPrompt, draftPrompt, draftProblems, pickPrompt, testPrompt, feedHold, fedOutcome, parseVerdict, repoPaused, defines, testProblems, unusedAdditions, epicDone } from './feed-lib.mjs';
+import { FEED_DEFAULTS, buildBrief, criticPrompt, draftPrompt, draftProblems, pickPrompt, testPrompt, feedHold, fedOutcome, parseVerdict, pauseReason, repoPaused, defines, testProblems, unusedAdditions, epicDone } from './feed-lib.mjs';
 
 test('feedHold stops on a full queue, the cap, an open circuit or a failing router', () => {
     const now = Date.parse('2026-12-02T08:00:00Z');
@@ -154,4 +154,12 @@ test('unusedAdditions names what an edit adds to an existing file and nothing us
     assert.deepEqual(unusedAdditions(before, {}), []);
     assert.deepEqual(add('export async function GET() {\n    return a();\n}\n'), [], 'the framework calls it');
     assert.deepEqual(unusedAdditions(py, { 'm.py': `${py['m.py']}\n@app.get("/b")\ndef b():\n    return a()\n` }), [], 'a decorator registers it');
+});
+
+test('a paused repo says which issues failed and what lifts the pause (#1113)', () => {
+    const now = Date.parse('2026-12-10T00:00:00Z');
+    const f = (issue, outcome, extra = {}) => ({ repo: 'fire', issue, outcome, at: '2026-12-09T08:00:00Z', ...extra });
+    assert.equal(pauseReason([f(4, 'failed'), f(7, 'failed', { outcomeAt: '2026-12-09T12:30:00Z' })], 'fire', now), 'paused: 2 of its last 3 fed issues failed (#4, #7); lifts 2026-12-12T12:30Z');
+    assert.equal(pauseReason([f(4, 'failed'), f(7, 'failed'), f(8, ''), f(9, '')], 'fire', now), 'paused: 2 of its last 3 fed issues failed (#4, #7); lifts 2026-12-12T08:00Z, or sooner if #8, #9 close as done');
+    assert.doesNotMatch(pauseReason([f(4, 'failed'), f(7, 'failed'), f(8, '')], 'fire', now), /sooner/, 'one more done still leaves two failures in the last three');
 });
