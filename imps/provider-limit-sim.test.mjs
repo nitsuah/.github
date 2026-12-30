@@ -19,6 +19,7 @@ const all = (f) => a.flatMap((x, n) => (x === f ? [a[n + 1]] : []));
 const view = () => ({ ...i, url: 'https://github.com/nitsuah/one/issues/1', repository: { name: 'one' }, labels: i.labels.map((name) => ({ name })), author: { login: 'nitsuah' } });
 let out = [];
 if (a[0] === 'search') out = a[1] === 'issues' && (all('--state')[0] || 'open') === 'open' && !a.includes('--merged') && all('--label').every((l) => i.labels.includes(l)) ? [view()] : [];
+else if (a[0] === 'issue' && a[1] === 'list') out = JSON.parse(fs.readFileSync(process.env.SIM_DIR + '/peers'));
 else if (a[0] === 'issue' && a[1] === 'view') out = view();
 else if (a[0] === 'issue' && a[1] === 'edit') i.labels = [...new Set([...i.labels.filter((l) => !all('--remove-label').includes(l)), ...all('--add-label')])];
 else if (a[0] === 'api') {
@@ -47,7 +48,7 @@ if (cmd === 'run') {
 `;
 
 const spent = JSON.stringify({ resources: { core: { remaining: 0, reset: Math.floor(Date.now() / 1000) + 600 } } });
-for (const [name, flag, expected] of [['a provider 429 part-way through a run', '', /infra-fail/], ['a used-up model quota', 'no-quota', /infra-fail/], ['a spent GitHub budget', 'limited', /core budget 0/]]) {
+for (const [name, flag, expected] of [['a provider 429 part-way through a run', '', /infra-fail/], ['a used-up model quota', 'no-quota', /infra-fail/], ['a spent GitHub budget', 'limited', /core budget 0/], ["another machine's daily cap", 'peers', /"picked":\[\]/]]) {
     test(`${name} leaves the issue queued, not failed`, posix, async (t) => {
         const dir = mkdtempSync(join(tmpdir(), 'provider-limit-'));
         t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -59,10 +60,10 @@ for (const [name, flag, expected] of [['a provider 429 part-way through a run', 
         chmodSync(join(dir, 'bin', 'gh'), 0o755);
         mkdirSync(join(home, 'imps'), { recursive: true });
         mkdirSync(join(home, 'code', 'one', '.git'), { recursive: true });
-        writeFileSync(join(home, 'imps', 'config.json'), JSON.stringify({ roles: ['dispatch'], owners: ['nitsuah'], cooldownMs: 0 }));
+        writeFileSync(join(home, 'imps', 'config.json'), JSON.stringify({ roles: ['dispatch'], owners: ['nitsuah'], cooldownMs: 0, heartbeat: flag === 'peers' }));
         writeFileSync(join(dir, 'issue.json'), JSON.stringify({ number: 1, state: 'OPEN', title: 't', body: 'b', labels: ['imp:ready'], createdAt: '2026-01-01T00:00:00Z', comments: [
             { id: 1, author: { login: 'nitsuah' }, authorAssociation: 'OWNER', createdAt: '2026-01-01T00:00:00Z', body: '<!-- imp-brief -->\n```markdown\n---\nrepo: one\nissue: 1\ntest: true\nallow: src/a.js\n---\nChange src/a.js.\n```' }] }));
-        if (flag) writeFileSync(join(dir, flag), flag === 'limited' ? spent : '1');
+        if (flag) writeFileSync(join(dir, flag), flag === 'limited' ? spent : flag === 'peers' ? JSON.stringify([{ title: 'imps heartbeat: other', body: `| runs (24 h) | 100 |\n| reported at | ${new Date().toISOString()} |` }]) : '1');
         const server = createServer((req, res) => res.end('{"model":"m"}'));
         await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
         t.after(() => server.close());
