@@ -13,7 +13,7 @@ jobs:
     name: Claude kit tests
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Routine guard tests (Windows PowerShell 5.1, which the hook uses)
         run: pwsh -NoProfile -File claude/hooks/routine-guard/guard.test.ps1 -Shell powershell
       - name: Routine guard tests (PowerShell 7)
