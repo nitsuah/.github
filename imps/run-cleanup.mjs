@@ -9,8 +9,10 @@ const exec = (bin, args, opts = {}) => spawnSync(bin, args, { encoding: 'utf8', 
 const base = (p) => String(p).split(/[\\/]/).filter(Boolean).at(-1) || '';
 // One spelling per directory: Docker Desktop reports a Windows path as C:\x, /host_mnt/c/x or /run/desktop/mnt/host/c/x.
 const mountPath = (p) => {
-    const s = String(p).replace(/\\/g, '/').replace(/^\/(?:run\/desktop\/mnt\/host|host_mnt)\//, '/').replace(/^([A-Za-z]):/, '/$1').replace(/\/+$/, '');
-    return /^\/[A-Za-z]\//.test(s) ? s.toLowerCase() : s; // drive paths are case-insensitive
+    const raw = String(p).replace(/\\/g, '/');
+    const windows = /^(?:[A-Za-z]:|\/(?:run\/desktop\/mnt\/host|host_mnt)\/[A-Za-z]\/)/.test(raw);
+    const s = raw.replace(/^\/(?:run\/desktop\/mnt\/host|host_mnt)\//, '/').replace(/^([A-Za-z]):/, '/$1').replace(/\/+$/, '');
+    return windows ? s.toLowerCase() : s; // only Windows paths are case-insensitive
 };
 // Only a run's own worktree (`<repo>-imp_<id>`): never a main checkout, whose containers may be someone's.
 export const isRunWorktree = (wt) => /-imp_\w/.test(base(wt));
@@ -32,7 +34,10 @@ export function stopTree(child, { run = exec, platform = process.platform, grace
     if (platform === 'win32') {
         if (child.pid) run('taskkill', ['/F', '/T', '/PID', String(child.pid)]);
         child.kill('SIGTERM');
-        return () => {};
+        // A process outside the tree can still hold the pipes: stop waiting for it, as below.
+        const release = setTimeout(() => { child.stdout?.destroy(); child.stderr?.destroy(); }, graceMs);
+        release.unref?.();
+        return () => clearTimeout(release);
     }
     const below = new Set(child.pid ? descendants(child.pid, run) : []);
     child.kill('SIGTERM');
