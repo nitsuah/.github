@@ -1,6 +1,8 @@
 // node --test imps/*.test.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -92,4 +94,16 @@ test('an override that does not clear the alert is reverted: no stray package.js
         assert.equal(r.failed.length, 1);
         assert.equal(readFileSync(join(wd, 'backend', 'package.json'), 'utf8'), '{"name":"b"}');
     } finally { rmSync(join(wd, '..'), { recursive: true, force: true }); }
+});
+
+// The router-down cycle runs this on every machine, so the role is checked in the lane itself.
+test('a machine without the warlocks role never runs the lane', () => {
+    const home = mkdtempSync(join(tmpdir(), 'lane-role-'));
+    try {
+        const r = spawnSync(process.execPath, [fileURLToPath(new URL('./lockfile-lane.mjs', import.meta.url)), '--dry-run'], {
+            encoding: 'utf8', env: { ...process.env, IMPS_HOME: home, IMPS_ROLES: 'dispatch', IMPS_LOCKFILE_LANE: '1', PATH: home, Path: home },
+        });
+        assert.equal(r.status, 0);
+        assert.match(r.stdout, /"event":"role-off","role":"warlocks","entry":"lockfile-lane"/);
+    } finally { rmSync(home, { recursive: true, force: true }); }
 });

@@ -23,7 +23,7 @@ export const singleFile = (findings = []) => {
 };
 
 /** Did the model or the router fail to answer, as opposed to answering with something that could not be used? */
-export const routerFailed = ({ end, finalText } = {}) => !end || /^(timeout|chat-error|http-(408|429|5\d\d))$/.test(end) || (end === 'success' && !String(finalText || '').trim());
+export const routerFailed = ({ end, finalText } = {}) => !end || /^(timeout|chat-error|http-(402|408|429|5\d\d))$/.test(end) || (end === 'success' && !String(finalText || '').trim());
 
 export async function applyAutoFix(pr, findings, prPaths, defaultBranch) {
     log({ event: 'bugbot-autofix-attempt', pr: pr.url, sha: pr.headSha });

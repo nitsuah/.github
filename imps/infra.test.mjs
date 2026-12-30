@@ -85,6 +85,9 @@ test('infraCooling: 2 recent infra rows is false, 3 is true, 3 rows older than 6
     // the latest infra run decides: an outage that is not a rate limit does not hold a re-queue back
     const outage = row('imp_9', '2026-10-29T11:45:00Z', { infra: 'api-error', metrics: { finalText: '503 Service Unavailable' } });
     assert.equal(infraCooling([...rows, outage], 'r', 1, now), false);
+    // GitHub refusing the publish leaves the model's successful reply in finalText: the kind cools it
+    const publish = row('imp_10', '2026-10-29T11:50:00Z', { infra: 'github', metrics: { finalText: 'Done.' } });
+    assert.equal(infraCooling([...rows, publish], 'r', 1, now), true);
 });
 
 test('isRateLimitError detects 429 and rate limit language', () => {

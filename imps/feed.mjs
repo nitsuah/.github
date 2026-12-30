@@ -31,6 +31,7 @@ import { SIZE_DEFAULTS, countLines } from './guards/size-ratchet.mjs';
 import { runnableCount } from './dispatch-quiet.mjs';
 import { SPLIT_LABEL, doneSlices, ownerNotes, parseSlice, sliceHold, slicePrompt, sliceProblem, splitItem, tidySlice, folderList } from './feed-slice.mjs';
 import { TEST_FILE, bestRecipe, moduleProblem, parseDraft, parsePick, parseTasks, pickProblem, taskKey, taskSkipReason, untestedModules } from './feed-tasks.mjs';
+import { stopGate } from './fleet-stop.mjs';
 
 const { values: o } = parseArgs({ options: { 'dry-run': { type: 'boolean', default: false }, repo: { type: 'string' }, force: { type: 'boolean', default: false } } });
 const dry = o['dry-run'];
@@ -47,6 +48,7 @@ if (!dry && config.feed !== true) {
     console.log('feed: off (opt in with "feed": true in ~/.imps/config.json)');
     process.exit(0);
 }
+if (!stopGate('feed')) process.exit(0);
 
 const limits = {
     ...FEED_DEFAULTS,
@@ -56,6 +58,8 @@ const limits = {
     readyPerRepo: configNumber(config, 'feedReadyPerRepo', FEED_DEFAULTS.readyPerRepo),
 };
 const gh = (args) => {
+    // A pass runs for minutes, so look again before each issue it files.
+    if (args[0] === 'issue' && args[1] === 'create' && !stopGate('feed', { fresh: true })) throw new Error('fleet stopped');
     const r = spawnSync('gh', args, { encoding: 'utf8', windowsHide: true, maxBuffer: 32 * 1024 * 1024 });
     if (r.status !== 0) throw new Error(`gh ${args.slice(0, 3).join(' ')}: ${String(r.stderr || r.error?.message || '').trim().slice(0, 200)}`);
     return r.stdout;

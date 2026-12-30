@@ -81,6 +81,15 @@ export function stopState({ run = ghRun, env = process.env, config = homeConfig(
     return { stopped: false };
 }
 
+/** A loop entry point's gate: true to run. A dry run writes nothing, so it always runs. */
+export function stopGate(name, { argv = process.argv.slice(2), print = console.log, fresh = false, ...opts } = {}) {
+    if (argv.includes('--dry-run')) return true;
+    const s = stopState({ fresh, ...opts });
+    if (!s.stopped) return true;
+    print(JSON.stringify({ at: new Date().toISOString(), event: 'fleet-stopped', entry: name, source: s.source, why: s.why }));
+    return false;
+}
+
 export function main(argv = process.argv.slice(2), { run = ghRun, env = process.env, config = homeConfig(env), print = console.log } = {}) {
     const [cmd, ...rest] = argv;
     const repo = config.kitRepo || DEFAULTS.kitRepo;

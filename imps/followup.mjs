@@ -11,6 +11,7 @@ import { applyAutoFix } from './bugbot-fixrun.mjs';
 import { o, positionals, C, sweepOwners, log as ledger, events, gh as ghCli } from './bugbot-ctx.mjs';
 import { roleGate } from './roles.mjs';
 import { maxOnlyRefusal } from './job-model.mjs';
+import { stopGate } from './fleet-stop.mjs';
 
 export const PREFIX = 'bugbot/followup-';
 const LABEL = 'bugbot:followup';
@@ -163,5 +164,5 @@ export async function followupSweep({ repo = null, dryRun = false, force = false
     return { results };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href && roleGate('bugbot', { name: 'bugbot followup' }))
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href && roleGate('bugbot', { name: 'bugbot followup' }) && stopGate('followup'))
     await followupSweep({ repo: positionals[0] || null, dryRun: o['dry-run'], force: true });

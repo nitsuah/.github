@@ -15,8 +15,10 @@ import { ghCache, isReadOnlyCall } from './gh-cache.mjs';
 import { hasExplicitOwnerArg } from './queue-discovery.mjs';
 import { kitSha, machineName } from './runner.mjs';
 import { pacedGh } from './search-pace.mjs';
+import { noteGithubLimit } from './gh-limit.mjs';
 import { roleGate } from './roles.mjs';
 import { cyclePicks } from './capacity.mjs';
+import { githubClock } from './claim-race.mjs';
 
 export function loadHomeConfig() {
     try {
@@ -76,11 +78,14 @@ export const log = (ev) => {
     if (!dry) appendFileSync(LOG, JSON.stringify(line) + '\n');
 };
 const sleepSync = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-const runGh = pacedGh((command) => spawnSync('gh', command, { encoding: 'utf8', windowsHide: true }), { pause: sleepSync });
+const runGh = pacedGh((command) => spawnSync('gh', command, { encoding: 'utf8', windowsHide: true }), { pause: sleepSync, jitter: Math.random });
 export const gh = (args) => {
     if (!isReadOnlyCall(args)) searchCache.clear();
     const r = runGhWithReadRetry(args, runGh, () => sleepSync(3000));
+    if (r.status) noteGithubLimit(HOME, r.stderr);
     if (r.status) throw new Error(`gh ${args.slice(0, 3).join(' ')}: ${(r.stderr || '').trim()}`);
     return r.stdout.trim();
 };
 export const ghJson = (args) => JSON.parse(gh(args) || 'null');
+// The time claims are written and judged by (claim-race.mjs).
+export const githubNow = githubClock(gh);

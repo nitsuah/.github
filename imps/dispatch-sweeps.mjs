@@ -12,6 +12,7 @@ import { node } from './dispatch-proc.mjs';
 import { noteBlocked, runDegradedCycle, hitRepo } from './dispatch-quiet.mjs';
 import { circuit } from './dispatch-router.mjs';
 import { searchOwners, relabel, note } from './dispatch-github.mjs';
+import { roleOn } from './roles.mjs';
 
 // Bound to the dispatcher's state for dispatch.mjs (dispatch-quiet.mjs holds the logic).
 export const blockedDep = (issue, blockers) => noteBlocked(issue, blockers, { file: join(HOME, 'blocked-dep.json'), emit: log, dry });
@@ -20,10 +21,13 @@ export const degradedCycle = () => runDegradedCycle({ node, dry, emit: log });
 // Router-switch failures are infrastructure, not brief failures. Park them briefly, then
 // automatically return them to the queue even if no human rewrites the brief.
 export async function requeueRouterSwitchParks() {
+    // One machine releases parks: several on the same tick would each release `cap` of them, and a slow one would take a
+    // newer claim's imp:working off.
+    if (!roleOn('warlocks', HOME_CONFIG)) return [];
     const candidates = new Map();
     for (const label of ['imp:failed', 'imp:working']) {
         try {
-            for (const issue of searchOwners('issues', ['--state', 'open', '--label', label, '--limit', '100', '--json', 'repository,number,labels'])) {
+            for (const issue of searchOwners('issues', ['--state', 'open', '--label', label, '--limit', '100', '--json', 'repository,number,labels,updatedAt'])) {
                 const repo = hitRepo(issue);
                 if (!repo) { log({ event: 'router-requeue-skip', number: issue.number, reason: 'search hit has no repo' }); continue; }
                 candidates.set(`${repo}#${issue.number}`, { ...issue, repo });
@@ -36,7 +40,15 @@ export async function requeueRouterSwitchParks() {
     // Pace releases (.github#499): six parks released at once into a degraded route made the 10:30 cliff.
     // None while the circuit is open; at most requeueCap per cycle otherwise.
     const cap = circuit.open ? 0 : requeueCap(process.env, HOME_CONFIG);
-    for (const issue of candidates.values()) {
+    // Every machine ran one `issue view` per parked or failed issue per tick. A park note's date only changes when the
+    // issue does, so it is remembered by updatedAt (an issue with no park note is not read again until it changes).
+    const seenFile = join(HOME, 'park-seen.json');
+    let parkSeen = {};
+    try { parkSeen = JSON.parse(readFileSync(seenFile, 'utf8')) || {}; } catch { /* first run */ }
+    const parkNow = {};
+    for (const [key, v] of Object.entries(parkSeen)) if (candidates.get(key)?.updatedAt === v.updatedAt) parkNow[key] = v;
+    for (const [key, issue] of candidates) {
+        if (parkNow[key]?.dueAt === null) continue;
         if (requeued.length >= cap) {
             log({ event: 'router-requeue-capped', cap, circuitOpen: Boolean(circuit.open) });
             break;
@@ -45,6 +57,7 @@ export async function requeueRouterSwitchParks() {
         try {
             const comments = ghJson(['issue', 'view', String(issue.number), '-R', slug, '--json', 'comments']).comments || [];
             const dueAt = routerSwitchRequeueAt(comments);
+            if (issue.updatedAt) parkNow[key] = { updatedAt: issue.updatedAt, dueAt };
             if (!dueAt) continue;
             const labels = new Set((issue.labels || []).map((x) => typeof x === 'string' ? x : x.name));
             if (dueAt > Date.now()) {
@@ -74,6 +87,9 @@ export async function requeueRouterSwitchParks() {
             log({ event: 'router-requeue-issue-error', repo: issue.repo, number: issue.number, error: String(e.message).slice(0, 250) });
             continue;
         }
+    }
+    if (!dry) {
+        try { writeFileSync(seenFile, JSON.stringify(parkNow)); } catch { /* read again next tick */ }
     }
     return requeued;
 }

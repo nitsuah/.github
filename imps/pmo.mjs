@@ -19,6 +19,7 @@ import { resolve as resolvePath } from 'node:path';
 import { lastJsonObject } from './lib.mjs';
 import { fetchPrPaths } from './checks.mjs';
 import { mergePr } from './merge.mjs';
+import { stopGate } from './fleet-stop.mjs';
 
 const BUGBOT = fileURLToPath(new URL('./bugbot.mjs', import.meta.url));
 
@@ -278,12 +279,14 @@ function merge(rs) {
   for (const r of rs) {
     if (done >= MAX_MERGES) break;
     const prs = tryJson(['pr', 'list', '-R', r.full, '--state', 'open', '-L', '100', '--json',
-      'number,title,author,labels,isDraft,mergeStateStatus,reviewDecision,statusCheckRollup,headRefOid,latestReviews,baseRefName'], []);
+      'number,title,author,labels,isDraft,mergeStateStatus,reviewDecision,statusCheckRollup,headRefOid,latestReviews,baseRefName,isCrossRepository'], []);
     for (const p of prs) {
       if (done >= MAX_MERGES) break;
       const why = [];
       let gatedHead = null;
       if (p.isDraft) why.push('draft');
+      // As in merge-sweep: a fork PR is a person's to merge. Unknown counts as a fork.
+      if (p.isCrossRepository !== false) why.push('from a fork');
       if (!p.author?.login) why.push('author unknown (deleted account)');
       else if (!MERGE_AUTHORS.has(p.author.login)) why.push(`author ${p.author.login} not allow-listed`);
       if (p.baseRefName !== r.branch) why.push('not default branch');
@@ -410,6 +413,7 @@ async function triage(rs) {
 export { healthLine, checkHealth, isMajorBump, isOwnDraft, isFeatureOff, publicOnly, searchSince, SENSITIVE };
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolvePath(process.argv[1])) {
+  if (LIVE && !stopGate('pmo')) process.exit(0);
   const rs = repos();
   log(`mode=${MODE} live=${LIVE} repos=${rs.length}`);
   // Public-only by default, whatever the home's visibility: private repo data reaches the pulse only

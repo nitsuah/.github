@@ -18,7 +18,7 @@ import { join, dirname } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 import { loadTiers, getTier } from './tiers.mjs';
-import { mergePr, mergedByAgentCommitBody } from './merge.mjs';
+import { mergePr, mergedByAgentCommitBody, changesRequested } from './merge.mjs';
 import { roleGate, homeConfig } from './roles.mjs';
 import { resolveQueueOwners } from './checkout.mjs';
 import { withLeases, isSwarmBranch } from './lease.mjs';
@@ -26,6 +26,7 @@ import { machineName } from './runner.mjs';
 import { proveGreen } from './prove-green.mjs';
 import { riskAck as judgeRisk, staleAck } from './risk-ack.mjs';
 import { main as unstick } from './unstick.mjs';
+import { stopGate } from './fleet-stop.mjs';
 
 export const SWARM_QUIET_MS = 2 * 3600_000;
 export const APPROVE_CAP = 25; // CodeRabbit's `approve` command, per repo per hour
@@ -89,6 +90,8 @@ export function openImpReview({ reviews = [], commits = [], comments = [] } = {}
 export function planPr(pr, { now = Date.now(), threads = () => [], approvalsLastHour = 0, mergedHere = false } = {}) {
     const skip = (reason) => ({ action: 'skip', reason });
     if (pr.isDraft) return skip('draft');
+    // Anyone can open a fork PR, and green checks are not a review of it. Unknown counts as a fork.
+    if (pr.isCrossRepository !== false) return skip('from a fork: a person merges it');
     if (mergedHere) return skip('this repo already merged one PR this run; the rest are re-read next run');
     const hold = (pr.labels || []).find((l) => HOLD_LABELS.includes(l.name));
     if (hold) return skip(`held by the ${hold.name} label`);
@@ -105,11 +108,15 @@ export function planPr(pr, { now = Date.now(), threads = () => [], approvalsLast
     const open = threads().filter((t) => !t.isResolved);
     if (open.some((t) => !isBot(t.author))) return skip('unresolved review threads');
     if (openImpReview(pr)) return skip('the imp review asked for changes and nothing has answered it');
-    if (pr.reviewDecision === 'CHANGES_REQUESTED') {
+    // reviewDecision is blank on a repo that requires no reviews, so the reviews are read too.
+    if (pr.reviewDecision === 'CHANGES_REQUESTED' || changesRequested(pr.reviews)) {
         if (!staleCodeRabbitBlock(pr.reviews)) return skip('changes requested by a human');
         if (open.length) return skip('CodeRabbit threads still open');
         return approvalsLastHour >= APPROVE_CAP ? skip('CodeRabbit approve cap reached for this repo') : { action: 'approve', reason: 'stale CodeRabbit block, all threads resolved' };
     }
+    // A repo without the risk guard has no red check to stop this.
+    const labelled = (n) => (pr.labels || []).some((l) => l.name === n);
+    if (labelled('risk:high') && !labelled('risk-ack')) return skip('risk:high without risk-ack');
     return { action: 'merge', reason: 'checks green, mergeable, no open human threads' };
 }
 
@@ -117,15 +124,17 @@ const gh = (args) => { const r = spawnSync('gh', args, { encoding: 'utf8', windo
 const json = (args, run) => { const r = run(args); try { return r.code ? null : JSON.parse(r.out); } catch { return null; } };
 // The list call stays light: `commits` and `latestReviews` (author connections) push `gh pr list --limit 100` over GitHub's
 // 500,000-node GraphQL limit, so they are read per PR with `gh pr view`, only for a PR that could act or sits on a swarm branch.
-export const LIST_FIELDS = 'number,title,isDraft,headRefName,headRefOid,mergeable,reviewDecision,statusCheckRollup,labels';
+export const LIST_FIELDS = 'number,title,isDraft,headRefName,headRefOid,mergeable,reviewDecision,statusCheckRollup,labels,isCrossRepository';
 export const DETAIL_FIELDS = 'commits,reviews,comments';
-const THREADS = 'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){nodes{isResolved comments(first:1){nodes{author{login}}}}}}}}';
+const THREADS = 'query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved comments(first:1){nodes{author{login}}}}}}}}';
 
 export function fetchThreads(slug, number, run = gh) {
     const [o, r] = slug.split('/');
     const d = json(['api', 'graphql', '-f', `query=${THREADS}`, '-F', `o=${o}`, '-F', `r=${r}`, '-F', `n=${number}`], run);
     if (!d) throw new Error('could not read review threads'); // unknown is not "none": the PR is skipped
-    return d.data.repository.pullRequest.reviewThreads.nodes.map((t) => ({ isResolved: t.isResolved, author: t.comments.nodes[0]?.author?.login }));
+    const page = d.data.repository.pullRequest.reviewThreads;
+    if (page.pageInfo?.hasNextPage) throw new Error('more than 100 review threads: the rest were not read');
+    return page.nodes.map((t) => ({ isResolved: t.isResolved, author: t.comments.nodes[0]?.author?.login }));
 }
 
 /** Runs the sweep (`only`: a single PR number, for land.mjs). Everything external is injectable; returns the log rows. */
@@ -172,7 +181,7 @@ export async function sweep({ run = gh, repos, tiers = {}, dry = true, max = 10,
 
 export async function main(argv = process.argv.slice(2)) {
     const { values: o } = parseArgs({ args: argv, options: { 'dry-run': { type: 'boolean' }, owner: { type: 'string' }, max: { type: 'string' } } });
-    if (process.env.IMPS_MERGE_SWEEP === '0' || !roleGate('merge', { name: 'merge-sweep' })) return [];
+    if (process.env.IMPS_MERGE_SWEEP === '0' || !roleGate('merge', { name: 'merge-sweep' }) || !stopGate('merge-sweep', { argv })) return [];
     const base = homeConfig();
     const owners = resolveQueueOwners(base, o.owner ?? null, 'nitsuah');
     const config = withLeases(base, gh, { owners });
