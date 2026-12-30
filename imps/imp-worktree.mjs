@@ -11,6 +11,10 @@ import { hiddenTestError } from './failure-excerpt.mjs';
 import { git, gateShell, update, HOME } from './runner.mjs';
 import { writeTelemetry, gateFailureSignatures } from './telemetry.mjs';
 import { scopePaths, scopeProblem } from './scope.mjs';
+import { removeRunContainers } from './run-cleanup.mjs';
+
+/** A step's exit for the gate. A command killed by a signal has no status, and `null || …` once read as a pass. */
+export const exitCode = (p) => p.status ?? 1;
 
 /** The branch a brief is run and proven against: its own `base:`, else the clone's recorded default, else main. */
 export const briefBase = (repoDir, meta) => meta.base || git(repoDir, 'symbolic-ref', '--short', 'refs/remotes/origin/HEAD').out.replace(/^origin\//, '') || 'main';
@@ -26,6 +30,7 @@ function runShell(wt, cmd, timeoutMs) {
 /** Run a brief command in the worktree the same way the gate does; a hidden test error (failure-excerpt.mjs) is exit 1. */
 export function briefShell(wt, cmd, timeoutMs) {
     const p = runShell(wt, cmd, timeoutMs);
+    if (p.error?.code === 'ETIMEDOUT') removeRunContainers([wt]); // the shell died; its container did not
     return p.status === 0 && hiddenTestError(p.stdout) ? { ...p, status: 1 } : p;
 }
 

@@ -18,11 +18,21 @@ RUNNER="${RUNNER:-${XDG_DATA_HOME:-$HOME/.local/share}/imps-runner}"
 HOURLY="$IMPS_HOME_DIR/hourly.sh"
 
 WATCH="$IMPS_HOME_DIR/label-watch.sh"
+GROOM="$IMPS_HOME_DIR/groom.sh"
+# setup.sh uses systemd user timers on a box without crontab; they kept firing after an uninstall.
+UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+for unit in imps-hourly imps-label-watch imps-groom; do
+  [[ -f "$UNIT_DIR/$unit.timer" || -f "$UNIT_DIR/$unit.service" ]] || continue
+  systemctl --user disable --now "$unit.timer" >/dev/null 2>&1 || true
+  rm -f "$UNIT_DIR/$unit.timer" "$UNIT_DIR/$unit.service"
+  echo "removed systemd unit $unit"
+done
+systemctl --user daemon-reload >/dev/null 2>&1 || true
 if command -v crontab >/dev/null; then
-  crontab -l 2>/dev/null | grep -vF "$HOURLY" | grep -vF "$WATCH" | crontab - || true
+  crontab -l 2>/dev/null | grep -vF "$HOURLY" | grep -vF "$WATCH" | grep -vF "$GROOM" | crontab - || true
   echo "removed imps crontab lines (if any)"
 fi
-rm -f "$HOURLY" "$WATCH"
+rm -f "$HOURLY" "$WATCH" "$GROOM"
 if [[ "$REMOVE_RUNNER" -eq 1 && -d "$RUNNER" ]]; then
   if [[ -d "$RUNNER/.git" && -f "$RUNNER/imps/dispatch.mjs" ]]; then
     case "$RUNNER" in

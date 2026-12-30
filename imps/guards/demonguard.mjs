@@ -23,9 +23,14 @@ import { mergedByAgentCommitBody, mergePr } from '../merge.mjs';
 import { evaluateChecks, cleanMergesForRepo, fetchGithubSeedTrust, mayAutoMerge, prRisk, fetchPrPaths, riskMergeGate } from '../checks.mjs';
 import { bugbotVerdictFor, isCodeRabbit } from '../bugbot-lib.mjs';
 import { HOME, rows, update, sh, kitSha, machineName, applyRiskLabel } from '../runner.mjs';
+import { stopGate } from '../fleet-stop.mjs';
 
 export const MIN_AGE_MS = 30 * 60_000;
 export const HUMAN_AFTER_MS = 24 * 3600_000;
+export const MAX_REREVIEW_FAILURES = 3;
+
+/** Failed re-reviews of this head, from the ledger row. */
+const failuresAt = (row, head) => (row.rereviewFailed?.head === head ? row.rereviewFailed.n : 0);
 
 /**
  * Decide what to do with one open imp PR. Pure: every input is passed in.
@@ -40,7 +45,7 @@ export const HUMAN_AFTER_MS = 24 * 3600_000;
  * @param {boolean} [p.botChangesRequested]  a bot's latest review is CHANGES_REQUESTED
  * @param {number} [p.openThreads]      unresolved review threads
  */
-export function assessPr({ now = Date.now(), createdAt, state = 'OPEN', mergeState = '', checks = [], verdict, trust = { ok: false, reason: 'trust unknown' }, botChangesRequested = false, openThreads = 0, minAgeMs = MIN_AGE_MS, humanAfterMs = HUMAN_AFTER_MS, reviewedAt, lastCommitAt, risk, riskNeedsHuman = true, isDraft = false } = {}) {
+export function assessPr({ now = Date.now(), createdAt, state = 'OPEN', mergeState = '', checks = [], verdict, trust = { ok: false, reason: 'trust unknown' }, botChangesRequested = false, openThreads = 0, minAgeMs = MIN_AGE_MS, humanAfterMs = HUMAN_AFTER_MS, reviewedAt, lastCommitAt, risk, riskNeedsHuman = true, isDraft = false, reviewedSha, headSha, botBlocksHead = false, rereviewFailures = 0 } = {}) {
     if (state !== 'OPEN') return { action: 'none', reason: `PR is ${state.toLowerCase()}` };
     // A salvaged draft is the fix sweep's until a round passes the gate and marks it ready: no review, no merge.
     if (isDraft) return now - (Date.parse(createdAt || '') || now) >= humanAfterMs ? { action: 'needs-human', reason: 'still a draft after a day of fix rounds' } : { action: 'wait-fix', reason: 'draft; the fix-sweep is finishing it' };
@@ -50,10 +55,17 @@ export function assessPr({ now = Date.now(), createdAt, state = 'OPEN', mergeSta
     const old = age >= humanAfterMs;
     if (age < minAgeMs) return { action: 'wait', reason: 'young; give review and CI time' };
     if (mergeState === 'DIRTY') return old ? { action: 'needs-human', reason: 'merge conflicts for over a day' } : { action: 'wait-fix', reason: 'merge conflicts' };
-    if (botChangesRequested && openThreads === 0) return { action: 'dismiss-stale-review', reason: 'a bot review still requests changes but none of its threads is open' };
+    // A block on the head itself (findings in the review body have no thread) is not stale.
+    if (botChangesRequested && !botBlocksHead && openThreads === 0) return { action: 'dismiss-stale-review', reason: 'a bot review still requests changes but none of its threads is open' };
     if (!verdict) return old ? { action: 'needs-human', reason: 'no imp review could be recorded for over a day' } : { action: 'rereview', reason: 'no imp review is recorded' };
     // A fix round pushed after the recorded review: that verdict is stale. Re-run the reviewer instead of waiting a day for a human.
     if (verdict !== 'approve' && Date.parse(lastCommitAt) > Date.parse(reviewedAt)) return { action: 'rereview', reason: 'the PR changed since the last imp review (a fix round pushed)' };
+    // An approval covers only the commit it read. A row with no sha (an older kit's) proves nothing.
+    if (verdict === 'approve' && reviewedSha !== headSha) {
+        return rereviewFailures >= MAX_REREVIEW_FAILURES
+            ? { action: 'needs-human', reason: 'the head could not be reviewed again' }
+            : { action: 'rereview', reason: 'the approving review was of another commit' };
+    }
     if (verdict !== 'approve') return old ? { action: 'needs-human', reason: `review ${verdict} for over a day` } : { action: 'wait-fix', reason: `review was ${verdict}; the fix-sweep handles it` };
     const ev = evaluateChecks(checks);
     if (!ev.green) return old ? { action: 'needs-human', reason: `checks not green for over a day (${ev.reason})` } : { action: 'wait', reason: `checks: ${ev.reason}` };
@@ -95,6 +107,7 @@ export function botChangesRequestedIn(reviews = []) {
 export async function main() {
     const { values: o } = parseArgs({ options: { 'dry-run': { type: 'boolean', default: false }, 'min-minutes': { type: 'string', default: '30' } } });
     const dry = o['dry-run'];
+    if (!stopGate('demonguard')) return;
     const minAgeMs = Number(o['min-minutes']) * 60_000;
     const cfg = existsSync(join(HOME, 'config.json')) ? JSON.parse(readFileSync(join(HOME, 'config.json'), 'utf8')) : {};
     const threshold = Number(cfg.autoMergeTrust ?? DEFAULTS.autoMergeTrust);
@@ -140,7 +153,7 @@ export async function main() {
         });
         if (!dry && !(pr.labels || []).some((l) => l.name === `risk:${risk}`)) applyRiskLabel(r.pr, slug, risk);
         const trust = mayAutoMerge({ repo: r.repo, reviewVerdict: verdict, rows: ledger, trust: threshold, githubCount, githubSeedError, gate: r.gate, risk });
-        const a = assessPr({ createdAt: pr.createdAt, state: pr.state, mergeState: pr.mergeStateStatus, checks, verdict, trust, botChangesRequested, openThreads, minAgeMs, reviewedAt: r.review?.at, lastCommitAt: (pr.commits || []).at(-1)?.committedDate, risk, riskNeedsHuman, isDraft: !!pr.isDraft });
+        const a = assessPr({ createdAt: pr.createdAt, state: pr.state, mergeState: pr.mergeStateStatus, checks, verdict, trust, botChangesRequested, openThreads, minAgeMs, reviewedAt: r.review?.at, lastCommitAt: (pr.commits || []).at(-1)?.committedDate, risk, riskNeedsHuman, isDraft: !!pr.isDraft, reviewedSha: r.review?.sha, headSha: pr.headRefOid, botBlocksHead: botChangesRequestedIn((pr.reviews || []).filter((v) => v.commit?.oid === pr.headRefOid)), rereviewFailures: failuresAt(r, pr.headRefOid) });
         summary.assessed++;
         summary.actions[a.action] = (summary.actions[a.action] || 0) + 1;
         const tag = `${r.repo}#${num}`;
@@ -156,7 +169,8 @@ export async function main() {
                 gh(['api', '-X', 'PUT', `repos/${slug}/pulls/${num}/reviews/${b.id}/dismissals`, '-f', 'message=Stale: none of this review\'s threads is open any more (demonguard).']);
             }
         } else if (a.action === 'rereview') {
-            sh(process.execPath, [fileURLToPath(new URL('../review.mjs', import.meta.url)), r.id]);
+            const rv = sh(process.execPath, [fileURLToPath(new URL('../review.mjs', import.meta.url)), r.id]);
+            if (rv.code) update(r.id, { rereviewFailed: { head: pr.headRefOid, n: failuresAt(r, pr.headRefOid) + 1 } });
         } else if (a.action === 'merge') {
             const mergeBody = mergedByAgentCommitBody(pr.commits, machineName());
             if (!mergeBody) out.push(`${tag} merge refused: machine identity unavailable`);

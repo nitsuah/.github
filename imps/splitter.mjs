@@ -11,6 +11,7 @@ import { DEFAULTS } from './defaults.mjs';
 import { resolveQueueOwners } from './lib.mjs';
 import { withLeases } from './lease.mjs';
 import { roleGate } from './roles.mjs';
+import { stopGate } from './fleet-stop.mjs';
 
 const parse = (out, d) => { try { return JSON.parse(out); } catch { return d; } };
 
@@ -70,7 +71,7 @@ export async function main() {
     const { values: o } = parseArgs({ options: { 'dry-run': { type: 'boolean' } } });
     const { HOME, sh } = await import('./runner.mjs');
     const baseConfig = (() => { try { return JSON.parse(readFileSync(join(HOME, 'config.json'), 'utf8')); } catch { return {}; } })();
-    if (process.env.IMPS_SPLIT === '0' || baseConfig.split === false || !roleGate('warlocks', { name: 'splitter', config: baseConfig })) process.exit(0);
+    if (process.env.IMPS_SPLIT === '0' || baseConfig.split === false || !roleGate('warlocks', { name: 'splitter', config: baseConfig }) || !stopGate('splitter')) process.exit(0);
     const dry = Boolean(o['dry-run']);
     const stateFile = join(HOME, 'split.json');
     const lastAt = (() => { try { return JSON.parse(readFileSync(stateFile, 'utf8')).lastAt; } catch { return undefined; } })();

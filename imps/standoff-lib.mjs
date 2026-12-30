@@ -8,6 +8,8 @@
 //   nit               style/optional                       -> resolved with the record
 // Cycle N: bugbot approves the head, follow-ups are filed, one record comment per head. Cycle N+1 (one cycle later, no
 // new actionable-code thread): threads resolved, CodeRabbit's block dismissed once per head. Kill switch IMPS_STANDOFF=0.
+import { isCodeRabbit } from './coderabbit.mjs';
+
 export const STANDOFF_MARK = '<!-- bugbot-standoff';
 export const FOLLOWUP_MARK = '<!-- bugbot-standoff-followup';
 /** Review text as plain lines: kit comment lines dropped, angle brackets removed (it is echoed into comments/issues). */
@@ -57,6 +59,9 @@ export function standoffPlan({ pr = {}, bugbot = null, now = Date.now(), cycleMs
     if (dismissedHeads.includes(pr.headSha)) return out('none', 'already standoff-dismissed on this head (one per head)');
     const open = (pr.threads || []).filter((t) => !t.isResolved);
     const threads = open.map((t) => ({ t, cls: classifyThread(t, { author: pr.author }) }));
+    // The standoff resolves every open thread, so one that neither reviewer bot opened ends it.
+    const bots = (c = {}) => isCodeRabbit(c.author) || String(c.body).includes('<!-- bugbot-thread -->');
+    if (!open.every((t) => bots(t.comments?.[0]))) return out('none', "a person's thread is open");
     const actionable = threads.filter((x) => x.cls === 'actionable-code');
     if (actionable.length) return out('route-fix', `${actionable.length} actionable-code thread(s): the fix loop owns them`, { threads });
     const followups = threads.filter((x) => ['platform-limit', 'out-of-scope'].includes(x.cls) && !followupOf(x.t)).map((x) => x.t);

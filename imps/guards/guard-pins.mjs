@@ -7,6 +7,7 @@
 // Why: consumers pin `risk-guard.yml@<sha>`, so kit guard fixes never reach them unless the pin moves (#648).
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
+import { stopGate } from '../fleet-stop.mjs';
 
 const KIT = 'nitsuah/.github';
 // Consumers may call the App guard from its own file; both callers are read and bumped together.
@@ -129,6 +130,7 @@ function applyBump(repo, guards, mainSha) {
 
 function main(argv = process.argv.slice(2)) {
     const apply = argv.includes('--apply');
+    if (apply && !stopGate('guard-pins', { argv })) return;
     const mainSha = gh(['api', `repos/${KIT}/commits/main`, '--jq', '.sha']);
     console.log(`kit main ${mainSha.slice(0, 7)}${apply ? '' : ' (dry run; --apply to open PRs)'}`);
     const behindCache = new Map();

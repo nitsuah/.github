@@ -36,7 +36,7 @@ $global:Fakes = @{
         }
         elseif ($line -like 'auth login*') { $global:SignedIn = $true }
         elseif ($line -like 'issue list*') { @($S.beats) | Where-Object { $_ } }
-        elseif ($line -like 'api -i*') { "Date: $([DateTime]::UtcNow.ToString('r'))" }
+        elseif ($line -like 'api -i*' -and -not ($S.signedOut -and -not $global:SignedIn)) { "Date: $([DateTime]::UtcNow.ToString('r'))" }
         elseif ($line -like 'repo list nitsuah *') { 'alpha', 'broken', 'gone', 'security-program' }
         elseif ($line -like 'repo clone*gone*') { $global:LASTEXITCODE = 1 }
         elseif ($line -like 'repo clone*') { New-Item -ItemType Directory -Force $args[3] | Out-Null }
