@@ -129,7 +129,7 @@ async function fleet(t, issues) {
         for (const [repo] of issues) mkdirSync(join(home, 'code', repo, '.git'), { recursive: true });
         writeFileSync(join(home, 'imps', 'config.json'), JSON.stringify({ roles, owners: ['nitsuah'], concurrency: 2, concurrencyBurst: 0, cooldownMs: 0 }));
         machines[name] = { PATH: `${join(dir, 'bin')}:${process.env.PATH}`, HOME: home, IMPS_HOME: join(home, 'imps'), IMPS_CODE: join(home, 'code'), IMPS_MACHINE: name, SIM_DIR: dir,
-            NINEROUTER_URL: `http://127.0.0.1:${server.address().port}`, NINEROUTER_KEY: 'test', IMPS_SIG_COOLING: '0', ...Object.fromEntries(OFF.map((k) => [`IMPS_${k}`, '0'])) };
+            NINEROUTER_URL: `http://127.0.0.1:${server.address().port}`, NINEROUTER_KEY: 'test', IMPS_SIG_COOLING: '0', IMPS_SWEEP_DETACHED: '0', ...Object.fromEntries(OFF.map((k) => [`IMPS_${k}`, '0'])) };
     }
     const running = new Set();
     t.after(() => { for (const p of running) try { process.kill(-p.pid, 'SIGKILL'); } catch { /* gone */ } server.close(); rmSync(dir, { recursive: true, force: true }); });
@@ -412,4 +412,32 @@ test('a stop opened mid-cycle lets the running imps open their PRs and claims no
     assert.equal(f.work().length, 2);
     assert.equal(f.prs().length, 2);
     assert.equal([1, 2, 3, 4].filter((n) => f.issue(n).labels.join() === 'imp:ready').length, 2);
+});
+
+test('a long fix round does not delay the next pick: the sweeps run outside the cycle (#1110)', posix, async (t) => {
+    const f = await fleet(t, [['one', 1]]);
+    await f.run('control'); // control now owns a PR in "one"
+    const s = f.gh();
+    s.items.push({ repo: 'two', number: 2, state: 'OPEN', title: 'i2', body: 'b', labels: ['imp:ready'], createdAt: '2026-01-01T00:00:00Z', comments: [{ ...s.items[0].comments[0], id: 2, body: s.items[0].comments[0].body.replace('repo: one', 'repo: two').replace('issue: 1', 'issue: 2') }] });
+    writeFileSync(join(f.dir, 'gh.json'), JSON.stringify(s));
+    mkdirSync(join(f.dir, 'control', 'code', 'two', '.git'), { recursive: true });
+    // A fix round that lasts until it is told to end.
+    writeFileSync(join(f.dir, 'kit', 'fix.mjs'), `import fs from "node:fs";
+const dir = process.env.SIM_DIR;
+fs.appendFileSync(dir + "/slow.jsonl", '"start"\\n');
+while (fs.existsSync(dir) && !fs.existsSync(dir + "/fix-release")) await new Promise((r) => setTimeout(r, 50));
+if (fs.existsSync(dir)) fs.appendFileSync(dir + "/slow.jsonl", '"end"\\n');
+`);
+    writeFileSync(join(f.dir, 'kit', 'demonguard.mjs'), 'import fs from "node:fs"; fs.appendFileSync(process.env.SIM_DIR + "/slow.jsonl", JSON.stringify("demonguard") + "\\n");');
+    const slow = () => (existsSync(join(f.dir, 'slow.jsonl')) ? readFileSync(join(f.dir, 'slow.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+    const lock = join(f.dir, 'control', 'imps', 'dispatch-sweep.lock');
+    await f.run('control', { IMPS_SWEEP_DETACHED: '1', INVOCATION_ID: '', IMPS_DEMONGUARD: '1' });
+    assert.deepEqual(f.work().map((w) => w.issue), [1, 2], 'the cycle picked and ran the next issue');
+    await f.until(() => slow().length > 0);
+    assert.deepEqual(slow(), ['start'], 'the fix round is still going after the cycle ended');
+    assert.ok(existsSync(lock), 'it holds the sweep lock, not the cycle lock');
+    assert.ok(!existsSync(join(f.dir, 'control', 'imps', 'dispatch.lock')));
+    writeFileSync(join(f.dir, 'fix-release'), '');
+    await f.until(() => slow().length === 3 && !existsSync(lock));
+    assert.deepEqual(slow(), ['start', 'end', 'demonguard'], 'demonguard never merges under a running fix round');
 });
