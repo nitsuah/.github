@@ -22,6 +22,7 @@ import { mergedByAgentCommitBody, mergePr } from '../merge.mjs';
 import { evaluateChecks, cleanMergesForRepo, fetchGithubSeedTrust, mayAutoMerge, prRisk, fetchPrPaths, riskMergeGate } from '../checks.mjs';
 import { bugbotVerdictFor, isCodeRabbit } from '../bugbot-lib.mjs';
 import { HOME, rows, update, sh, kitSha, machineName, applyRiskLabel } from '../runner.mjs';
+import { stopGate } from '../fleet-stop.mjs';
 
 export const MIN_AGE_MS = 30 * 60_000;
 export const HUMAN_AFTER_MS = 24 * 3600_000;
@@ -105,6 +106,7 @@ export function botChangesRequestedIn(reviews = []) {
 export async function main() {
     const { values: o } = parseArgs({ options: { 'dry-run': { type: 'boolean', default: false }, 'min-minutes': { type: 'string', default: '30' } } });
     const dry = o['dry-run'];
+    if (!stopGate('demonguard')) return;
     const minAgeMs = Number(o['min-minutes']) * 60_000;
     const cfg = existsSync(join(HOME, 'config.json')) ? JSON.parse(readFileSync(join(HOME, 'config.json'), 'utf8')) : {};
     const threshold = Number(cfg.autoMergeTrust ?? DEFAULTS.autoMergeTrust);

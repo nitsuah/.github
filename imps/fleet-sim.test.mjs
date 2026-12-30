@@ -68,16 +68,15 @@ process.exitCode = code;
 // The runner: takes a moment (or waits for a release file), records who did the work, then gates and opens the PR.
 const IMP = `import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
+// The kit's own locked ledger: two lanes on one machine write it at once, and an unlocked rewrite dropped rows.
+import { rows, update as set, appendRow } from './runner-ledger.mjs';
 const [cmd, ...args] = process.argv.slice(2);
-const { IMPS_HOME: home, IMPS_MACHINE: machine, SIM_DIR: dir } = process.env;
-const file = home + '/runs.jsonl';
-const rows = () => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\\n').filter(Boolean).map(JSON.parse) : []);
-const set = (id, patch) => fs.writeFileSync(file, rows().map((r) => JSON.stringify(r.id === id ? { ...r, ...patch } : r)).join('\\n') + '\\n');
+const { IMPS_MACHINE: machine, SIM_DIR: dir } = process.env;
 if (cmd === 'run') {
     const brief = fs.readFileSync(args[args.indexOf('--brief') + 1], 'utf8');
     const repo = brief.match(/^repo: (.+)$/m)[1], issue = Number(brief.match(/^issue: (\\d+)$/m)[1]);
     const id = 'imp_' + Date.now() + '_' + issue + '_' + repo;
-    fs.appendFileSync(file, JSON.stringify({ id, repo, issue, machine, pid: process.ppid, startedAt: new Date().toISOString() }) + '\\n');
+    appendRow({ id, repo, issue, machine, pid: process.ppid, startedAt: new Date().toISOString() });
     fs.appendFileSync(dir + '/work.jsonl', JSON.stringify({ machine, repo, issue }) + '\\n');
     console.log(id);
     const hold = dir + '/release-' + machine;
@@ -158,9 +157,10 @@ async function fleet(t, issues) {
 
 test('three machines picking the same queue at once do every issue exactly once', posix, async (t) => {
     const f = await fleet(t, [['one', 1], ['one', 2], ['two', 3], ['two', 4]]);
-    await Promise.all(['control', 'desk1', 'desk2'].map((m) => f.run(m)));
-    assert.deepEqual(f.work().map((w) => w.issue).sort(), [1, 2, 3, 4]);
-    assert.deepEqual(f.prs().map((p) => p.issue).sort(), [1, 2, 3, 4]);
+    const outs = await Promise.all(['control', 'desk1', 'desk2'].map((m) => f.run(m)));
+    const said = () => JSON.stringify(outs); // shown on failure: which machine skipped or failed which issue, and why
+    assert.deepEqual(f.work().map((w) => w.issue).sort(), [1, 2, 3, 4], said());
+    assert.deepEqual(f.prs().map((p) => p.issue).sort(), [1, 2, 3, 4], said());
     for (const n of [1, 2, 3, 4]) assert.deepEqual(f.issue(n).labels, ['imp:pr']);
 });
 
