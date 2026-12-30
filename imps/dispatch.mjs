@@ -12,7 +12,9 @@ import { readFileSync, writeFileSync, existsSync, rmSync, statSync, renameSync, 
 import { spawnSync } from 'node:child_process';
 import { releaseLock } from './locks.mjs';
 import { join } from 'node:path';
-import { isPidAlive, touchDeadPid, sharedLanes, tailSweepDue, sweepDue, reviewWhile, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, staleClaim, STALE_ON_CLOSE, parseClaim, duplicateImpPrs, resolveImpsCodeRoot, targetCheckout, cloneMissingCheckout, outcomeFromPr, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryFailureBlocksReclaim, repoSlug } from './lib.mjs';
+import { isPidAlive, touchDeadPid, sharedLanes, tailSweepDue, sweepDue, reviewWhile, floatConcurrency, isApiInfraError, sweepIsRepeat, isReadOnlyGh, staleClaim, STALE_ON_CLOSE, parseClaim, duplicateImpPrs, resolveImpsCodeRoot, targetCheckout, cloneMissingCheckout, outcomeFromPr, COMMIT_RECOVERY_IN_PROGRESS, commitRecoveryFailureBlocksReclaim, repoSlug, normalizeModelStrategy } from './lib.mjs';
+import { quotaHold } from './quota-gate.mjs';
+import { machineConfig } from './job-model.mjs';
 import { parseImpResult } from './router-switch-park.mjs';
 import { originUrl, update as updateRun } from './runner.mjs'; import { machineLanes, reclaimDockerCache } from './capacity.mjs'; import { baseCheckBusy } from './groom/groom-base.mjs';
 import { discoverQueueCandidates } from './queue-discovery.mjs';
@@ -329,6 +331,9 @@ if (keeper && !o.only) {
 // they share the repo's `imp-nm-<repo>` node_modules volume, and two `npm ci` runs on it would race.
 // A cycle that picks nothing still goes on to RSI and the heartbeat below: it used to exit here, so an
 // idle machine never beat and the watchdog would have called it down after 4 quiet hours.
+// A spent machine claims nothing (quota-gate.mjs); the issues stay for machines that can run them.
+const spent = () => { const cfg = machineConfig(loadHomeConfig()); return quotaHold(cfg, log, { strategy: normalizeModelStrategy(cfg) }); };
+if (picked.length && spent()) picked.length = 0;
 if (picked.length && circuit.open) {
     log({ event: 'circuit-skip', until: circuit.openUntil, picked: picked.length, reason: circuit.reason });
     picked.length = 0;
@@ -366,6 +371,7 @@ if (picked.length) {
                     pool.length = 0;
                     break;
                 }
+                if (spent()) { pool.length = 0; break; }
                 if (process.env.IMPS_PREDISPATCH_PROBE !== '0') {
                     const h = await routerCheck();
                     if (!h.ok) {
