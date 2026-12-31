@@ -42,6 +42,8 @@ export function npmAlerts(apiAlerts = []) {
     return apiAlerts.filter((a) => a.state === 'open' && a.dependency?.package?.ecosystem === 'npm' && a.security_vulnerability?.first_patched_version?.identifier)
         .map((a) => ({ number: a.number, name: a.dependency.package.name, manifest: a.dependency.manifest_path, range: a.security_vulnerability.vulnerable_version_range, patched: a.security_vulnerability.first_patched_version.identifier, severity: a.security_vulnerability.severity || a.security_advisory?.severity || '' }));
 }
+// npm is a .cmd on Windows, so it runs through a shell there: only a plain package name may reach its arguments.
+const NPM_NAME = /^(?:@[a-z0-9~][a-z0-9._~-]*\/)?[a-z0-9~][a-z0-9._~-]*$/i;
 /** Add (or replace) a scoped override in package.json text; returns the new text. */
 export function withOverride(pkgText, alert) {
     const pkg = JSON.parse(pkgText);
@@ -56,6 +58,7 @@ export function fixRepo({ slug, alerts, sh, workdir, dry = false, issue = null, 
     const fixed = []; const failed = [];
     if (sh('gh', ['repo', 'clone', slug, workdir, '--', '--depth', '1']).code) return { fixed, failed: alerts, pr: null, error: 'clone failed' };
     for (const a of alerts) {
+        if (!NPM_NAME.test(a.name)) { failed.push({ ...a, why: 'name' }); continue; }
         const dir = join(workdir, dirname(a.manifest));
         const lockPath = join(workdir, a.manifest);
         if (!existsSync(lockPath)) { failed.push(a); continue; }
@@ -81,7 +84,7 @@ export function fixRepo({ slug, alerts, sh, workdir, dry = false, issue = null, 
     const lines = real.map((a) => `- #${a.number} \`${a.name}\` ${a.range} → ${a.patched} (${a.how}) in \`${a.manifest}\``);
     if (g('-c', 'user.name=felguard', '-c', 'user.email=felguard@users.noreply.github.com', 'commit', '-q', '-m', `fix(deps): patch ${real.length} npm alert(s) (felguard lockfile lane)\n\n${lines.join('\n')}`).code) return { fixed, failed, pr: null, error: 'commit failed' };
     if (g('push', '-q', '-u', 'origin', branch).code) return { fixed, failed, pr: null, error: 'push failed' };
-    const body = [`Deterministic lockfile fix from the felguard lockfile lane (no model). Each alert was re-checked against the new lockfile.`, '', ...lines, ...(failed.length ? ['', `Not fixed here: ${failed.map((a) => `#${a.number} ${a.name}${a.why === 'major' ? ' (needs a major bump: owner call)' : ''}`).join(', ')}.`] : []), ...(issue ? ['', `Closes #${issue}`] : [])].join('\n');
+    const body = [`Deterministic lockfile fix from the felguard lockfile lane (no model). Each alert was re-checked against the new lockfile.`, '', ...lines, ...(failed.length ? ['', `Not fixed here: ${failed.map((a) => `#${a.number} ${a.name}${a.why === 'major' ? ' (needs a major bump: owner call)' : a.why === 'name' ? ' (refused: not a plain npm package name)' : ''}`).join(', ')}.`] : []), ...(issue ? ['', `Closes #${issue}`] : [])].join('\n');
     // A lockfile-only change has no changelog line, so without this label the risk guard fails every lane PR (motor-pool#433).
     sh('gh', ['label', 'create', 'no-changelog', '-R', slug, '-c', 'cfd3d7', '-d', 'No CHANGELOG entry needed']);
     const pr = sh('gh', ['pr', 'create', '-R', slug, '--label', 'no-changelog', '--head', branch, '--title', `fix(deps): patch ${real.length} npm alert(s) (felguard lockfile lane)`, '--body', body]);

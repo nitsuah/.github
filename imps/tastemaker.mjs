@@ -56,8 +56,9 @@ ${String(about || '').slice(0, 5000)}
 # Files
 ${tree}`;
 
-const block = (text, name) => (String(text).match(new RegExp(`^\\W*${name}\\W*:[^\\n]*\\n([\\s\\S]*?)(?=^\\W*[A-Z]{2,}\\W*:|$(?![\\s\\S]))`, 'm')) || [])[1] || '';
-const one = (text, name) => (String(text).match(new RegExp(`^\\W*${name}\\W*:\\**[ \\t]*(.+)$`, 'mi')) || [])[1]?.replace(/\*\*/g, '').trim() || '';
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const block = (text, name) => (String(text).match(new RegExp(`^\\W*${escapeRe(name)}\\W*:[^\\n]*\\n([\\s\\S]*?)(?=^\\W*[A-Z]{2,}\\W*:|$(?![\\s\\S]))`, 'm')) || [])[1] || '';
+const one = (text, name) => (String(text).match(new RegExp(`^\\W*${escapeRe(name)}\\W*:\\**[ \\t]*(.+)$`, 'mi')) || [])[1]?.replace(/\*\*/g, '').trim() || '';
 
 /** { none } | { item, title, decision, in, out, acceptance: [], slices: [] }. `item` is 0-based. */
 export function parseTaste(text = '', count = 0) {

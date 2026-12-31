@@ -89,7 +89,7 @@ export function bestRecipe(briefs, repo, broken = []) {
     return all.find((r) => r.lint) || all[0] || null;
 }
 
-export const field = (text, name) => (String(text).match(new RegExp(`^\\W*${name}\\W*:\\**[ \\t]*(.+)$`, 'mi')) || [])[1]?.replace(/[`*]/g, '').trim() || '';
+export const field = (text, name) => (String(text).match(new RegExp(`^\\W*${escapeRe(name)}\\W*:\\**[ \\t]*(.+)$`, 'mi')) || [])[1]?.replace(/[`*]/g, '').trim() || '';
 
 /** The picker's answer: { item, sources, test } or { none: reason }. */
 export function parsePick(text, count) {
