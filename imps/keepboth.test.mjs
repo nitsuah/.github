@@ -39,6 +39,7 @@ test('in a real repo, sibling CHANGELOG edits merge cleanly with the driver; a r
     const d = mkdtempSync(join(tmpdir(), 'kb-'));
     try {
         git(d, ['init', '-q', '-b', 'main']);
+        git(d, ['config', 'core.autocrlf', 'false']); // Git for Windows would rewrite the checked-out lines under test
         mkdirSync(join(d, 'src'));
         writeFileSync(join(d, 'CHANGELOG.md'), BASE); writeFileSync(join(d, 'src/a.txt'), 'one\n');
         git(d, ['add', '-A']); git(d, ['commit', '-qm', 'base']);

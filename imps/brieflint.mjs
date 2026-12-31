@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { BRIEF_MARK, briefFromComments, parseBrief, parseDepends, isDeniedPath, dockerGitProblem, briefProblem } from './lib.mjs';
 import { exactSteps, retypedSteps } from './apply-lane.mjs';
@@ -273,7 +273,7 @@ export function lintBrief(text, { exists, read } = {}) {
             const configPaths = ['vitest.config', 'vite.config'].flatMap((name) => ['ts', 'mts', 'cts', 'js', 'mjs', 'cjs'].map((ext) => `${name}.${ext}`));
             let includeGlobs = [];
             for (const cp of configPaths) {
-                const cfg = read(workdir ? join(workdir, cp) : cp);
+                const cfg = read(workdir ? posix.join(workdir, cp) : cp); // a repo path for git: / on Windows too
                 if (!cfg) continue;
                 includeGlobs = testIncludeGlobs(cfg);
                 break;

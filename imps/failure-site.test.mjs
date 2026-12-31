@@ -76,3 +76,15 @@ test('runtest counts the same failure across edits and says so', () => {
     rmSync(home, { recursive: true, force: true });
     rmSync(wt, { recursive: true, force: true });
 });
+
+test('a worktree path with a space or a Windows short name still locates the failure', () => {
+    for (const prefix of ['si te-', 'SITE~1-']) {
+        const wt = mkdtempSync(join(tmpdir(), prefix));
+        writeFileSync(join(wt, 'a.js'), 'missing();\n');
+        const file = join(wt, 'a.js');
+        for (const line of [`    at Object.<anonymous> (${file}:1:1)`, `${file}:1`, `at file://${wt.startsWith('/') ? '' : '/'}${wt.replaceAll('\\', '/')}/a.js:1:1`]) {
+            assert.deepEqual(failureSites(wt, line), [{ file: 'a.js', line: 1 }], line);
+        }
+        rmSync(wt, { recursive: true, force: true });
+    }
+});
