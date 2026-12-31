@@ -95,7 +95,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     // Gated here, not only by the dispatcher: the router-down cycle (dispatch-quiet.mjs) runs it on every machine.
     if (process.env.IMPS_LOCKFILE_LANE === '0' || !roleGate('warlocks', { name: 'lockfile-lane' }) || !stopGate('lockfile-lane')) process.exit(0);
     const { values: o } = parseArgs({ options: { 'dry-run': { type: 'boolean' }, repo: { type: 'string' } } });
-    const sh = (bin, args, opts = {}) => { const r = spawnSync(bin, args, { encoding: 'utf8', windowsHide: true, timeout: 300_000, shell: process.platform === 'win32' && bin === 'npm', ...opts }); return { code: r.status ?? 1, out: r.stdout || '' }; };
+    const sh = (bin, args, opts = {}) => { const r = spawnSync(bin, args, { encoding: 'utf8', windowsHide: true, timeout: 300_000, shell: process.platform === 'win32' && bin === 'npm', ...opts }); return { code: r.status ?? 1, out: r.stdout || '' }; }; // nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true -- shell only for npm on Windows; fixRepo refuses any package name that is not plain npm
     const parse = (s, d) => { try { return JSON.parse(s || ''); } catch { return d; } };
     // Work list: --repo, else repos with an open `felguard:lockfile` issue (and that issue, to close it).
     const targets = o.repo ? [{ slug: o.repo, issue: null }]

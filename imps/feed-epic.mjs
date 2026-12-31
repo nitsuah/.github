@@ -65,7 +65,7 @@ export function parseMove(text = '') {
 const dirOf = (p) => p.slice(0, p.lastIndexOf('/') + 1);
 const extOf = (p) => p.match(/\.[\w]+$/)?.[0] || '';
 // Top level only: the declaration starts its line, so a nested one (indented) does not count.
-const DECL = (n) => new RegExp(`^(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?(?:function\\*?|class|const|let|var|def)\\s+${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w$])`, 'm');
+const DECL = (n) => new RegExp(`^(?:export\\s+)?(?:default\\s+)?(?:async\\s+)?(?:function\\*?|class|const|let|var|def)\\s+${n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w$])`, 'm'); // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- n is escaped on this line
 
 /** Why this move cannot be briefed, or null. `text` is the source file. */
 export function moveProblem(m, tree = [], src, recipe, text = '') {
