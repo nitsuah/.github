@@ -128,7 +128,7 @@ export function failureOf(repo, r) {
 }
 
 export function readMarker(body = '', mark) {
-    const m = body.match(new RegExp(`<!-- ${mark}[: ](.*?) -->`));
+    const m = body.match(new RegExp(`<!-- ${mark}[: ](.*?) -->`)); // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- mark is one of two module constants
     if (!m) return null;
     if (mark === FP_MARK) return m[1].trim();
     try {

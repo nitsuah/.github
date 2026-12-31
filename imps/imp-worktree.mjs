@@ -24,7 +24,7 @@ export { acceptScope } from './scope.mjs';
 export const NL = String.fromCharCode(10);
 
 function runShell(wt, cmd, timeoutMs) {
-    return spawnSync(cmd, { cwd: wt, shell: gateShell(), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true, env: { ...process.env, MSYS_NO_PATHCONV: '1' }, ...(timeoutMs ? { timeout: timeoutMs, killSignal: 'SIGKILL' } : {}) });
+    return spawnSync(cmd, { cwd: wt, shell: gateShell(), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, windowsHide: true, env: { ...process.env, MSYS_NO_PATHCONV: '1' }, ...(timeoutMs ? { timeout: timeoutMs, killSignal: 'SIGKILL' } : {}) }); // nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true -- runs the brief's own test or lint command; that is the gate's job
 }
 
 /** Run a brief command in the worktree the same way the gate does; a hidden test error (failure-excerpt.mjs) is exit 1. */

@@ -1,0 +1,21 @@
+# made-up AWS key id, redaction test fixture (.github#1142)
+a7a36f421d7173ebc11171bc3b70f81fdc1687ba:imps/diagnostics.test.mjs:aws-access-token:33
+# made-up JWT with a truncated signature, redaction test fixture (.github#1142)
+a7a36f421d7173ebc11171bc3b70f81fdc1687ba:imps/diagnostics.test.mjs:jwt:64
+# made-up JWT with a truncated signature, redaction test fixture (.github#1142)
+a7a36f421d7173ebc11171bc3b70f81fdc1687ba:imps/diagnostics.test.mjs:jwt:159
+# made-up placeholder string, redaction test fixture (.github#1142)
+89f6afbbb1594ed07b3ec6f342629816ce20ecf2:imps/failure-excerpt.test.mjs:generic-api-key:45
+# made-up placeholder string, redaction test fixture (.github#1142)
+265a0003c21088628aa8d647a323fac8c4fd10e5:imps/throughput.test.mjs:generic-api-key:64
+# made-up JWT with a truncated signature, redaction test fixture (.github#1142)
+4c8f1a7a2df7d1eeb6b7f35e921de8c20f744c68:imps/lib.test.mjs:jwt:1291
+# made-up JWT with a truncated signature, redaction test fixture (.github#1142)
+4c8f1a7a2df7d1eeb6b7f35e921de8c20f744c68:imps/lib.test.mjs:jwt:1343
+# made-up AWS key id, redaction test fixture (.github#1142)
+882a47086bc6ae74357b88ae7060b277c0d6f70e:imps/lib.test.mjs:aws-access-token:715
+# made-up placeholder string, redaction test fixture on an unmerged branch the weekly scan also reads (.github#1142)
+160757c685acce361b8b9d86d9e6940528f321cf:imps/timeouts.test.mjs:generic-api-key:61
+# made-up token of repeated digits, test fixture on an unmerged branch the weekly scan also reads (.github#1142)
+fd8d02ee5e9a23f3e5e2983af75235f66cdbb10f:imps/groom-lib.test.mjs:generic-api-key:129
+fd8d02ee5e9a23f3e5e2983af75235f66cdbb10f:imps/groom-lib.test.mjs:generic-api-key:158

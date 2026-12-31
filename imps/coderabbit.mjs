@@ -22,7 +22,7 @@ function crBlock(body, start, end) {
 export function crSkippedCommit(body = '', sha = '') {
     const block = crBlock(String(body), '<!-- This is an auto-generated comment: rate limited by coderabbit.ai -->',
         '<!-- end of auto-generated comment: rate limited by coderabbit.ai -->');
-    return Boolean(sha) && new RegExp(`between [0-9a-f]{40} and ${sha}\\b`).test(block);
+    return Boolean(sha) && new RegExp(`between [0-9a-f]{40} and ${sha}\\b`).test(block); // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- sha is the PR head SHA from the GitHub API (hex)
 }
 
 /** A clean incremental review posts no review object, only this: nothing actionable, and the commit it covered. */

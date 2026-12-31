@@ -96,6 +96,29 @@ test('an override that does not clear the alert is reverted: no stray package.js
     } finally { rmSync(join(wd, '..'), { recursive: true, force: true }); }
 });
 
+test('a package name that is not plain npm never reaches a command', () => {
+    const bad = ['a&calc', 'a|b', 'a;b', 'a b', 'a>b', '$(id)', 'a`id`', 'a%PATH%', 'a^b', 'a"b', '-g', '--prefix=x', '@s/-x', '@s/a&b', '../x', 'a\nb', ''];
+    const w = world({ afterUpdate: ['11.0.8'] });
+    const wd = tmp();
+    try {
+        const r = fixRepo({ slug: 'o/r', alerts: bad.map((name) => ({ ...alert, name })), sh: w.sh, workdir: wd });
+        assert.deepEqual(r.failed.map((a) => a.why), bad.map(() => 'name'));
+        assert.equal(w.calls.some((c) => c[0] === 'npm'), false);
+        assert.equal(r.pr, null);
+    } finally { rmSync(join(wd, '..'), { recursive: true, force: true }); }
+});
+
+test('scoped, dotted and legacy upper-case names are still fixed', () => {
+    for (const name of ['@babel/core', 'lodash.merge', 'JSONStream', 'under_score-9']) {
+        const w = world({ afterUpdate: ['11.0.8'] });
+        const wd = tmp();
+        try {
+            const r = fixRepo({ slug: 'o/r', alerts: [{ ...alert, name }], sh: w.sh, workdir: wd, dry: true });
+            assert.deepEqual([r.failed, r.fixed.map((a) => a.how)], [[], ['already']], name);
+        } finally { rmSync(join(wd, '..'), { recursive: true, force: true }); }
+    }
+});
+
 // The router-down cycle runs this on every machine, so the role is checked in the lane itself.
 test('a machine without the warlocks role never runs the lane', () => {
     const home = mkdtempSync(join(tmpdir(), 'lane-role-'));

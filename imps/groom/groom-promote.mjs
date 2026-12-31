@@ -37,7 +37,7 @@ export function unsafeCommand(cmd, repo) {
     const c = String(cmd || '').trim();
     if (!c) return 'empty command';
     const vol = `imp-nm-${escapeRe(repo)}`;
-    const re = new RegExp(
+    const re = new RegExp( // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- repo is escaped; the other parts are constants without nested repetition
         String.raw`^docker run --rm -v (?:\{wt\}:/{1,2}app|"\{wt\}:/{1,2}app")(?: -v ${vol}:/{1,2}app/node_modules)? -w /{1,2}app ${IMAGE} (?:sh -c "${INNER}"|${TOKENS})$`,
     );
     if (!re.test(c)) return 'not the sandboxed docker shape (worktree at /app, repo node_modules volume, allowlisted image, no host expansions)';

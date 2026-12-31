@@ -95,7 +95,7 @@ for (let step = 0; step < steps.length; step++) {
         waitForFreeVolumes(cmd, { maxMs: 90_000 });
         for (let attempt = 1; attempt <= 2; attempt++) {
             const fd = openSync(outPath, attempt === 1 ? 'wx' : 'w', 0o600);
-            const r = spawnSync(cmd, { cwd: run.worktree, shell: gateShell(), stdio: ['ignore', fd, fd], windowsHide: true, env: { ...process.env, MSYS_NO_PATHCONV: '1' } });
+            const r = spawnSync(cmd, { cwd: run.worktree, shell: gateShell(), stdio: ['ignore', fd, fd], windowsHide: true, env: { ...process.env, MSYS_NO_PATHCONV: '1' } }); // nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true -- runs the brief's own command; that is the tool's job
             closeSync(fd);
             status = r.status;
             spawnError = r.error;

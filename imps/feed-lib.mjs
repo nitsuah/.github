@@ -52,7 +52,7 @@ export function defines(text, name) {
     const code = text.replace(/\/\*[\s\S]*?\*\/|^\s*(?:\/\/|#).*$/gm, '');
     // A declaration starts its line, and a property follows `{`, `,` or the line start, so code in a trailing comment does not match.
     return [`^\\s*(?:[a-z]+\\s+)*(?:function\\*?|def|class|const|let|var)\\s+${n}(?![\\w$])`, `(?:^|[{,])\\s*${n}\\s*[:=]\\s*(?:async\\s*)?(?:function\\b|\\()`,
-        `^\\s*(?:(?:public|static|async)\\s+)*${n}\\s*\\([^)]*\\)[^;{}\\n]*\\{\\s*$`].some((re) => new RegExp(re, 'm').test(code));
+        `^\\s*(?:(?:public|static|async)\\s+)*${n}\\s*\\([^)]*\\)[^;{}\\n]*\\{\\s*$`].some((re) => new RegExp(re, 'm').test(code)); // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- n is escaped two lines above
 }
 
 // Not names a framework calls: decorated functions, and the HTTP methods a route file exports.
@@ -66,8 +66,8 @@ export function unusedAdditions(before = {}, after = {}) {
     const names = (t) => [...t.matchAll(TOP_LEVEL)].map((m) => m[1]);
     return Object.entries(after).filter(([f]) => before[f]).flatMap(([f, t]) => names(t).filter((n) => !names(before[f]).includes(n))).filter((n) => {
         const w = n.replace(/\$/g, () => '\\$');
-        const uses = all.replace(new RegExp(`(?:function\\*?|def|class|const|let|var)\\s+${w}(?![\\w$])|^\\s*(?:export\\s*\\{.*\\};?|["']?${w}["']?,?)\\s*$|module\\.exports.*`, 'gm'), '');
-        return !new RegExp(`(?<![\\w$])${w}(?![\\w$])`).test(uses);
+        const uses = all.replace(new RegExp(`(?:function\\*?|def|class|const|let|var)\\s+${w}(?![\\w$])|^\\s*(?:export\\s*\\{.*\\};?|["']?${w}["']?,?)\\s*$|module\\.exports.*`, 'gm'), ''); // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- w is a [\w$] identifier with $ escaped
+        return !new RegExp(`(?<![\\w$])${w}(?![\\w$])`).test(uses); // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- w is a [\w$] identifier with $ escaped
     });
 }
 
