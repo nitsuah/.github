@@ -60,7 +60,7 @@ export function isStale(behindBy, maxBehind = 20) {
     return Number(behindBy) > maxBehind;
 }
 
-const gh = (args) => execFileSync('gh', args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] }).trim();
+const gh = (args) => execFileSync('gh', args, { windowsHide: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] }).trim();
 const ghJson = (args) => JSON.parse(gh(args) || 'null');
 const errText = (e) => String(e.stderr || e.message);
 

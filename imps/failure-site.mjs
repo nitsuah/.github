@@ -7,7 +7,7 @@ import { join, resolve } from 'node:path';
 const ANSI = /\u001b\[[0-9;?]*[ -/]*[@-~]/g;
 const SOURCE = '(?:[mc]?[jt]sx?|py|ps1|sh)';
 // `a/b.js:3:7`, `file:///app/a/b.mjs:3:7`, `a/b.py:3:` and tsc's `a/b.ts(3,7)`.
-const SITE = new RegExp(`((?:file://)?(?:[A-Za-z]:)?[\\w./\\\\@\\[\\]-]*\\.${SOURCE})(?::(\\d+)|\\((\\d+),\\d+\\))`, 'g');
+const SITE = new RegExp(`((?:file://)?(?:[A-Za-z]:)?[\\w./\\\\@~\\[\\]-]*\\.${SOURCE})(?::(\\d+)|\\((\\d+),\\d+\\))`, 'g');
 const MAX_SITES = 2;
 const AROUND = 2;
 
@@ -21,12 +21,22 @@ function inTree(wt, raw) {
     return existsSync(full) && statSync(full).isFile() ? p : '';
 }
 
+// Drops the worktree's own prefix, so a space in it (`C:\Users\Jane Doe\...`) cannot cut the path in two.
+function relativeTo(wt, line) {
+    const root = resolve(wt).replaceAll('\\', '/');
+    let out = line.replaceAll('\\', '/');
+    for (const prefix of [`file:///${root}/`, `file://${root}/`, `${root}/`]) {
+        for (let i; (i = out.toLowerCase().indexOf(prefix.toLowerCase())) >= 0;) out = out.slice(0, i) + out.slice(i + prefix.length);
+    }
+    return out;
+}
+
 /** Where in the worktree a failing output points, first ones first. TAP's `location:` is the test's first line, not the failure. */
 export function failureSites(wt, output) {
     const sites = [];
     for (const line of String(output).replace(ANSI, '').split('\n')) {
         if (/^\s*location:/.test(line)) continue;
-        for (const m of line.matchAll(SITE)) {
+        for (const m of relativeTo(wt, line).matchAll(SITE)) {
             const file = inTree(wt, m[1]);
             const at = Number(m[2] || m[3]);
             if (!file || !at || sites.some((s) => s.file === file && Math.abs(s.line - at) <= AROUND)) continue;

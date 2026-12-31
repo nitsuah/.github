@@ -366,16 +366,16 @@ if (-not $SkipTask) {
     }
 
     # Add at-logon trigger (2 min delay) — same task, second trigger.
-    if ($LASTEXITCODE -eq 0) {
-        try {
-            $logon = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
-            $logon.Delay = 'PT2M'
-            $t = Get-ScheduledTask -TaskName $TaskName -ErrorAction Stop
-            Set-ScheduledTask -TaskName $TaskName -Trigger (@($t.Triggers) + $logon) -ErrorAction Stop | Out-Null
-            Write-Ok "added at-logon trigger to '$TaskName' (2 min delay)"
-        } catch {
-            Write-Hint "no at-logon trigger: $($_.Exception.Message) (hourly still runs)"
-        }
+    # Every path above that did not register the task has exited. Do not test $LASTEXITCODE here: after the cmdlet path it
+    # still holds the failed delete of a task that did not exist, so a fresh PC got no logon trigger.
+    try {
+        $logon = New-ScheduledTaskTrigger -AtLogOn -User "$env:USERDOMAIN\$env:USERNAME"
+        $logon.Delay = 'PT2M'
+        $t = Get-ScheduledTask -TaskName $TaskName -ErrorAction Stop
+        Set-ScheduledTask -TaskName $TaskName -Trigger (@($t.Triggers) + $logon) -ErrorAction Stop | Out-Null
+        Write-Ok "added at-logon trigger to '$TaskName' (2 min delay)"
+    } catch {
+        Write-Hint "no at-logon trigger: $($_.Exception.Message) (hourly still runs)"
     }
 
     & schtasks /Delete /TN $WatchName /F 2>$null | Out-Null

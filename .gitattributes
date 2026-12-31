@@ -1,1 +1,4 @@
-imps/keepboth.gitattributes text eol=lf
+# Git for Windows checks text out as CRLF by default. Kit sources and shell scripts stay LF on every machine,
+# so the desktops run the same bytes CI tests, and tests that read a source file match it.
+*.mjs text eol=lf
+*.sh text eol=lf

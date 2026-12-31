@@ -32,3 +32,30 @@ jobs:
           find imps -name '*.mjs' -not -path '*/node_modules/*' -not -path '*/fixtures/*' -not -path '*/memory/*' | sort | while read -r f; do
             node --check "$f" || exit 1
           done
+
+  # The desktops run Windows, so the kit is tested there too, with git's default CRLF checkout as on a real PC.
+  windows:
+    name: Imp kit tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+      - name: Run Imp kit unit tests
+        shell: bash
+        run: |
+          git config --global user.name ci && git config --global user.email ci@localhost
+          files=$(find imps -name '*.test.mjs' -not -path '*/node_modules/*' -not -path '*/fixtures/*' -not -path '*/memory/*' | sort)
+          node --test $files
+      - name: Parse every ps1 with Windows PowerShell 5.1
+        shell: powershell
+        run: ./imps/install/windows-smoke.test.ps1 -ParseOnly
+      - name: Install, check, run, update and uninstall with a throwaway home
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: ./imps/install/windows-smoke.test.ps1 -Branch $env:BRANCH

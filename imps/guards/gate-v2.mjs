@@ -61,7 +61,7 @@ export const smokeFiles = (paths = []) => paths.filter((p) => /\.(m?js|cjs)$/i.t
 
 // Runs inside the container: one node process per module so a module that exits or hangs cannot hide the rest.
 export const SMOKE_JS = `const { spawnSync } = require('node:child_process'); const { pathToFileURL } = require('node:url'); const { resolve } = require('node:path');
-for (const f of JSON.parse(process.argv[1])) { const r = spawnSync(process.execPath, ['--input-type=module', '-e', 'await import(' + JSON.stringify(pathToFileURL(resolve(f)).href) + ')'], { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, IMPS_HOME: '/tmp/imps-smoke' } });
+for (const f of JSON.parse(process.argv[1])) { const r = spawnSync(process.execPath, ['--input-type=module', '-e', 'await import(' + JSON.stringify(pathToFileURL(resolve(f)).href) + ')'], { windowsHide: true, encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, IMPS_HOME: '/tmp/imps-smoke' } });
   if (r.status) console.log('SMOKE-FAIL ' + f + ': ' + String(r.stderr).split('\\n').filter((l) => /Error|does not provide|Cannot find/.test(l)).slice(0, 2).join(' | ').slice(0, 300)); }`;
 
 /** Parses the container's stdout into reasons: only module-load failures count; a missing bare dependency does not. Pure. */

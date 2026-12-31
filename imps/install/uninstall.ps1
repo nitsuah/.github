@@ -53,3 +53,4 @@ if ($WipeState -and (Test-Path -LiteralPath $HomePath)) {
     Write-Host "kept state $HomePath (ledger/locks/logs/config)"
 }
 Write-Host 'uninstall done.'
+exit 0 # schtasks' "no such task" code is not a failed uninstall
