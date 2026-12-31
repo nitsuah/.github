@@ -29,7 +29,7 @@ function updateBranch(repo, number) {
     console.log(`Updated branch for ${repo}#${number}`);
     return true;
   } catch (e) {
-    console.error(`Failed to update ${repo}#${number}:`, e.message);
+    console.error('Failed to update %s#%s:', repo, number, e.message);
     return false;
   }
 }

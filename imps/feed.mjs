@@ -102,7 +102,7 @@ for (const f of state.fed.filter((x) => !x.outcome).sort(byChecked).slice(0, 20)
         f.outcome = fedOutcome({ ...i, labels: i.labels.map((l) => l.name) });
         // The gate found the copied command failing before any change: never copy that one again. felguard may have relabelled
         // the issue by now, so the comment decides (kryptos#401-404 all ran the same dead command).
-        if (f.outcome !== 'done' && i.comments.some((c) => c.body.startsWith('<!-- imp-brief-broken -->'))) Object.assign(f, { broken: true, outcome: 'failed' });
+        if (f.outcome !== 'done' && i.comments.some((c) => c.body.startsWith('<!-- imp-brief-broken -->'))) [f.broken, f.outcome] = [true, 'failed'];
         if (f.outcome) f.outcomeAt = f.checkedAt;
         // The work is still in TASKS.md or in the parent issue, and the feeder plans it afresh from there.
         if (!dry && f.outcome === 'failed' && i.state === 'OPEN' && i.labels.some((l) => l.name === SPLIT_LABEL)) {
@@ -426,7 +426,7 @@ async function feedRepo(repo) {
             try { gh(['issue', 'close', String(issue), '-R', `${owner}/${repo}`, '--reason', 'not planned', '--comment', 'The feeder could not finish filing this, so it is closed.']); } catch { /* reported below */ }
         }
         // Rolled back: still counts toward today's cap, but the task may be fed again and is not a brief failure.
-        if (rec) Object.assign(rec, { rolledBack: true, outcome: 'rolled-back', filing: undefined });
+        if (rec) [rec.rolledBack, rec.outcome, rec.filing] = [true, 'rolled-back', undefined];
         throw e;
     } finally { rmSync(dir, { recursive: true, force: true }); }
 }
