@@ -37,7 +37,7 @@ const TRAILER = 'Merged-by-agent: imp-pmo'; // matches merge-audit.yml: imp-[A-Z
 const BOTS_THAT_BLOCK = /^(coderabbitai|cursor|bugbot)(\[bot\])?$/i; // exact reviewer logins, not substrings
 
 const gh = (args, input) =>
-  execFileSync('gh', args, { encoding: 'utf8', input, maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] });
+  execFileSync('gh', args, { windowsHide: true, encoding: 'utf8', input, maxBuffer: 64 * 1024 * 1024, stdio: ['pipe', 'pipe', 'pipe'] });
 const ghJson = (args) => JSON.parse(gh(args) || 'null');
 // A gh failure is logged and counted, never silent: the run exits 1 so a blind pulse can't pass as green.
 let ghFailures = 0;
@@ -313,7 +313,7 @@ function merge(rs) {
         // risk:high needs risk-ack). Exit 0 = mergeable; anything else, including a crash, holds the PR.
         // The merge is bound to the commit the gate assessed (its `head`), not the head listed earlier.
         try {
-          const out = execFileSync(process.execPath, [BUGBOT, 'merge-check', `${r.full}#${p.number}`], { stdio: 'pipe', encoding: 'utf8' });
+          const out = execFileSync(process.execPath, [BUGBOT, 'merge-check', `${r.full}#${p.number}`], { windowsHide: true, stdio: 'pipe', encoding: 'utf8' });
           // The last object carrying "head", so a log line or a second object before it can't be read instead.
           const answer = lastJsonObject(out, 'head');
           gatedHead = answer ? JSON.parse(answer).head || null : null;

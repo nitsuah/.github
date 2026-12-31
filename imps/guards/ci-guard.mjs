@@ -158,7 +158,7 @@ export function main(env = process.env) {
     const number = Number(env.GUARD_PR);
     if (!slug || !Number.isInteger(number) || number < 1) throw new Error('GUARD_REPO and GUARD_PR are required');
     const run = (args) => {
-        const r = spawnSync('gh', args, { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
+        const r = spawnSync('gh', args, { windowsHide: true, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 });
         return { code: r.status ?? 1, out: String(r.stdout || '').trim(), err: String(r.stderr || r.error?.message || '').trim() };
     };
     // Read live: the event payload is stale on a re-run.

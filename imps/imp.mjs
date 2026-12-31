@@ -195,7 +195,7 @@ async function run() {
 
     {
         const text = readFileSync(o.brief, 'utf8');
-        const absent = missingFixSymbols(parseBrief(text).body, (n) => spawnSync('git', ['-C', wt, 'grep', '-qwF', n]).status !== 1);
+        const absent = missingFixSymbols(parseBrief(text).body, (n) => spawnSync('git', ['-C', wt, 'grep', '-qwF', n], { windowsHide: true }).status !== 1);
         if (absent.length) {
             const why = `"## The fix" names ${absent.map((n) => `\`${n}()\``).join(', ')}, which is not in the repo at the base. Name the real function, or say "add" when it is new`;
             update(id, { baseTest: { ...(rows().find((x) => x.id === id)?.baseTest || {}), broken: why } });

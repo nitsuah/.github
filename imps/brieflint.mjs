@@ -401,9 +401,9 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     for (const file of args) {
         const text = readFileSync(file, 'utf8');
         const repo = parseBrief(text).meta.repo;
-        const exists = repo ? (p) => spawnSync('git', ['-C', join(codeDir, repo), 'cat-file', '-e', `origin/main:${p.replace(/\/$/, '')}`]).status === 0 : undefined;
+        const exists = repo ? (p) => spawnSync('git', ['-C', join(codeDir, repo), 'cat-file', '-e', `origin/main:${p.replace(/\/$/, '')}`], { windowsHide: true }).status === 0 : undefined;
         const read = repo ? (p) => {
-            const r = spawnSync('git', ['-C', join(codeDir, repo), 'show', `origin/main:${p}`], { encoding: 'utf8' });
+            const r = spawnSync('git', ['-C', join(codeDir, repo), 'show', `origin/main:${p}`], { windowsHide: true, encoding: 'utf8' });
             return r.status === 0 ? r.stdout : null;
         } : undefined;
         const r = lintBrief(text, { exists, read });
