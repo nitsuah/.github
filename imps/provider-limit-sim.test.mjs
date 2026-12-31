@@ -100,6 +100,6 @@ test('a machine with no quota left claims nothing, and another machine takes the
     assert.equal(f.issue().comments.length, 1, 'only the brief: no claim comment');
     assert.deepEqual(f.issue().labels, ['imp:ready']);
     assert.equal(out.match(/"quota-spent"/g).length, 1, 'logged once');
-    await f.tick('desk2');
-    assert.ok(f.issue().comments.some((c) => c.body.includes('desk2')), 'desk2 claimed it');
+    const second = await f.tick('desk2');
+    assert.ok(f.issue().comments.some((c) => c.body.includes('desk2')), `desk2 claimed it; its cycle printed:\n${second}`);
 });
