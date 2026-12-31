@@ -54,7 +54,11 @@ try {
     Assert ((Tasks).Count -eq 2) 'still exactly two tasks'
 
     Step 'doctor'
+    # doctor wants the runner on origin/main; this one holds the branch under test, so call that main for this step.
+    & git -C $env:IMPS_RUNNER checkout -q -B main
+    & git -C $env:IMPS_RUNNER update-ref refs/remotes/origin/main HEAD
     Run 'doctor.ps1' @()
+    & git -C $env:IMPS_RUNNER checkout -q $Branch
 
     Step 'hourly wrapper, dry run'
     $env:IMPS_DRY_RUN = '1'
