@@ -64,7 +64,7 @@ const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function slotIn(cmd, files, slot) {
     const one = files.map(escapeRe).sort((a, b) => b.length - a.length).join('|');
     if (!one) return null;
-    const runs = cmd.match(new RegExp(`(?<![\\w./-])(?:${one})(?: (?:${one}))*(?![\\w./-])`, 'g')) || [];
+    const runs = cmd.match(new RegExp(`(?<![\\w./-])(?:${one})(?: (?:${one}))*(?![\\w./-])`, 'g')) || []; // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- file names are escaped with escapeRe
     return runs.length === 1 ? cmd.replace(runs[0], () => slot) : null;
 }
 
@@ -89,7 +89,7 @@ export function bestRecipe(briefs, repo, broken = []) {
     return all.find((r) => r.lint) || all[0] || null;
 }
 
-export const field = (text, name) => (String(text).match(new RegExp(`^\\W*${name}\\W*:\\**[ \\t]*(.+)$`, 'mi')) || [])[1]?.replace(/[`*]/g, '').trim() || '';
+export const field = (text, name) => (String(text).match(new RegExp(`^\\W*${name}\\W*:\\**[ \\t]*(.+)$`, 'mi')) || [])[1]?.replace(/[`*]/g, '').trim() || ''; // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- name is a constant label at every caller
 
 /** The picker's answer: { item, sources, test } or { none: reason }. */
 export function parsePick(text, count) {

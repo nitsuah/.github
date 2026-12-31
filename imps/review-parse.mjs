@@ -86,7 +86,7 @@ export function lastJsonObject(text = '', key = '') {
             else if (ch === '}' && --depth === 0) {
                 const obj = s.slice(start, i + 1);
                 // The key as a property (`"key":`), not merely as text inside a string value.
-                if (!key || new RegExp(`"${key}"\\s*:`).test(obj)) found.push(obj);
+                if (!key || new RegExp(`"${key}"\\s*:`).test(obj)) found.push(obj); // nosemgrep: javascript.lang.security.audit.detect-non-literal-regexp.detect-non-literal-regexp -- key is a constant at all callers; one passes an alternation on purpose
                 start = i; // the next candidate starts after this object
                 break;
             }

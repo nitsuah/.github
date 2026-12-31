@@ -30,7 +30,7 @@ test('redactSecrets blanks tokens, keys and credential assignments but leaves or
         'ANTHROPIC_API_KEY=sk-ant-api03-abcdefghijklmnopqrstuvwx',
         'password: "hunter2hunter2"',
         'NINEROUTER_KEY=abc123',
-        'AKIAABCDEFGHIJKLMNOP',
+        'AKIAABCDEFGHIJKLMNOP', // nosemgrep: generic.secrets.security.detected-aws-access-key-id-value.detected-aws-access-key-id-value -- made-up AWS key id used to test redaction gitleaks:allow
         'FAIL src/a.test.ts > renders 3 rows',
     ].join('\n'));
     assert.doesNotMatch(out, /ghp_abc|abcdefghijklmnopqrstuvwxyz0123|sk-ant|hunter2|abc123|AKIAABC/);
@@ -61,7 +61,7 @@ test('extractFailureDiagnostic strips ANSI and does not guess assertion causes',
     assert.equal(lint.rule, 'no-unused-vars');
 
     assert.equal(lint.message, undefined, 'raw ESLint message text is not retained in the public diagnostic');
-    const longToken = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJlMTIzNDU2Nzg5MA';
+    const longToken = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJlMTIzNDU2Nzg5MA'; // nosemgrep: generic.secrets.security.detected-jwt-token.detected-jwt-token -- made-up JWT (truncated signature) used to test redaction gitleaks:allow
     const long = extractFailureDiagnostic('not ok 3 - ' + 'x'.repeat(110) + longToken, 'run-long');
     assert.doesNotMatch(long.test, /eyJ|alice/, 'redaction occurs before the test-name cap');
 
@@ -156,7 +156,7 @@ test('failureDiagnosticSummary includes only recognized diagnostics from failed 
 });
 
 test('sanitizeDiagnostic redacts JWTs and normalizes private absolute paths', () => {
-    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJlMTIzNDU2Nzg5MA';
+    const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJhbGljZSJ9.c2lnbmF0dXJlMTIzNDU2Nzg5MA'; // nosemgrep: generic.secrets.security.detected-jwt-token.detected-jwt-token -- made-up JWT (truncated signature) used to test redaction gitleaks:allow
     const unix = sanitizeDiagnostic({
         test: 'not ok 1 - ' + jwt,
         file: '/home/alice/code/repo/src/foo.js',

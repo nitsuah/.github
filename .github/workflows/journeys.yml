@@ -87,7 +87,7 @@ jobs:
         run: echo "dir=$GITHUB_WORKSPACE" >> "$GITHUB_OUTPUT"
 
       - name: Install
-        run: ${{ inputs.setup }}
+        run: ${{ inputs.setup }} # nosemgrep: yaml.github-actions.security.run-shell-injection.run-shell-injection -- caller supplies the whole setup command; job has contents: read
 
       - name: Fetch journey kit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -112,7 +112,7 @@ jobs:
       - name: Run journeys
         id: run
         continue-on-error: true
-        run: ${{ inputs.command }}
+        run: ${{ inputs.command }} # nosemgrep: yaml.github-actions.security.run-shell-injection.run-shell-injection -- caller supplies the whole journey command; job has contents: read
         env:
           CI: 'true'
 
