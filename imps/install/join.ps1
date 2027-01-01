@@ -176,7 +176,7 @@ elseif ($From) { Copy-OldState $From $HomePath $CodePath }
 if ($workerConfig -or ($Main -and (Test-Path -LiteralPath $configPath))) { Ok "kept $configPath" }
 elseif ($Main) {
     # No `roles`: every loop runs here.
-    [ordered]@{ rsi = $false; feed = $true; tastemaker = $true; split = $true; heartbeat = $true; labelWatch = $true; cooldownMs = $cooldown; dailyCap = 150; concurrency = 2; concurrencyBurst = 0; owners = $Owners; codePath = $CodePath } |
+    [ordered]@{ rsi = $false; feed = $true; feedPaused = $false; feedDailyCap = 8; tastemaker = $true; split = $true; heartbeat = $true; labelWatch = $true; cooldownMs = $cooldown; dailyCap = 150; concurrency = 2; concurrencyBurst = 0; owners = $Owners; codePath = $CodePath } |
         ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding utf8NoBOM
     Ok "wrote $configPath (every role)"
 }
