@@ -45,7 +45,7 @@ irm https://raw.githubusercontent.com/nitsuah/.github/main/imps/bootstrap.ps1 -O
 powershell -ExecutionPolicy Bypass -File $HOME\imps-bootstrap.ps1 -Main
 ```
 
-It needs `code\9router\.env` and, in that 9router, a model combo named `MAX` and a key: copy the `.env` and import the database exported from another full machine, or make new ones. For a worker:
+It needs `code\9router\.env` and, in that 9router, a model combo named `MAX` and a key: copy the `.env` and import the database exported from another full machine, or make new ones. 9router runs as a pinned release that only this PC can reach (`code\9router\docker-compose.override.yml`). To let workers use it, delete the `ports` line there and run `docker compose up -d`. To take a newer release, change the pins in `install/router-here.ps1`, delete that file and run `-Main` again. For a worker:
 
 ```powershell
 irm https://raw.githubusercontent.com/nitsuah/.github/main/imps/bootstrap.ps1 -OutFile $HOME\imps-bootstrap.ps1

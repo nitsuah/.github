@@ -1,5 +1,9 @@
 # Dot-sourced by join.ps1 -Main: run 9router on this PC from its own compose file. It never makes, reads or prints a
 # secret: .env comes from the old main PC, by hand. Uses Ok, Bad and Note from join.ps1.
+# 9router is third-party code that holds every provider key, so nothing newer runs until these change here. v0.6.13.
+$RouterCommit = '42a5751f63e938d7d5159a2c5f6882ac182c5c66'
+$RouterImage = 'decolua/9router@sha256:aef0a6ed8ebdbd644eb5343c240524d14a58480ab09939797d8862bab9e70a5b'
+$HeadroomImage = 'ghcr.io/chopratejas/headroom@sha256:50b85d8e320cfcdf1b38919bb7ae067b93ff7a8de0a93f05b2c1246370200d1c'
 function Start-RouterHere([string]$Dir, [string]$Url, [bool]$Look) {
     $envFile = Join-Path $Dir '.env'
     if ($Look) {
@@ -9,12 +13,24 @@ function Start-RouterHere([string]$Dir, [string]$Url, [bool]$Look) {
     if (-not (Test-Path -LiteralPath (Join-Path $Dir 'docker-compose.yml'))) {
         & git clone -q https://github.com/decolua/9router.git $Dir
         if ($LASTEXITCODE -ne 0) { Bad 'could not clone 9router' "Delete $Dir if it is half-made, then rerun."; return }
+        & git -C $Dir checkout -q $RouterCommit
+        if ($LASTEXITCODE -ne 0) { Bad 'could not check out the pinned 9router' "Delete $Dir, then rerun."; return }
     }
     if (-not (Test-Path -LiteralPath $envFile)) { Bad 'no .env for 9router' "Copy code\9router\.env from the old main PC to $envFile yourself (it holds secrets: USB stick or a private share, not chat or mail), then rerun."; return }
     $override = Join-Path $Dir 'docker-compose.override.yml'
     if (-not (Test-Path -LiteralPath $override)) {
         # 9router holds a streamed reply until its first visible text, up to 45 s per combo level; imps time out on that.
-        "services:`n  9router:`n    environment:`n      EMPTY_PEEK_DEADLINE_MS: `"4000`"`n" | Set-Content -LiteralPath $override -Encoding utf8NoBOM
+        # Only this PC can reach it; a worker needs the `ports` line removed (README).
+        @"
+services:
+  9router:
+    image: $RouterImage
+    ports: !override ["127.0.0.1:20128:20128"]
+    environment:
+      EMPTY_PEEK_DEADLINE_MS: "4000"
+  headroom:
+    image: $HeadroomImage
+"@ | Set-Content -LiteralPath $override -Encoding utf8NoBOM
     }
     & docker compose --project-directory $Dir up -d
     if ($LASTEXITCODE -ne 0) { Bad '9router did not start' "Read the docker output above; port 20128 must be free."; return }
