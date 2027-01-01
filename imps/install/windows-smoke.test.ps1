@@ -57,7 +57,11 @@ try {
     # doctor wants the runner on origin/main; this one holds the branch under test, so call that main for this step.
     & git -C $env:IMPS_RUNNER checkout -q -B main
     & git -C $env:IMPS_RUNNER update-ref refs/remotes/origin/main HEAD
+    # doctor also wants a clone of every repo with ready work, and the live queue is not this test's business: stand-ins for now.
+    $standIns = @(& gh search issues --owner nitsuah --state open --label imp:ready --limit 100 --json repository --jq '.[].repository.name' | Sort-Object -Unique | ForEach-Object { Join-Path $env:IMPS_CODE $_ } | Where-Object { -not (Test-Path -LiteralPath $_) })
+    foreach ($d in $standIns) { New-Item -ItemType Directory -Path $d | Out-Null }
     Run 'doctor.ps1' @()
+    foreach ($d in $standIns) { Remove-Item -LiteralPath $d }
     & git -C $env:IMPS_RUNNER checkout -q $Branch
 
     Step 'hourly wrapper, dry run'

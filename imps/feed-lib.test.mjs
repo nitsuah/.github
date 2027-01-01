@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FEED_DEFAULTS, buildBrief, criticPrompt, draftPrompt, draftProblems, pickPrompt, testPrompt, feedHold, fedOutcome, parseVerdict, pauseReason, repoPaused, defines, testProblems, unusedAdditions, epicDone } from './feed-lib.mjs';
+import { taskKey } from './feed-tasks.mjs';
+import { FEED_DEFAULTS, fedElsewhere, buildBrief, criticPrompt, draftPrompt, draftProblems, pickPrompt, testPrompt, feedHold, fedOutcome, parseVerdict, pauseReason, repoPaused, defines, testProblems, unusedAdditions, epicDone } from './feed-lib.mjs';
 
 test('feedHold stops on a full queue, the cap, an open circuit or a failing router', () => {
     const now = Date.parse('2026-12-02T08:00:00Z');
@@ -162,4 +163,13 @@ test('a paused repo says which issues failed and what lifts the pause (#1113)', 
     assert.equal(pauseReason([f(4, 'failed'), f(7, 'failed', { outcomeAt: '2026-12-09T12:30:00Z' })], 'fire', now), 'paused: 2 of its last 3 fed issues failed (#4, #7); lifts 2026-12-12T12:30Z');
     assert.equal(pauseReason([f(4, 'failed'), f(7, 'failed'), f(8, ''), f(9, '')], 'fire', now), 'paused: 2 of its last 3 fed issues failed (#4, #7); lifts 2026-12-12T08:00Z, or sooner if #8, #9 close as done');
     assert.doesNotMatch(pauseReason([f(4, 'failed'), f(7, 'failed'), f(8, '')], 'fire', now), /sooner/, 'one more done still leaves two failures in the last three');
+});
+
+test('fedElsewhere learns what another machine filed from the issues themselves, once', () => {
+    const fed = (number, source, over = {}) => ({ number, title: `t${number}`, created_at: '2027-01-01T00:00:00Z', body: `Why.\n\n${source}\n\nFiled by the imps feeder.`, ...over });
+    const issues = [fed(1, 'From TASKS.md: Add a **cache** (#9)'), fed(2, 'Part of #40.'), fed(3, 'Part of #41.'), fed(4, 'No test file covers `app/a.js`.'), fed(5, 'One slice of a TASKS.md item: Big thing'),
+        fed(6, 'From TASKS.md: known already'), fed(7, 'From TASKS.md: a PR', { pull_request: {} }), { number: 8, title: 'by hand', body: 'From TASKS.md: x' }, { number: 9, title: 'no body', body: null }];
+    const got = fedElsewhere(issues, 'fire', [{ repo: 'fire', issue: 6 }, { repo: 'vhs', issue: 1 }], new Set([41]));
+    assert.deepEqual(got.map((f) => [f.issue, f.key]), [[1, taskKey('Add a cache')], [2, 'issue-40'], [3, 'epic-41'], [4, taskKey('app/a.js')], [5, taskKey('Big thing')]]);
+    assert.ok(got.every((f) => f.repo === 'fire' && f.outcome === ''));
 });

@@ -1,6 +1,7 @@
 // Feeder, part 2: check a draft, build the brief, the feed holds and outcomes, and the model prompts.
 // A draft that fails any check is dropped with its reason, never filed "held".
 // Pure (no network, no disk). Tested in feed-lib.test.mjs; the loop is feed.mjs (.github#535).
+import { taskKey } from './feed-tasks.mjs';
 
 export const RETRY_TRIES = 3;
 /** A refusal record after one more refusal: the count and the last reasons, so the next try is told what went wrong. */
@@ -137,6 +138,18 @@ export function buildBrief({ repo, issue, draft, pick, recipe, testExists }) {
         '## Tests', `${testExists ? 'Add to' : 'Create'} \`${pick.test}\`${testExists ? ', using its existing helpers' : ', in the style of the tests beside it'}:`, ...draft.tests, '',
         '## Done when', 'The commands above pass and only the files in `allow:` change. No dependency or CHANGELOG edits.',
     ].join('\n');
+}
+
+const FED_FROM = [[/^Part of #(\d+)\.$/, (m, epics) => `${epics.has(Number(m[1])) ? 'epic' : 'issue'}-${m[1]}`], [/^(?:One slice of a TASKS\.md item|From TASKS\.md): (.+)$/, (m) => taskKey(m[1])], [/^No test file covers `(.+)`\.$/, (m) => taskKey(m[1])]];
+
+/** Records for issues the feeder filed in `repo` from another machine: read from the source line every fed issue carries (feed.mjs). `epics`: numbers of the open epics. */
+export function fedElsewhere(issues = [], repo, fed = [], epics = new Set()) {
+    const known = new Set(fed.filter((f) => f.repo === repo).map((f) => f.issue));
+    return issues.filter((i) => !i.pull_request && !known.has(i.number) && /^Filed by the imps feeder\.\s*$/m.test(String(i.body || ''))).flatMap((i) => {
+        // Last match: the reason above the source line is free text.
+        const key = String(i.body).split(/\r?\n/).flatMap((l) => FED_FROM.flatMap(([re, k]) => { const m = l.trim().match(re); return m ? [k(m, epics)] : []; })).at(-1);
+        return key ? [{ repo, issue: i.number, key, title: i.title, at: i.created_at, outcome: '', elsewhere: true }] : [];
+    });
 }
 
 /** Why the feeder should not file anything now, or null. Feeding a failing router only burns issues. */

@@ -6,11 +6,13 @@
 //   node imps/fleet-stop.mjs off               every machine resumes: closes it
 //   node imps/fleet-stop.mjs local on|off      this machine only (~/.imps/STOP or IMPS_STOP=1), no GitHub needed
 //
+// One machine from anywhere: `on --machine NAME`, `off --machine NAME`, or open an issue titled `imps stop: NAME`.
+//
 // Fleet stop: an open issue in the kit repo titled `imps fleet stop` by the owner or a config `stopAuthors` login.
 // Anyone else's is ignored. When GitHub cannot be read the answer is "stopped", and the next tick asks again.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { homedir, hostname } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DEFAULTS } from './defaults.mjs';
@@ -23,7 +25,10 @@ const MAX_PAGES = 10;
 const homeDir = (env) => env.IMPS_HOME || join(homedir(), '.imps');
 export const stopFile = (env = process.env) => join(homeDir(env), 'STOP');
 export const stopAuthors = (config = {}) => [...new Set([DEFAULTS.owner, ...[config.stopAuthors ?? []].flat()].map((a) => String(a).trim().toLowerCase()).filter(Boolean))];
-const isStopTitle = (title) => String(title ?? '').trim().replace(/\s+/g, ' ').toLowerCase() === STOP_TITLE;
+const tidy = (title) => String(title ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+export const machineStopTitle = (machine) => `imps stop: ${machine}`;
+// Same order as runner.mjs resolveMachine, which imports too much to load here.
+const thisMachine = (config = {}, env = process.env) => (env.IMPS_MACHINE || '').trim() || config.machine || hostname();
 
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 export function ghRun(args) {
@@ -42,9 +47,10 @@ export function localStop(env = process.env) {
     return existsSync(file) ? `${file} exists` : null;
 }
 
-/** The open stop issues by trusted authors. Throws when GitHub cannot be read. */
-export function stopIssues({ run = ghRun, repo = DEFAULTS.kitRepo, authors = stopAuthors() } = {}) {
+/** The open stop issues by trusted authors: the fleet's, or the ones with these `titles`. Throws when GitHub cannot be read. */
+export function stopIssues({ run = ghRun, repo = DEFAULTS.kitRepo, authors = stopAuthors(), titles = [STOP_TITLE] } = {}) {
     const found = [];
+    const wanted = new Set(titles.map(tidy));
     for (const author of authors) {
         for (let page = 1; ; page++) {
             if (page > MAX_PAGES) throw new Error(`more than ${MAX_PAGES * 100} open issues by ${author}`);
@@ -52,14 +58,14 @@ export function stopIssues({ run = ghRun, repo = DEFAULTS.kitRepo, authors = sto
             if (r.code) throw new Error(String(r.err || r.out || `gh exit ${r.code}`).trim().slice(0, 200));
             const list = JSON.parse(r.out);
             if (!Array.isArray(list)) throw new Error('GitHub did not answer with an issue list');
-            found.push(...list.filter((i) => !i.pull_request && isStopTitle(i.title) && String(i.user?.login || '').toLowerCase() === author));
+            found.push(...list.filter((i) => !i.pull_request && wanted.has(tidy(i.title)) && String(i.user?.login || '').toLowerCase() === author));
             if (list.length < 100) break;
         }
     }
     return found;
 }
 
-/** { stopped, source: 'local' | 'github' | 'unreadable', why }. `fresh: false` may reuse a recent "running" answer. */
+/** { stopped, source: 'local' | 'github' | 'machine' | 'unreadable', why }. `fresh: false` may reuse a recent "running" answer. */
 export function stopState({ run = ghRun, env = process.env, config = homeConfig(env), fresh = true, now = Date.now() } = {}) {
     const local = localStop(env);
     if (local) return { stopped: true, source: 'local', why: local };
@@ -72,8 +78,10 @@ export function stopState({ run = ghRun, env = process.env, config = homeConfig(
         } catch { /* ask GitHub */ }
     }
     try {
-        const [issue] = stopIssues({ run, repo, authors: stopAuthors(config) });
-        if (issue) return { stopped: true, source: 'github', why: `${repo}#${issue.number} is open` };
+        const mine = machineStopTitle(thisMachine(config, env));
+        const found = stopIssues({ run, repo, authors: stopAuthors(config), titles: [STOP_TITLE, mine] });
+        const issue = found.find((i) => tidy(i.title) === STOP_TITLE) || found[0];
+        if (issue) return { stopped: true, source: tidy(issue.title) === STOP_TITLE ? 'github' : 'machine', why: `${repo}#${issue.number} is open` };
     } catch (e) {
         return { stopped: true, source: 'unreadable', why: `could not read ${repo} issues: ${String(e.message).slice(0, 200)}` };
     }
@@ -91,7 +99,11 @@ export function stopGate(name, { argv = process.argv.slice(2), print = console.l
 }
 
 export function main(argv = process.argv.slice(2), { run = ghRun, env = process.env, config = homeConfig(env), print = console.log } = {}) {
-    const [cmd, ...rest] = argv;
+    const at = argv.indexOf('--machine');
+    const machine = at < 0 ? '' : String(argv[at + 1] || '').trim();
+    if (at >= 0 && (!machine || machine.startsWith('--'))) { print('--machine needs a name'); return 2; }
+    const [cmd, ...rest] = at < 0 ? argv : argv.toSpliced(at, 2);
+    const title = machine ? machineStopTitle(machine) : STOP_TITLE;
     const repo = config.kitRepo || DEFAULTS.kitRepo;
     const authors = stopAuthors(config);
     if (cmd === 'status') {
@@ -115,25 +127,25 @@ export function main(argv = process.argv.slice(2), { run = ghRun, env = process.
             print(`not stopped: gh is signed in as "${login || 'unknown'}", and only an issue by ${authors.join(' or ')} stops the fleet`);
             return 1;
         }
-        const r = run(['issue', 'create', '-R', repo, '--title', STOP_TITLE, '--body', rest.join(' ') || 'Stop every imps machine. Close this issue to resume.']);
-        print(r.code ? `not stopped: ${String(r.err || r.out).trim()}` : `fleet stop opened: ${r.out.trim()}`);
+        const r = run(['issue', 'create', '-R', repo, '--title', title, '--body', rest.join(' ') || `Stop ${machine ? `the imps machine ${machine}` : 'every imps machine'}. Close this issue to resume.`]);
+        print(r.code ? `not stopped: ${String(r.err || r.out).trim()}` : `${machine ? `stop for ${machine}` : 'fleet stop'} opened: ${r.out.trim()}`);
         return r.code ? 1 : 0;
     }
     if (cmd === 'off') {
         let issues;
-        try { issues = stopIssues({ run, repo, authors }); } catch (e) { print(`cannot read ${repo}: ${e.message}`); return 1; }
+        try { issues = stopIssues({ run, repo, authors, titles: [title] }); } catch (e) { print(`cannot read ${repo}: ${e.message}`); return 1; }
         let failed = 0;
         for (const i of issues) {
             const r = run(['issue', 'close', String(i.number), '-R', repo]);
             if (r.code) failed++;
             print(r.code ? `could not close ${repo}#${i.number}: ${String(r.err).trim()}` : `closed ${repo}#${i.number}`);
         }
-        if (!issues.length) print('no open fleet stop');
+        if (!issues.length) print(machine ? `no open stop for ${machine}` : 'no open fleet stop');
         const local = localStop(env);
         if (local) print(`this machine is still stopped locally: ${local}`);
         return failed ? 1 : 0;
     }
-    print('usage: node imps/fleet-stop.mjs status | on ["reason"] | off | local on|off');
+    print('usage: node imps/fleet-stop.mjs status | on ["reason"] [--machine NAME] | off [--machine NAME] | local on|off');
     return 2;
 }
 
