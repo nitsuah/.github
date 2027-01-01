@@ -31,6 +31,7 @@ if ($Main -and ($LocalModel -or $RouterUrl)) { Write-Host '-Main runs its own 9r
 if ($From -and -not ($Main -and (Test-Path -LiteralPath (Join-Path $From 'imps-home/config.json')))) { Write-Host "-From needs -Main and a folder made by install/handoff.ps1 (no imps-home/config.json in $From)." -ForegroundColor Red; exit 1 }
 if (-not $Skip) { $Skip = @('9router') + @(if (-not $Main) { 'security-program' }) }
 . (Join-Path $PSScriptRoot 'router-here.ps1')
+$RouterNew = $false # set by Start-RouterHere when it makes the .env
 $bad = 0
 function Ok($m) { Write-Host "  ok   $m" -ForegroundColor Green }
 function Bad($m, $fix) { Write-Host "  MISS $m" -ForegroundColor Red; Write-Host "       $fix"; $script:bad++ }
@@ -149,6 +150,8 @@ if ($LocalModel) {
     # The CLI assumes a far larger window than a local model has, and the model would silently cut the prompt.
     if ($node.MODEL_NODE_CONTEXT) { Set-UserEnv 'IMPS_CLI_CONTEXT_TOKENS' $node.MODEL_NODE_CONTEXT; $env:IMPS_CLI_CONTEXT_TOKENS = $node.MODEL_NODE_CONTEXT }
 }
+$import = "In $url, sign in and import the database exported from another full PC (same page: Export), or add your providers, a combo named MAX and an API key; then rerun."
+if ($RouterNew) { Write-Host "  MISS 9router is running but empty.`n       $import" -ForegroundColor Red; exit 1 }
 if (-not $env:NINEROUTER_KEY) { $env:NINEROUTER_KEY = Get-UserEnv 'NINEROUTER_KEY' }
 if (-not $env:NINEROUTER_KEY) {
     $env:NINEROUTER_KEY = [Net.NetworkCredential]::new('', (Read-Host '9router key (hidden)' -AsSecureString)).Password
@@ -156,7 +159,6 @@ if (-not $env:NINEROUTER_KEY) {
 $code = 0
 $auth = @{ 'x-api-key' = $env:NINEROUTER_KEY; Authorization = "Bearer $env:NINEROUTER_KEY" }
 try { $models = Invoke-WebRequest "$url/v1/models" -Headers $auth -TimeoutSec 15 -SkipHttpErrorCheck; $code = [int]$models.StatusCode } catch { $code = 0 }
-$import = "In $url, sign in and import the database backup you exported on the old main PC (same page: Export); then rerun."
 if ($code -in 401, 403) {
     Set-UserEnv 'NINEROUTER_KEY' $null; $env:NINEROUTER_KEY = $null
     Write-Host '  MISS the router refused that key. Rerun and type it again.' -ForegroundColor Red
