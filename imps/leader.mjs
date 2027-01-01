@@ -24,6 +24,7 @@ const SKEW_MS = 3 * 60_000; // join.ps1 allows clocks 2 minutes apart: stop lead
 const LOOK_MS = 5 * 60_000; // a standby asks GitHub at most this often
 const SETTLE_MS = 4000; // as claim-race.mjs: two machines can take an expired lead at once, and the last write keeps it
 const YIELD_MS = 60 * 60_000;
+const ROUTER_YIELD_MS = 75 * 60_000; // longer than the hourly tick, so a standby that only ticks hourly gets its turn
 export const LEADER_LEASE = {
     label: 'imps:leader', title: 'imps leader', about: 'The imps machine that files, reviews and merges; the others stand by',
     note: 'This machine files, reviews and merges for the fleet; the others stand by and one takes over when this expires. Close this issue to hold a new election.',
@@ -34,19 +35,24 @@ const thisMachine = (config, env) => (env.IMPS_MACHINE || '').trim() || config.m
 const read = (env) => { try { return existsSync(leaderFile(env)) ? JSON.parse(readFileSync(leaderFile(env), 'utf8')) : {}; } catch { return {}; } };
 const iso = (ms) => new Date(ms).toISOString();
 
-/** Step down: close this machine's lead, if it has it. `yieldMs`: do not stand again for that long. */
+const release = (run, env, config) => releaseLease({ gh: run, repo: config.kitRepo || DEFAULTS.kitRepo, holder: thisMachine(config, env), kind: LEADER_LEASE });
+
+/** Step down: close this machine's lead, if it has it. `yieldMs`: do not stand again for that long; elect() retries a failed close. */
 export function stepDown({ run = ghRun, env = process.env, config = homeConfig(env), now = Date.now(), yieldMs = YIELD_MS } = {}) {
-    writeLockAtomic(leaderFile(env), { leading: false, checkedAt: iso(now), ...(yieldMs ? { yieldUntil: iso(now + yieldMs) } : {}) });
-    return releaseLease({ gh: run, repo: config.kitRepo || DEFAULTS.kitRepo, holder: thisMachine(config, env), kind: LEADER_LEASE });
+    const state = { leading: false, checkedAt: iso(now), ...(yieldMs ? { yieldUntil: iso(now + yieldMs) } : {}) };
+    writeLockAtomic(leaderFile(env), state);
+    const r = release(run, env, config);
+    if (!r.ok) writeLockAtomic(leaderFile(env), { ...state, unreleased: true });
+    return r;
 }
 
 /**
  * For a dispatcher that gave up on its 9router: a leader that cannot file or review lets another full machine do it. With no other
- * machine it leads again after half an hour. Returns true when it stepped down.
+ * machine it leads again after 75 minutes. Returns true when it stepped down.
  */
 export function routerLost({ run = ghRun, env = process.env, config = homeConfig(env), now = Date.now() } = {}) {
     if (!electionOn(config, env) || read(env).leading !== true) return false;
-    stepDown({ run, env, config, now, yieldMs: YIELD_MS / 2 });
+    stepDown({ run, env, config, now, yieldMs: ROUTER_YIELD_MS });
     return true;
 }
 
@@ -68,7 +74,10 @@ export function elect({ run = ghRun, env = process.env, config = homeConfig(env)
             save({ leading: false });
             return { leading: false, why: `stopped (${stop.source})` };
         }
-        if (Date.parse(was.yieldUntil) > now) return { leading: false, why: `stepped down until ${was.yieldUntil}` };
+        if (Date.parse(was.yieldUntil) > now) {
+            if (was.unreleased && release(run, env, config).ok) writeLockAtomic(leaderFile(env), { ...was, unreleased: undefined });
+            return { leading: false, why: `stepped down until ${was.yieldUntil}` };
+        }
         if (wasLeading && Date.parse(was.until) - now > RENEW_BELOW_MS) return { leading: true };
         if (was.leading === false && was.holder && now - Date.parse(was.checkedAt) < LOOK_MS && Date.parse(was.until) > now) return { leading: false, holder: was.holder };
         const holder = thisMachine(config, env);
@@ -81,6 +90,12 @@ export function elect({ run = ghRun, env = process.env, config = homeConfig(env)
             lease = findLeases(run, repo, LEADER_LEASE.label)?.[0]?.lease ?? null;
         }
         const mine = got.ok && lease?.holder === holder;
+        const since = read(env).yieldUntil; // another process of this machine stepped down while this one asked GitHub
+        if (Date.parse(since) > now) {
+            const freed = release(run, env, config).ok;
+            if (!freed) writeLockAtomic(leaderFile(env), { ...read(env), unreleased: true });
+            return { leading: false, why: `stepped down until ${since}` };
+        }
         save({ leading: mine, holder: lease?.holder ?? null, until: lease ? iso(Date.parse(lease.expiresAt) - (mine ? SKEW_MS : 0)) : iso(now) });
         const event = mine && !wasLeading ? 'leader-elected' : !mine && wasLeading ? 'leader-lost' : undefined;
         return { leading: mine, holder: lease?.holder ?? null, ...(event ? { event } : {}) };

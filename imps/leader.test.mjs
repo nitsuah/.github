@@ -188,21 +188,44 @@ test('release hands over and holds off for an hour; status names the leader', (t
     assert.ok(existsSync(join(b.home, 'leader.json')) && JSON.parse(readFileSync(join(b.home, 'leader.json'), 'utf8')).leading);
 });
 
-test('a leader whose 9router is gone hands over; alone, it leads again after half an hour', (t) => {
+test('a leader whose 9router is gone hands over; alone, it leads again after 75 minutes', (t) => {
     const gh = github();
     const [a, b] = [machine(t, gh, 'DESK-A'), machine(t, gh, 'DESK-B')];
-    const lost = (m, now) => routerLost({ run: gh.run, env: m.env, config: m.cfg, now });
+    const lost = (m, now, on = gh) => routerLost({ run: on.run, env: m.env, config: m.cfg, now });
     assert.equal(a.tick(T0).leading, true);
     assert.equal(b.tick(T0).leading, false);
     assert.equal(lost(b, T0), false, 'a standby has nothing to hand over');
     assert.equal(lost(a, T0 + 11 * MIN), true);
-    assert.equal(a.tick(T0 + 12 * MIN).leading, false, 'it does not take the lead straight back');
-    assert.equal(b.tick(T0 + 13 * MIN).leading, true);
-    assert.equal(a.tick(T0 + 50 * MIN).leading, false, 'the new leader keeps it');
+    assert.equal(a.tick(T0 + 60 * MIN).leading, false, 'its next hourly tick does not take the lead back');
+    assert.equal(b.tick(T0 + 61 * MIN).leading, true);
+    assert.equal(a.tick(T0 + 90 * MIN).leading, false, 'the new leader keeps it');
 
     const alone = github();
     const c = machine(t, alone, 'DESK-C');
     c.tick(T0);
-    lost(c, T0 + 11 * MIN);
-    assert.equal(c.tick(T0 + 42 * MIN).leading, true);
+    lost(c, T0 + 11 * MIN, alone);
+    assert.equal(alone.issues.filter((i) => i.state === 'open').length, 0, 'its lead is closed');
+    assert.equal(c.tick(T0 + 87 * MIN).leading, true);
+});
+
+test('a hand-over GitHub refused is tried again at the next tick', (t) => {
+    const gh = github();
+    const [a, b] = [machine(t, gh, 'DESK-A'), machine(t, gh, 'DESK-B')];
+    a.tick(T0);
+    gh.down = true;
+    routerLost({ run: gh.run, env: a.env, config: a.cfg, now: T0 + 11 * MIN });
+    gh.down = false;
+    assert.equal(b.tick(T0 + 12 * MIN).leading, false, 'the lead is still open');
+    assert.equal(a.tick(T0 + 15 * MIN).leading, false);
+    assert.equal(b.tick(T0 + 20 * MIN).leading, true);
+});
+
+test('a step-down during an election of the same machine stands', (t) => {
+    const gh = github();
+    const a = machine(t, gh, 'DESK-A');
+    const r = a.tick(T0, () => stepDown({ run: gh.run, env: a.env, config: a.cfg, now: T0 }));
+    assert.equal(r.leading, false);
+    assert.equal(a.leads(T0), false);
+    assert.equal(gh.issues.filter((i) => i.state === 'open').length, 0);
+    assert.equal(a.tick(T0 + 5 * MIN).leading, false);
 });
