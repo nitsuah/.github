@@ -31,9 +31,21 @@ pwsh -File $env:LOCALAPPDATA\imps-runner\imps\update.ps1    # pull latest kit in
 pwsh -File $env:LOCALAPPDATA\imps-runner\imps\uninstall.ps1 # remove tasks; keeps state
 ```
 
-## Add a worker machine (Windows)
+## Add a machine (Windows)
 
-One **control** machine files, grooms, reviews and merges; every other machine only runs imps from the same GitHub queue. On the new PC, in the PowerShell it came with (not as Administrator):
+Add as many as you like, in any order; none is special and none has to be told about the others. Two kinds:
+
+- **Full** (`-Main`): its own 9router, every loop. Full machines elect one at a time to file, review and merge ([Several full machines](#several-full-machines)). Use this for a desktop that stays on.
+- **Worker** (`-RouterUrl`): only runs imps, through a full machine's 9router, and stops when that machine is off.
+
+On the new PC, in the PowerShell it came with (not as Administrator), for a full machine:
+
+```powershell
+irm https://raw.githubusercontent.com/nitsuah/.github/main/imps/bootstrap.ps1 -OutFile $HOME\imps-bootstrap.ps1
+powershell -ExecutionPolicy Bypass -File $HOME\imps-bootstrap.ps1 -Main
+```
+
+It needs `code\9router\.env` and, in that 9router, a model combo named `MAX` and a key: copy the `.env` and import the database exported from another full machine, or make new ones. For a worker:
 
 ```powershell
 irm https://raw.githubusercontent.com/nitsuah/.github/main/imps/bootstrap.ps1 -OutFile $HOME\imps-bootstrap.ps1
@@ -44,7 +56,7 @@ powershell -ExecutionPolicy Bypass -File $HOME\imps-bootstrap.ps1 -RouterUrl htt
 
 **On its own model, without the control PC's 9router:** run motor-pool's `scripts/model-node.ps1` on the new PC, then add `-LocalModel` in place of `-RouterUrl`. When the kit has `model-trial.mjs`, join runs it on that model; one that does not pass for code leaves the PC with `"roles": []`, and it lends the model for reviews instead (`model-node.ps1 -RouterIp <control PC>`).
 
-### Move the main machine to a new PC
+### Bring a full machine's history to a new PC
 
 On the old one, when no imp is running: `pwsh -File $env:LOCALAPPDATA\imps-runner\imps\install\handoff.ps1` packs history, settings and task definitions into `~/imps-handoff` (no secrets). In its 9router dashboard, export the database. Take that folder, the export and `code\9router\.env` across yourself, then on the new PC:
 
@@ -52,7 +64,7 @@ On the old one, when no imp is running: `pwsh -File $env:LOCALAPPDATA\imps-runne
 powershell -ExecutionPolicy Bypass -File $HOME\imps-bootstrap.ps1 -Main -From <folder>\imps-handoff
 ```
 
-`-Main` starts 9router there, copies the state in with the new paths and runs every loop. It stops and says what to do when the `.env`, the imported database or the key is missing: do that and run it again. Then run `uninstall.ps1` on the old PC, so that only one machine files and merges.
+`-Main` starts 9router there, copies the state in with the new paths and runs every loop. It stops and says what to do when the `.env`, the imported database or the key is missing: do that and run it again. The old PC may keep running. To retire it, run `uninstall.ps1` there and label its heartbeat issue `imps:retired`.
 
 `join.ps1` checks the hardware, machine name and router, asks once for the 9router key (hidden), writes a worker-only `config.json` (`"roles": ["dispatch"]`), gives Docker 60% of the memory, clones the repos and runs `setup.ps1`. It keeps any file that already exists. Lanes size themselves to the machine (`capacity.mjs`: one per 3 GB of memory and 2 threads, 2 to 14, fewer when memory is short); `concurrency` in `config.json` overrides that. Turn off sleep on it (a claim that stops beating for 90 minutes is released). Leave with `uninstall.ps1`.
 
@@ -75,7 +87,7 @@ A worker with only a local model (no 9router, so no `MAX`) names it in `~/.imps/
 | check | `node imps/fleet-stop.mjs status` (exit 0 running, 3 stopped) |
 | stop or resume this machine only, no GitHub needed | `node imps/fleet-stop.mjs local on` / `local off` |
 
-Only an issue opened by `nitsuah` (or a login in `config.json` `stopAuthors`) counts, and every kit machine's `gh` is signed in as the owner. One machine: `node imps/fleet-stop.mjs on --machine NAME` (and `off --machine NAME`), from any machine, or open an issue titled `imps stop: NAME` with the name its heartbeat issue shows; close it to resume.
+Only an issue opened by `nitsuah` (or a login in `config.json` `stopAuthors`) counts, and every kit machine's `gh` is signed in as the owner. One machine: `node imps/fleet-stop.mjs on --machine NAME` (and `off --machine NAME`), from any machine, or open an issue titled `imps stop: NAME` with the name its heartbeat issue shows; close it to resume. A stopped leader hands the lead over.
 
 Each cycle checks it first and each claim checks it again; a stopped machine claims, files, reviews and merges nothing, and one that cannot read GitHub counts as stopped. An imp already running finishes and may open its PR. The wrappers still update the runner, so a fix reaches a stopped machine. A machine has this once its runner has updated to a kit that contains it.
 
@@ -192,6 +204,16 @@ Unit tests green is not safe to merge: workflows that run only on the merge to m
 
 ## Repo leases (swarm and imps share repos)
 `node imps/lease.mjs acquire <owner/repo> --holder swarm --ttl 6h` takes a lease: one open issue labelled `imps:lease` (title `imps lease`) in that repo, with `holder`, `machine`, `acquiredAt` and `expiresAt` in its front matter. `renew` pushes the expiry out, `release` closes the issue, `list` shows every lease. Acquire exits 0 when taken, 1 when another holder has an unexpired lease, 2 on an error; an expired lease is taken over and a comment says so. While a lease is unexpired, dispatch (picks and PR sweeps), felguard, both groomers and the splitter skip that repo, the same way they skip `excludeRepos` (which stays as the local override); bugbot still reviews the repo's PRs but never pushes autofixes to, acks or merges a `swarm/*` branch. One search per owner per cycle; a failed lookup logs and treats nothing as leased. Kill switch: `IMPS_LEASES=0` or config `"leases": false`.
+
+## Several full machines
+Any number of machines can have every role. All of them run imps; one at a time, the leader, also files, grooms, reviews, merges and starts swarms. `leader.mjs` elects it through one open issue in the kit repo (label `imps:leader`), at the start of every dispatcher tick:
+
+- The leader renews its lead while it runs. If it is off, asleep or cut from GitHub, the lead expires within an hour and the next full machine to tick takes it. The old leader stands by when it returns. It stops acting as leader 3 minutes before its lead runs out, so two never lead at once.
+- Nothing needs setting: a machine with no `roles` can lead, a worker (`"roles": ["dispatch"]`) never does. Give each full machine its own 9router (`join.ps1 -Main`) and no machine depends on another.
+- `node imps/leader.mjs status` names the leader; `release` makes this machine stand by for an hour. Each heartbeat issue says `leads the fleet`.
+- Kill switch: `IMPS_LEADER=0` or `"leader": false` turns the election off on that machine, which then always has all its configured roles. Do that on one machine only.
+
+Each machine's run history stays on it, so a new leader starts its daily jobs (RSI, the feeder's cap) afresh.
 
 ## Machine roles and the single merger
 Two dispatchers may pick the same issue. Each posts its claim, waits 4 seconds and reads back: the oldest open claim keeps it, the other deletes its comment and moves on (`claim-race.mjs`, event `claim-lost`).

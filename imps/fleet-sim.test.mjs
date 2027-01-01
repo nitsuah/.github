@@ -34,6 +34,8 @@ if (a[0] === 'search') {
     out(index.filter((i) => Boolean(i.pr) === (a[1] === 'prs') && (a.includes('--merged') ? i.state === 'MERGED' : i.state === (opt('--state') || 'open').toUpperCase())
         && opt('--owner') === 'nitsuah' && all('--label').every((l) => i.labels.includes(l))).map(view));
 } else if (a[0] === 'issue' && a[1] === 'view') out(view(item(a[2])));
+else if (a[0] === 'issue' && a[1] === 'create' && opt('--label') === 'imps:leader') { s.lead = { number: 5000, state: 'open', body: body() }; out('https://github.com/nitsuah/.github/issues/5000'); }
+else if (a[0] === 'issue' && a[2] === '5000') { if (a[1] === 'edit') s.lead.body = body(); if (a[1] === 'close') s.lead.state = 'closed'; }
 else if (a[0] === 'issue' && a[1] === 'edit') {
     const i = item(a[2]);
     i.labels = [...new Set([...i.labels.filter((l) => !all('--remove-label').includes(l)), ...all('--add-label')])];
@@ -52,6 +54,7 @@ else if (a[0] === 'sim-pr') {
     const list = path?.match(/issues\\/(\\d+)\\/comments/);
     if (!path) out('HTTP/2.0 200 OK\\nDate: ' + new Date().toUTCString() + '\\n\\n{}');
     else if (path.includes('/issues?state=open&creator=')) out(s.stop || []);
+    else if (path.includes('/issues?labels=imps%3Aleader')) out(s.lead && s.lead.state === 'open' ? [s.lead] : []);
     else if (byId) {
         const i = s.items.find((x) => x.comments.some((c) => c.id === Number(byId[1])));
         if (a.includes('DELETE')) i.comments = i.comments.filter((c) => c.id !== Number(byId[1]));
@@ -108,7 +111,8 @@ if (cmd === 'run') {
 
 const OFF = ['BUGBOT', 'DEMONGUARD', 'FELGUARD', 'LOCKFILE_LANE', 'SPLIT', 'GROOM', 'MERGE_SWEEP', 'METRICS', 'RSI', 'GUARD_PINS', 'SEARCH_PACE', 'CIRCUIT', 'PREDISPATCH_PROBE', 'OVERFLOW', 'START_JITTER'];
 
-async function fleet(t, issues) {
+const ONE_MAIN = [['control', undefined], ['desk1', ['dispatch']], ['desk2', ['dispatch']]];
+async function fleet(t, issues, layout = ONE_MAIN) {
     const dir = mkdtempSync(join(tmpdir(), 'fleet-'));
     const kit = join(dir, 'kit');
     cpSync(fileURLToPath(new URL('.', import.meta.url)), kit, { recursive: true, filter: (p) => !p.endsWith('.test.mjs') });
@@ -123,7 +127,7 @@ async function fleet(t, issues) {
     const server = createServer((req, res) => res.end('{"model":"m"}'));
     await new Promise((r) => { server.listen(0, '127.0.0.1', r); });
     const machines = {};
-    for (const [name, roles] of [['control', undefined], ['desk1', ['dispatch']], ['desk2', ['dispatch']]]) {
+    for (const [name, roles] of layout) {
         const home = join(dir, name);
         mkdirSync(join(home, 'imps'), { recursive: true });
         for (const [repo] of issues) mkdirSync(join(home, 'code', repo, '.git'), { recursive: true });
@@ -382,6 +386,34 @@ test('only the machine with the warlocks role releases a router-switch park', po
     assert.deepEqual(f.issue(1).labels, ['imp:failed']);
     await f.run('control');
     assert.equal(f.work().length, 1);
+});
+
+const FULL = ['desk-a', 'desk-b', 'laptop'].map((n) => [n, undefined]);
+const leads = (f) => FULL.map(([n]) => JSON.parse(readFileSync(join(f.dir, n, 'imps', 'leader.json'), 'utf8')).leading);
+
+test('three full machines: each issue is worked once, one machine leads, and a stopped leader is replaced', posix, async (t) => {
+    const f = await fleet(t, [['one', 1], ['two', 2], ['three', 3], ['four', 4]], FULL);
+    await Promise.all(FULL.map(([n]) => f.run(n)));
+    await Promise.all(FULL.map(([n]) => f.run(n))); // whoever lost a race picks again
+    assert.deepEqual(f.work().map((w) => w.issue).sort(), [1, 2, 3, 4], 'no issue twice, none left');
+    assert.equal(leads(f).filter(Boolean).length, 1);
+    const leader = FULL[leads(f).indexOf(true)][0];
+    await f.run(leader);
+    assert.equal(FULL[leads(f).indexOf(true)][0], leader, 'the lead does not move while its holder runs');
+
+    const s = f.gh();
+    s.stop = [{ number: 98, title: `imps stop: ${leader}`, user: { login: 'nitsuah' } }];
+    writeFileSync(join(f.dir, 'gh.json'), JSON.stringify(s));
+    for (const [n] of FULL) { // as if the minute and five minutes for which answers are reused had passed
+        rmSync(join(f.dir, n, 'imps', 'fleet-stop.json'), { force: true });
+        const p = join(f.dir, n, 'imps', 'leader.json');
+        writeFileSync(p, JSON.stringify({ ...JSON.parse(readFileSync(p, 'utf8')), checkedAt: '2026-01-01T00:00:00Z' }));
+    }
+    await f.run(leader);
+    assert.equal(leads(f).filter(Boolean).length, 0);
+    for (const [n] of FULL.filter(([x]) => x !== leader)) await f.run(n);
+    assert.equal(leads(f).filter(Boolean).length, 1);
+    assert.notEqual(FULL[leads(f).indexOf(true)][0], leader);
 });
 
 const setStop = (f, on) => {

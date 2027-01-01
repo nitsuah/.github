@@ -75,7 +75,7 @@ async function bugbot(args, { ghRules, answer = '', config = null, env = {} }) {
     chmodSync(join(dir, 'bin', 'gh'), 0o755);
     writeFileSync(join(dir, 'rules.json'), JSON.stringify(ghRules));
     writeFileSync(join(home, 'bugbot-heads.json'), JSON.stringify({ [`${URL7}@${HEAD}`]: new Date(Date.now() - 3600_000).toISOString() }));
-    if (config) writeFileSync(join(home, 'config.json'), JSON.stringify(config));
+    if (config) writeFileSync(join(home, 'config.json'), JSON.stringify({ leader: false, ...config }));
     const prompts = [];
     const server = createServer((req, res) => {
         let body = '';

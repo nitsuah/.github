@@ -14,6 +14,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
+import { activeRoles, leading } from './roles.mjs';
 import { HOME, LEDGER, rows, kitSha, machineName } from './runner.mjs';
 import { resolveMachine } from './runner.mjs';
 import { DEFAULTS } from './defaults.mjs';
@@ -76,6 +77,7 @@ const body = [
     `| field | value |`,
     `| --- | --- |`,
     `| machine | \`${machine}\` |`,
+    `| leads the fleet | ${activeRoles(config).has('merge') ? (leading(config) ? '**yes**' : 'standing by') : 'worker'} |`,
     `| kit sha | \`${kitSha() || 'unknown'}\` |`,
     `| last cycle | ${cycle ? `${cycle.at} (${cycle.event || 'cycle'})` : 'never'} |`,
     `| runs today | ${runsToday} |`,
