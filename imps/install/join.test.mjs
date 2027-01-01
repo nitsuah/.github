@@ -112,7 +112,12 @@ test('-Main: asks for the 9router .env, then starts it, and this PC runs every l
   const r = m.run(MAIN);
   assert.equal(r.code, 0, r.out);
   assert.match(r.calls, /docker compose --project-directory .*9router up -d/);
-  assert.match(m.read('code/9router/docker-compose.override.yml'), /EMPTY_PEEK_DEADLINE_MS: "4000"/);
+  const override = m.read('code/9router/docker-compose.override.yml');
+  assert.match(override, /EMPTY_PEEK_DEADLINE_MS: "4000"/);
+  assert.equal(override.match(/image: \S+@sha256:[0-9a-f]{64}/g).length, 2, 'both images are pinned');
+  assert.match(override, /ports: !override \["127\.0\.0\.1:20128:20128"\]/);
+  assert.match(first.calls, /git -C .*9router checkout -q [0-9a-f]{40}/);
+  assert.equal(m.json('user-env.json').NINEROUTER_URL, 'http://127.0.0.1:20128/v1');
   assert.equal(m.json('home/config.json').roles, undefined, 'no roles means all of them');
   assert.equal(m.json('user-env.json').IMPS_LOCKFILE_LANE, undefined);
   assert.match(r.calls, /setup\.ps1 .*WithGroomer/);
