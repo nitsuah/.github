@@ -39,6 +39,10 @@ function Run($script, [string[]]$more) {
 }
 function Tasks { @(Get-ScheduledTask -TaskName 'imps-*' -ErrorAction SilentlyContinue) }
 
+# The runner image starts Docker as a service, sometimes after this job begins.
+Start-Service docker -ErrorAction SilentlyContinue
+foreach ($i in 1..30) { & docker info *> $null; if ($LASTEXITCODE -eq 0) { break }; Start-Sleep -Seconds 2 }
+
 try {
     Step 'setup'
     Run 'setup.ps1' @('-Branch', $Branch)

@@ -97,7 +97,7 @@ else {
 }
 
 $saved = if ($env:NINEROUTER_URL) { $env:NINEROUTER_URL } else { Get-UserEnv 'NINEROUTER_URL' } # an old terminal does not see the saved one
-$url = if ($Main) { 'http://localhost:20128' } elseif ($RouterUrl) { $RouterUrl } elseif ($saved) { $saved } else { 'http://localhost:20128' }
+$url = if ($Main) { 'http://127.0.0.1:20128' } elseif ($RouterUrl) { $RouterUrl } elseif ($saved) { $saved } else { 'http://localhost:20128' }
 $url = $url.TrimEnd('/') -replace '/v1$', ''
 $pool = Join-Path $CodePath 'motor-pool'
 $node = @{ MODEL_NODE_PORT = '11435' }
