@@ -11,6 +11,10 @@ function Start-RouterHere([string]$Dir, [string]$Url, [bool]$Look) {
         return
     }
     if (-not (Test-Path -LiteralPath (Join-Path $Dir 'docker-compose.yml'))) {
+        # Already installed some other way: join.ps1 asks it for its models next, so a stranger on the port is caught there.
+        $tcp = [Net.Sockets.TcpClient]::new()
+        try { $tcp.Connect('127.0.0.1', ([Uri]$Url).Port); $taken = $tcp.Connected } catch { $taken = $false } finally { $tcp.Dispose() }
+        if ($taken) { Ok "9router already runs here; left as it is"; return }
         & git clone -q https://github.com/decolua/9router.git $Dir
         if ($LASTEXITCODE -ne 0) { Bad 'could not clone 9router' "Delete $Dir if it is half-made, then rerun."; return }
         & git -C $Dir checkout -q $RouterCommit

@@ -3,7 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -128,6 +130,16 @@ test('-Main: makes the 9router .env, starts it pinned, and this PC runs every lo
   assert.match(r.calls, /repo clone nitsuah\/security-program/);
   assert.match(m.run({ ...MAIN, beats: ['imps heartbeat: NEWPC'] }).out, /kept .*config\.json/);
   assert.equal(m.read('code/9router/.env'), env, 'a rerun keeps the file');
+});
+
+test('-Main: a 9router that already runs on this PC is used as it is', { skip }, async (t) => {
+  const listener = createServer().listen(20128, '127.0.0.1');
+  await once(listener, 'listening');
+  t.after(() => listener.close());
+  const r = machine(t).run(MAIN);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /already runs here/);
+  assert.doesNotMatch(r.calls, /clone.*9router|docker compose/);
 });
 
 test('-Main: a 9router without MAX or without the key says to import the backup', { skip }, (t) => {
