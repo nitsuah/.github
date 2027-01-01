@@ -26,6 +26,7 @@ import { guardPinsDue } from './guards/guard-pins.mjs';
 // Process-wide state (args, config, HOME, machine, log, gh) lives in dispatch-ctx.mjs so this script can be split into modules.
 import { startFeeder } from './feed-trigger.mjs'; import { runnableCount } from './dispatch-quiet.mjs';
 import { HERE, HOME, HOME_CONFIG, loadHomeConfig, o, queueOwners, excludedRepos, dry, LOG, MACHINE, log, gh, ghJson } from './dispatch-ctx.mjs';
+import { routerLost } from './leader.mjs';
 import { lastRouterHealth, routerCheck, routerUp, waitForRouter, circuit, refreshCircuit } from './dispatch-router.mjs';
 import { searchOwners, leasedSlugs } from './dispatch-github.mjs';
 import { killWorkerTree, liveWorkers, node, readLedger } from './dispatch-proc.mjs';
@@ -64,6 +65,7 @@ const router = sweepOnly ? { up: (await routerUp()) !== false, attempts: 1, wait
 if (!router.up) {
     log({ event: 'skip', reason: sweepOnly ? '9router not up (sweep tick)' : '9router not up after 10 min', attempts: router.attempts, waitedMs: router.waitedMs, probe: lastRouterHealth });
     if (!sweepOnly && !overflow) await degradedCycle(); // the steps that need no model still run (dispatch-quiet.mjs)
+    if (!sweepOnly && !dry && routerLost({ config: HOME_CONFIG })) log({ event: 'leader-stepped-down', why: '9router not up' });
     process.exit(0);
 }
 if (router.attempts > 1) log({ event: 'router-up', attempts: router.attempts, waitedMs: router.waitedMs });

@@ -208,7 +208,7 @@ Unit tests green is not safe to merge: workflows that run only on the merge to m
 ## Several full machines
 Any number of machines can have every role. All of them run imps; one at a time, the leader, also files, grooms, reviews, merges and starts swarms. `leader.mjs` elects it through one open issue in the kit repo (label `imps:leader`), at the start of every dispatcher tick:
 
-- The leader renews its lead while it runs. If it is off, asleep or cut from GitHub, the lead expires within an hour and the next full machine to tick takes it. The old leader stands by when it returns. It stops acting as leader 3 minutes before its lead runs out, so two never lead at once.
+- The leader renews its lead while it runs. If it is off, asleep or cut from GitHub, the lead expires within an hour and the next full machine to tick takes it. The old leader stands by when it returns. A leader whose 9router stays down for 10 minutes hands over too. It stops acting as leader 3 minutes before its lead runs out, so two never lead at once.
 - Nothing needs setting: a machine with no `roles` can lead, a worker (`"roles": ["dispatch"]`) never does. Give each full machine its own 9router (`join.ps1 -Main`) and no machine depends on another.
 - `node imps/leader.mjs status` names the leader; `release` makes this machine stand by for an hour. Each heartbeat issue says `leads the fleet`.
 - Kill switch: `IMPS_LEADER=0` or `"leader": false` turns the election off on that machine, which then always has all its configured roles. Do that on one machine only.
