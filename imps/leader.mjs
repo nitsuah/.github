@@ -41,6 +41,16 @@ export function stepDown({ run = ghRun, env = process.env, config = homeConfig(e
 }
 
 /**
+ * For a dispatcher that gave up on its 9router: a leader that cannot file or review lets another full machine do it. With no other
+ * machine it leads again after half an hour. Returns true when it stepped down.
+ */
+export function routerLost({ run = ghRun, env = process.env, config = homeConfig(env), now = Date.now() } = {}) {
+    if (!electionOn(config, env) || read(env).leading !== true) return false;
+    stepDown({ run, env, config, now, yieldMs: YIELD_MS / 2 });
+    return true;
+}
+
+/**
  * Renew, take or look up the lead, and write the answer where roles.mjs reads it. Returns { leading, holder?, event?, why? };
  * `event` is set only when something changed. Never throws: a machine that cannot tell stands by.
  */

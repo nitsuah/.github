@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { LEADER_LEASE, TTL_MS, elect, main, stepDown } from './leader.mjs';
+import { LEADER_LEASE, TTL_MS, elect, main, routerLost, stepDown } from './leader.mjs';
 import { leading, roleGate, roleOn } from './roles.mjs';
 import { main as stopMain } from './fleet-stop.mjs';
 
@@ -186,4 +186,23 @@ test('release hands over and holds off for an hour; status names the leader', (t
     stepDown({ run: gh.run, env: a.env, config: a.cfg, now: T0 + 4 * MIN });
     assert.equal(gh.issues.filter((i) => i.state === 'open' && i.label === LEADER_LEASE.label).length, 1);
     assert.ok(existsSync(join(b.home, 'leader.json')) && JSON.parse(readFileSync(join(b.home, 'leader.json'), 'utf8')).leading);
+});
+
+test('a leader whose 9router is gone hands over; alone, it leads again after half an hour', (t) => {
+    const gh = github();
+    const [a, b] = [machine(t, gh, 'DESK-A'), machine(t, gh, 'DESK-B')];
+    const lost = (m, now) => routerLost({ run: gh.run, env: m.env, config: m.cfg, now });
+    assert.equal(a.tick(T0).leading, true);
+    assert.equal(b.tick(T0).leading, false);
+    assert.equal(lost(b, T0), false, 'a standby has nothing to hand over');
+    assert.equal(lost(a, T0 + 11 * MIN), true);
+    assert.equal(a.tick(T0 + 12 * MIN).leading, false, 'it does not take the lead straight back');
+    assert.equal(b.tick(T0 + 13 * MIN).leading, true);
+    assert.equal(a.tick(T0 + 50 * MIN).leading, false, 'the new leader keeps it');
+
+    const alone = github();
+    const c = machine(t, alone, 'DESK-C');
+    c.tick(T0);
+    lost(c, T0 + 11 * MIN);
+    assert.equal(c.tick(T0 + 42 * MIN).leading, true);
 });
