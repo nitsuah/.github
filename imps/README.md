@@ -45,7 +45,7 @@ irm https://raw.githubusercontent.com/nitsuah/.github/main/imps/bootstrap.ps1 -O
 powershell -ExecutionPolicy Bypass -File $HOME\imps-bootstrap.ps1 -Main
 ```
 
-It needs `code\9router\.env` and, in that 9router, a model combo named `MAX` and a key: copy the `.env` and import the database exported from another full machine, or make new ones. 9router runs as a pinned release that only this PC can reach (`code\9router\docker-compose.override.yml`). To let workers use it, delete the `ports` line there and run `docker compose up -d`. To take a newer release, change the pins in `install/router-here.ps1`, delete that file and run `-Main` again. For a worker:
+It makes 9router's `.env` with random secrets (`code\9router\.env`; its `INITIAL_PASSWORD` is the first sign-in password). In that 9router you then need a model combo named `MAX` and an API key: import the database exported from another full machine, or add your providers and make both. After an import, connect each provider that uses a browser sign-in again on this machine: two machines refreshing one login can sign each other out. Providers with an API key need nothing. A 9router that already runs on this PC is used as it is. Otherwise 9router runs as a pinned release that only this PC can reach (`code\9router\docker-compose.override.yml`). To let workers use it, delete the `ports` line there and run `docker compose up -d`. To take a newer release, change the pins in `install/router-here.ps1`, delete that file and run `-Main` again. For a worker:
 
 ```powershell
 irm https://raw.githubusercontent.com/nitsuah/.github/main/imps/bootstrap.ps1 -OutFile $HOME\imps-bootstrap.ps1
@@ -64,7 +64,7 @@ On the old one, when no imp is running: `pwsh -File $env:LOCALAPPDATA\imps-runne
 powershell -ExecutionPolicy Bypass -File $HOME\imps-bootstrap.ps1 -Main -From <folder>\imps-handoff
 ```
 
-`-Main` starts 9router there, copies the state in with the new paths and runs every loop. It stops and says what to do when the `.env`, the imported database or the key is missing: do that and run it again. The old PC may keep running. To retire it, run `uninstall.ps1` there and label its heartbeat issue `imps:retired`.
+`-Main` starts 9router there, copies the state in with the new paths and runs every loop. It stops and says what to do when the imported database or the key is missing: do that and run it again. The old PC may keep running. To retire it, run `uninstall.ps1` there and label its heartbeat issue `imps:retired`.
 
 `join.ps1` checks the hardware, machine name and router, asks once for the 9router key (hidden), writes a worker-only `config.json` (`"roles": ["dispatch"]`), gives Docker 60% of the memory, clones the repos and runs `setup.ps1`. It keeps any file that already exists. Lanes size themselves to the machine (`capacity.mjs`: one per 3 GB of memory and 2 threads, 2 to 14, fewer when memory is short); `concurrency` in `config.json` overrides that. Turn off sleep on it (a claim that stops beating for 90 minutes is released). Leave with `uninstall.ps1`.
 

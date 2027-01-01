@@ -3,7 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -102,15 +104,19 @@ test('a refused key is forgotten so the rerun asks again', { skip }, (t) => {
 
 const MAIN = { have: ALL, max: true, params: { Main: true } };
 
-test('-Main: asks for the 9router .env, then starts it, and this PC runs every loop', { skip }, (t) => {
+test('-Main: makes the 9router .env, starts it pinned, and this PC runs every loop', { skip }, (t) => {
   const m = machine(t);
   const first = m.run(MAIN);
   assert.equal(first.code, 1, first.out);
-  assert.match(first.out, /no \.env for 9router/);
-  assert.doesNotMatch(first.calls, /compose|setenv|setup\.ps1/);
-  m.put('code/9router/.env', 'JWT_SECRET=do-not-print');
+  assert.match(first.out, /running but empty/);
+  assert.doesNotMatch(first.calls, /read-host|setup\.ps1/, 'no key is asked for before there can be one');
+  const env = m.read('code/9router/.env');
   const r = m.run(MAIN);
   assert.equal(r.code, 0, r.out);
+  const made = [...env.matchAll(/^(\w+)=([0-9a-f]{24,})\r?$/gm)];
+  assert.deepEqual(made.map((x) => x[1]), ['JWT_SECRET', 'API_KEY_SECRET', 'MACHINE_ID_SALT', 'INITIAL_PASSWORD']);
+  assert.equal(new Set(made.map((x) => x[2])).size, 4, 'each is its own random value');
+  for (const [, , value] of made) assert.ok(!(first.out + first.calls + r.out + r.calls).includes(value), 'no secret is printed');
   assert.match(r.calls, /docker compose --project-directory .*9router up -d/);
   const override = m.read('code/9router/docker-compose.override.yml');
   assert.match(override, /EMPTY_PEEK_DEADLINE_MS: "4000"/);
@@ -122,8 +128,18 @@ test('-Main: asks for the 9router .env, then starts it, and this PC runs every l
   assert.equal(m.json('user-env.json').IMPS_LOCKFILE_LANE, undefined);
   assert.match(r.calls, /setup\.ps1 .*WithGroomer/);
   assert.match(r.calls, /repo clone nitsuah\/security-program/);
-  assert.doesNotMatch(first.out + r.out, /do-not-print/);
   assert.match(m.run({ ...MAIN, beats: ['imps heartbeat: NEWPC'] }).out, /kept .*config\.json/);
+  assert.equal(m.read('code/9router/.env'), env, 'a rerun keeps the file');
+});
+
+test('-Main: a 9router that already runs on this PC is used as it is', { skip }, async (t) => {
+  const listener = createServer().listen(20128, '127.0.0.1');
+  await once(listener, 'listening');
+  t.after(() => listener.close());
+  const r = machine(t).run(MAIN);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /already runs here/);
+  assert.doesNotMatch(r.calls, /clone.*9router|docker compose/);
 });
 
 test('-Main: a 9router without MAX or without the key says to import the backup', { skip }, (t) => {
@@ -132,7 +148,7 @@ test('-Main: a 9router without MAX or without the key says to import the backup'
     m.put('code/9router/.env', 'x');
     const r = m.run({ ...MAIN, ...s });
     assert.equal(r.code, 1, r.out);
-    assert.match(r.out, /import the database backup/);
+    assert.match(r.out, /import the database exported/);
     assert.doesNotMatch(r.calls, /setup\.ps1/);
   }
 });

@@ -1,5 +1,5 @@
-# Dot-sourced by join.ps1 -Main: run 9router on this PC from its own compose file. It never makes, reads or prints a
-# secret: .env comes from the old main PC, by hand. Uses Ok, Bad and Note from join.ps1.
+# Dot-sourced by join.ps1 -Main: run 9router on this PC from its own compose file. A missing .env is
+# made here with random secrets; none is printed. Uses Ok, Bad and Note from join.ps1.
 # 9router is third-party code that holds every provider key, so nothing newer runs until these change here. v0.6.13.
 $RouterCommit = '42a5751f63e938d7d5159a2c5f6882ac182c5c66'
 $RouterImage = 'decolua/9router@sha256:aef0a6ed8ebdbd644eb5343c240524d14a58480ab09939797d8862bab9e70a5b'
@@ -7,16 +7,30 @@ $HeadroomImage = 'ghcr.io/chopratejas/headroom@sha256:50b85d8e320cfcdf1b38919bb7
 function Start-RouterHere([string]$Dir, [string]$Url, [bool]$Look) {
     $envFile = Join-Path $Dir '.env'
     if ($Look) {
-        if (Test-Path -LiteralPath $envFile) { Ok "9router settings found ($envFile)" } else { Note "9router is not set up yet: this will clone it, then ask for its .env" }
+        if (Test-Path -LiteralPath $envFile) { Ok "9router settings found ($envFile)" } else { Note "9router is not set up yet: this will clone it and make its .env" }
         return
     }
     if (-not (Test-Path -LiteralPath (Join-Path $Dir 'docker-compose.yml'))) {
+        # Already installed some other way: join.ps1 asks it for its models next, so a stranger on the port is caught there.
+        $tcp = [Net.Sockets.TcpClient]::new()
+        try { $tcp.Connect('127.0.0.1', ([Uri]$Url).Port); $taken = $tcp.Connected } catch { $taken = $false } finally { $tcp.Dispose() }
+        if ($taken) { Ok "9router already runs here; left as it is"; return }
         & git clone -q https://github.com/decolua/9router.git $Dir
         if ($LASTEXITCODE -ne 0) { Bad 'could not clone 9router' "Delete $Dir if it is half-made, then rerun."; return }
         & git -C $Dir checkout -q $RouterCommit
         if ($LASTEXITCODE -ne 0) { Bad 'could not check out the pinned 9router' "Delete $Dir, then rerun."; return }
     }
-    if (-not (Test-Path -LiteralPath $envFile)) { Bad 'no .env for 9router' "Copy code\9router\.env from the old main PC to $envFile yourself (it holds secrets: USB stick or a private share, not chat or mail), then rerun."; return }
+    if (-not (Test-Path -LiteralPath $envFile)) {
+        # Random per PC. Provider logins and API keys are in 9router's database, so an import from another PC works with these.
+        $lines = foreach ($n in 'JWT_SECRET', 'API_KEY_SECRET', 'MACHINE_ID_SALT', 'INITIAL_PASSWORD') {
+            $bytes = [byte[]]::new($(if ($n -eq 'INITIAL_PASSWORD') { 12 } else { 32 }))
+            [System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+            "$n=$([Convert]::ToHexString($bytes).ToLower())"
+        }
+        $lines | Set-Content -LiteralPath $envFile -Encoding utf8NoBOM
+        $script:RouterNew = $true
+        Ok "made $envFile. The first sign-in password for the 9router page is INITIAL_PASSWORD in that file."
+    }
     $override = Join-Path $Dir 'docker-compose.override.yml'
     if (-not (Test-Path -LiteralPath $override)) {
         # 9router holds a streamed reply until its first visible text, up to 45 s per combo level; imps time out on that.
