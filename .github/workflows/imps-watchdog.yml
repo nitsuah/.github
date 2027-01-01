@@ -3,7 +3,8 @@
 # at the end of every cycle). A machine whose task was disabled, whose 9router is
 # down, or that is simply off stops rewriting it. On 2026-10-28 that went unnoticed
 # for 21 days. This job labels a stale heartbeat `imps:down` and mentions the owner
-# once; a fresh one clears the label. Retire a machine with the `imps:retired` label.
+# once, then once a day while it stays down; a fresh one clears the label. Retire a machine
+# with the `imps:retired` label. A stop issue (`imps fleet stop`, `imps stop: NAME`) keeps it quiet.
 name: imps watchdog
 
 on:
@@ -35,6 +36,8 @@ jobs:
           now=$(date -u +%s)
           gh issue list -R "$REPO" --state open --search '"imps heartbeat:" in:title' --limit 50 \
             --json number,title,body,labels > beats.json
+          gh issue list -R "$REPO" --state open --author "$OWNER" --search 'imps stop in:title' --limit 50 \
+            --json title --jq '.[].title' > stops.txt
           jq -c '.[] | select(.title | startswith("imps heartbeat: "))' beats.json | while read -r row; do
             n=$(jq -r '.number' <<<"$row")
             machine=$(jq -r '.title | sub("^imps heartbeat: "; "")' <<<"$row")
@@ -52,7 +55,11 @@ jobs:
             last=$(gh issue view "$n" -R "$REPO" --json comments \
               --jq '[.comments[].body | capture("<!-- imps-watchdog:(?<k>down|recovered) -->").k] | last // "none"')
             if [ "$age_h" -ge "$STALE_HOURS" ]; then
-              if [ "$last" != down ]; then
+              # A machine stopped on purpose still reports; one switched off after the stop is no news either.
+              if grep -qixF -e 'imps fleet stop' -e "imps stop: $machine" stops.txt; then echo "  stopped on purpose"; continue; fi
+              told=$(gh issue view "$n" -R "$REPO" --json comments \
+                --jq '[.comments[] | select(.body | contains("<!-- imps-watchdog:down -->")) | .createdAt | fromdate] | last // 0')
+              if [ "$last" != down ] || [ $((now - told)) -ge 86400 ]; then
                 gh issue comment "$n" -R "$REPO" --body "<!-- imps-watchdog:down -->
           @$OWNER the imps loop on \`$machine\` has not reported since $at (${age_h} h). Check that the \`imps-dispatch\` task is enabled and 9router is up (\`/imp status\`). Label \`imps:retired\` if this machine no longer runs imps."
               fi
