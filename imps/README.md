@@ -45,7 +45,7 @@ irm https://raw.githubusercontent.com/nitsuah/.github/main/imps/bootstrap.ps1 -O
 powershell -ExecutionPolicy Bypass -File $HOME\imps-bootstrap.ps1 -Main
 ```
 
-It makes 9router's `.env` with random secrets (`code\9router\.env`; its `INITIAL_PASSWORD` is the first sign-in password). In that 9router you then need a model combo named `MAX` and an API key: import the database exported from another full machine, or add your providers and make both. 9router runs as a pinned release that only this PC can reach (`code\9router\docker-compose.override.yml`). To let workers use it, delete the `ports` line there and run `docker compose up -d`. To take a newer release, change the pins in `install/router-here.ps1`, delete that file and run `-Main` again. For a worker:
+It makes 9router's `.env` with random secrets (`code\9router\.env`; its `INITIAL_PASSWORD` is the first sign-in password). In that 9router you then need a model combo named `MAX` and an API key: import the database exported from another full machine, or add your providers and make both. After an import, connect each provider that uses a browser sign-in again on this machine: two machines refreshing one login can sign each other out. Providers with an API key need nothing. 9router runs as a pinned release that only this PC can reach (`code\9router\docker-compose.override.yml`). To let workers use it, delete the `ports` line there and run `docker compose up -d`. To take a newer release, change the pins in `install/router-here.ps1`, delete that file and run `-Main` again. For a worker:
 
 ```powershell
 irm https://raw.githubusercontent.com/nitsuah/.github/main/imps/bootstrap.ps1 -OutFile $HOME\imps-bootstrap.ps1
