@@ -17,6 +17,7 @@ import { kitSha, machineName } from './runner.mjs';
 import { pacedGh } from './search-pace.mjs';
 import { noteGithubLimit } from './gh-limit.mjs';
 import { roleGate } from './roles.mjs';
+import { elect } from './leader.mjs';
 import { cyclePicks } from './capacity.mjs';
 import { githubClock } from './claim-race.mjs';
 
@@ -87,6 +88,11 @@ export const gh = (args) => {
     if (r.status) throw new Error(`gh ${args.slice(0, 3).join(' ')}: ${(r.stderr || '').trim()}`);
     return r.stdout.trim();
 };
+// Here, before dispatch-lock.mjs and the loops ask their roles: one machine at a time files, reviews and merges (leader.mjs).
+if (!dry) {
+    const lead = elect({ config: HOME_CONFIG });
+    if (lead.event) log({ event: lead.event, holder: lead.holder, why: lead.why });
+}
 export const ghJson = (args) => JSON.parse(gh(args) || 'null');
 // The time claims are written and judged by (claim-race.mjs).
 export const githubNow = githubClock(gh);

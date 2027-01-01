@@ -35,7 +35,7 @@ for (const [script, ...args] of LOOPS) {
             writeFileSync(join(bin, tool), `#!/bin/sh\necho "${tool} $*" >> "${dir}/calls"\nexit 1\n`);
             chmodSync(join(bin, tool), 0o755);
         }
-        writeFileSync(join(h, 'config.json'), JSON.stringify({ feed: true, feedPaused: false }));
+        writeFileSync(join(h, 'config.json'), JSON.stringify({ feed: true, feedPaused: false, leader: false }));
         writeFileSync(join(h, 'STOP'), 'test');
         // 'busy': a main cycle already holds the lock, so this run is the label-watch sweep tick.
         const busy = args[0] === 'busy';

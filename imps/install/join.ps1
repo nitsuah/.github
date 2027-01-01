@@ -1,15 +1,16 @@
 #!/usr/bin/env pwsh
 #requires -Version 7.0
 # A new PC has only Windows PowerShell 5.1: run imps/bootstrap.ps1 there, it installs the rest and calls this.
-# Add this PC to the imps fleet as a worker: it runs imps from the shared GitHub queue and nothing else. The control
-# machine keeps the single-owner loops (filing issues, grooming, reviews, merges), so nothing is done twice.
+# Add this PC to the imps fleet. Every PC runs imps from the shared GitHub queue. A full PC (-Main) has its own 9router
+# and can also file, review and merge; have as many as you like, they elect one at a time to do that (leader.mjs). Without
+# -Main it is a worker, which only runs imps.
 #
 #   pwsh -File imps/join.ps1 -Check                              # look only, change nothing
 #   pwsh -File imps/join.ps1 -Install                            # install missing tools with winget/npm, then rerun
 #   pwsh -File imps/join.ps1 -RouterUrl http://192.168.1.20:20128   # join, using the 9router on another machine
 #   pwsh -File imps/join.ps1                                     # join, with a 9router on this machine
 #   pwsh -File imps/join.ps1 -LocalModel                         # join on motor-pool's model node on this machine, no 9router
-#   pwsh -File imps/join.ps1 -Main [-From <handoff folder>]       # be the main machine: its own 9router and every loop
+#   pwsh -File imps/join.ps1 -Main [-From <handoff folder>]       # be a full machine: its own 9router and every loop
 #
 # Asks for the 9router key once (typed hidden, saved to your user environment). Safe to rerun. Undo: imps/uninstall.ps1.
 [CmdletBinding()]
@@ -77,9 +78,9 @@ if (Test-Path -LiteralPath $configPath) { try { $config = Get-Content -LiteralPa
 $workerConfig = $config -and $config.PSObject.Properties['roles']
 # A join that stopped halfway has a config and may have a heartbeat of its own: that is not a second machine.
 $fresh = -not $worked -and -not $workerConfig -and -not ($Main -and $config)
-# No `roles` means every role. With run history that is the control machine, which must not be demoted.
-if ($Main -and $workerConfig) { Bad "this PC is set up as a worker ($configPath)" 'To make it the main PC, move config.json away and rerun.' }
-if ($worked -and -not $workerConfig -and -not $Main) { Bad "this PC already runs imps with every role ($configPath)" 'It looks like the control PC: do not join it. To make it a worker, move config.json away and rerun.' }
+# No `roles` means every role. With run history that is a full machine, which must not be demoted.
+if ($Main -and $workerConfig) { Bad "this PC is set up as a worker ($configPath)" 'To make it a full PC, move config.json away and rerun.' }
+if ($worked -and -not $workerConfig -and -not $Main) { Bad "this PC already runs imps with every role ($configPath)" 'It looks like a control PC: rerun with -Main to keep it one. To make it a worker, move config.json away and rerun.' }
 # Both reads need a sign-in: without one they crashed the script before it could say what to fix.
 if ($signedIn) {
 $beats = @(& gh issue list -R "$($Owners[0])/.github" --state open --search 'imps heartbeat in:title' --json title --jq '.[].title')
@@ -246,7 +247,7 @@ if ($LocalModel -and (Test-Path -LiteralPath $trial)) {
     }
 }
 if ($missed) { Note "not cloned, so this PC will skip them (rerun to retry): $($missed -join '; ')" }
-if ($Main) { Note 'this is the main PC now: run imps/uninstall.ps1 on the old one (it keeps its state), or both will file and merge' }
+if ($Main) { Note 'full PC: one full PC at a time files, reviews and merges, and another takes over within about an hour if it stops (node imps/leader.mjs status)' }
 Write-Host "`njoined. Restart this PC once (scheduled tasks then see the new settings), sign in, and run:" -ForegroundColor Cyan
 Write-Host "  pwsh -File `"$(Join-Path "$env:LOCALAPPDATA" 'imps-runner/imps/doctor.ps1')`" -Live"
 exit 0
