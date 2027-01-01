@@ -21,7 +21,7 @@ export const SKIP_REPOS = new Set(['security-program', '9router']);
 
 // Report and bookkeeping issues: findings lists, audits, roll-ups, triage queues,
 // heartbeats. They hold many tasks, not one PR's worth of work.
-const REPORT_TITLE = /^\s*(\[?(audit|report|qa|triage|heartbeat)\b|qa fast crawl|owned-repo|owned-repository|brand & link pass|imps heartbeat|chore\(triage\))|roll-?up|\bindex of\b|\bfindings\b/i;
+const REPORT_TITLE = /^\s*(\[?(audit|report|qa|triage|heartbeat)\b|qa fast crawl|owned-repo|owned-repository|brand & link pass|imps (?:heartbeat|leader|lease|stop|fleet stop)\b|chore\(triage\))|roll-?up|\bindex of\b|\bfindings\b/i;
 
 const lower = (xs = []) => xs.map((x) => String(typeof x === 'string' ? x : x?.name || '').toLowerCase()).filter(Boolean);
 

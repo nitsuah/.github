@@ -97,3 +97,24 @@ test('CLI: a login that cannot stop the fleet is told so instead of opening an i
     assert.equal(main(['on'], { run, env: { IMPS_HOME: home() }, config: {}, print: () => {} }), 1);
     assert.equal(calls.length, 1);
 });
+
+test('`imps stop: NAME` stops that machine only, and the fleet stop still wins', () => {
+    const list = [{ number: 5, title: 'Imps stop:  desk-1', user: { login: 'nitsuah' } }];
+    const ask = (machine, issues = list) => stopState({ run: () => ({ code: 0, out: JSON.stringify(issues) }), env: { IMPS_HOME: mkdtempSync(join(tmpdir(), 'imps-stop-')) }, config: { machine } });
+    assert.deepEqual([ask('desk-1').stopped, ask('desk-1').source], [true, 'machine']);
+    assert.equal(ask('desk-2').stopped, false);
+    assert.equal(ask('desk-1', [...list, { number: 6, title: STOP_TITLE, user: { login: 'nitsuah' } }]).source, 'github');
+    assert.equal(ask('desk-1', [{ ...list[0], user: { login: 'stranger' } }]).stopped, false);
+});
+
+test('on and off with --machine open and close only that machine\'s issue', () => {
+    const calls = [];
+    const open = [{ number: 5, title: 'imps stop: desk-1', user: { login: 'nitsuah' } }, { number: 6, title: STOP_TITLE, user: { login: 'nitsuah' } }];
+    const run = (args) => { calls.push(args); return { code: 0, out: args[1] === 'user' ? 'nitsuah' : args[0] === 'api' ? JSON.stringify(open) : 'url' }; };
+    const cli = (...argv) => main(argv, { run, env: { IMPS_HOME: mkdtempSync(join(tmpdir(), 'imps-stop-')) }, config: {}, print: () => {} });
+    assert.equal(cli('on', '--machine', 'desk-1', 'need', 'the', 'PC'), 0);
+    assert.deepEqual(calls.at(-1).slice(-4), ['--title', 'imps stop: desk-1', '--body', 'need the PC']);
+    assert.equal(cli('off', '--machine', 'DESK-1'), 0);
+    assert.deepEqual(calls.filter((c) => c[1] === 'close').map((c) => c[2]), ['5']);
+    assert.equal(cli('on', '--machine'), 2);
+});

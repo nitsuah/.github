@@ -24,7 +24,7 @@ import { targetCheckout } from './checkout.mjs';
 import { PLANNER_RULES, PLANNER_RUN, closeCheckout, evidence, openCheckout, plainAnswer, plannerAnswer, plannerOn, withEvidence } from './planner.mjs';
 import { groomEligible, fetchRepoTree, treeContext, treeExists } from './groom/groom-select.mjs';
 import { inScope, promotionVerdict, sensitiveTerm } from './groom/groom-promote.mjs';
-import { FEED_DEFAULTS, RETRY_TRIES, buildBrief, handOff, inPool, epicDone, refusal, refusedBefore, retryDue, freshRefusal, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pauseReason, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
+import { FEED_DEFAULTS, RETRY_TRIES, buildBrief, fedElsewhere, handOff, inPool, epicDone, refusal, refusedBefore, retryDue, freshRefusal, criticPrompt, draftProblems, draftPrompt, fedOutcome, feedHold, parseVerdict, pauseReason, pickPrompt, repoPaused, testPrompt } from './feed-lib.mjs';
 import { TASTE_DEFAULTS, TASTE_LABEL, parseTaste, tasteBody, tasteCandidates, tasteCriticPrompt, tasteProblem, tastePrompt, tasteRecord } from './tastemaker.mjs';
 import { epicFiles, epicFinished, epicItem, epicPrompt, moveBrief, moveProblem, parseMove } from './feed-epic.mjs';
 import { SIZE_DEFAULTS, countLines } from './guards/size-ratchet.mjs';
@@ -358,6 +358,9 @@ async function feedRepo(repo) {
     const open = JSON.parse(gh(['issue', 'list', '-R', `${owner}/${repo}`, '--state', 'open', '--limit', '100', '--json', 'number,title,labels,body,author']));
     if (!dry && open.filter((i) => i.labels.some((l) => l.name === 'imp:ready')).length >= limits.readyPerRepo) return { skip: 'already has ready work' };
     const md = file(repo, 'TASKS.md') ?? file(repo, 'docs/TASKS.md') ?? '';
+    // What another machine fed here: ~/.imps/feed.json is this machine's own.
+    const past = JSON.parse(gh(['api', `repos/${owner}/${repo}/issues?state=all&creator=${owner}&per_page=100`]));
+    state.fed.push(...fedElsewhere(past, repo, state.fed, new Set(open.map((i) => epicItem(i, owner)?.parent).filter(Boolean))));
     const fresh = (key) => freshRefusal(state.rejected[`${repo}:${key}`], key, { retryDays: limits.retryDays, planner: plannerOn(config) });
     const all = parseTasks(md);
     const items = all.filter((i) => !taskSkipReason(i) && fresh(i.key) && !state.fed.some((f) => f.repo === repo && f.key === i.key && !f.rolledBack)

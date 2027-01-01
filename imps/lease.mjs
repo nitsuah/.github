@@ -19,6 +19,11 @@ import { parseArgs } from 'node:util';
 
 export const LEASE_LABEL = 'imps:lease';
 export const LEASE_TITLE = 'imps lease';
+/** What a lease is for: its label, title, label description and the note in its body. */
+export const REPO_LEASE = {
+    label: LEASE_LABEL, title: LEASE_TITLE, about: 'An imps repo lease: the kit skips this repo while it is unexpired',
+    note: 'An imps repo lease. The imps kit skips this repo while the lease is unexpired. Renew it, or close this issue to release it.',
+};
 export const DEFAULT_TTL_MS = 6 * 3600_000;
 const MAX_TTL_MS = 7 * 24 * 3600_000;
 
@@ -38,9 +43,9 @@ export const isSwarmBranch = (ref) => /^swarm\//.test(String(ref ?? ''));
 
 export const leasesOn = (config = {}, env = process.env) => env.IMPS_LEASES !== '0' && env.IMPS_LEASES !== 'false' && config.leases !== false;
 
-export function renderLease({ holder, machine, acquiredAt, expiresAt }) {
+export function renderLease({ holder, machine, acquiredAt, expiresAt, note = REPO_LEASE.note }) {
     return ['---', `holder: ${holder}`, `machine: ${machine || 'unknown'}`, `acquiredAt: ${acquiredAt}`, `expiresAt: ${expiresAt}`, '---',
-        '', 'An imps repo lease. The imps kit skips this repo while the lease is unexpired. Renew it, or close this issue to release it.',
+        '', note,
         '', '🤖 Generated with [Claude Code](https://claude.com/claude-code)'].join('\n');
 }
 
@@ -55,39 +60,39 @@ export function parseLease(body) {
 export const leaseExpired = (lease, now = Date.now()) => !lease || Date.parse(lease.expiresAt) <= now;
 
 /** Open lease issues of one repo, oldest first (the oldest is the lease; later ones are duplicates from a lost race). */
-function findLeases(gh, slug) {
+export function findLeases(gh, slug, label = LEASE_LABEL) {
     // REST, not search: the search index lags a new issue by ~20 s, so a lease just taken would read as absent (held-check
     // races, release that closes nothing). The issues API is consistent.
-    const r = gh(['api', `repos/${slug}/issues?labels=${encodeURIComponent(LEASE_LABEL)}&state=open&per_page=20`]);
+    const r = gh(['api', `repos/${slug}/issues?labels=${encodeURIComponent(label)}&state=open&per_page=20`]);
     if (r.code) return null;
     return parse(r.out, []).filter((i) => !i.pull_request).sort((a, b) => a.number - b.number).map((i) => ({ number: i.number, lease: parseLease(i.body) }));
 }
 
-const bodyFor = ({ holder, machine, now, ttlMs, acquiredAt }) => renderLease({ holder, machine, acquiredAt: acquiredAt || iso(now), expiresAt: iso(now + ttlMs) });
+const bodyFor = ({ holder, machine, now, ttlMs, acquiredAt, note }) => renderLease({ holder, machine, note, acquiredAt: acquiredAt || iso(now), expiresAt: iso(now + ttlMs) });
 
 /**
  * Take the lease on `repo` (owner/name). Fails if an unexpired lease by another holder exists; an expired or unreadable
  * one is taken over (and said so in a comment); the holder's own lease is renewed. Returns { ok, reason?, lease?, number?, takeover? }.
  */
-export function acquireLease({ gh, repo, holder, machine = null, ttlMs = DEFAULT_TTL_MS, now = Date.now() }) {
-    const found = findLeases(gh, repo);
+export function acquireLease({ gh, repo, holder, machine = null, ttlMs = DEFAULT_TTL_MS, now = Date.now(), kind = REPO_LEASE }) {
+    const found = findLeases(gh, repo, kind.label);
     if (!found) return { ok: false, reason: 'could not list leases' };
     const [first] = found;
     if (first) {
         const mine = first.lease?.holder === holder;
         if (first.lease && !leaseExpired(first.lease, now) && !mine) return { ok: false, reason: 'held', number: first.number, lease: first.lease };
-        const body = bodyFor({ holder, machine, now, ttlMs, acquiredAt: mine && !leaseExpired(first.lease, now) ? first.lease.acquiredAt : null });
+        const body = bodyFor({ holder, machine, now, ttlMs, note: kind.note, acquiredAt: mine && !leaseExpired(first.lease, now) ? first.lease.acquiredAt : null });
         if (gh(['issue', 'edit', String(first.number), '-R', repo, '--body', body]).code) return { ok: false, reason: 'could not update the lease issue' };
         if (!mine) gh(['issue', 'comment', String(first.number), '-R', repo, '--body', `Lease taken over by ${holder} (${machine || 'unknown'}): the previous ${first.lease ? `lease by ${first.lease.holder} expired ${first.lease.expiresAt}` : 'lease body was unreadable'}.`]);
         return { ok: true, number: first.number, takeover: !mine, lease: parseLease(body) };
     }
-    gh(['label', 'create', LEASE_LABEL, '-R', repo, '-c', 'fbca04', '-d', 'An imps repo lease: the kit skips this repo while it is unexpired', '--force']);
-    const body = bodyFor({ holder, machine, now, ttlMs });
-    const made = gh(['issue', 'create', '-R', repo, '--title', LEASE_TITLE, '--label', LEASE_LABEL, '--body', body]);
+    gh(['label', 'create', kind.label, '-R', repo, '-c', 'fbca04', '-d', kind.about, '--force']);
+    const body = bodyFor({ holder, machine, now, ttlMs, note: kind.note });
+    const made = gh(['issue', 'create', '-R', repo, '--title', kind.title, '--label', kind.label, '--body', body]);
     if (made.code) return { ok: false, reason: 'could not create the lease issue' };
     const number = Number((String(made.out).match(/\/issues\/(\d+)/) || [])[1]);
     // Two machines can create at once: the oldest open issue is the lease, the loser closes its own and reports held.
-    const after = findLeases(gh, repo) || [];
+    const after = findLeases(gh, repo, kind.label) || [];
     const winner = after[0];
     if (winner && winner.number !== number) {
         gh(['issue', 'close', String(number), '-R', repo, '--comment', `Lost the lease race to #${winner.number}.`]);
@@ -108,8 +113,8 @@ export function renewLease({ gh, repo, holder, machine = null, ttlMs = DEFAULT_T
 }
 
 /** Close the holder's lease issue (`force` closes any holder's). Releasing a lease that is not there is a success. */
-export function releaseLease({ gh, repo, holder, force = false }) {
-    const found = findLeases(gh, repo);
+export function releaseLease({ gh, repo, holder, force = false, kind = REPO_LEASE }) {
+    const found = findLeases(gh, repo, kind.label);
     if (!found) return { ok: false, reason: 'could not list leases' };
     const closed = [];
     for (const i of found) {
