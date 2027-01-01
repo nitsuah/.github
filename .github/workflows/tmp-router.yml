@@ -1,0 +1,27 @@
+name: tmp router proof
+on:
+  push:
+    branches: [claude/tmp-router-proof]
+permissions:
+  contents: read
+jobs:
+  up:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - shell: pwsh
+        run: |
+          function Ok($m) { "ok $m" }; function Note($m) { "note $m" }; function Bad($m, $f) { throw "$m $f" }
+          . ./imps/install/router-here.ps1
+          $d = "$env:RUNNER_TEMP/9router"
+          git clone -q https://github.com/decolua/9router.git $d
+          git -C $d checkout -q $RouterCommit
+          "JWT_SECRET=$([guid]::NewGuid())$([guid]::NewGuid())`nINITIAL_PASSWORD=$([guid]::NewGuid())`nAPI_KEY_SECRET=$([guid]::NewGuid())`nMACHINE_ID_SALT=$([guid]::NewGuid())" | Set-Content "$d/.env"
+          Start-RouterHere $d 'http://127.0.0.1:20128' $false
+      - if: always()
+        run: |
+          cd $RUNNER_TEMP/9router; docker compose version; docker compose config | grep -nE "image|published|host_ip|PEEK"; docker ps -a --format '{{.Names}} {{.Status}} {{.Ports}}'
+          for u in 127.0.0.1 $(hostname -I | cut -d' ' -f1); do echo "models via $u: $(curl -s -m 8 -o /tmp/b -w '%{http_code}' http://$u:20128/v1/models) $(head -c 160 /tmp/b)"; done
+          for p in /v1/messages /v1/v1/messages; do echo "$p no key: $(curl -s -m 8 -w ' %{http_code}' -H 'content-type: application/json' -d '{"model":"MAX","max_tokens":5,"messages":[{"role":"user","content":"hi"}]}' http://127.0.0.1:20128$p | head -c 200)"; done
+          docker logs 9router 2>&1 | tail -15
