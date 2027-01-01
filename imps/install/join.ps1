@@ -170,12 +170,13 @@ Set-UserEnv 'NINEROUTER_KEY' $env:NINEROUTER_KEY
 Ok 'router address and key saved for this user'
 
 New-Item -ItemType Directory -Force -Path $HomePath, $CodePath | Out-Null
+$cooldown = 4 * 3600 * 1000 # two straight failures rest a repo for 4 h; the kit's default day would idle a fleet with few ready repos
 if ($From -and $worked) { Note "this PC already has imps history; $From was not copied over it" }
 elseif ($From) { Copy-OldState $From $HomePath $CodePath }
 if ($workerConfig -or ($Main -and (Test-Path -LiteralPath $configPath))) { Ok "kept $configPath" }
 elseif ($Main) {
     # No `roles`: every loop runs here.
-    [ordered]@{ rsi = $true; feed = $true; tastemaker = $true; split = $true; heartbeat = $true; labelWatch = $true; cooldownMs = 0; dailyCap = 400; concurrency = 2; concurrencyBurst = 0; owners = $Owners; codePath = $CodePath } |
+    [ordered]@{ rsi = $false; feed = $true; feedPaused = $false; feedDailyCap = 8; tastemaker = $true; split = $true; heartbeat = $true; labelWatch = $true; cooldownMs = $cooldown; dailyCap = 150; concurrency = 2; concurrencyBurst = 0; owners = $Owners; codePath = $CodePath } |
         ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding utf8NoBOM
     Ok "wrote $configPath (every role)"
 }
@@ -185,7 +186,7 @@ else {
     # Only `dispatch`: this machine runs imps. Everything that files, grooms, reviews or merges stays on the control machine.
     [ordered]@{
         roles = @('dispatch'); feed = $false; rsi = $false; tastemaker = $false; split = $false; groom = $false; felguard = $false; guardPins = $false
-        heartbeat = $true; labelWatch = $true; cooldownMs = 0; dailyCap = 400
+        heartbeat = $true; labelWatch = $true; cooldownMs = $cooldown; dailyCap = 150
         concurrency = 2; concurrencyBurst = 0 # all machines share one router and one GitHub limit: start low, raise it here
         owners = $Owners; excludeRepos = $Skip; codePath = $CodePath
     } | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding utf8NoBOM

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cmpVer, inRange, npmRange, lockVersions, stillVulnerable, npmAlerts, withOverride, fixRepo } from './lockfile-lane.mjs';
+import { cmpVer, inRange, npmRange, lockVersions, stillVulnerable, npmAlerts, withOverride, fixRepo, laneTargets, withoutDependabotPr } from './lockfile-lane.mjs';
 
 test('versions and GitHub ranges', () => {
     assert.equal(cmpVer('11.0.7', '11.0.10'), -1);
@@ -117,6 +117,21 @@ test('scoped, dotted and legacy upper-case names are still fixed', () => {
             assert.deepEqual([r.failed, r.fixed.map((a) => a.how)], [[], ['already']], name);
         } finally { rmSync(join(wd, '..'), { recursive: true, force: true }); }
     }
+});
+
+test('queued repos come first; every other repo is looked at once a day', () => {
+    const now = Date.parse('2027-01-02T12:00:00Z');
+    const seen = { 'o/fresh': '2027-01-02T01:00:00Z', 'o/old': '2027-01-01T01:00:00Z' };
+    const r = laneTargets([{ slug: 'o/queued', issue: 7 }], ['o/Queued', 'o/fresh', 'o/old', 'o/new'], seen, now);
+    assert.deepEqual(r, [{ slug: 'o/queued', issue: 7 }, { slug: 'o/old', issue: null, scan: true }, { slug: 'o/new', issue: null, scan: true }]);
+});
+
+test('an alert Dependabot already has a PR for is left to that PR', () => {
+    const alerts = ['lodash', '@babel/core', 'core'].map((name) => ({ name }));
+    const left = (heads) => withoutDependabotPr(alerts, heads).map((a) => a.name);
+    assert.deepEqual(left(['dependabot/npm_and_yarn/web/babel/core-7.26.1', 'imp/lodash-4']), ['lodash']);
+    assert.deepEqual(left(['dependabot/github_actions/lodash-4']), ['lodash', '@babel/core', 'core']);
+    assert.deepEqual(left(['dependabot/npm_and_yarn/npm_and_yarn-1a2b3c4d5e']), []);
 });
 
 // The router-down cycle runs this on every machine, so the role is checked in the lane itself.

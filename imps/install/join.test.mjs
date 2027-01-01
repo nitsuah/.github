@@ -125,6 +125,8 @@ test('-Main: makes the 9router .env, starts it pinned, and this PC runs every lo
   assert.match(first.calls, /git -C .*9router checkout -q [0-9a-f]{40}/);
   assert.equal(m.json('user-env.json').NINEROUTER_URL, 'http://127.0.0.1:20128/v1');
   assert.equal(m.json('home/config.json').roles, undefined, 'no roles means all of them');
+  const { rsi, feedPaused, feedDailyCap, cooldownMs, dailyCap } = m.json('home/config.json');
+  assert.deepEqual({ rsi, feedPaused, feedDailyCap, cooldownMs, dailyCap }, { rsi: false, feedPaused: false, feedDailyCap: 8, cooldownMs: 14400000, dailyCap: 150 });
   assert.equal(m.json('user-env.json').IMPS_LOCKFILE_LANE, undefined);
   assert.match(r.calls, /setup\.ps1 .*WithGroomer/);
   assert.match(r.calls, /repo clone nitsuah\/security-program/);

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // lockfile lane: the deterministic fix for npm Dependabot alerts that have no PR (felguard routes `lockfile` items
-// here; imps never take lockfile bumps). Per repo: clone, for each open npm alert try `npm update <pkg>
+// here, and every other repo is looked at once a day; imps never take lockfile bumps). Per repo: clone, for each open npm alert try `npm update <pkg>
 // --package-lock-only`, and if a vulnerable version is still locked, add a scoped `overrides` entry
 // ("pkg@<vulnerable range>": "<patched>") and relock. Verified by reading the lockfile; no model involved.
 // Opens one PR per repo (`felguard/lockfile-*`); CI, bugbot and CodeRabbit gate it like anything else.
@@ -8,11 +8,12 @@
 // Overrides never cross a major version unless IMPS_LOCKFILE_ALLOW_MAJOR=1 (those stay listed as not fixed).
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { stopGate } from './fleet-stop.mjs';
+import { writeLockAtomic } from './locks.mjs';
 import { roleGate } from './roles.mjs';
 
 const num = (v) => String(v || '0').split(/[.+-]/).slice(0, 3).map((x) => Number.parseInt(x, 10) || 0);
@@ -44,6 +45,18 @@ export function npmAlerts(apiAlerts = []) {
 }
 // npm is a .cmd on Windows, so it runs through a shell there: only a plain package name may reach its arguments.
 const NPM_NAME = /^(?:@[a-z0-9~][a-z0-9._~-]*\/)?[a-z0-9~][a-z0-9._~-]*$/i;
+/** Alerts that no open Dependabot PR already handles. A grouped PR does not name its packages, so it counts for all of them. */
+export function withoutDependabotPr(alerts, heads = []) {
+    const npm = heads.filter((h) => h.startsWith('dependabot/npm_and_yarn/'));
+    if (npm.some((h) => /\/npm_and_yarn-[0-9a-f]+$/.test(h))) return [];
+    return alerts.filter((a) => !npm.some((h) => h.includes(`/${a.name.replace(/^@/, '')}-`)));
+}
+/** Repos to look at now: queued ones first, then each other repo not looked at in the last day (`seen`: slug -> ISO time). */
+export function laneTargets(queued, repos, seen = {}, now = Date.now()) {
+    const have = new Set(queued.map((t) => t.slug.toLowerCase()));
+    const due = repos.filter((r) => !have.has(r.toLowerCase()) && !(now - Date.parse(seen[r]) < 24 * 3600_000));
+    return [...queued, ...due.map((slug) => ({ slug, issue: null, scan: true }))];
+}
 /** Add (or replace) a scoped override in package.json text; returns the new text. */
 export function withOverride(pkgText, alert) {
     const pkg = JSON.parse(pkgText);
@@ -97,14 +110,32 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
     const { values: o } = parseArgs({ options: { 'dry-run': { type: 'boolean' }, repo: { type: 'string' } } });
     const sh = (bin, args, opts = {}) => { const r = spawnSync(bin, args, { encoding: 'utf8', windowsHide: true, timeout: 300_000, shell: process.platform === 'win32' && bin === 'npm', ...opts }); return { code: r.status ?? 1, out: r.stdout || '' }; }; // nosemgrep: javascript.lang.security.audit.spawn-shell-true.spawn-shell-true -- shell only for npm on Windows; fixRepo refuses any package name that is not plain npm
     const parse = (s, d) => { try { return JSON.parse(s || ''); } catch { return d; } };
-    // Work list: --repo, else repos with an open `felguard:lockfile` issue (and that issue, to close it).
+    const seenFile = join(process.env.IMPS_HOME || join(homedir(), '.imps'), 'lockfile-lane.json');
+    const seen = existsSync(seenFile) ? parse(readFileSync(seenFile, 'utf8'), {}) : {};
+    const owners = ['nitsuah', 'Nitsuah-Labs'];
+    // Work list: --repo, else repos with an open `felguard:lockfile` issue (and that issue, to close it), then the daily look.
     const targets = o.repo ? [{ slug: o.repo, issue: null }]
-        : ['nitsuah', 'Nitsuah-Labs'].flatMap((owner) => parse(sh('gh', ['search', 'issues', '--owner', owner, '--state', 'open', '--label', 'felguard:lockfile', '--json', 'repository,number']).out, []))
-            .map((h) => ({ slug: h.repository.nameWithOwner || `${h.repository.owner?.login || 'nitsuah'}/${h.repository.name}`, issue: h.number }));
-    for (const t of targets.slice(0, 2)) {
+        : laneTargets(owners.flatMap((owner) => parse(sh('gh', ['search', 'issues', '--owner', owner, '--state', 'open', '--label', 'felguard:lockfile', '--json', 'repository,number']).out, []))
+            .map((h) => ({ slug: h.repository.nameWithOwner || `${h.repository.owner?.login || 'nitsuah'}/${h.repository.name}`, issue: h.number })),
+        owners.flatMap((owner) => parse(sh('gh', ['repo', 'list', owner, '--source', '--no-archived', '--limit', '200', '--json', 'nameWithOwner']).out, [])).map((r) => r.nameWithOwner), seen);
+    let worked = 0;
+    for (const t of targets) {
+        if (worked === 2) break;
         if (parse(sh('gh', ['pr', 'list', '-R', t.slug, '--state', 'open', '--search', 'head:felguard/lockfile-', '--json', 'number']).out, []).length) continue;
-        const alerts = npmAlerts(parse(sh('gh', ['api', `repos/${t.slug}/dependabot/alerts?state=open&ecosystem=npm&per_page=100`]).out, []));
+        const answer = sh('gh', ['api', `repos/${t.slug}/dependabot/alerts?state=open&ecosystem=npm&per_page=100`]);
+        let alerts = npmAlerts(parse(answer.out, []));
+        if (t.scan) {
+            if (answer.code) continue; // unreadable is not "no alerts": look again next cycle
+            if (alerts.length) {
+                const prs = sh('gh', ['pr', 'list', '-R', t.slug, '--state', 'open', '--limit', '200', '--json', 'headRefName']);
+                if (prs.code) continue;
+                alerts = withoutDependabotPr(alerts, parse(prs.out, []).map((p) => p.headRefName));
+            }
+            seen[t.slug] = new Date().toISOString();
+            if (!o['dry-run']) writeLockAtomic(seenFile, seen);
+        }
         if (!alerts.length) continue;
+        worked++;
         const workdir = mkdtempSync(join(tmpdir(), 'felguard-lock-'));
         try {
             const r = fixRepo({ slug: t.slug, alerts, sh, workdir: join(workdir, 'repo'), dry: Boolean(o['dry-run']), issue: t.issue, allowMajor: process.env.IMPS_LOCKFILE_ALLOW_MAJOR === '1' });
