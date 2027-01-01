@@ -122,7 +122,7 @@ test('-Main: makes the 9router .env, starts it pinned, and this PC runs every lo
   assert.match(override, /EMPTY_PEEK_DEADLINE_MS: "4000"/);
   assert.equal(override.match(/image: \S+@sha256:[0-9a-f]{64}/g).length, 2, 'both images are pinned');
   assert.match(override, /ports: !override \["127\.0\.0\.1:20128:20128"\]/);
-  assert.match(r.calls, /git -C .*9router checkout -q [0-9a-f]{40}/);
+  assert.match(first.calls, /git -C .*9router checkout -q [0-9a-f]{40}/);
   assert.equal(m.json('user-env.json').NINEROUTER_URL, 'http://127.0.0.1:20128/v1');
   assert.equal(m.json('home/config.json').roles, undefined, 'no roles means all of them');
   assert.equal(m.json('user-env.json').IMPS_LOCKFILE_LANE, undefined);
